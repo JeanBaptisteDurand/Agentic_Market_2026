@@ -22,6 +22,10 @@ interface IEnclaveRegistry {
 
     function isAdmittedRoleId(address key, bytes32 roleId) external view returns (bool);
 
+    /// @return true when `key` was admitted for the role, is not revoked, and its image and system image are
+    /// still allowed, even if the admission ran out (what an agent vault asks about its fleet host)
+    function isAdmittedIgnoringExpiry(address key, bytes32 roleId) external view returns (bool);
+
     /// @return true when `key` was admitted for `role` at least once (even if it has expired since)
     function wasAdmitted(address key, string calldata role) external view returns (bool);
 

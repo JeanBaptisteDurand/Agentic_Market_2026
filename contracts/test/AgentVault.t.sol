@@ -106,8 +106,46 @@ contract AgentVaultTest is VaultFixture {
         vm.prank(platform);
         registry.revoke(host);
         vm.prank(agent);
-        vm.expectRevert(bytes("AgentVault: agent host revoked"));
+        vm.expectRevert(bytes("AgentVault: agent host revoked or disallowed"));
         vault.pay(address(usdc), gateway, 100_000, bytes32(0));
+    }
+
+    /// VAULT-3: the platform withdraws the fleet host's image (a build that leaks agent keys): its agents stop.
+    function test_VAULT3_disallowedHostImageStopsItsAgent() public {
+        bytes32 hostImage = registry.admissionOf(host, "fleet-host").imageId;
+        vm.prank(platform);
+        registry.disallowImage("fleet-host", hostImage);
+        vm.prank(agent);
+        vm.expectRevert(bytes("AgentVault: agent host revoked or disallowed"));
+        vault.pay(address(usdc), gateway, 100_000, bytes32(0));
+    }
+
+    function test_VAULT3_disallowedHostSystemImageStopsItsAgent() public {
+        vm.prank(platform);
+        registry.disallowOs(osId);
+        vm.prank(agent);
+        vm.expectRevert(bytes("AgentVault: agent host revoked or disallowed"));
+        vault.pay(address(usdc), gateway, 100_000, bytes32(0));
+    }
+
+    /// The host's 8 days running out does not stop the agents it certified (builder decision 14).
+    function test_VAULT3_expiredHostAdmissionDoesNotStopItsAgent() public {
+        // A vault that lasts longer than the host's 8 days.
+        vm.startPrank(owner);
+        vault.removeAgent();
+        vault.setEndsAt(uint64(block.timestamp + 10 days), keccak256("ten days"));
+        vm.stopPrank();
+        AgentVault.BirthCertificate memory cert = certificate(agent);
+        cert.rulesHash = keccak256("ten days");
+        bytes memory sig = signCertificate(cert, hostPk);
+        vm.prank(owner);
+        vault.registerAgent(cert, sig);
+
+        vm.warp(registry.admissionOf(host, "fleet-host").expiresAt + 1);
+        assertFalse(registry.isAdmitted(host, "fleet-host"));
+        assertTrue(registry.isAdmittedIgnoringExpiry(host, keccak256("fleet-host")));
+        pay(100_000);
+        assertEq(usdc.balanceOf(gateway), 100_000);
     }
 
     function test_removeAgent_thenItCannotSpend() public {

@@ -672,13 +672,14 @@ contract AgentVault {
     }
 
     /// @dev The agent acts only when registered, the vault is neither killed nor paused nor past its end date,
-    /// and the host that signed its birth certificate has not been revoked.
+    /// and the host that signed its birth certificate is not revoked and its image and system image are still
+    /// allowed (the host's admission may have run out: an agent outlives its host's 8 days).
     function _onlyActiveAgent() private view {
         require(msg.sender == agent, "AgentVault: only the registered agent");
         require(!killed, "AgentVault: vault killed");
         require(!paused, "AgentVault: vault paused");
         require(block.timestamp < endsAt, "AgentVault: past end date");
-        require(!registry.isRevoked(agentHost), "AgentVault: agent host revoked");
+        require(registry.isAdmittedIgnoringExpiry(agentHost, Roles.FLEET_HOST), "AgentVault: agent host revoked or disallowed");
     }
 
     /// @dev Checks the token's limits for `amount` and counts it. The daily cap is checked first.

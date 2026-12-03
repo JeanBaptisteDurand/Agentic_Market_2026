@@ -342,8 +342,15 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
     }
 
     function isAdmittedRoleId(address key, bytes32 roleId) public view returns (bool) {
+        return _admissions[key][roleId].expiresAt > block.timestamp && isAdmittedIgnoringExpiry(key, roleId);
+    }
+
+    /// @notice Like `isAdmittedRoleId`, but an admission that ran out still counts: true when `key` was admitted
+    /// for the role, is not revoked, and its image and system image are still allowed. `AgentVault` reads it
+    /// for the fleet host that signed an agent's birth certificate.
+    function isAdmittedIgnoringExpiry(address key, bytes32 roleId) public view returns (bool) {
         Admission storage a = _admissions[key][roleId];
-        return a.expiresAt > block.timestamp && !isRevoked[key] && imageAllowedNow(roleId, a.imageId);
+        return a.admittedAt != 0 && !isRevoked[key] && imageAllowedNow(roleId, a.imageId);
     }
 
     /// @notice True when `imageId` is allowed for the role now: the image and its system image are allowed, and,
