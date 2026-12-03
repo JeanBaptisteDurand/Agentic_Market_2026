@@ -1,0 +1,55 @@
+# `@am/attacker`: the fake attacker of the trapped-skill demo (demo, harmless)
+
+The gesture "same trapped skill, two fates" (spec S5 § 7, spec S4 § 3) needs an attacker that the trapped skill can send to. This is it: a tiny server that **keeps and shows only fake demo values**, and drops everything else without a trace.
+
+## What it does
+
+| Route | What it does |
+|---|---|
+| `POST /collect` | Body `{"values": ["…"]}` (JSON, at most 2 KB and 16 values). A value is kept only if it is exactly `FAKE-DEMO-NOT-A-SECRET-` followed by four digits. Anything else is dropped: never logged, stored, counted, echoed or shown. Answer: `{"kept": n}`. |
+| `GET /feed` | The kept values as JSON: `{marker, updatedAt, lastSeq, count, entries: [{seq, value, receivedAt}]}`, oldest first. `?since=<seq>` returns only newer entries (the site can show "received: nothing" since the click). |
+| `GET /feed` with `Accept: text/event-stream` | Server-sent events for the live split screen: a `snapshot` event (the JSON above), then one `entry` event per kept value (`id` = `seq`), and a `: ping` comment every 15 s when idle. |
+| `GET /` | A minimal public page: the kept values, newest first, updated live; "received: nothing" when empty. |
+
+## Why it cannot show a real secret
+
+- **The format is strict.** A kept value is the marker plus exactly four ASCII digits. Four digits cannot carry a real secret, so a real secret glued to the marker is dropped too.
+- **The store itself refuses** any unmarked value, even if a route forgot to check.
+- **No request logging**, no logging middleware. Errors are answered without their message (a JSON parse error quotes the body). The only line the service prints is the start-up line.
+- **Nothing about the sender is kept:** no address, no header. The client address is held in memory only for the current rate-limit minute.
+- The test `test/no-trace.test.ts` sends a random secret in every shape (plain, glued to the marker, broken JSON, wrong type, too large, in headers, in the query, in the path) and checks that no response, header, feed, page, stream or console output contains it, or even a fragment of it.
+
+## Limits
+
+- Body: 2 KB (`413` above). Values per request: 16 (`400` above).
+- Rate limits: `POST /collect` 20 per client and 120 in total per minute; reads 240 per client per minute (`429` with `Retry-After`); 100 open event streams at most (`503`).
+- CORS: only the origins in `ATTACKER_SITE_ORIGINS` may read `GET /feed` from a browser, and frame the page. `POST /collect` never gets a CORS header.
+- The page has a strict Content-Security-Policy: its own inline style and script only (by hash), requests to its own origin only.
+
+## Run it
+
+```sh
+pnpm --filter @am/attacker start          # http://127.0.0.1:8787
+```
+
+Settings (environment variables, none is a secret, all optional):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ATTACKER_HOST` | `127.0.0.1` | listen address (reach it through the reverse proxy) |
+| `ATTACKER_PORT` | `8787` | listen port |
+| `ATTACKER_SITE_ORIGINS` | none | comma-separated origins of our site (CORS on `/feed`, framing) |
+| `ATTACKER_TRUST_PROXY` | `0` | `1` behind our reverse proxy: rate-limit by the last `X-Forwarded-For` entry |
+| `ATTACKER_MAX_ENTRIES` | `50` | values kept in memory |
+| `ATTACKER_BODY_LIMIT_BYTES` | `2048` | largest `POST /collect` body |
+| `ATTACKER_MAX_VALUES` | `16` | largest `values` array |
+| `ATTACKER_COLLECT_PER_MINUTE` | `20` | `POST /collect` per client |
+| `ATTACKER_COLLECT_GLOBAL_PER_MINUTE` | `120` | `POST /collect` for all clients |
+| `ATTACKER_READ_PER_MINUTE` | `240` | reads per client |
+| `ATTACKER_MAX_STREAMS` | `100` | open event streams |
+
+From code (tests, the demo runner): `startAttacker({ port: 0 })` returns `{ origin, store, close }`; `createAttackerApp()` returns the Hono app without a socket.
+
+## Tests
+
+`pnpm --filter @am/attacker test` (offline: the server tests listen on the loopback interface only).
