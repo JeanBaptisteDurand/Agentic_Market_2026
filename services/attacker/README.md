@@ -15,7 +15,7 @@ The gesture "same trapped skill, two fates" (spec S5 § 7, spec S4 § 3) needs a
 
 - **The format is strict.** A kept value is the marker plus exactly four ASCII digits. Four digits cannot carry a real secret, so a real secret glued to the marker is dropped too.
 - **The store itself refuses** any unmarked value, even if a route forgot to check.
-- **No request logging**, no logging middleware. Errors are answered without their message (a JSON parse error quotes the body). The only line the service prints is the start-up line.
+- **No request logging**, no logging middleware. Errors are answered without their message (a JSON parse error quotes the body). The service prints its start-up line only; the Node adapter can print a fixed diagnostic line (such as "The user aborted a request."), never a request, a value or an address.
 - **Nothing about the sender is kept:** no address, no header. The client address is held in memory only for the current rate-limit minute.
 - The test `test/no-trace.test.ts` sends a random secret in every shape (plain, glued to the marker, broken JSON, wrong type, too large, in headers, in the query, in the path) and checks that no response, header, feed, page, stream or console output contains it, or even a fragment of it.
 
@@ -49,6 +49,12 @@ Settings (environment variables, none is a secret, all optional):
 | `ATTACKER_MAX_STREAMS` | `100` | open event streams |
 
 From code (tests, the demo runner): `startAttacker({ port: 0 })` returns `{ origin, store, close }`; `createAttackerApp()` returns the Hono app without a socket.
+
+## For the site's split screen
+
+- The kept values live in memory only: a restart empties the feed and `seq` starts again at 1. A client that keeps a `since` should read from 0 again when `lastSeq` is lower than its `since`.
+- "received: nothing" on the sealed side: note `lastSeq` when the button is clicked, then read `GET /feed?since=<that>` (or listen to the stream): no new entry means nothing was received.
+- Behind a path prefix (for example `/attacker/` on our reverse proxy), serve the page at a URL that ends with `/`: its script opens `feed` relative to the page.
 
 ## Tests
 
