@@ -70,6 +70,9 @@ contract ReceiptVotes {
     constructor(IEnclaveRegistry registry_, ReceiptVotes previous_) {
         require(address(registry_) != address(0), "ReceiptVotes: zero registry");
         registry = registry_;
+        // `previous` cannot change: a wrong address (an account, a ReceiptVotes without `isUsed`) would make
+        // every vote revert for good, so it must answer `isUsed` now.
+        if (address(previous_) != address(0)) previous_.isUsed(bytes32(0));
         previous = previous_;
     }
 

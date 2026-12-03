@@ -199,6 +199,14 @@ contract ReceiptVotesTest is RegistryFixture {
         assertEq(third.tallyOf("video-cut").votes, 1);
     }
 
+    function test_REST4_aPreviousThatCannotAnswerIsRefusedAtDeployment() public {
+        vm.expectRevert();
+        new ReceiptVotes(registry, ReceiptVotes(makeAddr("an account, not a contract")));
+        // A contract without `isUsed` (here the registry itself).
+        vm.expectRevert();
+        new ReceiptVotes(registry, ReceiptVotes(address(registry)));
+    }
+
     // ---------------------------------------------------------------- REST-5: a key votes only for its own role
 
     /// A machine admitted for skill:video-cut cannot sign a receipt that votes for another skill.
