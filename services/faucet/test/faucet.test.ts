@@ -1,0 +1,187 @@
+import { mkdtemp, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { DemoCreditResponseSchema } from "../../../packages/cli/src/init/funding.ts";
+import { createFaucetApp, DAY_MS, type FaucetAppDeps } from "../src/app.ts";
+import { limitKeyOf } from "../src/clientKey.ts";
+import { loadConfig } from "../src/config.ts";
+import { startFaucet } from "../src/server.ts";
+import { FaucetStore } from "../src/store.ts";
+import { TransferError, type FaucetTransfer, type Grant } from "../src/transfer.ts";
+
+const A = "0x1111111111111111111111111111111111111111";
+const B = "0x2222222222222222222222222222222222222222";
+const C = "0x3333333333333333333333333333333333333333";
+const D = "0x4444444444444444444444444444444444444444";
+
+function fakeTransfer(behaviour: (g: Grant) => Promise<{ txId: string; account: string | null }> = async () => ({ txId: "0.0.5005-1796380000-000000001", account: "0.0.9001" })): FaucetTransfer & { grants: Grant[] } {
+  const grants: Grant[] = [];
+  return { funder: "0.0.5005", grants, send: async (g) => (grants.push(g), behaviour(g)) };
+}
+
+async function setup(overrides: Partial<FaucetAppDeps> & { ip?: () => string } = {}) {
+  const store = new FaucetStore(await mkdtemp(join(tmpdir(), "faucet-test-")));
+  const transfer = (overrides.transfer as ReturnType<typeof fakeTransfer> | undefined) ?? fakeTransfer();
+  let clock = Date.parse("2026-12-05T10:00:00Z");
+  let ip = "203.0.113.7";
+  const app = createFaucetApp({ store, transfer, clientAddress: () => ip, now: () => clock, ...overrides });
+  const ask = (address: string, extra: Record<string, unknown> = {}, headers: Record<string, string> = {}) =>
+    app.request("/", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ address, ...extra }) });
+  return {
+    store,
+    transfer,
+    ask,
+    app,
+    setIp: (v: string) => (ip = v),
+    advance: (ms: number) => (clock += ms),
+  };
+}
+
+describe("POST / (the CLI's demo credit call)", () => {
+  it("answers the CLI's format: 200 {account, funder, hbar, usdc}", async () => {
+    const { ask, transfer, store } = await setup();
+    const response = await ask(A);
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as Record<string, unknown>;
+    expect(DemoCreditResponseSchema.parse(json)).toEqual({ account: "0.0.9001", funder: "0.0.5005", hbar: "1", usdc: "0.50" });
+    expect(transfer.grants).toEqual([{ to: A, tinybars: 100_000_000n, usdc: 500_000n }]);
+    // The served list (I12): address and amount, no IP.
+    const served = await store.served();
+    expect(served).toEqual([expect.objectContaining({ address: A, account: "0.0.9001", usdc: "0.50", usdcBaseUnits: "500000", funder: "0.0.5005", txId: "0.0.5005-1796380000-000000001" })]);
+    expect(await readFile(join(store.dir, "served.jsonl"), "utf8")).not.toContain("203.0.113.7");
+  });
+
+  it("I12: three fast requests give one grant", async () => {
+    const { ask, transfer } = await setup();
+    const responses = await Promise.all([ask(A), ask(A), ask(A)]);
+    expect(responses.map((r) => r.status).sort()).toEqual([200, 429, 429]);
+    expect(transfer.grants).toHaveLength(1);
+    expect(responses.find((r) => r.status === 429)?.headers.get("retry-after")).toMatch(/^\d+$/);
+  });
+
+  it("once per IP, per address and per device in 24 h", async () => {
+    const { ask, setIp, advance, transfer } = await setup();
+    expect((await ask(A, { device: "device-one" })).status).toBe(200);
+    expect((await ask(B)).status).toBe(429); // same IP, other address
+    setIp("198.51.100.9");
+    expect((await ask(A)).status).toBe(429); // same address, other IP
+    expect((await ask(C, { device: "device-one" })).status).toBe(429); // same device
+    expect((await ask(C, {}, { "x-device-id": "device-one" })).status).toBe(429); // same device, in the header
+    expect((await ask(C)).status).toBe(200); // a new IP, address and device
+    advance(DAY_MS + 1000);
+    setIp("203.0.113.7");
+    expect((await ask(B)).status).toBe(200); // 24 h later
+    expect(transfer.grants.map((g) => g.to)).toEqual([A, C, B]);
+  });
+
+  it("an IPv6 client is limited by its /64", async () => {
+    expect(limitKeyOf("2001:db8:1:2:aaaa::1")).toBe(limitKeyOf("2001:db8:1:2:bbbb::2"));
+    expect(limitKeyOf("2001:db8:1:3::1")).not.toBe(limitKeyOf("2001:db8:1:2::1"));
+    expect(limitKeyOf("::ffff:203.0.113.7")).toBe("203.0.113.7");
+    const { ask, setIp } = await setup();
+    setIp("2001:db8:1:2::10");
+    expect((await ask(A)).status).toBe(200);
+    setIp("2001:db8:1:2::20");
+    expect((await ask(B)).status).toBe(429);
+  });
+
+  it("stops at the global daily cap (grants and USDC), and serves again the next UTC day", async () => {
+    const { ask, setIp, advance } = await setup({ options: { dailyGrants: 2 } });
+    for (const [i, address] of [A, B].entries()) {
+      setIp(`192.0.2.${i + 1}`);
+      expect((await ask(address)).status).toBe(200);
+    }
+    setIp("192.0.2.3");
+    const capped = await ask(C);
+    expect(capped.status).toBe(503);
+    expect(Number(capped.headers.get("retry-after"))).toBeGreaterThan(0);
+    advance(DAY_MS);
+    expect((await ask(D)).status).toBe(200);
+
+    const usdcCap = await setup({ options: { dailyUsdc: 900_000n } });
+    expect((await usdcCap.ask(A)).status).toBe(200);
+    usdcCap.setIp("192.0.2.50");
+    expect((await usdcCap.ask(B)).status).toBe(503);
+  });
+
+  it("keeps the limits across a restart (state on disk)", async () => {
+    const first = await setup();
+    expect((await first.ask(A)).status).toBe(200);
+    const again = createFaucetApp({ store: new FaucetStore(first.store.dir), transfer: fakeTransfer(), clientAddress: () => "198.51.100.1", now: () => Date.parse("2026-12-05T11:00:00Z") });
+    const response = await again.request("/", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ address: A }) });
+    expect(response.status).toBe(429);
+  });
+
+  it("gives the limits back when nothing was sent; keeps them when the outcome is unknown", async () => {
+    let mode: "no" | "unknown" | "ok" = "no";
+    const transfer = fakeTransfer(async () => {
+      if (mode === "ok") return { txId: "0.0.5005-1796380000-000000002", account: null };
+      throw new TransferError("x", mode);
+    });
+    const { ask, store } = await setup({ transfer });
+    expect((await ask(A)).status).toBe(502);
+    mode = "ok";
+    expect((await ask(A)).status).toBe(200);
+    mode = "unknown";
+    const other = await setup({ transfer });
+    expect((await other.ask(B)).status).toBe(502);
+    mode = "ok";
+    expect((await other.ask(B)).status).toBe(429);
+    expect(await store.served()).toHaveLength(1);
+  });
+
+  it("refuses bad input, and answers 503 while not configured", async () => {
+    const { ask } = await setup();
+    expect((await ask("0x123")).status).toBe(400);
+    expect((await ask(`0x${"0".repeat(32)}00068cda`)).status).toBe(400);
+    expect((await ask(A, { device: "x" })).status).toBe(400);
+    const off = await setup({ transfer: null });
+    expect((await off.ask(A)).status).toBe(503);
+    const big = await setup();
+    const response = await big.app.request("/", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ address: A, pad: "x".repeat(2000) }) });
+    expect(response.status).toBe(413);
+  });
+});
+
+describe("the faucet's key", () => {
+  const KEY = `0x${"5e".repeat(32)}`;
+
+  it("never appears in a response, a log or an error", async () => {
+    const log = vi.spyOn(console, "log");
+    const error = vi.spyOn(console, "error");
+    const transfer = fakeTransfer(async () => {
+      throw new Error(`boom ${KEY}`);
+    });
+    const { ask, app } = await setup({ transfer });
+    const texts = [await (await ask(A)).text(), await (await app.request("/health")).text(), await (await app.request("/served")).text()];
+    for (const t of texts) expect(t).not.toContain(KEY.slice(2, 20));
+    for (const call of [...log.mock.calls, ...error.mock.calls]) expect(String(call)).not.toContain(KEY.slice(2, 20));
+    expect(() => loadConfig({ FAUCET_ACCOUNT_ID: "0.0.5005", FAUCET_PRIVATE_KEY: `${KEY}zz` })).toThrow(/32 bytes in hex/);
+    try {
+      loadConfig({ FAUCET_ACCOUNT_ID: "0.0.5005", FAUCET_PRIVATE_KEY: `${KEY}zz` });
+    } catch (e) {
+      expect(String(e)).not.toContain(KEY.slice(2, 20));
+    }
+    log.mockRestore();
+    error.mockRestore();
+  });
+});
+
+describe("behind a proxy", () => {
+  it("ignores X-Forwarded-For unless configured, and uses its last entry when it is", async () => {
+    const send = (origin: string, address: string, forwarded: string) =>
+      fetch(`${origin}/`, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": forwarded }, body: JSON.stringify({ address }) });
+
+    const plain = await startFaucet({ store: new FaucetStore(await mkdtemp(join(tmpdir(), "faucet-test-"))), transfer: fakeTransfer(), port: 0 });
+    expect((await send(plain.origin, A, "198.51.100.1")).status).toBe(200);
+    expect((await send(plain.origin, B, "198.51.100.2")).status).toBe(429); // a forged header changes nothing
+    await plain.close();
+
+    const proxied = await startFaucet({ store: new FaucetStore(await mkdtemp(join(tmpdir(), "faucet-test-"))), transfer: fakeTransfer(), port: 0, trustProxy: true });
+    expect((await send(proxied.origin, A, "198.51.100.1")).status).toBe(200);
+    expect((await send(proxied.origin, B, "198.51.100.1, 198.51.100.2")).status).toBe(200); // the last entry is the proxy's
+    expect((await send(proxied.origin, C, "203.0.113.200, 198.51.100.2")).status).toBe(429);
+    await proxied.close();
+  });
+});

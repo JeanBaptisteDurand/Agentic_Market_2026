@@ -96,6 +96,24 @@ importers:
         specifier: 4.13.23
         version: 4.13.23
 
+  services/faucet:
+    dependencies:
+      '@am/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+      '@hiero-ledger/sdk':
+        specifier: 2.91.0
+        version: 2.91.0
+      '@hono/node-server':
+        specifier: 2.1.11
+        version: 2.1.11(hono@4.13.23)
+      hono:
+        specifier: 4.13.23
+        version: 4.13.23
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+
   services/verifier:
     dependencies:
       '@am/sdk':
