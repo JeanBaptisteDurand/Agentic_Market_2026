@@ -41,7 +41,7 @@ Settings (environment variables, none is a secret, all optional):
 | `ATTACKER_HOST` | `127.0.0.1` | listen address (reach it through the reverse proxy) |
 | `ATTACKER_PORT` | `8787` | listen port |
 | `ATTACKER_SITE_ORIGINS` | none | comma-separated origins of our site (CORS on `/feed`, framing) |
-| `ATTACKER_TRUST_PROXY` | `0` | `1` behind our reverse proxy: rate-limit by the last `X-Forwarded-For` entry |
+| `ATTACKER_TRUST_PROXY` | `0` | `1` behind our reverse proxy: rate-limit by the last `X-Forwarded-For` entry. **Required there**: without it, every viewer counts as one client (the proxy's address), and all of them share the per-client limits, 5 event streams included |
 | `ATTACKER_MAX_ENTRIES` | `50` | values kept in memory |
 | `ATTACKER_BODY_LIMIT_BYTES` | `2048` | largest `POST /collect` body |
 | `ATTACKER_MAX_VALUES` | `16` | largest `values` array |
