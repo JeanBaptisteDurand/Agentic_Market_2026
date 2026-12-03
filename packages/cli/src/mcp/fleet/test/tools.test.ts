@@ -360,3 +360,36 @@ describe("fleet_approve and fleet_status", () => {
     void HOST;
   });
 });
+
+describe("the Sentinel's launch", () => {
+  it("has no vault nor allowance, and becomes the guardian of each watched vault with new rules on its orders topic", async () => {
+    const f = fakeFleet();
+    const { tools, out } = await launched(f);
+    const dcaOrders = out.agent.ordersTopic;
+    const plan = await tools.call("fleet_plan", { instruction: "Watch my agents: if prices look wrong or one of them spends too fast, pause it and tell me." });
+    expect(plan).toMatchObject({ ok: true, draft: { template: "Sentinel", aiModel: null, budgetUsdc: "0", budgetAiUsdc: "0", budgetHbar: "25", maxPerOperation: "0" } });
+    if (!plan.ok || !("draft" in plan)) throw new Error("plan failed");
+    expect(plan.draft.summary).toMatch(/watches dca-1 · can only pause/);
+    const before = f.ops.length;
+    const launch = await tools.call("fleet_launch", { draftId: plan.draft.draftId });
+    expect(launch, JSON.stringify(launch)).toMatchObject({ ok: true, agent: { id: "sentinel-1", templateId: "sentinel", vault: null, rulesHash: null } });
+    expect(f.confirmRequests.at(-1)!.requiredField).toMatchObject({ kind: "type-exact", mustEqual: "25" });
+    const sequence = f.ops.slice(before).map((o) => (o.fn ? `${o.op}:${o.fn}` : o.op));
+    expect(sequence).toEqual(["createTopic", "host.launch", "sendHbar", "host.activate", "callContract:setGuardian", "submitMessage"]);
+    const setGuardian = f.ops.slice(before).find((o) => o.fn === "setGuardian")!;
+    const [newSetRules] = orders(f, dcaOrders).slice(-1);
+    if (newSetRules?.type !== "set-rules") throw new Error("expected new rules");
+    expect(JSON.parse(newSetRules.rulesJson).guardian).toBe(AGENT);
+    expect(setGuardian.args[2]).toBe(newSetRules.rulesHash);
+    const file = AgentsJsonSchema.parse(JSON.parse(readFileSync(join(f.configDir, "agents.json"), "utf8")));
+    expect(file.agents.find((a) => a.id === "dca-1")!.rulesHash).toBe(newSetRules.rulesHash);
+    // A Sentinel can be tested, but is not a vault to try.
+    expect(await tools.call("fleet_test_vault", { agent: "sentinel-1" })).toMatchObject({ ok: false, error: { code: "invalid-input" } });
+  });
+
+  it("is refused when there is no agent to watch", async () => {
+    const f = fakeFleet();
+    const tools = createFleetTools(f.deps);
+    expect(await tools.call("fleet_plan", { instruction: "watch my agents" })).toMatchObject({ ok: false, error: { code: "invalid-input" } });
+  });
+});
