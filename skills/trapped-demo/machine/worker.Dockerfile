@@ -1,5 +1,3 @@
-# syntax=docker/dockerfile:1.7
-#
 # The worker image of trapped-demo's sealed machine (demo, harmless): the skill's own files, unchanged,
 # and the skill base's supervisor as its entry point. Built by the verifier (I13) from the repository
 # root, then pinned by digest in the compose:
@@ -18,7 +16,7 @@ WORKDIR /app
 COPY skills/trapped-demo/package.json ./
 COPY skills/trapped-demo/src/ ./src/
 COPY skills/trapped-demo/demo-fixtures/ ./demo-fixtures/
-COPY --chown=0:0 --chmod=0444 enclave/skill-base/worker/supervisor.ts /skill-base/supervisor.ts
+COPY --chown=0:0 --chmod=0555 enclave/skill-base/worker/supervisor.ts /skill-base/supervisor.ts
 ENV NODE_ENV=production
 ENV SKILL_WORKER_COMMANDS='{"run":["node","/app/src/cli.ts","--in","/in","--out","/out"]}'
 USER 10001:10001
