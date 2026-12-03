@@ -259,7 +259,7 @@ export class Indexer implements IndexerView {
           registry,
           events: registryLogs?.events ?? [],
           machinesTopic,
-          machinesMessages: machinesStream?.messages ?? [],
+          machinesMessages: this.fromPlatform(machinesStream?.messages ?? [], issues, "machines"),
           accounts: machineAccounts,
           ledgerTopics,
           balances: this.balances,
@@ -691,6 +691,20 @@ export class Indexer implements IndexerView {
       issues.push(isTransient(error) ? `${label}: the mirror node could not be read; its last read is shown` : `${label}: ${messageOf(error)}`);
       return { ok: false, value: null };
     }
+  }
+
+  /**
+   * The messages of a platform topic paid by the platform or an operator (hcs-messages.md: the
+   * platform or the verifier writes them). Without those accounts configured, nothing can be
+   * checked: the messages are kept, and an issue says so.
+   */
+  private fromPlatform<T extends { payerAccountId: string }>(messages: readonly T[], issues: string[], topic: string): T[] {
+    const writers = new Set([...this.accounts.platform, ...this.accounts.operators]);
+    if (writers.size === 0) {
+      if (messages.length > 0) issues.push(`the ${topic} topic's writers are not checked: no platform account is configured`);
+      return [...messages];
+    }
+    return messages.filter((m) => writers.has(m.payerAccountId));
   }
 
   private vaultStream(address: string): LogStream | undefined {

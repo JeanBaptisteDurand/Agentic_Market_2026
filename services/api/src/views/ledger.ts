@@ -46,8 +46,9 @@ export function buildLedgers(sealed: readonly SealedAgentInput[], rules: PayerRu
   for (const s of sealed) {
     let bad = 0;
     for (const m of s.messages) {
-      const p = LedgerLineMessageSchema.safeParse(m.json);
-      if (!p.success) {
+      // Only the machine writes its books: a line another account paid for is not its own.
+      const p = m.payerAccountId === s.machine.account ? LedgerLineMessageSchema.safeParse(m.json) : null;
+      if (!p?.success) {
         bad++;
         continue;
       }

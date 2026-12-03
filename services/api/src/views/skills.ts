@@ -101,10 +101,11 @@ export function buildSkills(input: SkillsInput): SkillsBuild {
     }
   }
 
+  // The reports, by version, then by their hash: only the one whose hash `SkillRegistry` holds is shown.
   const reports = new Map<string, { message: TopicMessage; report: ReturnType<typeof VerifyReportMessageSchema.parse> }>();
   for (const m of input.verifyMessages) {
     const p = VerifyReportMessageSchema.safeParse(m.json);
-    if (p.success) reports.set(`${p.data.skill}@${p.data.version}`, { message: m, report: p.data });
+    if (p.success) reports.set(`${p.data.skill}@${p.data.version}#${p.data.reportHash}`, { message: m, report: p.data });
   }
 
   // Versions listed in the HCS-2 directory (`skills` topic): a register or update record.
@@ -120,7 +121,7 @@ export function buildSkills(input: SkillsInput): SkillsBuild {
 
   for (const [id, list] of versions) {
     const latest = list[list.length - 1]!;
-    const report = reports.get(`${id}@${latest.version}`) ?? null;
+    const report = latest.reportHash ? (reports.get(`${id}@${latest.version}#${latest.reportHash}`) ?? null) : null;
     const machine = pickMachine(input.machines, id);
     const rows = machine?.ledgerTopic ? (input.rowsByTopic.get(machine.ledgerTopic) ?? []) : [];
     const receiptRows = rows.filter((r) => r.kind === "revenue");
