@@ -1,35 +1,35 @@
 /**
- * manifest.json: the fields of spec S5 § 1 and ARCHITECTURE § 5.1, and the validator's rules,
- * checked against the limits the worker enforces.
+ * manifest.json: the store's validator (`SkillManifestSchema` from @am/sdk, spec S5 § 1 and
+ * ARCHITECTURE § 5.1) accepts it, and its limits are the ones the worker enforces.
  */
 import { readFileSync } from "node:fs";
+import { SkillManifestSchema, checkSummary } from "@am/sdk";
 import { describe, expect, it } from "vitest";
 import { CLIP_EXTENSIONS, LIMITS, SKILL_NAME } from "../src/limits.ts";
 
-type Input = { name: string; type: string; required: boolean; [key: string]: unknown };
-type Manifest = {
-  name: string;
-  version: string;
-  summary: string;
-  tool: { name: string; inputs: Input[]; outputs: { name: string; type: string; mediaType: string; maxBytes?: number }[] };
-  runtime: string;
-  image: string;
-  permissions: { network: string; files: string; maxBytes: number };
-  price: { amount: string; currency: string; token: string; per: string };
-  split: { creator: number; operator: number; platform: number };
-  creator: { account: string; evmAddress: string };
-};
+const raw: unknown = JSON.parse(readFileSync(new URL("../manifest.json", import.meta.url), "utf8"));
 
-const manifest = JSON.parse(readFileSync(new URL("../manifest.json", import.meta.url), "utf8")) as Manifest;
-const input = (name: string): Input => {
-  const found = manifest.tool.inputs.find((item) => item.name === name);
-  if (!found) throw new Error(`no input ${name}`);
-  return found;
+/** The manifest as the store reads it: video-cut is a sealed skill. */
+function sealed() {
+  const manifest = SkillManifestSchema.parse(raw);
+  if (manifest.runtime !== "sealed") throw new Error("video-cut must be a sealed skill");
+  return manifest;
+}
+
+/** The media type of each clip extension the worker accepts. */
+const MEDIA_TYPES: Record<(typeof CLIP_EXTENSIONS)[number], string> = {
+  ".mp4": "video/mp4",
+  ".mov": "video/quicktime",
+  ".m4v": "video/x-m4v",
+  ".mkv": "video/x-matroska",
+  ".webm": "video/webm",
 };
 
 describe("manifest.json", () => {
-  it("has exactly the fields of the spec", () => {
-    expect(Object.keys(manifest)).toEqual([
+  it("passes the store's validator, SkillManifestSchema from @am/sdk (spec S5 § 1)", () => {
+    const parsed = SkillManifestSchema.safeParse(raw);
+    expect(parsed.success ? [] : parsed.error.issues).toEqual([]);
+    expect(Object.keys(raw as object)).toEqual([
       "name",
       "version",
       "summary",
@@ -41,64 +41,63 @@ describe("manifest.json", () => {
       "split",
       "creator",
     ]);
-    expect(manifest.name).toBe(SKILL_NAME);
-    expect(manifest.version).toMatch(/^\d+\.\d+\.\d+$/);
-    expect(manifest.runtime).toBe("sealed");
+    expect(sealed()).toMatchObject({ name: SKILL_NAME, version: "1.0.0", runtime: "sealed" });
   });
 
-  it("has a summary that passes the store's filter (spec S5 § 1)", () => {
-    const { summary } = manifest;
-    expect(summary.length).toBeLessThanOrEqual(120);
-    expect(summary).not.toMatch(/[\r\n]/);
-    expect(summary).not.toMatch(/https?:|www\.|:\/\//i);
-    expect(summary).not.toMatch(/[`{}<>$;|\\]/);
-    expect(summary).not.toMatch(/\b(ignore|system|instructions?|run|execute|curl|wget|http)\b/i);
+  it("has a summary that passes the store's filter (I4)", () => {
+    expect(checkSummary(sealed().summary)).toEqual([]);
   });
 
-  it("is sealed: no network, files in /in and /out only, inputs bounded", () => {
-    expect(manifest.permissions).toEqual({ network: "none", files: "in/out", maxBytes: LIMITS.maxTotalBytes });
+  it("is sealed: no network, /in and /out only, and an input cap that covers every input", () => {
+    const { permissions, tool } = sealed();
+    expect(permissions).toEqual({ network: "none", files: "in/out", maxInputBytes: LIMITS.maxInputBytes });
+    let largest = 0;
+    for (const input of tool.inputs) {
+      // a text input counts 4 bytes per character (UTF-8)
+      largest += input.type === "files" ? input.maxTotalBytes : 4 * input.maxLength;
+    }
+    expect(largest).toBeLessThanOrEqual(permissions.maxInputBytes);
   });
 
-  it("names an image pinned by sha256, left at the zero digest until the verifier builds it (I13)", () => {
-    expect(manifest.image).toMatch(/@sha256:[0-9a-f]{64}$/);
-    expect(manifest.image.endsWith(`@sha256:${"0".repeat(64)}`)).toBe(true);
+  it("names an image pinned by sha256: an unpullable placeholder until the verifier builds it (I13)", () => {
+    expect(sealed().image).toBe(`pending.invalid/video-cut@sha256:${"0".repeat(64)}`);
   });
 
-  it("costs 0.05 USDC of Circle per call and splits 85/10/5 in basis points", () => {
-    expect(manifest.price).toEqual({ amount: "0.05", currency: "USDC", token: "0.0.429274", per: "call" });
-    expect(Number(manifest.price.amount)).toBeLessThanOrEqual(1);
-    expect(manifest.split).toEqual({ creator: 8500, operator: 1000, platform: 500 });
-    expect(manifest.split.creator + manifest.split.operator + manifest.split.platform).toBe(10_000);
+  it("costs 0.05 USDC per call, split 85/10/5 in basis points", () => {
+    const { price, split } = sealed();
+    expect(price).toBe("0.05");
+    expect(split).toEqual({ creator: 8500, operator: 1000, platform: 500 });
   });
 
-  it("has a placeholder creator account until publication", () => {
-    expect(manifest.creator.account).toMatch(/^0\.0\.\d+$/);
-    expect(manifest.creator.evmAddress).toMatch(/^0x[0-9a-fA-F]{40}$/);
+  it("has a placeholder creator until publication", () => {
+    expect(sealed().creator).toEqual({ account: "0.0.0", address: `0x${"0".repeat(40)}` });
   });
 
-  it("declares the tool's inputs with the limits the worker enforces", () => {
-    expect(manifest.tool.name).toMatch(/^[a-z][a-z0-9_]{0,63}$/);
-    expect(manifest.tool.inputs.map((item) => item.name)).toEqual(["clips", "instruction", "subtitles", "seconds"]);
-    expect(input("clips")).toMatchObject({
-      type: "files",
-      required: true,
-      extensions: [...CLIP_EXTENSIONS],
-      maxCount: LIMITS.maxClips,
-      maxTotalBytes: LIMITS.maxTotalBytes,
-      maxTotalSeconds: LIMITS.maxTotalClipSeconds,
-    });
-    expect(input("instruction")).toMatchObject({ type: "string", required: true, maxLength: LIMITS.maxInstructionChars });
-    expect(input("subtitles")).toMatchObject({ type: "string", format: "srt", required: false, maxBytes: LIMITS.maxSubtitlesBytes });
-    expect(input("seconds")).toMatchObject({
-      type: "number",
-      required: false,
-      minimum: LIMITS.minTargetSeconds,
-      maximum: LIMITS.maxTargetSeconds,
-      default: LIMITS.defaultTargetSeconds,
-    });
-    expect(manifest.tool.outputs).toEqual([
-      { name: "promo.mp4", type: "file", mediaType: "video/mp4", maxBytes: LIMITS.maxOutputBytes },
-      { name: "report.json", type: "file", mediaType: "application/json" },
+  it("declares the tool's inputs and outputs with the limits the worker enforces", () => {
+    const { tool } = sealed();
+    expect(tool.name).toBe("cut_promo");
+    expect(tool.inputs).toEqual([
+      {
+        name: "clips",
+        type: "files",
+        mediaTypes: CLIP_EXTENSIONS.map((extension) => MEDIA_TYPES[extension]),
+        maxCount: LIMITS.maxClips,
+        maxTotalBytes: LIMITS.maxTotalBytes,
+      },
+      { name: "instruction", type: "text", maxLength: LIMITS.maxInstructionChars },
+      {
+        name: "subtitles",
+        type: "files",
+        mediaTypes: ["application/x-subrip"],
+        maxCount: 1,
+        maxTotalBytes: LIMITS.maxSubtitlesBytes,
+      },
+      // the promo's length in whole seconds, as text (the manifest has no number type)
+      { name: "seconds", type: "text", maxLength: String(LIMITS.maxTargetSeconds).length },
+    ]);
+    expect(tool.outputs).toEqual([
+      { name: "promo", type: "file", mediaType: "video/mp4" },
+      { name: "report", type: "file", mediaType: "application/json" },
     ]);
   });
 
@@ -109,7 +108,7 @@ describe("manifest.json", () => {
       else if (Array.isArray(value)) value.forEach(walk);
       else if (value && typeof value === "object") Object.values(value).forEach(walk);
     };
-    walk(manifest.tool);
+    walk(sealed().tool);
     for (const value of strings) expect(value, value).toMatch(/^[A-Za-z0-9._/-]{1,40}$/);
   });
 });

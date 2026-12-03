@@ -8,73 +8,57 @@
       {
         "name": "clips",
         "type": "files",
-        "required": true,
         "mediaTypes": [
           "video/mp4",
           "video/quicktime",
+          "video/x-m4v",
           "video/x-matroska",
           "video/webm"
         ],
-        "extensions": [
-          ".mp4",
-          ".mov",
-          ".m4v",
-          ".mkv",
-          ".webm"
-        ],
         "maxCount": 5,
-        "maxTotalBytes": 31457280,
-        "maxTotalSeconds": 180
+        "maxTotalBytes": 31457280
       },
       {
         "name": "instruction",
-        "type": "string",
-        "required": true,
+        "type": "text",
         "maxLength": 300
       },
       {
         "name": "subtitles",
-        "type": "string",
-        "format": "srt",
-        "required": false,
-        "maxBytes": 16384
+        "type": "files",
+        "mediaTypes": [
+          "application/x-subrip"
+        ],
+        "maxCount": 1,
+        "maxTotalBytes": 16384
       },
       {
         "name": "seconds",
-        "type": "number",
-        "required": false,
-        "minimum": 5,
-        "maximum": 60,
-        "default": 30
+        "type": "text",
+        "maxLength": 2
       }
     ],
     "outputs": [
       {
-        "name": "promo.mp4",
+        "name": "promo",
         "type": "file",
-        "mediaType": "video/mp4",
-        "maxBytes": 37748736
+        "mediaType": "video/mp4"
       },
       {
-        "name": "report.json",
+        "name": "report",
         "type": "file",
         "mediaType": "application/json"
       }
     ]
   },
   "runtime": "sealed",
-  "image": "pending-verifier-build@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "image": "pending.invalid/video-cut@sha256:0000000000000000000000000000000000000000000000000000000000000000",
   "permissions": {
     "network": "none",
     "files": "in/out",
-    "maxBytes": 31457280
+    "maxInputBytes": 31522816
   },
-  "price": {
-    "amount": "0.05",
-    "currency": "USDC",
-    "token": "0.0.429274",
-    "per": "call"
-  },
+  "price": "0.05",
   "split": {
     "creator": 8500,
     "operator": 1000,
@@ -82,6 +66,6 @@
   },
   "creator": {
     "account": "0.0.0",
-    "evmAddress": "0x0000000000000000000000000000000000000000"
+    "address": "0x0000000000000000000000000000000000000000"
   }
 }

@@ -9,9 +9,22 @@ It has two halves:
 | **Worker** | `src/worker/`, the [`Dockerfile`](Dockerfile) image | none (`network_mode: none`, rule I3) | reads `/in/job.json` and the clips in `/in`, writes `/out` only |
 | **Plan maker** | `src/plan/`, imported by the gate from `@am/skill-video-cut` | the gate's | builds the edit-plan prompt, reads the model's answer strictly, falls back to a plan from the scene list |
 
+## The tool, as the manifest declares it
+
+[`manifest.json`](manifest.json) follows `SkillManifestSchema` from `@am/sdk` (the store's validator, spec S5 § 1; `test/manifest.test.ts` parses it with that schema). Its tool `cut_promo` takes:
+
+| Input | Type | Limit | Becomes |
+|---|---|---|---|
+| `clips` | files: MP4, QuickTime, M4V, Matroska, WebM | 5 files, 30 MiB in total | the files in `/in`, listed in `job.clips` |
+| `instruction` | text | 300 characters | the plan maker's request (never written into `/in`) |
+| `subtitles` | files: one `.srt` (`application/x-subrip`) | 16 KiB | its UTF-8 text, in `job.subtitles` |
+| `seconds` | text | 2 characters | `job.targetSeconds`, through `parseSecondsInput` (5 to 60, 30 when absent) |
+
+It returns `promo` (`promo.mp4`) and `report` (`report.json`). `permissions.maxInputBytes` is 30 MiB plus 64 KiB for everything else. The `image` is an unpullable placeholder (`pending.invalid/…@sha256:` and 64 zeros) and the `creator` is `0.0.0` with the zero address, until the verifier and the publication fill them.
+
 ## One paid call, seen from the gate
 
-1. Decrypt the clips into `/in` and write `/in/job.json` without a plan:
+1. Check the inputs (`parseSecondsInput`, then `validateJob` on the job below), decrypt the clips into `/in` and write `/in/job.json` without a plan:
    `{ "clips": ["a.mp4", "b.mov"], "targetSeconds": 30, "subtitles": "<SRT text>", "resolution": "720p" }` (only `clips` is required).
 2. Run the worker in `analyze` mode. It writes `/out/analysis.json`: per clip, the duration, size, frame rate, audio or not, scene changes and the loudness of each second. Read it with `readAnalysis(json, clips)`: the worker is the creator's code, so the gate checks its output.
 3. `makePlan(client, { clips: metadata, instruction, targetSeconds })` builds the request (`buildPlanPrompt`), calls `client.complete` **once** (the gate's x402 call to the gateway, 0.015 USDC), and reads the answer (`parsePlanAnswer`). An unusable answer gives the deterministic `fallbackPlan`, with the reason; either way the plan passes the worker's checks (`checkPlan`). Before paying, `makePlan` refuses a target outside 5 to 60 s and clips all too short for a segment (`PlanParseError` `BAD_TARGET` or `NO_USABLE_CLIP`): no plan could come of them.

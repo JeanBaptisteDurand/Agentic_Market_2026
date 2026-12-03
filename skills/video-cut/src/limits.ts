@@ -29,6 +29,11 @@ export const LIMITS = {
   maxSubtitleCues: 60,
   /** job.json itself. */
   maxJobBytes: 64 * 1024,
+  /**
+   * Everything a call may bring in (the manifest's `permissions.maxInputBytes`): the clips, plus
+   * 64 KiB for the rest (subtitles, instruction and length, then job.json in /in).
+   */
+  maxInputBytes: 30 * 1024 * 1024 + 64 * 1024,
   /** Input video streams the worker agrees to decode. */
   maxInputWidth: 4096,
   maxInputHeight: 4096,

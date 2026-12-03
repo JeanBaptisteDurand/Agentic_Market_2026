@@ -35,6 +35,7 @@ export {
   readAnalysis,
 } from "./plan/parse.ts";
 export { checkPlanInput, fallbackPlan, isUsableClip } from "./plan/fallback.ts";
+export { parseSecondsInput } from "./plan/inputs.ts";
 export { type PlanModelClient, type PlanResult, makePlan } from "./plan/make.ts";
 export { type FrameSizes, decodePixels, parseJob, validateJob, validatePlan } from "./worker/job.ts";
 export { WorkerError } from "./worker/errors.ts";

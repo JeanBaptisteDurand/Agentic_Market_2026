@@ -11,9 +11,11 @@ import {
   makePlan,
   maxSegmentsFor,
   parsePlanAnswer,
+  parseSecondsInput,
   readAnalysis,
   sanitizeInstruction,
   validateJob,
+  WorkerError,
 } from "../src/index.ts";
 
 const clips: ClipMetadata[] = [
@@ -213,6 +215,24 @@ describe("fallbackPlan", () => {
 
   it("keeps the clips whose frames fit the decode budget, in order", () => {
     expect(fallbackPlan(bigClips, 30).segments.map((segment) => segment.clip)).toEqual(["big-1.mov", "big-2.mov"]);
+  });
+});
+
+describe("parseSecondsInput", () => {
+  it("reads the tool's `seconds` text into a target the worker accepts", () => {
+    expect(parseSecondsInput(undefined)).toBe(30);
+    expect(parseSecondsInput("")).toBe(30);
+    expect(parseSecondsInput("5")).toBe(5);
+    expect(parseSecondsInput("15")).toBe(15);
+    expect(parseSecondsInput("60")).toBe(60);
+    const targetSeconds = parseSecondsInput("45");
+    expect(validateJob({ clips: ["beach.mp4"], targetSeconds }, { requirePlan: false }).targetSeconds).toBe(45);
+  });
+
+  it("refuses anything but one or two digits from 5 to 60", () => {
+    for (const text of ["4", "61", "99", "00", "-5", "1e1", "0x", " 9", "9 ", "7.5", "\u0661\u0665", "30s"]) {
+      expect(() => parseSecondsInput(text), text).toThrow(WorkerError);
+    }
   });
 });
 
