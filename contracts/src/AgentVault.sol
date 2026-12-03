@@ -23,6 +23,9 @@ import {TokenCalls} from "./libraries/TokenCalls.sol";
 /// key that cites this vault (I6). A refusal reverts: its reason is in the reverted transaction (there is no
 /// `lastRefusal` storage, spec S1 § 4.1, way (a)).
 ///
+/// (P2, I18) Above a token's soft limit, a spend runs only with the owner's approval: the agent calls
+/// `requestLarge`, the owner calls `approve(id)`, and the agent has 30 minutes to make exactly that spend.
+///
 /// The owner can always pause, kill, and, outside the vault, set the allowances to 0: then every
 /// `transferFrom` of the vault fails at the network level (I8). There is no deposit and no withdrawal.
 /// This is not a yield vault and not ERC-4626.
@@ -34,11 +37,21 @@ contract AgentVault {
         V1
     }
 
+    /// @notice The three spends, for large-spend requests (I18).
+    enum Action {
+        Pay,
+        TopUp,
+        Swap
+    }
+
     /// @notice Per-token limits, in the token's smallest unit (6 decimals for both USDC).
+    /// @param softLimit (P2, I18) above it, a spend needs the owner's approval; 0 = no approval needed.
+    /// To be useful it must be below `maxPerOp`.
     struct TokenLimit {
         address token;
         uint120 dailyCap;
         uint120 maxPerOp;
+        uint120 softLimit;
     }
 
     /// @notice The rules given at creation (ARCHITECTURE § 5.4, generic version).
@@ -80,6 +93,17 @@ contract AgentVault {
         uint120 maxPerOp;
     }
 
+    /// @notice A large spend the agent asked for (I18).
+    struct LargeRequest {
+        Action action;
+        address token;
+        address to;
+        uint256 amount;
+        uint64 requestedAt;
+        uint64 approvedUntil;
+        bool executed;
+    }
+
     bytes32 public constant BIRTH_CERTIFICATE_TYPEHASH = keccak256(
         "BirthCertificate(address agent,address owner,bytes32 templateHash,bytes32 rulesHash,address vault,uint64 bornAt)"
     );
@@ -91,6 +115,8 @@ contract AgentVault {
     /// at least 24 h: the total spent in any 24 h never exceeds the cap.
     uint256 public constant WINDOW_BUCKETS = 25;
     uint256 public constant BUCKET_SECONDS = 1 hours;
+    /// @notice How long an owner's approval of a large spend stays valid (I18).
+    uint64 public constant APPROVAL_WINDOW = 30 minutes;
     int64 private constant HTS_SUCCESS = 22;
     int64 private constant HTS_ALREADY_ASSOCIATED = 194;
 
@@ -119,6 +145,11 @@ contract AgentVault {
     mapping(address token => uint256[WINDOW_BUCKETS]) private _spent;
     uint256[WINDOW_BUCKETS] private _topUpSpent;
 
+    mapping(address token => uint120) public softLimitOf;
+    uint256 public requestCount;
+    mapping(uint256 id => LargeRequest) private _requests;
+    mapping(bytes32 key => uint256 id) private _approvedRequestOf;
+
     event RulesHashSet(bytes32 rulesHash);
     event TokenLimitSet(address indexed token, uint120 dailyCap, uint120 maxPerOp);
     event TopUpSet(address indexed token, uint120 dailyCap);
@@ -140,6 +171,10 @@ contract AgentVault {
         uint256 amountOutMin,
         uint256 amountOut
     );
+    event SoftLimitSet(address indexed token, uint120 softLimit);
+    event LargeRequested(uint256 indexed id, Action action, address indexed token, address indexed to, uint256 amount);
+    event LargeApproved(uint256 indexed id, uint64 validUntil);
+    event LargeExecuted(uint256 indexed id);
     event PausedBy(address indexed by);
     event Unpaused(address indexed by);
     event Killed(address indexed by);
@@ -157,6 +192,10 @@ contract AgentVault {
             _tokenList.push(t.token);
             _limits[t.token] = Limit({listed: true, dailyCap: t.dailyCap, maxPerOp: t.maxPerOp});
             emit TokenLimitSet(t.token, t.dailyCap, t.maxPerOp);
+            if (t.softLimit != 0) {
+                softLimitOf[t.token] = t.softLimit;
+                emit SoftLimitSet(t.token, t.softLimit);
+            }
         }
         _setTopUp(cfg.topUpToken, cfg.topUpDailyCap);
         for (uint256 i; i < cfg.recipients.length; ++i) {
@@ -183,6 +222,7 @@ contract AgentVault {
             isAllowedRecipient[to] && to != routerV2 && to != routerV1, "AgentVault: recipient not allowed"
         );
         _spend(token, amount);
+        _useApprovalIfLarge(Action.Pay, token, to, amount);
         token.transferFromStrict(owner, to, amount);
         emit Paid(msg.sender, token, to, amount, memoHash);
     }
@@ -200,6 +240,7 @@ contract AgentVault {
         );
         _spend(token, amount);
         _record(_topUpSpent, hour, amount);
+        _useApprovalIfLarge(Action.TopUp, token, msg.sender, amount);
         token.transferFromStrict(owner, msg.sender, amount);
         emit ToppedUp(msg.sender, token, amount);
     }
@@ -218,6 +259,7 @@ contract AgentVault {
         require(router != address(0) && isAllowedRecipient[router], "AgentVault: router not allowed");
         (address tokenIn, address tokenOut) = _pathEnds(path, venue);
         _spend(tokenIn, amountIn);
+        _useApprovalIfLarge(Action.Swap, tokenIn, router, amountIn);
 
         uint256 balanceBefore = IERC20(tokenIn).balanceOf(address(this));
         tokenIn.transferFromStrict(owner, address(this), amountIn);
@@ -260,7 +302,61 @@ contract AgentVault {
         return amounts[amounts.length - 1];
     }
 
+    /// @notice (P2, I18) Asks the owner to approve one spend above the token's soft limit. `to` is the recipient
+    /// for `Pay`, the agent itself for `TopUp`, and the router of the chosen venue for `Swap`.
+    function requestLarge(Action action, address token, address to, uint256 amount) external returns (uint256 id) {
+        _onlyActiveAgent();
+        require(_limits[token].listed && amount != 0, "AgentVault: bad large request");
+        if (action == Action.Pay) {
+            require(isAllowedRecipient[to] && to != routerV2 && to != routerV1, "AgentVault: recipient not allowed");
+        } else if (action == Action.TopUp) {
+            require(to == msg.sender && token == topUpToken, "AgentVault: a top-up goes to the agent");
+        } else {
+            require(to != address(0) && (to == routerV2 || to == routerV1) && isAllowedRecipient[to], "AgentVault: router not allowed");
+        }
+        id = ++requestCount;
+        _requests[id] = LargeRequest({
+            action: action,
+            token: token,
+            to: to,
+            amount: amount,
+            requestedAt: uint64(block.timestamp),
+            approvedUntil: 0,
+            executed: false
+        });
+        emit LargeRequested(id, action, token, to, amount);
+    }
+
     // ------------------------------------------------------------------ the owner (and the guardian)
+
+    /// @notice (P2, I18) Approves request `id`: the agent can make exactly that spend in the next 30 minutes.
+    function approve(uint256 id) external {
+        _onlyOwner();
+        require(!killed, "AgentVault: vault killed");
+        LargeRequest storage r = _requests[id];
+        require(r.requestedAt != 0 && !r.executed, "AgentVault: unknown or used request");
+        uint64 validUntil = uint64(block.timestamp) + APPROVAL_WINDOW;
+        r.approvedUntil = validUntil;
+        _approvedRequestOf[_largeKey(r.action, r.token, r.to, r.amount)] = id;
+        emit LargeApproved(id, validUntil);
+    }
+
+    /// @notice (P2, I18) Sets the soft limit of a listed token (0 = no approval needed). While an agent is
+    /// registered, only a lower, non-zero limit.
+    function setSoftLimit(address token, uint120 softLimit, bytes32 newRulesHash) external {
+        _onlyOwner();
+        require(_limits[token].listed, "AgentVault: token not in the rules");
+        if (agent != address(0)) {
+            uint120 current = softLimitOf[token];
+            require(
+                softLimit != 0 && (current == 0 || softLimit <= current),
+                "AgentVault: rules can only get stricter while an agent is registered"
+            );
+        }
+        softLimitOf[token] = softLimit;
+        emit SoftLimitSet(token, softLimit);
+        _setRulesHash(newRulesHash);
+    }
 
     /// @notice Registers the agent key, with its birth certificate signed by an admitted `fleet-host` key (I6).
     /// The certificate must cite this vault, this owner and the current rules. Replaces any previous agent.
@@ -425,7 +521,12 @@ contract AgentVault {
         list = new TokenLimit[](_tokenList.length);
         for (uint256 i; i < list.length; ++i) {
             Limit storage l = _limits[_tokenList[i]];
-            list[i] = TokenLimit({token: _tokenList[i], dailyCap: l.dailyCap, maxPerOp: l.maxPerOp});
+            list[i] = TokenLimit({
+                token: _tokenList[i],
+                dailyCap: l.dailyCap,
+                maxPerOp: l.maxPerOp,
+                softLimit: softLimitOf[_tokenList[i]]
+            });
         }
     }
 
@@ -456,6 +557,10 @@ contract AgentVault {
         uint256 cap = _limits[token].dailyCap;
         uint256 spent = spentInWindow(token);
         return spent >= cap ? 0 : cap - spent;
+    }
+
+    function requestOf(uint256 id) external view returns (LargeRequest memory) {
+        return _requests[id];
     }
 
     function topUpSpentInWindow() external view returns (uint256) {
@@ -503,6 +608,27 @@ contract AgentVault {
         );
         require(amount <= l.maxPerOp, "AgentVault: over per-operation max");
         _record(_spent[token], hour, amount);
+    }
+
+    /// @dev Above the soft limit, the spend must match a request the owner approved less than 30 minutes ago;
+    /// the approval is used once.
+    function _useApprovalIfLarge(Action action, address token, address to, uint256 amount) private {
+        uint120 softLimit = softLimitOf[token];
+        if (softLimit == 0 || amount <= softLimit) return;
+        bytes32 key = _largeKey(action, token, to, amount);
+        uint256 id = _approvedRequestOf[key];
+        LargeRequest storage r = _requests[id];
+        require(
+            id != 0 && !r.executed && block.timestamp <= r.approvedUntil,
+            "AgentVault: above the soft limit without the owner's approval"
+        );
+        r.executed = true;
+        delete _approvedRequestOf[key];
+        emit LargeExecuted(id);
+    }
+
+    function _largeKey(Action action, address token, address to, uint256 amount) private pure returns (bytes32) {
+        return keccak256(abi.encode(action, token, to, amount));
     }
 
     /// @dev A bucket holds `hour << 128 | amount`. It counts while its hour is within the last 24 hours.

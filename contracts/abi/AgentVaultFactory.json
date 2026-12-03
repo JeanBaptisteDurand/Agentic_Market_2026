@@ -38,6 +38,11 @@
                 "name": "maxPerOp",
                 "type": "uint120",
                 "internalType": "uint120"
+              },
+              {
+                "name": "softLimit",
+                "type": "uint120",
+                "internalType": "uint120"
               }
             ]
           },

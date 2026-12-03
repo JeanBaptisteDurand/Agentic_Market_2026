@@ -35,10 +35,13 @@ contract CreateVault is Script {
         cfg.tokens = new AgentVault.TokenLimit[](count);
         for (uint256 i; i < count; ++i) {
             string memory at = string.concat(".tokens[", vm.toString(i), "]");
+            string memory soft = string.concat(at, ".softLimit");
             cfg.tokens[i] = AgentVault.TokenLimit({
                 token: vm.parseJsonAddress(json, string.concat(at, ".token")),
                 dailyCap: SafeCast.toUint120(vm.parseJsonUint(json, string.concat(at, ".dailyCap"))),
-                maxPerOp: SafeCast.toUint120(vm.parseJsonUint(json, string.concat(at, ".maxPerOp")))
+                maxPerOp: SafeCast.toUint120(vm.parseJsonUint(json, string.concat(at, ".maxPerOp"))),
+                // optional (P2, I18): above it, a spend needs the owner's approval
+                softLimit: vm.keyExistsJson(json, soft) ? SafeCast.toUint120(vm.parseJsonUint(json, soft)) : 0
             });
         }
         cfg.topUpToken = vm.parseJsonAddress(json, ".topUpToken");

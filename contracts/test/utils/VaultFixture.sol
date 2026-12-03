@@ -64,8 +64,8 @@ abstract contract VaultFixture is RegistryFixture {
 
     function defaultConfig() internal view returns (AgentVault.Config memory cfg) {
         cfg.tokens = new AgentVault.TokenLimit[](2);
-        cfg.tokens[0] = AgentVault.TokenLimit(address(usdc), USDC_DAILY, USDC_PER_OP);
-        cfg.tokens[1] = AgentVault.TokenLimit(address(saucerUsdc), SAUCER_DAILY, SAUCER_PER_OP);
+        cfg.tokens[0] = AgentVault.TokenLimit(address(usdc), USDC_DAILY, USDC_PER_OP, 0);
+        cfg.tokens[1] = AgentVault.TokenLimit(address(saucerUsdc), SAUCER_DAILY, SAUCER_PER_OP, 0);
         cfg.topUpToken = address(usdc);
         cfg.topUpDailyCap = TOPUP_DAILY;
         cfg.recipients = new address[](3);
