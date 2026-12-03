@@ -1,0 +1,27 @@
+{
+  "name": "@am/enclave-deploy",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "The operator side of the sealed machines: compose templates and their I14 checks, the Phala deploy wrapper, the admission script (spec S2 sections 3 and 4).",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "compose": "node src/cli/compose.ts",
+    "deploy:phala": "node src/cli/deploy-phala.ts",
+    "admit": "node src/cli/admit.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@am/enclave-kit": "workspace:*",
+    "@am/sdk": "workspace:*",
+    "@hiero-ledger/sdk": "2.91.0",
+    "@phala/dcap-qvl": "0.7.3",
+    "@phala/dstack-sdk": "0.6.0",
+    "viem": "2.58.8",
+    "yaml": "2.9.1",
+    "zod": "4.6.7"
+  }
+}
