@@ -1,0 +1,6 @@
+{
+  "name": "sealcell-fleet",
+  "image": "TODO: <registry>/sealcell-fleet-host@sha256:<digest>",
+  "imageVersion": "0.1.0",
+  "enclaveRegistry": "TODO: EnclaveRegistry address from deployments/hedera-testnet.json"
+}
