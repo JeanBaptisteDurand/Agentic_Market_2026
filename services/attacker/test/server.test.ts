@@ -84,6 +84,7 @@ describe("settings from the environment", () => {
       ATTACKER_MAX_ENTRIES: "20",
       ATTACKER_BODY_LIMIT_BYTES: "4096",
       ATTACKER_TRUST_PROXY: "1",
+      ATTACKER_MAX_STREAMS_PER_CLIENT: "3",
     });
     expect(config).toMatchObject({
       port: 9000,
@@ -91,6 +92,7 @@ describe("settings from the environment", () => {
       maxEntries: 20,
       bodyLimitBytes: 4096,
       trustProxy: true,
+      maxStreamsPerClient: 3,
     });
   });
 

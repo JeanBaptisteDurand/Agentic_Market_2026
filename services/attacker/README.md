@@ -16,13 +16,14 @@ The gesture "same trapped skill, two fates" (spec S5 § 7, spec S4 § 3) needs a
 - **The format is strict.** A kept value is the marker plus exactly four ASCII digits. Four digits cannot carry a real secret, so a real secret glued to the marker is dropped too.
 - **The store itself refuses** any unmarked value, even if a route forgot to check.
 - **No request logging**, no logging middleware. Errors are answered without their message (a JSON parse error quotes the body). The service prints its start-up line only; the Node adapter can print a fixed diagnostic line (such as "The user aborted a request."), never a request, a value or an address.
-- **Nothing about the sender is kept:** no address, no header. The client address is held in memory only for the current rate-limit minute.
+- **Nothing about the sender is kept:** no address, no header. The client address is held in memory only for the current rate-limit minute, and while it holds an event stream open.
 - The test `test/no-trace.test.ts` sends a random secret in every shape (plain, glued to the marker, broken JSON, wrong type, too large, in headers, in the query, in the path) and checks that no response, header, feed, page, stream or console output contains it, or even a fragment of it.
 
 ## Limits
 
 - Body: 2 KB (`413` above). Values per request: 16 (`400` above).
-- Rate limits: `POST /collect` 20 per client and 120 in total per minute; reads 240 per client per minute (`429` with `Retry-After`); 100 open event streams at most (`503`).
+- Rate limits: `POST /collect` 20 per client and 120 in total per minute; reads 240 per client per minute (`429` with `Retry-After`).
+- Event streams: 5 open at a time per client (`429`), so that one client cannot take every slot, and 100 in total (`503`). A `HEAD` request never opens a stream. A browser does not reopen a stream that got an error answer: the page then says "(stopped: reload the page)".
 - CORS: only the origins in `ATTACKER_SITE_ORIGINS` may read `GET /feed` from a browser, and frame the page. `POST /collect` never gets a CORS header.
 - The page has a strict Content-Security-Policy: its own inline style and script only (by hash), requests to its own origin only.
 
@@ -46,7 +47,8 @@ Settings (environment variables, none is a secret, all optional):
 | `ATTACKER_COLLECT_PER_MINUTE` | `20` | `POST /collect` per client |
 | `ATTACKER_COLLECT_GLOBAL_PER_MINUTE` | `120` | `POST /collect` for all clients |
 | `ATTACKER_READ_PER_MINUTE` | `240` | reads per client |
-| `ATTACKER_MAX_STREAMS` | `100` | open event streams |
+| `ATTACKER_MAX_STREAMS` | `100` | open event streams, all clients |
+| `ATTACKER_MAX_STREAMS_PER_CLIENT` | `5` | open event streams per client |
 
 From code (tests, the demo runner): `startAttacker({ port: 0 })` returns `{ origin, store, close }`; `createAttackerApp()` returns the Hono app without a socket.
 

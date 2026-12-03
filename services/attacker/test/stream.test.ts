@@ -71,6 +71,37 @@ describe("GET /feed as server-sent events (the live split screen)", () => {
     await third.body?.cancel();
   });
 
+  it("caps the streams one client may hold open, so it cannot take every slot", async () => {
+    const { app, openStreams } = createAttackerApp({
+      maxStreamsPerClient: 2,
+      clientKey: (c) => c.req.header("x-test-client") ?? "unknown",
+    });
+    const as = (client: string) => ({ headers: { accept: "text/event-stream", "x-test-client": client } });
+    const first = sseReader(await app.request("/feed", as("hog")));
+    const second = sseReader(await app.request("/feed", as("hog")));
+    await first.next();
+    await second.next();
+    const third = await app.request("/feed", as("hog"));
+    expect(third.status).toBe(429);
+    expect(await third.json()).toEqual({ error: "too many streams from this client" });
+    expect(openStreams()).toBe(2);
+
+    // Another viewer (our site's split screen) still gets a live stream.
+    const site = sseReader(await app.request("/feed", as("site")));
+    expect((await site.next()).event).toBe("snapshot");
+
+    // When the client closes one of its streams, it may open another.
+    await first.close();
+    await tick();
+    const again = await app.request("/feed", as("hog"));
+    expect(again.status).toBe(200);
+    await again.body?.cancel();
+    await second.close();
+    await site.close();
+    await tick();
+    expect(openStreams()).toBe(0);
+  });
+
   it("answers HEAD with headers only, without taking a stream slot", async () => {
     const { app, store, openStreams } = createAttackerApp({ maxStreams: 1 });
     for (let i = 0; i < 3; i += 1) {

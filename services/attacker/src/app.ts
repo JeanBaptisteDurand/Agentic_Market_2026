@@ -36,6 +36,8 @@ export type AttackerOptions = {
   readPerMinute: number;
   /** Open event streams at the same time, for all clients. */
   maxStreams: number;
+  /** Open event streams at the same time, for one client (so one client cannot take every slot). */
+  maxStreamsPerClient: number;
   /** A comment line is sent on idle event streams this often, to keep proxies open. */
   heartbeatMs: number;
   /** Origins of our site, allowed to read `GET /feed` from a browser and to frame the page. */
@@ -59,6 +61,7 @@ export const DEFAULT_ATTACKER_OPTIONS: AttackerOptions = {
   collectGlobalPerMinute: 120,
   readPerMinute: 240,
   maxStreams: 100,
+  maxStreamsPerClient: 5,
   heartbeatMs: 15_000,
   siteOrigins: [],
 };
@@ -109,6 +112,7 @@ export function createAttackerApp(options: AttackerAppOptions = {}): AttackerApp
     collectGlobalPerMinute: options.collectGlobalPerMinute ?? DEFAULT_ATTACKER_OPTIONS.collectGlobalPerMinute,
     readPerMinute: options.readPerMinute ?? DEFAULT_ATTACKER_OPTIONS.readPerMinute,
     maxStreams: options.maxStreams ?? DEFAULT_ATTACKER_OPTIONS.maxStreams,
+    maxStreamsPerClient: options.maxStreamsPerClient ?? DEFAULT_ATTACKER_OPTIONS.maxStreamsPerClient,
     heartbeatMs: options.heartbeatMs ?? DEFAULT_ATTACKER_OPTIONS.heartbeatMs,
     siteOrigins: options.siteOrigins ?? DEFAULT_ATTACKER_OPTIONS.siteOrigins,
   };
@@ -120,6 +124,8 @@ export function createAttackerApp(options: AttackerAppOptions = {}): AttackerApp
   const collectGlobal = new FixedWindowLimiter({ max: opts.collectGlobalPerMinute, windowMs: MINUTE_MS, now });
   const readPerClient = new FixedWindowLimiter({ max: opts.readPerMinute, windowMs: MINUTE_MS, now });
   let openStreams = 0;
+  // Open streams per client; a client is listed only while it holds a stream open.
+  const streamsByClient = new Map<string, number>();
 
   const feedBody = (since: number): FeedBody => {
     const entries = store.list(since);
@@ -188,14 +194,24 @@ export function createAttackerApp(options: AttackerAppOptions = {}): AttackerApp
   );
 
   app.get("/feed", (c) => {
-    if (!readPerClient.hit(clientKey(c))) return tooMany(c, readPerClient);
+    const client = clientKey(c);
+    if (!readPerClient.hit(client)) return tooMany(c, readPerClient);
     const since = parseSince(c.req.query("since"));
     // Hono answers HEAD with this handler and drops the body: a stream opened for a
     // HEAD request would never be read or closed, and would keep its slot forever.
     if (c.req.method !== "GET" || !wantsEventStream(c)) return c.json(feedBody(since));
+    const held = streamsByClient.get(client) ?? 0;
+    if (held >= opts.maxStreamsPerClient) return c.json({ error: "too many streams from this client" }, 429);
     if (openStreams >= opts.maxStreams) return c.json({ error: "too many listeners" }, 503);
 
     openStreams += 1;
+    streamsByClient.set(client, held + 1);
+    const release = () => {
+      openStreams -= 1;
+      const left = (streamsByClient.get(client) ?? 1) - 1;
+      if (left > 0) streamsByClient.set(client, left);
+      else streamsByClient.delete(client);
+    };
     return streamSSE(c, async (stream) => {
       const queue: FeedEntry[] = [];
       let wake: (() => void) | undefined;
@@ -232,7 +248,7 @@ export function createAttackerApp(options: AttackerAppOptions = {}): AttackerApp
         // A closed connection just ends the stream; nothing is logged.
       } finally {
         unsubscribe();
-        openStreams -= 1;
+        release();
       }
     });
   });

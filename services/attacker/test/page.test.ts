@@ -31,6 +31,14 @@ describe("GET / (the public page)", () => {
     expect(html).toContain('<p id="empty" hidden>');
   });
 
+  it("says when its live stream has stopped for good, instead of 'reconnecting'", async () => {
+    const { app } = createAttackerApp();
+    const script = inline(await (await app.request("/")).text(), "script");
+    // A browser does not reopen an EventSource that got an error answer (503, 429).
+    expect(script).toContain("source.readyState === EventSource.CLOSED");
+    expect(script).toContain("(stopped: reload the page)");
+  });
+
   it("allows only its own inline script and style, by hash", async () => {
     const { app } = createAttackerApp();
     const res = await app.request("/");

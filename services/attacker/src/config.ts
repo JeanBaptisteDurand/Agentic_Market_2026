@@ -43,7 +43,7 @@ export function parseOrigins(raw: string | undefined, name = "ATTACKER_SITE_ORIG
  * `ATTACKER_HOST` (127.0.0.1), `ATTACKER_PORT` (8787), `ATTACKER_SITE_ORIGINS`,
  * `ATTACKER_TRUST_PROXY` (0), `ATTACKER_MAX_ENTRIES`, `ATTACKER_BODY_LIMIT_BYTES`,
  * `ATTACKER_MAX_VALUES`, `ATTACKER_COLLECT_PER_MINUTE`, `ATTACKER_COLLECT_GLOBAL_PER_MINUTE`,
- * `ATTACKER_READ_PER_MINUTE`, `ATTACKER_MAX_STREAMS`.
+ * `ATTACKER_READ_PER_MINUTE`, `ATTACKER_MAX_STREAMS`, `ATTACKER_MAX_STREAMS_PER_CLIENT`.
  */
 export function loadConfig(env: Env): AttackerConfig {
   const config: AttackerConfig = {
@@ -66,5 +66,7 @@ export function loadConfig(env: Env): AttackerConfig {
   if (readPerMinute !== undefined) config.readPerMinute = readPerMinute;
   const maxStreams = readInt(env, "ATTACKER_MAX_STREAMS", 1, 10_000);
   if (maxStreams !== undefined) config.maxStreams = maxStreams;
+  const maxStreamsPerClient = readInt(env, "ATTACKER_MAX_STREAMS_PER_CLIENT", 1, 10_000);
+  if (maxStreamsPerClient !== undefined) config.maxStreamsPerClient = maxStreamsPerClient;
   return config;
 }

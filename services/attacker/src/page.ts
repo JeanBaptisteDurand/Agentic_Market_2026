@@ -51,7 +51,10 @@ const SCRIPT = `
     status.textContent = "(live)";
   });
   source.addEventListener("entry", function (message) { add(JSON.parse(message.data)); });
-  source.onerror = function () { status.textContent = "(reconnecting)"; };
+  source.onerror = function () {
+    // An error answer (too many listeners, rate limited) closes the stream for good.
+    status.textContent = source.readyState === EventSource.CLOSED ? "(stopped: reload the page)" : "(reconnecting)";
+  };
 })();
 `;
 
