@@ -2,7 +2,8 @@
  * The messages of our HCS topics (spec S1 § 5; docs/contracts/hcs-messages.md).
  *
  * Every message is one JSON object, written as canonical JSON (src/hcs.ts). Our own
- * messages carry `v` (format version, 1) and `type`; the `skills` topic follows HCS-2
+ * messages carry `v` (format version, 1) and `type` (what the message is: `pause`,
+ * `decision`, `ledger-line`…), with their fields beside it; the `skills` topic follows HCS-2
  * (`p: "hcs-2"`, `op`, `t_id`, `uid`, `metadata`, `m`) with our record under `skill`.
  *
  * | topic            | writer (submit key)           | messages                                   |
@@ -11,14 +12,14 @@
  * | `skills` (HCS-2) | platform                      | HCS-2 `register`, `update`, `delete`       |
  * | `verify`         | verifier                      | `verify-report`                            |
  * | `ledger-<agent>` | the sealed agent's own key    | `ledger-line` (1 KB, one chunk)            |
- * | `journal-<agent>`| the night agent's own key     | `journal` (first entry: `born`)            |
- * | `orders-<agent>` | the owner only                | `order` (first order: `set-rules`)         |
+ * | `journal-<agent>`| the night agent's own key     | `born` first, then `decision`, `action`…   |
+ * | `orders-<agent>` | the owner only                | `set-rules` first, then `pause`, `stop`…   |
  *
  * HCS is public and permanent: never a first name, an e-mail address or an IP address in
  * a message (CRITIQUE M5).
  */
 import { z } from "zod";
-import { rulesHash } from "../rules.ts";
+import { rulesHashOfText } from "../rules.ts";
 import { codePointLength, detectUnsafeText, MAX_REASON_CHARS } from "../textFilter.ts";
 import { SignedBirthCertificateSchema } from "./birthCertificate.ts";
 import { LedgerLineSchema } from "./ledgerLine.ts";
@@ -199,168 +200,204 @@ export const JournalDataSchema = z
   )
   .refine((d) => Object.keys(d).length <= 16, "at most 16 data fields");
 
+/** A one-line summary written by the host's code from structured data ("Bought 9.97 HBAR for 0.50 USDC on V2"). */
+export const JournalTextSchema = z
+  .string()
+  .min(1)
+  .refine((t) => codePointLength(t) <= 80, "at most 80 characters")
+  .refine((t) => detectUnsafeText(t).length === 0, "the text must be filtered (no link, code or instruction words)");
+
 export const VENUES = ["saucerswap-v1", "saucerswap-v2"] as const;
 const VenueSchema = z.enum(VENUES);
 
-const VaultOpSchema = z.enum(["swap", "pay", "top-up", "pause", "unpause", "kill", "request-large"]);
-
-export const JOURNAL_ENTRY_KINDS = [
-  "born",
-  "decision",
-  "action",
-  "refusal",
-  "alert",
-  "order-ack",
-  "approval-request",
-  "error",
-] as const;
-export const JournalEntryKindSchema = z.enum(JOURNAL_ENTRY_KINDS);
-export type JournalEntryKind = z.infer<typeof JournalEntryKindSchema>;
+/** The vault operations an agent's journal names. */
+export const VAULT_OPS = ["swap", "pay", "top-up", "pause", "unpause", "kill", "request-large"] as const;
+const VaultOpSchema = z.enum(VAULT_OPS);
 
 const SentinelCauseSchema = z.enum(["oracle-gap", "stale-price", "fast-spend", "low-hbar"]);
 
-export const JournalEntrySchema = z.discriminatedUnion("kind", [
-  /** The first entry, written when the host creates the topic with the agent key. */
-  z.object({
-    kind: z.literal("born"),
-    name: AgentNameSchema,
-    template: TemplateIdSchema,
-    aiModel: AiModelIdSchema.nullable(),
-    /** The period between turns, seconds (3600; shorter in an accelerated demo). */
-    turnSeconds: z.number().int().min(10).max(7 * 86_400),
-    certificate: SignedBirthCertificateSchema,
-    erc8004AgentId: z.string().regex(/^(0|[1-9]\d{0,77})$/).nullable(),
-  }),
-  /** A turn's decision. With an AI decision, `aiModel` names the model (shown as "AI decision (…)"). */
-  z.object({
-    kind: z.literal("decision"),
-    turn: z.number().int().min(1),
-    /** A short verb chosen by the recipe: `buy`, `skip`, `wait`… */
-    decision: z.string().regex(/^[a-z][a-z-]{0,23}$/),
-    amount: BaseUnitsSchema.nullable(),
-    tokenId: EntityIdSchema.nullable(),
-    venue: VenueSchema.nullable(),
-    reason: StoredReasonSchema,
-    aiModel: AiModelIdSchema.nullable(),
-    /** The gateway receipt of the AI decision (its EIP-712 hash). */
-    aiReceiptHash: Bytes32Schema.nullable(),
-    data: JournalDataSchema,
-  }),
-  /** A transaction the agent made. */
-  z.object({
-    kind: z.literal("action"),
-    op: VaultOpSchema,
-    txId: TransactionIdSchema,
-    amountIn: BaseUnitsSchema.nullable(),
-    tokenIn: EntityIdSchema.nullable(),
-    amountOut: BaseUnitsSchema.nullable(),
-    tokenOut: EntityIdSchema.nullable(),
-    venue: VenueSchema.nullable(),
-    /** For the Sentinel's `pause`: the account of the agent whose vault it paused. */
-    target: EntityIdSchema.nullable(),
-  }),
-  /** A spend that was refused. The demo's refusal (`fleet_test_vault`) has `test: true`. */
-  z.object({
-    kind: z.literal("refusal"),
-    op: VaultOpSchema,
-    /** The reverted transaction (CONTRACT_REVERT_EXECUTED on HashScan); null if the host refused before sending. */
-    txId: TransactionIdSchema.nullable(),
-    refusedBy: z.enum(["vault", "allowance", "host"]),
-    reason: StoredReasonSchema,
-    test: z.boolean(),
-    amount: BaseUnitsSchema.nullable(),
-    tokenId: EntityIdSchema.nullable(),
-  }),
-  /** The Sentinel saw something wrong. A reading from `fleet_test_sentinel` has `test: true`. */
-  z.object({
-    kind: z.literal("alert"),
-    cause: SentinelCauseSchema,
-    target: EntityIdSchema.nullable(),
-    reason: StoredReasonSchema,
-    test: z.boolean(),
-  }),
-  /** The host read an order of `orders-<agent>` and obeyed it. */
-  z.object({
-    kind: z.literal("order-ack"),
-    op: z.enum(["set-rules", "pause", "resume", "stop", "test-vault", "test-sentinel"]),
-    orderSequence: z.number().int().min(1),
-  }),
-  /** P2, the green light: a spend above the soft threshold waits for `approve` (I18). */
-  z.object({
-    kind: z.literal("approval-request"),
-    requestId: z.string().regex(/^[0-9]{1,20}$/),
-    amount: BaseUnitsSchema,
-    tokenId: EntityIdSchema,
-    expiresAt: UnixSecondsSchema,
-  }),
-  /** A turn that failed (the panel shows the agent in Error). */
-  z.object({
-    kind: z.literal("error"),
-    turn: z.number().int().min(1).nullable(),
-    reason: StoredReasonSchema,
-  }),
-]);
-export type JournalEntry = z.infer<typeof JournalEntrySchema>;
+/** Every journal message: `v`, its `type`, and an optional display `text`. */
+const journal = <T extends string, S extends z.ZodRawShape>(type: T, shape: S) =>
+  z.object({ v: V, type: z.literal(type), text: JournalTextSchema.optional(), ...shape });
 
-export const JournalMessageSchema = z.object({
-  v: V,
-  type: z.literal("journal"),
-  entry: JournalEntrySchema,
+/** The first message, written when the host creates the topic with the agent key. */
+export const BornMessageSchema = journal("born", {
+  name: AgentNameSchema,
+  /** The template id (`smart-dca-plus`). */
+  template: TemplateIdSchema,
+  /** The model id that takes the agent's AI decisions; null without AI. */
+  aiModel: AiModelIdSchema.nullable(),
+  /** The period between turns, seconds (3600; shorter in an accelerated demo). */
+  turnSeconds: z.number().int().min(10).max(7 * 86_400),
+  certificate: SignedBirthCertificateSchema,
+  erc8004AgentId: z.string().regex(/^(0|[1-9]\d{0,77})$/).nullable(),
 });
+
+/** A turn's decision. With an AI decision, `aiModel` names the model (shown as "AI decision (…)"). */
+export const DecisionMessageSchema = journal("decision", {
+  turn: z.number().int().min(1),
+  /** A short verb chosen by the recipe: `buy`, `skip`, `wait`… */
+  decision: z.string().regex(/^[a-z][a-z-]{0,23}$/),
+  amount: BaseUnitsSchema.nullable(),
+  tokenId: EntityIdSchema.nullable(),
+  venue: VenueSchema.nullable(),
+  reason: StoredReasonSchema,
+  aiModel: AiModelIdSchema.nullable(),
+  /** The gateway receipt of the AI decision (its EIP-712 hash). */
+  aiReceiptHash: Bytes32Schema.nullable(),
+  data: JournalDataSchema,
+});
+
+/** A transaction the agent made. */
+export const ActionMessageSchema = journal("action", {
+  op: VaultOpSchema,
+  txId: TransactionIdSchema,
+  amountIn: BaseUnitsSchema.nullable(),
+  tokenIn: EntityIdSchema.nullable(),
+  amountOut: BaseUnitsSchema.nullable(),
+  tokenOut: EntityIdSchema.nullable(),
+  venue: VenueSchema.nullable(),
+  /** For the Sentinel's `pause`: the account of the agent whose vault it paused. */
+  target: EntityIdSchema.nullable(),
+});
+
+/** A spend that was refused. The demo's refusal (`fleet_test_vault`) has `test: true`. */
+export const RefusalMessageSchema = journal("refusal", {
+  op: VaultOpSchema,
+  /** The reverted transaction (CONTRACT_REVERT_EXECUTED on HashScan); null if the host refused before sending. */
+  txId: TransactionIdSchema.nullable(),
+  refusedBy: z.enum(["vault", "allowance", "host"]),
+  reason: StoredReasonSchema,
+  test: z.boolean(),
+  amount: BaseUnitsSchema.nullable(),
+  tokenId: EntityIdSchema.nullable(),
+});
+
+/** The Sentinel saw something wrong. A reading from `fleet_test_sentinel` has `test: true`. */
+export const AlertMessageSchema = journal("alert", {
+  cause: SentinelCauseSchema,
+  target: EntityIdSchema.nullable(),
+  reason: StoredReasonSchema,
+  test: z.boolean(),
+});
+
+/** The host read an order of `orders-<agent>` and obeyed it. */
+export const OrderAckMessageSchema = journal("order-ack", {
+  orderType: z.enum(["set-rules", "pause", "resume", "stop", "test-vault", "test-sentinel"]),
+  /** The sequence number of the order on `orders-<agent>`. */
+  orderSequence: z.number().int().min(1),
+});
+
+/** P2, the green light: a spend above the soft limit waits for the owner's `approve(id)` (I18). */
+export const ApprovalRequestMessageSchema = journal("approval-request", {
+  /** The vault's request id. */
+  id: z.string().regex(/^[0-9]{1,20}$/),
+  amount: BaseUnitsSchema,
+  tokenId: EntityIdSchema,
+  /** End of the approval window (30 min), unix seconds. */
+  expiresAt: UnixSecondsSchema,
+});
+
+/** A turn that failed (the panel shows the agent in Error). */
+export const ErrorMessageSchema = journal("error", {
+  turn: z.number().int().min(1).nullable(),
+  reason: StoredReasonSchema,
+});
+
+const JOURNAL_MEMBERS = [
+  BornMessageSchema,
+  DecisionMessageSchema,
+  ActionMessageSchema,
+  RefusalMessageSchema,
+  AlertMessageSchema,
+  OrderAckMessageSchema,
+  ApprovalRequestMessageSchema,
+  ErrorMessageSchema,
+] as const;
+
+/** The message types of `journal-<agent>` (the first one is always `born`). */
+export const JOURNAL_TYPES = ["born", "decision", "action", "refusal", "alert", "order-ack", "approval-request", "error"] as const;
+export const JournalTypeSchema = z.enum(JOURNAL_TYPES);
+export type JournalType = z.infer<typeof JournalTypeSchema>;
+
+export const JournalMessageSchema = z.discriminatedUnion("type", [...JOURNAL_MEMBERS]);
 export type JournalMessage = z.infer<typeof JournalMessageSchema>;
 
 // ---------------------------------------------------------------- orders-<agent>
 
-export const ORDER_OPS = ["set-rules", "pause", "resume", "stop", "test-vault", "test-sentinel"] as const;
+/**
+ * The first order of the topic: the rules JSON text and its hash. `rulesHash` is keccak256 of
+ * the exact UTF-8 bytes of `rulesJson`, which is what the vault's `policyOf()` returns.
+ */
+export const SetRulesMessageSchema = z
+  .object({
+    v: V,
+    type: z.literal("set-rules"),
+    /** The rules JSON text, exactly as given to the vault (canonical JSON when we write it). */
+    rulesJson: z.string().min(2).max(8000),
+    rulesHash: Bytes32Schema,
+  })
+  .superRefine((m, ctx) => {
+    if (typeof m.rulesJson !== "string" || typeof m.rulesHash !== "string") return;
+    if (rulesHashOfText(m.rulesJson) !== m.rulesHash) {
+      ctx.addIssue({ code: "custom", path: ["rulesHash"], message: "rulesHash is not keccak256 of rulesJson" });
+    }
+    let json: unknown;
+    try {
+      json = JSON.parse(m.rulesJson);
+    } catch {
+      ctx.addIssue({ code: "custom", path: ["rulesJson"], message: "rulesJson is not JSON" });
+      return;
+    }
+    if (!VaultRulesSchema.safeParse(json).success) {
+      ctx.addIssue({ code: "custom", path: ["rulesJson"], message: "rulesJson does not match the vault rules format" });
+    }
+  });
 
-export const OrderSchema = z.discriminatedUnion("op", [
-  /** The first order of the topic: the rules JSON and its hash (= the vault's `policyOf()`). */
-  z
-    .object({
-      op: z.literal("set-rules"),
-      rules: VaultRulesSchema,
-      rulesHash: Bytes32Schema,
-    })
-    .refine((o) => {
-      try {
-        return rulesHash(o.rules) === o.rulesHash;
-      } catch {
-        return false;
-      }
-    }, "rulesHash is not the hash of rules"),
-  z.object({ op: z.literal("pause") }),
-  z.object({ op: z.literal("resume") }),
-  z.object({
-    op: z.literal("stop"),
-    /** The owner also set both allowances to 0 (the box of the stop dialog). */
-    zeroAllowances: z.boolean(),
-  }),
-  /** The demo of the vault's refusal: the host signs a spend beyond the rules, without its own check. */
-  z.object({
-    op: z.literal("test-vault"),
-    tokenId: EntityIdSchema,
-    amount: BaseUnitsSchema,
-  }),
-  /** A fake reading for the Sentinel, marked TEST; the pause it triggers is real. */
-  z.object({
-    op: z.literal("test-sentinel"),
-    test: z.literal(true),
-    reading: z.object({
-      source: z.enum(["chainlink", "supra"]),
-      /** HBAR/USD as a decimal string. */
-      price: z.string().regex(/^\d+(?:\.\d{1,18})?$/),
-      ageSeconds: z.number().int().min(0),
-    }),
-    target: EntityIdSchema.nullable(),
-  }),
-]);
-export type Order = z.infer<typeof OrderSchema>;
-
-export const OrderMessageSchema = z.object({
+export const PauseMessageSchema = z.object({ v: V, type: z.literal("pause") });
+export const ResumeMessageSchema = z.object({ v: V, type: z.literal("resume") });
+export const StopMessageSchema = z.object({
   v: V,
-  type: z.literal("order"),
-  order: OrderSchema,
+  type: z.literal("stop"),
+  /** The owner also set both allowances to 0 (the box of the stop question). */
+  zeroAllowances: z.boolean(),
 });
+
+/** The demo of the vault's refusal: the host signs a spend beyond the rules, without its own check. */
+export const TestVaultMessageSchema = z.object({
+  v: V,
+  type: z.literal("test-vault"),
+  tokenId: EntityIdSchema,
+  amount: BaseUnitsSchema,
+});
+
+/** A fake reading for the Sentinel, marked TEST; the pause it triggers is real. */
+export const TestSentinelMessageSchema = z.object({
+  v: V,
+  type: z.literal("test-sentinel"),
+  test: z.literal(true),
+  reading: z.object({
+    source: z.enum(["chainlink", "supra"]),
+    /** HBAR/USD as a decimal string. */
+    price: z.string().regex(/^\d+(?:\.\d{1,18})?$/),
+    ageSeconds: z.number().int().min(0),
+  }),
+  target: EntityIdSchema.nullable(),
+});
+
+const ORDER_MEMBERS = [
+  SetRulesMessageSchema,
+  PauseMessageSchema,
+  ResumeMessageSchema,
+  StopMessageSchema,
+  TestVaultMessageSchema,
+  TestSentinelMessageSchema,
+] as const;
+
+/** The message types of `orders-<agent>` (the first one is always `set-rules`). */
+export const ORDER_TYPES = ["set-rules", "pause", "resume", "stop", "test-vault", "test-sentinel"] as const;
+
+export const OrderMessageSchema = z.discriminatedUnion("type", [...ORDER_MEMBERS]);
 export type OrderMessage = z.infer<typeof OrderMessageSchema>;
 
 // ---------------------------------------------------------------- all our typed messages
@@ -370,7 +407,7 @@ export const HcsMessageSchema = z.discriminatedUnion("type", [
   MachineVerdictMessageSchema,
   VerifyReportMessageSchema,
   LedgerLineMessageSchema,
-  JournalMessageSchema,
-  OrderMessageSchema,
+  ...JOURNAL_MEMBERS,
+  ...ORDER_MEMBERS,
 ]);
 export type HcsMessage = z.infer<typeof HcsMessageSchema>;

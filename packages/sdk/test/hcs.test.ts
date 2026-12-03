@@ -10,7 +10,7 @@ import {
   encodeHcsMessage,
   type RawTopicMessage,
 } from "../src/hcs.ts";
-import { buildVaultRules, rulesHash } from "../src/rules.ts";
+import { RULES_HASH, RULES_TEXT } from "./fixtures.ts";
 
 const ledgerMessage = {
   v: 1,
@@ -69,14 +69,7 @@ describe("encoding", () => {
   });
 
   it("keeps a set-rules order with the demo rules in one chunk", () => {
-    const rules = buildVaultRules({
-      tokens: { "0.0.5449": { dailyCap: 2_000_000n, maxPerOp: 500_000n }, "0.0.429274": { dailyCap: 400_000n, maxPerOp: 400_000n } },
-      topUpDailyCap: 400_000n,
-      recipients: ["0x0000000000000000000000000000000000159398", "0x0000000000000000000000000000000000004b40"],
-      guardian: null,
-      endsAt: 1796947200,
-    });
-    const order = { v: 1, type: "order", order: { op: "set-rules", rules, rulesHash: rulesHash(rules) } } as const;
+    const order = { v: 1, type: "set-rules", rulesJson: RULES_TEXT, rulesHash: RULES_HASH } as const;
     expect(encodeHcsMessage(OrderMessageSchema, order, { singleChunk: true }).length).toBeLessThan(1024);
   });
 });
