@@ -7,10 +7,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import { parse, stringify } from "yaml";
 import {
   ADMISSION_DOMAIN,
+  ADMISSION_TYPE_STRING,
   ADMISSION_TYPES,
   checkIdentity,
   fetchAttestation,
   imageIdOf,
+  renewQuote,
   MACHINE_FUNDING_TINYBARS,
   osIdOf,
   planAdmission,
@@ -21,6 +23,7 @@ import {
 } from "../src/admission.ts";
 import { gatewayCompose } from "../src/compose.ts";
 
+const REGISTRY = "0x00000000000000000000000000000000006b1a01" as const;
 const machines: Machine[] = [];
 afterEach(() => {
   for (const m of machines.splice(0)) m.stop();
@@ -41,13 +44,17 @@ async function machineDoc(options: Parameters<typeof createMockAttester>[0] = {}
   return { doc, machine: t.machine };
 }
 
-function mockReads(overrides: Partial<Record<"osAllowed" | "imageAllowed" | "admitted", boolean>> & { account?: string | null; wallet?: string | null } = {}): AdmissionReads & { expiry: number } {
+function mockReads(
+  overrides: Partial<Record<"osAllowed" | "imageAllowed" | "admitted" | "quoteUsed", boolean>> & { account?: string | null; wallet?: string | null; operator?: string | null; until?: number } = {},
+): AdmissionReads & { expiry: number } {
   return {
     expiry: 1_797_600_000,
     osAllowed: async () => overrides.osAllowed ?? true,
     imageAllowed: async () => overrides.imageAllowed ?? true,
+    quoteUsed: async () => overrides.quoteUsed ?? false,
+    operatorOf: async () => overrides.operator ?? null,
     isAdmitted: async () => overrides.admitted ?? false,
-    admissionExpiry: async () => 1_797_600_000,
+    admissionExpiry: async () => overrides.until ?? 0,
     accountOf: async () => (overrides.account === undefined ? null : overrides.account),
     agentWalletOf: async () => overrides.wallet ?? null,
   };
@@ -93,7 +100,7 @@ describe("the admission plan", () => {
     expect(plan.checks.filter((c) => !c.ok)).toEqual([]);
     expect(plan.ok).toBe(true);
     expect(plan.machine.composeHash).toBe(compose.composeHash);
-    expect(plan.steps.map((s) => s.name)).toEqual(["fund", "admit-route-a", "publish-verdict", "erc8004"]);
+    expect(plan.steps.map((s) => s.name)).toEqual(["fund", "admit-route-a", "publish-verdict", "operator", "erc8004"]);
     expect(plan.imageId).toBe(imageIdOf(plan.measurements!, compose.composeHash));
   });
 
@@ -150,7 +157,7 @@ describe("running the admission", () => {
     const { doc } = await machineDoc();
     const plan = await planAdmission(doc, { machineUrl: "x", role: "inference", route: "A", vmSize: "tdx.small", reads: mockReads() });
     const { writes, calls } = mockWrites();
-    const result = await runAdmission(doc, plan, { dryRun: false, reads: mockReads(), writes, machinesTopic: "0.0.7019020" });
+    const result = await runAdmission(doc, plan, { dryRun: false, reads: mockReads({ until: 1_797_600_000 }), writes, machinesTopic: "0.0.7019020" });
     expect(calls.map((c) => c.op)).toEqual(["fund", "publish", "admitRouteA", "publish"]);
     expect(calls[0]!.args).toEqual({ evmAddress: doc.address, tinybars: MACHINE_FUNDING_TINYBARS });
     expect(calls[2]!.args).toEqual({ quote: doc.quote, role: "inference", address: doc.address, hpkeKey: doc.hpkePublicKey });
@@ -174,11 +181,11 @@ describe("running the admission", () => {
         return { status: "UpToDate", reportData: `${doc.reportData}${"00".repeat(32)}` as Hex };
       },
     };
-    await runAdmission(doc, plan, { dryRun: false, reads: mockReads(), writes, machinesTopic: "0.0.7019020", verifier, signer, now: () => 1_796_900_000_000 });
+    await runAdmission(doc, plan, { dryRun: false, reads: mockReads(), writes, machinesTopic: "0.0.7019020", enclaveRegistry: REGISTRY, verifier, signer, now: () => 1_796_900_000_000 });
     expect(calls.map((c) => c.op)).toEqual(["publish", "admitRouteC", "publish"]);
     expect(verified).toHaveLength(1);
     const { attested, signature } = calls[1]!.args as { attested: AttestedAdmission; signature: Hex };
-    expect(attested).toMatchObject({ key: doc.address, role: "inference", hpkeKey: doc.hpkePublicKey, imageId: plan.imageId, quoteHash: plan.quoteHash, hcsTopic: 7_019_020n, hcsSequence: 41n });
+    expect(attested).toMatchObject({ key: doc.address, role: "inference", hpkeKey: doc.hpkePublicKey, imageId: plan.imageId, quoteHash: plan.quoteHash, hcsTopic: 7_019_020n, hcsSequence: 41n, registry: REGISTRY });
     expect(attested.expiresAt).toBe(BigInt(1_796_900_000 + 8 * 86_400 - 600));
     const recovered = await recoverTypedDataAddress({ domain: ADMISSION_DOMAIN, types: ADMISSION_TYPES, primaryType: "Admission", message: attested, signature });
     expect(recovered).toBe(verifierAccount.address);
@@ -195,10 +202,61 @@ describe("running the admission", () => {
         reads: mockReads(),
         writes,
         machinesTopic: "0.0.7019020",
+        enclaveRegistry: REGISTRY,
         verifier: { verify: async () => ({ status: "OutOfDate", reportData: doc.reportData as Hex }) },
         signer: { address: signer.address, signTypedData: (args) => signer.signTypedData(args) },
       }),
     ).rejects.toThrow(/OutOfDate/);
+    expect(calls.map((c) => c.op)).toEqual([]); // verified before anything is paid or published
+  });
+});
+
+describe("the reviewed EnclaveRegistry (a quote admits once, admissions bound to their registry)", () => {
+  it("signs exactly the contract's Admission type, with the registry address", () => {
+    expect(ADMISSION_TYPE_STRING).toBe(
+      "Admission(address key,string role,bytes32 hpkeKey,bytes32 imageId,bytes32 quoteHash,uint64 hcsTopic,uint64 hcsSequence,uint64 expiresAt,address registry)",
+    );
+  });
+
+  it("refuses a used quote, and the machine gives a new one over the same keys", async () => {
+    const { doc, machine } = await machineDoc();
+    const used = await planAdmission(doc, { machineUrl: "x", role: "inference", route: "A", vmSize: "tdx.small", reads: mockReads({ quoteUsed: true }) });
+    expect(used.ok).toBe(false);
+    expect(used.checks.filter((c) => !c.ok).map((c) => c.name)).toEqual(["quote-unused"]);
+    const fresh = await renewQuote("https://gateway.example", async (url, init) => machine.app.request(new URL(url).pathname, init));
+    expect(fresh.quote).not.toBe(doc.quote);
+    expect(fresh).toMatchObject({ address: doc.address, hpkePublicKey: doc.hpkePublicKey, reportData: doc.reportData });
+    const reads = { ...mockReads(), quoteUsed: async (h: Hex) => h === used.quoteHash };
+    const plan = await planAdmission(fresh, { machineUrl: "x", role: "inference", route: "A", vmSize: "tdx.small", reads });
+    expect(plan.ok).toBe(true);
+    expect(plan.quoteHash).toBe(keccak256(fresh.quote as Hex));
+  });
+
+  it("sends nothing for a key admitted now, unless --renew; a renewal never ends before the current admission", async () => {
+    const { doc } = await machineDoc({ bindComposeInMrConfigId: false });
+    const reads = mockReads({ admitted: true, account: "0.0.7019029", quoteUsed: true, operator: "0x00000000000000000000000000000000000a11ce" });
+    const plan = await planAdmission(doc, { machineUrl: "x", role: "inference", route: "C", vmSize: "tdx.small", reads });
+    expect(plan).toMatchObject({ ok: true, admits: false, machine: { operator: "0x00000000000000000000000000000000000a11ce" } });
+    const { writes, calls } = mockWrites();
+    await runAdmission(doc, plan, { dryRun: false, reads, writes, machinesTopic: "0.0.7019020", enclaveRegistry: REGISTRY });
+    expect(calls).toEqual([]);
+
+    const later = mockReads({ admitted: true, account: "0.0.7019029", until: 1_796_900_000 + 9 * 86_400 });
+    const renew = await planAdmission(doc, { machineUrl: "x", role: "inference", route: "C", vmSize: "tdx.small", reads: later, renew: true });
+    expect(renew).toMatchObject({ ok: true, admits: true });
+    const signer = privateKeyToAccount(keccak256(toBytes("admission test: verifier key")));
+    await expect(
+      runAdmission(doc, renew, {
+        dryRun: false,
+        reads: later,
+        writes,
+        machinesTopic: "0.0.7019020",
+        enclaveRegistry: REGISTRY,
+        verifier: { verify: async () => ({ status: "UpToDate", reportData: `${doc.reportData}${"00".repeat(32)}` as Hex }) },
+        signer: { address: signer.address, signTypedData: (args) => signer.signTypedData(args) },
+        now: () => 1_796_900_000_000,
+      }),
+    ).rejects.toThrow(/later than a new admission/);
     expect(calls.map((c) => c.op)).toEqual(["publish"]);
   });
 });

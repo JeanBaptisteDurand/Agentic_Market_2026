@@ -8,13 +8,18 @@
  *    the one measured (sha256 = compose hash) and passes the I14 checks; for route A, MRCONFIGID
  *    binds that compose hash.
  * 3. Compute `osId = keccak256(MRTD ‖ RTMR1 ‖ RTMR2)` and `imageId = keccak256(MRTD ‖ RTMR0 ‖ RTMR1 ‖
- *    RTMR2 ‖ composeHash)` (contracts/README.md) and read on chain that both are allowed.
+ *    RTMR2 ‖ composeHash)` (contracts/README.md) and read on chain that both are allowed now
+ *    (`imageAllowedNow`: for a skill, a version with this image is still verified or flagged), and
+ *    that the quote was never used: a quote admits once, either route (a renewal needs a new one,
+ *    `POST /attestation/renew` on the machine).
  * 4. Fund the machine: 25 HBAR to its EVM address (this creates its hollow account; the machine
  *    writes the 25 HBAR as its HBAR cost in its own ledger).
  * 5. Admit: route A, `EnclaveRegistry.admit(quote, role, address, hpkeKey)` in one jumbo
  *    transaction (Automata's DCAP verifier on chain); route C, the quote is verified off chain
  *    (`@phala/dcap-qvl`), the raw proof is published on the HCS `machines` topic, the verifier key
- *    signs the EIP-712 `Admission`, and anyone sends `admitAttested`.
+ *    signs the EIP-712 `Admission` (bound to this registry's address, never earlier than the key's
+ *    current end), and anyone sends `admitAttested`. Sending gives no right over the key: the
+ *    machine names its operator itself (`setOperator`, its `MACHINE_OPERATOR` setting).
  * 6. Publish the proof (route A too) and the verdict on `machines` when the topic is set.
  * 7. ERC-8004: the machine registers its own identity once admitted (its key must own it, so that
  *    its `agentWallet` is its `payTo`, I16); the script waits for it and checks the wallet.
@@ -38,7 +43,7 @@ export type Check = { name: string; ok: boolean; detail: string };
 export type Step = { name: string; detail: string; hbar?: string };
 
 export type AdmissionPlan = {
-  machine: { url: string; role: string; address: `0x${string}`; hpkePublicKey: Hex; composeHash: Hex; dstack: string; account: string | null; agentId: string | null };
+  machine: { url: string; role: string; address: `0x${string}`; hpkePublicKey: Hex; composeHash: Hex; dstack: string; account: string | null; agentId: string | null; operator: string | null };
   route: Route;
   vmSize: string;
   measurements: Pick<TdReport, "mrTd" | "rtMr0" | "rtMr1" | "rtMr2" | "rtMr3" | "mrConfigId" | "debug"> | null;
@@ -46,6 +51,10 @@ export type AdmissionPlan = {
   imageId: Hex | null;
   quoteHash: Hex;
   alreadyAdmitted: boolean;
+  /** The current admission's end (unix seconds), 0 if none. */
+  admittedUntil: number;
+  /** An admission is sent (not admitted yet, or `renew`). */
+  admits: boolean;
   checks: Check[];
   steps: Step[];
   ok: boolean;
@@ -54,7 +63,12 @@ export type AdmissionPlan = {
 /** The read-only chain and mirror calls of the admission. */
 export interface AdmissionReads {
   osAllowed(osId: Hex): Promise<boolean>;
+  /** `imageAllowedNow(roleId, imageId)`: the image and its system image allowed, and for a skill a version still verified or flagged. */
   imageAllowed(role: string, imageId: Hex): Promise<boolean>;
+  /** `quoteUsed(keccak256(quote))`: a quote admits once, either route. */
+  quoteUsed(quoteHash: Hex): Promise<boolean>;
+  /** `operatorOf(key)` (null when none). */
+  operatorOf(address: string): Promise<string | null>;
   isAdmitted(address: string, role: string): Promise<boolean>;
   /** The admission's end (unix seconds), 0 if none. */
   admissionExpiry(address: string, role: string): Promise<number>;
@@ -93,6 +107,8 @@ export type AttestedAdmission = {
   hcsTopic: bigint;
   hcsSequence: bigint;
   expiresAt: bigint;
+  /** The EnclaveRegistry the admission is for: a signed admission never works on another deployment. */
+  registry: `0x${string}`;
 };
 
 export const ADMISSION_DOMAIN = { name: BRAND.name, version: "1", chainId: HEDERA_TESTNET_CHAIN_ID } as const;
@@ -106,8 +122,12 @@ export const ADMISSION_TYPES = {
     { name: "hcsTopic", type: "uint64" },
     { name: "hcsSequence", type: "uint64" },
     { name: "expiresAt", type: "uint64" },
+    { name: "registry", type: "address" },
   ],
 } as const;
+
+/** The EIP-712 type string, exactly `EnclaveRegistry.ADMISSION_TYPEHASH`'s preimage. */
+export const ADMISSION_TYPE_STRING = `Admission(${ADMISSION_TYPES.Admission.map((f) => `${f.type} ${f.name}`).join(",")})`;
 
 /** `keccak256(MRTD ‖ RTMR1 ‖ RTMR2)`: the system image (contracts/README.md). */
 export function osIdOf(report: Pick<TdReport, "mrTd" | "rtMr1" | "rtMr2">): Hex {
@@ -132,12 +152,23 @@ export async function fetchAttestation(machineUrl: string, fetchFn: (url: string
   return parsed.data;
 }
 
+/** Asks the machine for a new quote over the same keys (`POST /attestation/renew`), and reads it. */
+export async function renewQuote(machineUrl: string, fetchFn: (url: string, init?: RequestInit) => Promise<Response> = (u, i) => fetch(u, i)): Promise<AttestationDocument> {
+  const response = await fetchFn(`${machineUrl.replace(/\/+$/, "")}/attestation/renew`, { method: "POST" });
+  if (!response.ok) throw new AdmissionError(`/attestation/renew answered ${response.status}${response.headers.get("retry-after") ? ` (retry after ${response.headers.get("retry-after")} s)` : ""}`);
+  const parsed = AttestationDocumentSchema.safeParse(await response.json());
+  if (!parsed.success) throw new AdmissionError("/attestation/renew is malformed");
+  return parsed.data;
+}
+
 export type PlanOptions = {
   machineUrl: string;
   role: string;
   route: Route;
   vmSize: string;
   reads?: AdmissionReads;
+  /** Admit again although admitted now (a renewal before the end, with a new quote). */
+  renew?: boolean;
 };
 
 /** Every check and the steps to come; nothing is sent. */
@@ -183,17 +214,26 @@ export async function planAdmission(doc: AttestationDocument, options: PlanOptio
   const osId = report ? osIdOf(report) : null;
   const imageId = report ? imageIdOf(report, composeHash) : null;
   let alreadyAdmitted = false;
+  let admittedUntil = 0;
+  let operator: string | null = null;
   let account: string | null = doc.account ?? null;
   if (options.reads && osId && imageId) {
     check("os-allowed", await options.reads.osAllowed(osId), `osId ${osId} allowed on EnclaveRegistry (dstack 0.6.6 production only)`);
-    check("image-allowed", await options.reads.imageAllowed(doc.role, imageId), `imageId ${imageId} allowed for ${doc.role} (VM size ${options.vmSize})`);
+    check("image-allowed", await options.reads.imageAllowed(doc.role, imageId), `imageId ${imageId} allowed now for ${doc.role} (VM size ${options.vmSize})`);
     alreadyAdmitted = await options.reads.isAdmitted(doc.address, doc.role);
+    admittedUntil = await options.reads.admissionExpiry(doc.address, doc.role);
+    operator = await options.reads.operatorOf(doc.address);
     account ??= await options.reads.accountOf(doc.address);
+  }
+  const admits = !alreadyAdmitted || options.renew === true;
+  if (options.reads && admits) {
+    const used = await options.reads.quoteUsed(quoteHash);
+    check("quote-unused", !used, used ? "this quote was already used for an admission: ask the machine for a new one (POST /attestation/renew)" : "the quote was never used (a quote admits once)");
   }
 
   const steps: Step[] = [];
   if (account === null) steps.push({ name: "fund", detail: `send 25 HBAR to ${doc.address}: creates its hollow account; the machine writes it as its HBAR cost`, hbar: "25" });
-  if (alreadyAdmitted) steps.push({ name: "admitted", detail: "already admitted now: nothing to send" });
+  if (!admits) steps.push({ name: "admitted", detail: `already admitted until ${new Date(admittedUntil * 1000).toISOString()}: nothing to send (--renew to renew with a new quote)` });
   else if (options.route === "A") steps.push({ name: "admit-route-a", detail: "EnclaveRegistry.admit(quote, role, address, hpkeKey), one jumbo transaction (≈ 7 M gas, ≈ 12 HBAR, to measure at test S2)" });
   else {
     steps.push({ name: "verify-quote", detail: "verify the quote off chain with @phala/dcap-qvl (Phala PCCS), TCB status 0, 1 or 2" });
@@ -201,10 +241,11 @@ export async function planAdmission(doc: AttestationDocument, options: PlanOptio
     steps.push({ name: "admit-route-c", detail: "the verifier signs the EIP-712 Admission; admitAttested(attested, signature)" });
   }
   steps.push({ name: "publish-verdict", detail: "machine-verdict on the HCS machines topic (with the proof's sequence number)" });
+  steps.push({ name: "operator", detail: operator === null ? "the machine names its operator itself once admitted (setOperator, its MACHINE_OPERATOR setting); none named yet" : `operator on EnclaveRegistry: ${operator}` });
   steps.push({ name: "erc8004", detail: "the machine registers its own ERC-8004 identity once admitted; its agentWallet must be its address" });
 
   return {
-    machine: { url: options.machineUrl, role: doc.role, address: doc.address as `0x${string}`, hpkePublicKey: doc.hpkePublicKey as Hex, composeHash, dstack: doc.dstack, account, agentId: doc.erc8004.agentId },
+    machine: { url: options.machineUrl, role: doc.role, address: doc.address as `0x${string}`, hpkePublicKey: doc.hpkePublicKey as Hex, composeHash, dstack: doc.dstack, account, agentId: doc.erc8004.agentId, operator },
     route: options.route,
     vmSize: options.vmSize,
     measurements: report ? { mrTd: report.mrTd, rtMr0: report.rtMr0, rtMr1: report.rtMr1, rtMr2: report.rtMr2, rtMr3: report.rtMr3, mrConfigId: report.mrConfigId, debug: report.debug } : null,
@@ -212,6 +253,8 @@ export async function planAdmission(doc: AttestationDocument, options: PlanOptio
     imageId,
     quoteHash,
     alreadyAdmitted,
+    admittedUntil,
+    admits,
     checks,
     steps,
     ok: checks.every((c) => c.ok),
@@ -243,6 +286,8 @@ export type RunOptions = {
   signer?: AdmissionSigner;
   /** The HCS `machines` topic (`0.0.x`); route C needs it. */
   machinesTopic?: string;
+  /** The EnclaveRegistry address (route C binds the signed admission to it). */
+  enclaveRegistry?: `0x${string}`;
   now?: () => number;
 };
 
@@ -264,36 +309,44 @@ export async function runAdmission(doc: AttestationDocument, plan: AdmissionPlan
   const result: AdmissionResult = { dryRun: false, plan };
   const now = options.now ?? Date.now;
 
+  // Route C: the quote is verified off chain first (nothing is published for a quote that fails).
+  if (plan.admits && plan.route === "C") {
+    if (!options.verifier || !options.signer || !options.machinesTopic || !options.enclaveRegistry || !plan.imageId) {
+      throw new AdmissionError("route C needs the quote verifier, the verifier key (VERIFIER_KEY), the machines topic and the EnclaveRegistry address");
+    }
+    const verified = await options.verifier.verify(hexToBytes(doc.quote as Hex));
+    if (!(ACCEPTED_TCB_STATUSES as readonly string[]).includes(verified.status)) throw new AdmissionError(`TCB status ${verified.status} is not accepted`);
+    if (!reportDataMatches(hexToBytes(verified.reportData), doc.reportData as Hex)) throw new AdmissionError("the verified quote does not carry the machine's REPORTDATA");
+  }
+
   if (plan.machine.account === null) {
     const funded = await writes.fund(plan.machine.address, MACHINE_FUNDING_TINYBARS);
     result.funded = { txId: funded.txId, tinybars: MACHINE_FUNDING_TINYBARS.toString() };
   }
 
-  if (options.machinesTopic) result.proofSequence = (await writes.publish(options.machinesTopic, machineProofMessage(doc, plan.vmSize))).sequenceNumber;
+  if (options.machinesTopic && plan.admits) result.proofSequence = (await writes.publish(options.machinesTopic, machineProofMessage(doc, plan.vmSize))).sequenceNumber;
 
-  if (!plan.alreadyAdmitted) {
+  if (plan.admits) {
     let txHash: Hex;
     if (plan.route === "A") {
       txHash = (await writes.admitRouteA({ quote: doc.quote as Hex, role: doc.role, address: plan.machine.address, hpkeKey: plan.machine.hpkePublicKey })).txHash;
     } else {
-      if (!options.verifier || !options.signer || !options.machinesTopic || result.proofSequence === undefined || !plan.imageId) {
-        throw new AdmissionError("route C needs the quote verifier, the verifier key (VERIFIER_KEY) and the machines topic");
-      }
-      const verified = await options.verifier.verify(hexToBytes(doc.quote as Hex));
-      if (!(ACCEPTED_TCB_STATUSES as readonly string[]).includes(verified.status)) throw new AdmissionError(`TCB status ${verified.status} is not accepted`);
-      if (!reportDataMatches(hexToBytes(verified.reportData), doc.reportData as Hex)) throw new AdmissionError("the verified quote does not carry the machine's REPORTDATA");
+      // a margin under the contract's 8-day limit, so that mining time never pushes it over
+      const expiresAt = Math.floor(now() / 1000) + ADMISSION_SECONDS - 600;
+      // an admission never replaces one that ends later (the contract refuses it)
+      if (expiresAt < plan.admittedUntil) throw new AdmissionError(`the key is admitted until ${plan.admittedUntil}, later than a new admission would last (${expiresAt})`);
       const attested: AttestedAdmission = {
         key: plan.machine.address,
         role: doc.role,
         hpkeKey: plan.machine.hpkePublicKey,
-        imageId: plan.imageId,
+        imageId: plan.imageId!,
         quoteHash: plan.quoteHash,
-        hcsTopic: parseEntityId(options.machinesTopic).num,
-        hcsSequence: BigInt(result.proofSequence),
-        // a margin under the contract's 8-day limit, so that mining time never pushes it over
-        expiresAt: BigInt(Math.floor(now() / 1000) + ADMISSION_SECONDS - 600),
+        hcsTopic: parseEntityId(options.machinesTopic!).num,
+        hcsSequence: BigInt(result.proofSequence!),
+        expiresAt: BigInt(expiresAt),
+        registry: options.enclaveRegistry!.toLowerCase() as `0x${string}`,
       };
-      const signature = await options.signer.signTypedData({ domain: ADMISSION_DOMAIN, types: ADMISSION_TYPES, primaryType: "Admission", message: attested });
+      const signature = await options.signer!.signTypedData({ domain: ADMISSION_DOMAIN, types: ADMISSION_TYPES, primaryType: "Admission", message: attested });
       txHash = (await writes.admitRouteC({ attested, signature })).txHash;
     }
     result.admission = { route: plan.route, txHash, expiresAt: await options.reads.admissionExpiry(plan.machine.address, doc.role) };

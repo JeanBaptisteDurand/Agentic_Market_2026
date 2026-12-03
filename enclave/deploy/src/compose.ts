@@ -164,8 +164,12 @@ function commonEnv(input: CommonMachineInput, port: number): Record<string, stri
   };
 }
 
-/** Secrets every machine may get: its public URL when not known in advance, a keyed backup relay. */
-const OPTIONAL_SECRETS = ["PUBLIC_URL", "HEDERA_JSON_RPC_BACKUP_URL"];
+/**
+ * Settings passed encrypted (not measured, so one image serves every operator): the public URL
+ * when not known in advance, a keyed backup relay, and the operator the machine names on
+ * `EnclaveRegistry` (`MACHINE_OPERATOR`: it may only revoke the key, never admit or use it).
+ */
+const OPTIONAL_SECRETS = ["PUBLIC_URL", "HEDERA_JSON_RPC_BACKUP_URL", "MACHINE_OPERATOR"];
 
 export type GatewayComposeInput = CommonMachineInput & {
   image: string;

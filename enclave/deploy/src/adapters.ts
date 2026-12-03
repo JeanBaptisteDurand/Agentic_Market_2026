@@ -14,9 +14,12 @@ import type { AdmissionReads, AdmissionSigner, AdmissionWrites, QuoteVerifier } 
 
 export const ENCLAVE_REGISTRY_ABI = parseAbi([
   "function admit(bytes quote, string role, address key, bytes32 hpkeKey) returns (uint64 expiresAt)",
-  "function admitAttested((address key, string role, bytes32 hpkeKey, bytes32 imageId, bytes32 quoteHash, uint64 hcsTopic, uint64 hcsSequence, uint64 expiresAt) attested, bytes signature) returns (uint64 expiresAt)",
+  "function admitAttested((address key, string role, bytes32 hpkeKey, bytes32 imageId, bytes32 quoteHash, uint64 hcsTopic, uint64 hcsSequence, uint64 expiresAt, address registry) attested, bytes signature) returns (uint64 expiresAt)",
   "function osAllowed(bytes32 osId) view returns (bool)",
-  "function imageAllowed(bytes32 roleId, bytes32 imageId) view returns (bool)",
+  "function imageAllowedNow(bytes32 roleId, bytes32 imageId) view returns (bool)",
+  "function quoteUsed(bytes32 quoteHash) view returns (bool)",
+  "function operatorOf(address key) view returns (address)",
+  "function withdrawValidation(bytes32 requestHash)",
   "function isAdmitted(address key, string role) view returns (bool)",
   "function admissionOf(address key, string role) view returns ((bytes32 imageId, bytes32 hpkeKey, bytes32 quoteHash, uint64 admittedAt, uint64 expiresAt, uint64 hcsTopic, uint64 hcsSequence, uint8 route))",
 ]);
@@ -35,7 +38,12 @@ export function createAdmissionReads(options: { rpcUrls: readonly string[]; encl
   const registry = options.enclaveRegistry;
   return {
     osAllowed: (osId) => client.readContract({ address: registry, abi: ENCLAVE_REGISTRY_ABI, functionName: "osAllowed", args: [osId] }),
-    imageAllowed: (role, imageId) => client.readContract({ address: registry, abi: ENCLAVE_REGISTRY_ABI, functionName: "imageAllowed", args: [keccak256(stringToBytes(role)), imageId] }),
+    imageAllowed: (role, imageId) => client.readContract({ address: registry, abi: ENCLAVE_REGISTRY_ABI, functionName: "imageAllowedNow", args: [keccak256(stringToBytes(role)), imageId] }),
+    quoteUsed: (quoteHash) => client.readContract({ address: registry, abi: ENCLAVE_REGISTRY_ABI, functionName: "quoteUsed", args: [quoteHash] }),
+    async operatorOf(address) {
+      const operator = await client.readContract({ address: registry, abi: ENCLAVE_REGISTRY_ABI, functionName: "operatorOf", args: [address as Hex] });
+      return /^0x0{40}$/i.test(operator) ? null : operator.toLowerCase();
+    },
     isAdmitted: (address, role) => client.readContract({ address: registry, abi: ENCLAVE_REGISTRY_ABI, functionName: "isAdmitted", args: [address as Hex, role] }),
     async admissionExpiry(address, role) {
       const admission = await client.readContract({ address: registry, abi: ENCLAVE_REGISTRY_ABI, functionName: "admissionOf", args: [address as Hex, role] });
@@ -109,6 +117,13 @@ export async function answerValidation(options: { rpcUrls: readonly string[]; en
   const key = PrivateKey.fromStringECDSA(options.operatorKey);
   const evm = createWalletClient({ account: privateKeyToAccount(`0x${key.toStringRaw()}`), chain: hederaTestnet, transport: transport(options.rpcUrls) });
   return evm.writeContract({ address: options.enclaveRegistry, abi: ENCLAVE_REGISTRY_VALIDATION_ABI, functionName: "answerValidation", args: [options.requestHash, options.role] });
+}
+
+/** `withdrawValidation(requestHash)` (anyone): writes response 0 once the verdict's key is no longer admitted. */
+export async function withdrawValidation(options: { rpcUrls: readonly string[]; enclaveRegistry: Hex; operatorKey: string; requestHash: Hex }): Promise<Hex> {
+  const key = PrivateKey.fromStringECDSA(options.operatorKey);
+  const evm = createWalletClient({ account: privateKeyToAccount(`0x${key.toStringRaw()}`), chain: hederaTestnet, transport: transport(options.rpcUrls) });
+  return evm.writeContract({ address: options.enclaveRegistry, abi: ENCLAVE_REGISTRY_ABI, functionName: "withdrawValidation", args: [options.requestHash] });
 }
 
 /** Route C: the quote verified to Intel's root with `@phala/dcap-qvl` (Phala's PCCS by default). */

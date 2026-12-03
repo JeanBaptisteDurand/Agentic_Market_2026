@@ -56,7 +56,8 @@ describe("I14: the compose we build", () => {
       REDPILL_API_KEY: "${REDPILL_API_KEY}",
       PUBLIC_URL: "${PUBLIC_URL}",
     });
-    expect(gateway!.appCompose["allowed_envs"]).toEqual(["HEDERA_JSON_RPC_BACKUP_URL", "PUBLIC_URL", "REDPILL_API_KEY"]);
+    expect(gateway!.appCompose["allowed_envs"]).toEqual(["HEDERA_JSON_RPC_BACKUP_URL", "MACHINE_OPERATOR", "PUBLIC_URL", "REDPILL_API_KEY"]);
+    expect(env["MACHINE_OPERATOR"]).toBe("${MACHINE_OPERATOR}");
   });
 
   it("gives a skill's worker no network (I3)", () => {

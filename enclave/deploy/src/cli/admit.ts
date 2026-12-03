@@ -2,14 +2,19 @@
  * Admits a machine on Hedera (spec S2 § 3). Every check runs first; `--dry-run` sends nothing.
  *
  *   node enclave/deploy/src/cli/admit.ts --machine https://<machine> --role inference \
- *     --vm-size tdx.small --route A [--machines-topic 0.0.x] [--dry-run] [--offline] [--wait-identity]
+ *     --vm-size tdx.small --route A [--machines-topic 0.0.x] [--renew] [--dry-run] [--offline] [--wait-identity]
+ *
+ * A quote admits once (either route): when the machine's quote was already used (a renewal, or
+ * a retry after a failed run), the script asks the machine for a new one (`POST /attestation/renew`)
+ * and plans again. `--renew` admits again a key admitted now (before its 8 days end).
  *
  * Environment (keys never printed):
  * - `ENCLAVE_REGISTRY`, else `contracts.EnclaveRegistry` of `deployments/hedera-testnet.json`
  *   (`--deployments` to change the path); `machines` topic likewise, else `--machines-topic`;
  * - `HEDERA_JSON_RPC_URL` (Hashio by default), `HEDERA_JSON_RPC_BACKUP_URL`, `MIRROR_NODE_URL`;
- * - to send: `OPERATOR_ID` (0.0.x) and `OPERATOR_KEY` (ECDSA, pays everything, the machine's
- *   operator on `EnclaveRegistry`); `MACHINES_TOPIC_KEY` if the topic's submit key is another one;
+ * - to send: `OPERATOR_ID` (0.0.x) and `OPERATOR_KEY` (ECDSA, pays everything; sending gives no
+ *   right over the key: the machine names its operator itself from its `MACHINE_OPERATOR`
+ *   setting); `MACHINES_TOPIC_KEY` if the topic's submit key is another one;
  * - route C: `VERIFIER_KEY` (a verifier allowed on `EnclaveRegistry`), `PCCS_URL` (optional).
  */
 import { existsSync, readFileSync } from "node:fs";
@@ -17,7 +22,7 @@ import { parseArgs } from "node:util";
 import { DeploymentsSchema, HEDERA_TESTNET } from "@am/sdk";
 import type { Hex } from "viem";
 import { createAdmissionReads, createAdmissionSigner, createAdmissionWrites, createDcapQvlVerifier } from "../adapters.ts";
-import { checkIdentity, fetchAttestation, planAdmission, runAdmission, type AdmissionReads, type Route } from "../admission.ts";
+import { checkIdentity, fetchAttestation, planAdmission, renewQuote, runAdmission, type AdmissionReads, type Route } from "../admission.ts";
 import { fail, printJson } from "./args.ts";
 
 const { values } = parseArgs({
@@ -31,9 +36,10 @@ const { values } = parseArgs({
     "dry-run": { type: "boolean", default: false },
     offline: { type: "boolean", default: false },
     "wait-identity": { type: "boolean", default: false },
+    renew: { type: "boolean", default: false },
   },
 });
-if (!values.machine || !values.role) fail("usage: admit.ts --machine <url> --role <role> [--vm-size tdx.small] [--route A|C] [--machines-topic 0.0.x] [--dry-run] [--offline] [--wait-identity]");
+if (!values.machine || !values.role) fail("usage: admit.ts --machine <url> --role <role> [--vm-size tdx.small] [--route A|C] [--machines-topic 0.0.x] [--renew] [--dry-run] [--offline] [--wait-identity]");
 const route = values.route as Route;
 if (route !== "A" && route !== "C") fail("--route is A or C");
 const env = process.env;
@@ -49,13 +55,19 @@ if (existsSync(values.deployments!)) {
 }
 const rpcUrls = [env["HEDERA_JSON_RPC_URL"] ?? HEDERA_TESTNET.hashioUrl, ...(env["HEDERA_JSON_RPC_BACKUP_URL"] ? [env["HEDERA_JSON_RPC_BACKUP_URL"]] : []), HEDERA_TESTNET.thirdwebUrl];
 
-const doc = await fetchAttestation(values.machine!).catch((error: unknown) => fail(error instanceof Error ? error.message : "cannot read /attestation"));
+let doc = await fetchAttestation(values.machine!).catch((error: unknown) => fail(error instanceof Error ? error.message : "cannot read /attestation"));
 let reads: AdmissionReads | undefined;
 if (!values.offline) {
   if (!enclaveRegistry) fail("ENCLAVE_REGISTRY is not set and deployments/hedera-testnet.json has no EnclaveRegistry (or use --offline)");
   reads = createAdmissionReads({ rpcUrls, enclaveRegistry: enclaveRegistry as Hex, ...(env["MIRROR_NODE_URL"] ? { mirrorBaseUrl: env["MIRROR_NODE_URL"] } : {}) });
 }
-const plan = await planAdmission(doc, { machineUrl: values.machine!, role: values.role!, route, vmSize: values["vm-size"]!, ...(reads ? { reads } : {}) });
+const planOptions = { machineUrl: values.machine!, role: values.role!, route, vmSize: values["vm-size"]!, renew: values.renew!, ...(reads ? { reads } : {}) };
+let plan = await planAdmission(doc, planOptions);
+if (!plan.ok && plan.checks.every((c) => c.ok || c.name === "quote-unused")) {
+  // the quote was used already: a new one over the same keys, then plan again
+  doc = await renewQuote(values.machine!).catch((error: unknown) => fail(error instanceof Error ? error.message : "the machine gave no new quote"));
+  plan = await planAdmission(doc, planOptions);
+}
 if (values["dry-run"] || values.offline) {
   printJson({ dryRun: true, plan });
   process.exit(plan.ok ? 0 : 1);
@@ -79,6 +91,7 @@ const result = await runAdmission(doc, plan, {
   reads: reads!,
   writes,
   ...(machinesTopic ? { machinesTopic } : {}),
+  enclaveRegistry: enclaveRegistry as `0x${string}`,
   ...(route === "C" ? { verifier: createDcapQvlVerifier(env["PCCS_URL"] ? { pccsUrl: env["PCCS_URL"] } : {}) } : {}),
   ...(route === "C" && env["VERIFIER_KEY"] ? { signer: createAdmissionSigner(env["VERIFIER_KEY"]) } : {}),
 }).catch((error: unknown) => fail(error instanceof Error ? error.message : "the admission failed"));
