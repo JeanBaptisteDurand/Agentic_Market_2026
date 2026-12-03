@@ -47,6 +47,9 @@ importers:
 
   enclave/fleet-host:
     dependencies:
+      '@am/enclave-kit':
+        specifier: workspace:*
+        version: link:../kit
       '@am/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
