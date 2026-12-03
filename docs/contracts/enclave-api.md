@@ -246,7 +246,7 @@ before the payment (I2: `503`, nothing charged). Answer, once the payment settle
 - Forwarded to RedPill (`REDPILL_BASE_URL`, measured in the compose; key `REDPILL_API_KEY`,
   encrypted env) only on the TLS channel pinned by the verified attestation, only while that
   verification is fresh (I2: else `503` and not one byte forwarded). `stream` forced to false,
-  `max_tokens` capped at 8 192, the client's `provider` field removed; for `/v1/messages` only
+  `max_tokens` capped at 8 192, one completion only (`n`, `best_of`, `logprobs`, `top_logprobs` removed), the client's `provider` field removed; for `/v1/messages` only
   `anthropic-version` and `anthropic-beta` are forwarded, printable ASCII only.
 - RedPill's receipt (`x-receipt-id`) is verified before answering (`RECEIPT_AUDIT=sync`); a
   receipt missing or not verified gives `502`, nothing charged, and the provider is verified again

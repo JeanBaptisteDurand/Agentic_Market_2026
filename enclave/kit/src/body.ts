@@ -4,8 +4,8 @@
  * size). Nothing larger than `max` plus one chunk is ever held in memory.
  */
 
-/** The body, or null when it is larger than `max` bytes (declared or read). */
-export async function readBodyLimited(request: Request, max: number): Promise<Uint8Array | null> {
+/** The body of a request (or a response), or null when it is larger than `max` bytes (declared or read). */
+export async function readBodyLimited(request: Request | Response, max: number): Promise<Uint8Array | null> {
   const declared = request.headers.get("content-length");
   if (declared !== null && Number(declared) > max) return null;
   if (request.body === null) return new Uint8Array(0);

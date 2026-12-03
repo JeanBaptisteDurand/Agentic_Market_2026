@@ -5,11 +5,14 @@
  *   relayed to the same route of RedPill, with the same receipts and limits, spec S2 § 2).
  * - No streaming through the seal in v1: `stream` is forced to false (the bridge re-emits SSE).
  * - Limits: 8 192 output tokens at most (`max_tokens` and `max_completion_tokens` are capped, and
- *   set when absent); the request is 1 MB at most (the sealed envelope); 120 s at most (the signal).
+ *   set when absent), one completion per request (`n`, `best_of` and the log-probability fields
+ *   are removed: each would multiply what one call costs); the request is 1 MB at most (the sealed
+ *   envelope); 120 s at most (the signal).
  * - RedPill's budget exhausted (`402 insufficient_quota`) becomes a clear 503, never a silent
  *   switch to another provider.
  * - The API key comes from the encrypted environment and only ever goes in the upstream header.
  */
+import { readBodyLimited } from "@am/enclave-kit";
 import type { GatewayModel } from "./models.ts";
 import type { ProviderSession } from "./provider.ts";
 
@@ -22,11 +25,13 @@ export type UpstreamResult =
   | { ok: true; body: unknown; usage: { input: number; output: number }; receiptId: string | null }
   | { ok: false; status: number; message: string };
 
-/** The body RedPill gets: the client's, with our model id, no stream, capped output, no client `provider` field. */
+/** Fields that would make one paid call cost several (several completions, or log probabilities per token). */
+export const REMOVED_FIELDS = ["n", "best_of", "logprobs", "top_logprobs", "stream_options", "provider"] as const;
+
+/** The body RedPill gets: the client's, with our model id, no stream, capped output, one completion, no client `provider` field. */
 export function upstreamBody(kind: UpstreamKind, body: Record<string, unknown>, model: GatewayModel): Record<string, unknown> {
   const out: Record<string, unknown> = { ...body, model: model.id, stream: false };
-  delete out["stream_options"];
-  delete out["provider"];
+  for (const field of REMOVED_FIELDS) delete out[field];
   const cap = (value: unknown): number => (typeof value === "number" && Number.isInteger(value) && value > 0 ? Math.min(value, MAX_OUTPUT_TOKENS) : MAX_OUTPUT_TOKENS);
   out["max_tokens"] = cap(body["max_tokens"]);
   if (kind === "openai" && body["max_completion_tokens"] !== undefined) out["max_completion_tokens"] = cap(body["max_completion_tokens"]);
@@ -41,10 +46,8 @@ function usageOf(kind: UpstreamKind, body: unknown): { input: number; output: nu
 }
 
 async function readLimited(response: Response): Promise<string | null> {
-  const declared = Number(response.headers.get("content-length") ?? "0");
-  if (declared > MAX_UPSTREAM_RESPONSE_BYTES) return null;
-  const text = await response.text();
-  return text.length > MAX_UPSTREAM_RESPONSE_BYTES ? null : text;
+  const bytes = await readBodyLimited(response, MAX_UPSTREAM_RESPONSE_BYTES);
+  return bytes === null ? null : new TextDecoder().decode(bytes);
 }
 
 function providerMessage(body: unknown): string {

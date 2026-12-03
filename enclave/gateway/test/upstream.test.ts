@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { GATEWAY_MODELS } from "../src/models.ts";
 import type { ProviderSession } from "../src/provider.ts";
-import { callUpstream } from "../src/upstream.ts";
+import { callUpstream, MAX_OUTPUT_TOKENS, upstreamBody } from "../src/upstream.ts";
 
 describe("the call to the provider", () => {
   it("forwards only two Anthropic headers, printable, to the fixed base URL, never the client's provider field", async () => {
@@ -24,5 +24,14 @@ describe("the call to the provider", () => {
     expect(seen[0]!.headers).toEqual({ "content-type": "application/json", accept: "application/json", authorization: "Bearer test-api-key", "anthropic-version": "2023-06-01", "anthropic-beta": "tools-2024" });
     expect(seen[0]!.body).not.toHaveProperty("provider");
     expect(seen[0]!.body["stream"]).toBe(false);
+  });
+});
+
+describe("the body sent to the provider", () => {
+  it("asks for one completion only: n, best_of and log probabilities are removed, output capped", () => {
+    const model = GATEWAY_MODELS[0]!;
+    const out = upstreamBody("openai", { messages: [{ role: "user", content: "hi" }], n: 128, best_of: 20, logprobs: true, top_logprobs: 20, max_tokens: 1_000_000, max_completion_tokens: 50_000, temperature: 0.2 }, model);
+    for (const field of ["n", "best_of", "logprobs", "top_logprobs"]) expect(out).not.toHaveProperty(field);
+    expect(out).toMatchObject({ model: model.id, stream: false, max_tokens: MAX_OUTPUT_TOKENS, max_completion_tokens: MAX_OUTPUT_TOKENS, temperature: 0.2 });
   });
 });
