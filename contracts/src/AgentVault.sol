@@ -126,6 +126,8 @@ contract AgentVault {
         bool executed;
         /// @dev for `Swap`: keccak256(abi.encode(venue, path, amountOutMin)); zero otherwise
         bytes32 terms;
+        /// @dev the agent key that asked: only it can use the approval
+        address agent;
     }
 
     bytes32 public constant BIRTH_CERTIFICATE_TYPEHASH = keccak256(
@@ -380,9 +382,10 @@ contract AgentVault {
         require(!killed, "AgentVault: vault killed");
         LargeRequest storage r = _requests[id];
         require(r.requestedAt != 0 && !r.executed, "AgentVault: unknown or used request");
+        require(r.agent == agent, "AgentVault: request from another agent");
         uint64 validUntil = uint64(block.timestamp) + APPROVAL_WINDOW;
         r.approvedUntil = validUntil;
-        _approvedRequestOf[_largeKey(r.action, r.token, r.to, r.amount, r.terms)] = id;
+        _approvedRequestOf[_largeKey(r.action, r.token, r.to, r.amount, r.terms, r.agent)] = id;
         emit LargeApproved(id, validUntil);
     }
 
@@ -701,7 +704,7 @@ contract AgentVault {
     function _useApprovalIfLarge(Action action, address token, address to, uint256 amount, bytes32 terms) private {
         uint120 softLimit = softLimitOf[token];
         if (softLimit == 0 || amount <= softLimit) return;
-        bytes32 key = _largeKey(action, token, to, amount, terms);
+        bytes32 key = _largeKey(action, token, to, amount, terms, msg.sender);
         uint256 id = _approvedRequestOf[key];
         LargeRequest storage r = _requests[id];
         require(
@@ -713,12 +716,12 @@ contract AgentVault {
         emit LargeExecuted(id);
     }
 
-    function _largeKey(Action action, address token, address to, uint256 amount, bytes32 terms)
+    function _largeKey(Action action, address token, address to, uint256 amount, bytes32 terms, address requester)
         private
         pure
         returns (bytes32)
     {
-        return keccak256(abi.encode(action, token, to, amount, terms));
+        return keccak256(abi.encode(action, token, to, amount, terms, requester));
     }
 
     function _swapTerms(Venue venue, bytes calldata path, uint256 amountOutMin) private pure returns (bytes32) {
@@ -739,7 +742,8 @@ contract AgentVault {
             requestedAt: uint64(block.timestamp),
             approvedUntil: 0,
             executed: false,
-            terms: terms
+            terms: terms,
+            agent: msg.sender
         });
         emit LargeRequested(id, action, token, to, amount);
     }

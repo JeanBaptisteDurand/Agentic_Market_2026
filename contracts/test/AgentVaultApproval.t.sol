@@ -202,6 +202,30 @@ contract AgentVaultApprovalTest is VaultFixture {
         assertEq(vault.tokens()[1].softLimit, 200_000);
     }
 
+    /// VAULT-4: the owner approves agent A's request, then replaces A by B: B cannot use A's approval, and the
+    /// owner cannot approve A's old request for B.
+    function test_VAULT4_anApprovalIsForTheAgentThatAsked() public {
+        uint256 id = _request(AgentVault.Action.Pay, address(usdc), gateway, 150_000);
+        assertEq(vault.requestOf(id).agent, agent);
+        _approve(id);
+
+        address agentB = makeAddr("replacement agent");
+        AgentVault.BirthCertificate memory cert = certificate(agentB);
+        bytes memory sig = signCertificate(cert, hostPk);
+        vm.startPrank(owner);
+        vault.removeAgent();
+        vault.registerAgent(cert, sig);
+        vm.stopPrank();
+
+        vm.prank(agentB);
+        vm.expectRevert(bytes("AgentVault: above the soft limit without the owner's approval"));
+        vault.pay(address(usdc), gateway, 150_000, bytes32(0));
+        vm.prank(owner);
+        vm.expectRevert(bytes("AgentVault: request from another agent"));
+        vault.approve(id);
+        assertFalse(vault.requestOf(id).executed);
+    }
+
     function test_I18_capsStillApplyToAnApprovedSpend() public {
         uint256 id = _requestSwap(600_000, AgentVault.Venue.V2);
         _approve(id);

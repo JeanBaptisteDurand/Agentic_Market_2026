@@ -842,6 +842,11 @@
             "name": "terms",
             "type": "bytes32",
             "internalType": "bytes32"
+          },
+          {
+            "name": "agent",
+            "type": "address",
+            "internalType": "address"
           }
         ]
       }
