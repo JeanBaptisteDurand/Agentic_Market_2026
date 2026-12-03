@@ -2,6 +2,7 @@
 pragma solidity ^0.8.28;
 
 import {Test} from "forge-std/Test.sol";
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {SkillRegistry} from "../src/SkillRegistry.sol";
 
 contract SkillRegistryTest is Test {
@@ -197,5 +198,38 @@ contract SkillRegistryTest is Test {
         vm.prank(creator);
         vm.expectRevert();
         skills.setVerifier(creator);
+    }
+
+    // ---------------------------------------------------------------- REST-2: a squatted id can be given back
+
+    function test_REST2_thePlatformGivesASquattedIdToItsRealCreator() public {
+        address squatter = makeAddr("squatter");
+        address realCreator = makeAddr("real video-cut creator");
+        SkillRegistry.Publication memory p = SkillRegistry.Publication(
+            "video-cut", "1.0.0", keccak256("m"), keccak256("p"), keccak256("image"), 50_000, 8500, 1000, 500
+        );
+        vm.prank(squatter);
+        skills.publish(p);
+        p.version = "1.0.1";
+        vm.prank(realCreator);
+        vm.expectRevert(bytes("SkillRegistry: id belongs to another creator"));
+        skills.publish(p);
+
+        vm.prank(squatter);
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, squatter));
+        skills.setCreator("video-cut", squatter);
+        vm.expectEmit(address(skills));
+        emit SkillRegistry.CreatorSet(keccak256("video-cut"), "video-cut", squatter, realCreator);
+        vm.prank(platform);
+        skills.setCreator("video-cut", realCreator);
+
+        vm.prank(realCreator);
+        skills.publish(p);
+        assertEq(skills.creatorOf(keccak256("video-cut")), realCreator);
+        assertEq(skills.get("video-cut", "1.0.1").creator, realCreator);
+        vm.prank(squatter);
+        p.version = "1.0.2";
+        vm.expectRevert(bytes("SkillRegistry: id belongs to another creator"));
+        skills.publish(p);
     }
 }
