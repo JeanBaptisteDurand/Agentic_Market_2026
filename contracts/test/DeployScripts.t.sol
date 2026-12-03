@@ -8,6 +8,7 @@ import {EnclaveRegistry} from "../src/EnclaveRegistry.sol";
 import {ReceiptVotes} from "../src/ReceiptVotes.sol";
 import {SkillRegistry} from "../src/SkillRegistry.sol";
 import {AllowImage} from "../script/AllowImage.s.sol";
+import {AssociateVault} from "../script/AssociateVault.s.sol";
 import {CreateVault} from "../script/CreateVault.s.sol";
 import {DeployPlatform} from "../script/DeployPlatform.s.sol";
 import {DeployVaultFactory} from "../script/DeployVaultFactory.s.sol";
@@ -30,6 +31,37 @@ contract DeployScriptsTest is Test {
         vm.setEnv("MACHINE_VERIFIER_ADDRESS", vm.toString(makeAddr("machine verifier")));
         vm.setEnv("SKILL_VERIFIER_ADDRESS", vm.toString(makeAddr("skill verifier")));
         vm.warp(1_796_320_800); // 2026-12-03 18:00 UTC
+        vm.chainId(HederaTestnet.CHAIN_ID); // the scripts refuse any other chain
+    }
+
+    /// REST-3: on Hedera mainnet (295), or any chain but 296, every script refuses before broadcasting.
+    function test_REST3_everyScriptRefusesAnotherChain() public {
+        DeployPlatform platformScript = new DeployPlatform();
+        DeployVaultFactory factoryScript = new DeployVaultFactory();
+        CreateVault vaultScript = new CreateVault();
+        AllowImage imageScript = new AllowImage();
+        AssociateVault associateScript = new AssociateVault();
+        vm.chainId(295);
+        vm.expectRevert(bytes("not Hedera testnet (chain 296)"));
+        platformScript.run();
+        vm.expectRevert(bytes("not Hedera testnet (chain 296)"));
+        factoryScript.run();
+        vm.expectRevert(bytes("not Hedera testnet (chain 296)"));
+        vaultScript.run();
+        vm.expectRevert(bytes("not Hedera testnet (chain 296)"));
+        imageScript.run();
+        vm.expectRevert(bytes("not Hedera testnet (chain 296)"));
+        associateScript.run();
+    }
+
+    /// REST-3: the recorder only reads the chain 296 broadcast, and refuses one older than the deployment.
+    function test_REST3_recorderChecksTheChainAndTheAge() public view {
+        string memory recorder = vm.readFile("script/record-deployment.mjs");
+        assertGt(vm.indexOf(recorder, "not Hedera testnet"), 0);
+        assertGt(vm.indexOf(recorder, "RECORD_SINCE"), 0);
+        string memory deploy = vm.readFile("script/deploy.sh");
+        assertGt(vm.indexOf(deploy, "chain-id"), 0);
+        assertGt(vm.indexOf(deploy, "RECORD_SINCE"), 0);
     }
 
     function test_deployPlatform_deploysAndWiresTheRegistries() public {

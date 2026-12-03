@@ -13,6 +13,7 @@ import {HederaTestnet} from "./HederaTestnet.sol";
 /// Then `node script/record-deployment.mjs platform` writes `deployments/hedera-testnet.json` (see README).
 contract DeployPlatform is Script {
     function run() external returns (EnclaveRegistry enclaveRegistry, SkillRegistry skillRegistry, ReceiptVotes receiptVotes) {
+        HederaTestnet.requireTestnet();
         uint256 platformKey = vm.envUint("PLATFORM_PRIVATE_KEY");
         address platform = vm.addr(platformKey);
         vm.startBroadcast(platformKey);

@@ -3,6 +3,7 @@ pragma solidity ^0.8.28;
 
 import {Script} from "forge-std/Script.sol";
 import {AgentVault} from "../src/AgentVault.sol";
+import {HederaTestnet} from "./HederaTestnet.sol";
 
 /// @notice Associates a vault with its tokens on Hedera (`associateTokens`, owner only), once after creation.
 /// Env: VAULT_ADDRESS, VAULT_DEPLOYER_PRIVATE_KEY (the vault owner).
@@ -12,6 +13,7 @@ import {AgentVault} from "../src/AgentVault.sol";
 /// gas limit forge picks without simulation; HTS association costs about 0.7 M gas per token on Hedera.]
 contract AssociateVault is Script {
     function run() external {
+        HederaTestnet.requireTestnet();
         address vault = vm.envAddress("VAULT_ADDRESS");
         uint256 ownerKey = vm.envUint("VAULT_DEPLOYER_PRIVATE_KEY");
         vm.etch(address(0x167), type(HtsLocalStandIn).runtimeCode);

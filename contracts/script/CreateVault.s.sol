@@ -6,6 +6,7 @@ import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 import {AgentVault} from "../src/AgentVault.sol";
 import {AgentVaultFactory} from "../src/AgentVaultFactory.sol";
 import {Deployments} from "./Deployments.sol";
+import {HederaTestnet} from "./HederaTestnet.sol";
 
 /// @notice Creates one AgentVault through the factory. The account of VAULT_DEPLOYER_PRIVATE_KEY becomes the
 /// vault's OWNER: the account whose money the vault will pull (within its allowances).
@@ -15,6 +16,7 @@ import {Deployments} from "./Deployments.sol";
 /// first `set-rules` message of `orders-<agent>`. Then `node script/record-deployment.mjs vault`.
 contract CreateVault is Script {
     function run() external returns (address vault) {
+        HederaTestnet.requireTestnet();
         string memory json = vm.readFile(vm.envOr("VAULT_RULES_FILE", string("script/vault-rules.example.json")));
         AgentVault.Config memory cfg = configFromJson(json);
         address factory = vm.envOr("AGENT_VAULT_FACTORY_ADDRESS", address(0));

@@ -18,4 +18,9 @@ library HederaTestnet {
     /// ERC-8004 registries (upgradeable proxies, already deployed).
     address internal constant ERC8004_IDENTITY = 0x8004A818BFB912233c491871b3d84c89A494BD9e;
     address internal constant ERC8004_VALIDATION = 0x8004Cb1BF31DAf7788923b405b754f57acEB4272;
+
+    /// @notice Every deploy script calls it first: it never broadcasts anywhere but Hedera testnet (not mainnet 295).
+    function requireTestnet() internal view {
+        require(block.chainid == CHAIN_ID, "not Hedera testnet (chain 296)");
+    }
 }
