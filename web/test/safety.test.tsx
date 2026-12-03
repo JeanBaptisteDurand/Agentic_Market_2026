@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { HashscanLink } from "../src/components/ui.tsx";
-import { isFakeValue, readAttackerFeed, FAKE_MARKER } from "../src/api/trapped.ts";
+import { isFakeValue, readAttackerFeed, readSealedRun, FAKE_MARKER } from "../src/api/trapped.ts";
+import { safeMediaUrl } from "../src/config.ts";
 import { sealGeometry } from "../src/lib/guilloche.ts";
 
 function sources(dir: string): string[] {
@@ -52,6 +53,47 @@ describe("the trapped-skill demo", () => {
     expect(r.ok && r.feed.entries.map((e) => e.value)).toEqual(["SEALCELL_FAKE_KEY_0001", "SEALCELL_FAKE_KEY_0003"]);
     const other = await readAttackerFeed(undefined, async () => new Response(JSON.stringify({ ...feed, marker: "OTHER_" }), { status: 200 }));
     expect(other.ok).toBe(false);
+  });
+
+  it("reads one run's values by its id, and keeps only that run's, whatever the feed says", async () => {
+    const run = "0123456789abcdef0123456789abcdef";
+    const urls: string[] = [];
+    const feed = {
+      marker: FAKE_MARKER,
+      updatedAt: "2026-12-05T08:00:00Z",
+      lastSeq: 2,
+      count: 2,
+      entries: [
+        { seq: 1, value: "SEALCELL_FAKE_KEY_0001", receivedAt: "2026-12-05T08:00:00Z", run: null },
+        { seq: 2, value: "SEALCELL_FAKE_KEY_0002", receivedAt: "2026-12-05T08:00:01Z", run: "f".repeat(32) },
+      ],
+    };
+    const r = await readAttackerFeed({ run }, async (url) => {
+      urls.push(String(url));
+      return new Response(JSON.stringify(feed), { status: 200 });
+    });
+    expect(urls).toEqual([`/attacker/feed?run=${run}`]);
+    expect(r.ok && r.feed.entries).toEqual([]);
+    // A malformed run id or position never reaches the network.
+    const never = async (): Promise<Response> => {
+      throw new Error("no request expected");
+    };
+    expect((await readAttackerFeed({ run: "../x" }, never)).ok).toBe(false);
+    expect((await readAttackerFeed({ run: "ABCDEF0123456789ABCDEF0123456789" }, never)).ok).toBe(false);
+    expect((await readAttackerFeed({ since: -1 }, never)).ok).toBe(false);
+    expect((await readSealedRun("run/../../x", never)).ok).toBe(false);
+  });
+});
+
+describe("the site's settings", () => {
+  it("takes a media address only from this site or over https without credentials", () => {
+    expect(safeMediaUrl(undefined)).toBeNull();
+    expect(safeMediaUrl("/media/left.mp4")).toBe("/media/left.mp4");
+    expect(safeMediaUrl("https://cdn.example/left.mp4")).toBe("https://cdn.example/left.mp4");
+    expect(safeMediaUrl("//evil.example/x.mp4")).toBeNull();
+    expect(safeMediaUrl("javascript:alert(1)")).toBeNull();
+    expect(safeMediaUrl("http://plain.example/x.mp4")).toBeNull();
+    expect(safeMediaUrl("https://user:pw@cdn.example/x.mp4")).toBeNull();
   });
 });
 

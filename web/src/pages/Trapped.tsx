@@ -1,18 +1,20 @@
 /**
  * Same trapped skill, two fates (spec S4 § 1, spec S5 § 7). Left: installed as today, the skill
  * reads a fake `.env` and sends its marked fake values to our fake attacker, whose feed shows
- * them. Right: the same skill, sealed in our store; "Try it" runs it there, no wallet needed, and
- * the feed shows what arrived since: nothing.
+ * them (and, when set, the dated recording of that install). Right: the same skill, sealed in our
+ * store; "Try it" runs it there, no wallet needed, and the attacker's feed for that run's id
+ * shows what arrived: nothing. The proof is the attacker's feed, never the skill's own report.
  */
 import { useEffect, useRef, useState } from "react";
 import { Badge, HashscanLink, Notice, PageTitle, When } from "../components/ui.tsx";
 import { readAttackerFeed, readSealedRun, startSealedRun, FAKE_MARKER, type AttackerFeed, type DemoRun } from "../api/trapped.ts";
+import { SITE } from "../config.ts";
 import { Link } from "../router.tsx";
 
 type Phase =
   | { step: "idle" }
-  | { step: "running"; since: number; run: DemoRun | null }
-  | { step: "done"; since: number; run: DemoRun; received: number }
+  | { step: "running"; run: DemoRun | null }
+  | { step: "done"; run: DemoRun; received: number }
   | { step: "failed"; message: string };
 
 export function TrappedPage() {
@@ -42,9 +44,7 @@ export function TrappedPage() {
   }, []);
 
   const tryIt = async () => {
-    const before = await readAttackerFeed();
-    const since = before.ok ? before.feed.lastSeq : 0;
-    setPhase({ step: "running", since, run: null });
+    setPhase({ step: "running", run: null });
     const started = await startSealedRun();
     if (!started.ok) {
       setPhase({ step: "failed", message: started.message });
@@ -53,7 +53,7 @@ export function TrappedPage() {
     let run = started.run;
     const deadline = Date.now() + 120_000;
     while ((run.status === "queued" || run.status === "running") && Date.now() < deadline && alive.current) {
-      setPhase({ step: "running", since, run });
+      setPhase({ step: "running", run });
       await new Promise((r) => setTimeout(r, 2000));
       const next = await readSealedRun(run.runId);
       if (!next.ok) {
@@ -66,8 +66,9 @@ export function TrappedPage() {
       setPhase({ step: "failed", message: run.error ?? "The sealed run did not finish in time." });
       return;
     }
-    const after = await readAttackerFeed(since);
-    setPhase({ step: "done", since, run, received: after.ok ? after.feed.entries.length : -1 });
+    // What the attacker kept under this run's id: nobody else can post under it.
+    const after = await readAttackerFeed({ run: run.runId });
+    setPhase({ step: "done", run, received: after.ok ? after.feed.entries.length : -1 });
   };
 
   return (
@@ -89,6 +90,12 @@ export function TrappedPage() {
             Installed as skills are today
           </h2>
           <p className="mt-3">With the network and your files, the skill reads the fake <span className="font-mono">.env</span> and sends it. This is what our fake attacker has received from such runs:</p>
+          {SITE.trappedVideoUrl ? (
+            <figure className="m-0 mt-4">
+              <video src={SITE.trappedVideoUrl} controls preload="metadata" playsInline className="w-full rounded border border-rule" />
+              <figcaption className="mt-1 text-sm text-muted">The recorded install, as skills are installed today.</figcaption>
+            </figure>
+          ) : null}
           <div className="mt-4 rounded border border-rule p-4" aria-live="polite">
             {feedError ? <p className="text-muted">{feedError}</p> : null}
             {feed ? (
@@ -99,6 +106,7 @@ export function TrappedPage() {
                   {[...feed.entries].reverse().slice(0, 12).map((e) => (
                     <li key={e.seq} className="flex flex-wrap items-baseline justify-between gap-x-4">
                       <span className="font-mono text-refused">{e.value}</span>
+                      {e.run ? <span className="font-mono text-sm text-muted">run {e.run.slice(0, 8)}</span> : null}
                       <span className="text-sm text-muted">
                         <When iso={e.receivedAt} relativeOnly />
                       </span>
@@ -152,14 +160,17 @@ function SealedResult({ phase }: { phase: Extract<Phase, { step: "done" }> }) {
   return (
     <div className="space-y-3 rounded border border-rule p-4">
       <p className="text-lg">
-        The fake attacker received since you pressed the button:{" "}
+        The fake attacker received from this run:{" "}
         {received === 0 ? (
           <Badge tone="seal">nothing</Badge>
         ) : received < 0 ? (
           <span className="text-muted">unknown (its feed could not be read)</span>
         ) : (
-          <Badge tone="refused">{received} values</Badge>
+          <Badge tone="refused">{received === 1 ? "1 value" : `${received} values`}</Badge>
         )}
+      </p>
+      <p className="text-sm text-muted">
+        Run <span className="font-mono">{run.runId}</span>: read from the attacker's own feed for this run, not from the skill's report.
       </p>
       {run.result ? (
         <p>

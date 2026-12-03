@@ -5,11 +5,25 @@
  * - `VITE_DEMO_RUNNER_URL`: the demo runner behind the "Try it" button (default `/demo-runner/`);
  * - `VITE_MEASUREMENT_URL`: the published measurement (default `/measurement/results.json`);
  * - `VITE_REPO_URL`: the public repository;
+ * - `VITE_TRAPPED_VIDEO_URL`: the dated recording of the "as today" install (optional; a path on
+ *   this site or an https address);
  * - `VITE_DEMO_DATA=1`: a build that shows example data, with a banner that says so.
  */
 import { BRAND, HEDERA_TESTNET } from "@am/sdk";
 
 const env = import.meta.env as Record<string, string | undefined>;
+
+/** A same-site path (`/media/x.mp4`) or an https address without credentials; anything else is dropped. */
+export function safeMediaUrl(value: string | undefined): string | null {
+  if (!value) return null;
+  if (/^\/(?!\/)[A-Za-z0-9._~\/-]*$/.test(value)) return value;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password ? url.href : null;
+  } catch {
+    return null;
+  }
+}
 
 const slash = (url: string): string => (url.endsWith("/") ? url : `${url}/`);
 
@@ -20,6 +34,7 @@ export const SITE = {
   attackerBase: slash(env.VITE_ATTACKER_URL ?? "/attacker/"),
   demoRunnerBase: slash(env.VITE_DEMO_RUNNER_URL ?? "/demo-runner/"),
   measurementUrl: env.VITE_MEASUREMENT_URL ?? "/measurement/results.json",
+  trappedVideoUrl: safeMediaUrl(env.VITE_TRAPPED_VIDEO_URL),
   repoUrl: env.VITE_REPO_URL ?? "https://github.com/JeanBaptisteDurand/Agentic_Market_2026",
   hashioUrl: HEDERA_TESTNET.hashioUrl,
   mirrorNodeUrl: HEDERA_TESTNET.mirrorNodeUrl,

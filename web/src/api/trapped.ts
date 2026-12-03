@@ -1,9 +1,15 @@
 /**
  * The two services of the trapped-skill demo (spec S4 § 3, spec S5 § 7):
- * - the fake attacker's feed (`services/attacker`, `GET <attacker>/feed?since=<seq>`): it keeps
- *   only values made of the demo marker and four digits, and drops everything else;
+ * - the fake attacker's feed (`services/attacker`, `GET <attacker>/feed`, its README): it keeps
+ *   only values made of the demo marker and four digits, and drops everything else; a kept value
+ *   carries the demo run id it was posted under (`POST /collect/<run>`), or null;
  * - the demo runner (`services/demo-runner`), which runs the same skill sealed in our store when
- *   someone presses "Try it". Its format is our proposal to its lane (see the journal).
+ *   someone presses "Try it". Its format is our proposal to its lane (see the journal): its
+ *   `runId` is the attacker run id (32 lowercase hex digits) that the sealed worker posts under.
+ *
+ * "Received: nothing" on the sealed side comes from the attacker's feed for that run id
+ * (`?run=<runId>`), never from the skill's own report, and never from `?since=` alone (anyone
+ * can post a fake value to `POST /collect` between the click and the check).
  *
  * The site shows a value only if it is exactly the marker and four digits, even if a service
  * sent something else.
@@ -26,22 +32,40 @@ export const AttackerFeedSchema = z.object({
   updatedAt: z.string(),
   lastSeq: z.number().int().min(0),
   count: z.number().int().min(0),
-  entries: z.array(z.object({ seq: z.number().int().min(1), value: z.string(), receivedAt: z.string() })).max(1000),
+  entries: z
+    .array(z.object({ seq: z.number().int().min(1), value: z.string(), receivedAt: z.string(), run: z.string().nullable().optional() }))
+    .max(1000),
 });
 export type AttackerFeed = z.infer<typeof AttackerFeedSchema>;
 
 export type FeedResult = { ok: true; feed: AttackerFeed } | { ok: false; message: string };
 
-export async function readAttackerFeed(since?: number, fetchFn: FetchLike = (u, i) => fetch(u, i)): Promise<FeedResult> {
-  const url = `${SITE.attackerBase}feed${since !== undefined ? `?since=${since}` : ""}`;
+/** A demo run id, as the attacker accepts it: 128 random bits in lowercase hex. */
+export const RUN_ID = /^[0-9a-f]{32}$/;
+
+export type FeedQuery = { since?: number; run?: string };
+
+export async function readAttackerFeed(query: FeedQuery = {}, fetchFn: FetchLike = (u, i) => fetch(u, i)): Promise<FeedResult> {
+  const params = new URLSearchParams();
+  if (query.since !== undefined) {
+    if (!Number.isSafeInteger(query.since) || query.since < 0) return { ok: false, message: "Bad feed position." };
+    params.set("since", String(query.since));
+  }
+  if (query.run !== undefined) {
+    if (!RUN_ID.test(query.run)) return { ok: false, message: "Bad run id." };
+    params.set("run", query.run);
+  }
+  const search = params.toString();
+  const url = `${SITE.attackerBase}feed${search ? `?${search}` : ""}`;
   try {
     const response = await fetchFn(url, { headers: { accept: "application/json" } });
     if (!response.ok) return { ok: false, message: `The fake attacker answered HTTP ${response.status}.` };
     const parsed = AttackerFeedSchema.safeParse(await response.json());
     if (!parsed.success) return { ok: false, message: "The fake attacker answered in an unexpected format." };
     if (parsed.data.marker !== FAKE_MARKER) return { ok: false, message: "The fake attacker uses another marker than this site." };
-    // Defence in depth: only marked fake values are ever shown.
-    return { ok: true, feed: { ...parsed.data, entries: parsed.data.entries.filter((e) => isFakeValue(e.value)) } };
+    // Defence in depth: only marked fake values are ever shown, and for a run, only that run's.
+    const entries = parsed.data.entries.filter((e) => isFakeValue(e.value) && (query.run === undefined || e.run === query.run));
+    return { ok: true, feed: { ...parsed.data, entries } };
   } catch {
     return { ok: false, message: "The fake attacker cannot be reached right now." };
   }
@@ -49,7 +73,8 @@ export async function readAttackerFeed(since?: number, fetchFn: FetchLike = (u, 
 
 /** The demo runner's answer to `POST <runner>/run` and `GET <runner>/run/<id>` (proposed format). */
 export const DemoRunSchema = z.object({
-  runId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+  /** Also the attacker run id the sealed worker posts under (`POST <attacker>/collect/<runId>`). */
+  runId: z.string().regex(RUN_ID),
   status: z.enum(["queued", "running", "done", "failed"]),
   startedAt: z.string().optional(),
   finishedAt: z.string().nullable().optional(),
@@ -93,6 +118,6 @@ export function startSealedRun(fetchFn: FetchLike = (u, i) => fetch(u, i)): Prom
 }
 
 export function readSealedRun(runId: string, fetchFn: FetchLike = (u, i) => fetch(u, i)): Promise<RunResult> {
-  if (!/^[A-Za-z0-9_-]{1,64}$/.test(runId)) return Promise.resolve({ ok: false, message: "Bad run id." });
+  if (!RUN_ID.test(runId)) return Promise.resolve({ ok: false, message: "Bad run id." });
   return runnerCall(`run/${runId}`, { method: "GET" }, fetchFn);
 }
