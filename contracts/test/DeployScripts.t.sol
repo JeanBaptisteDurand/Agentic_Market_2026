@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.28;
+
+import {Test} from "forge-std/Test.sol";
+import {AgentVault} from "../src/AgentVault.sol";
+import {AgentVaultFactory} from "../src/AgentVaultFactory.sol";
+import {EnclaveRegistry} from "../src/EnclaveRegistry.sol";
+import {ReceiptVotes} from "../src/ReceiptVotes.sol";
+import {SkillRegistry} from "../src/SkillRegistry.sol";
+import {CreateVault} from "../script/CreateVault.s.sol";
+import {DeployPlatform} from "../script/DeployPlatform.s.sol";
+import {DeployVaultFactory} from "../script/DeployVaultFactory.s.sol";
+import {HederaTestnet} from "../script/HederaTestnet.sol";
+
+/// @notice Runs the deploy scripts in the local EVM, with throw-away keys derived from labels (never a real key),
+/// to check that they deploy, wire and configure what the README says. Nothing is broadcast to a network.
+contract DeployScriptsTest is Test {
+    address internal platform;
+    uint256 internal platformKey;
+    address internal vaultOwner;
+    uint256 internal vaultOwnerKey;
+
+    function setUp() public {
+        (platform, platformKey) = makeAddrAndKey("throw-away platform");
+        (vaultOwner, vaultOwnerKey) = makeAddrAndKey("throw-away vault owner");
+        vm.setEnv("PLATFORM_PRIVATE_KEY", vm.toString(platformKey));
+        vm.setEnv("VAULT_DEPLOYER_PRIVATE_KEY", vm.toString(vaultOwnerKey));
+        vm.setEnv("DCAP_VERIFIER_ADDRESS", vm.toString(makeAddr("automata verifier")));
+        vm.setEnv("MACHINE_VERIFIER_ADDRESS", vm.toString(makeAddr("machine verifier")));
+        vm.setEnv("SKILL_VERIFIER_ADDRESS", vm.toString(makeAddr("skill verifier")));
+        vm.warp(1_796_320_800); // 2026-12-03 18:00 UTC
+    }
+
+    function test_deployPlatform_deploysAndWiresTheRegistries() public {
+        (EnclaveRegistry enclaveRegistry, SkillRegistry skillRegistry, ReceiptVotes receiptVotes) =
+            new DeployPlatform().run();
+        assertEq(enclaveRegistry.owner(), platform);
+        assertEq(skillRegistry.owner(), platform);
+        assertEq(address(receiptVotes.registry()), address(enclaveRegistry));
+        assertEq(address(enclaveRegistry.skillRegistry()), address(skillRegistry));
+        assertEq(address(enclaveRegistry.identityRegistry()), HederaTestnet.ERC8004_IDENTITY);
+        assertEq(address(enclaveRegistry.validationRegistry()), HederaTestnet.ERC8004_VALIDATION);
+        assertEq(address(enclaveRegistry.dcapVerifier()), makeAddr("automata verifier"));
+        assertTrue(enclaveRegistry.isVerifier(makeAddr("machine verifier")));
+        assertEq(skillRegistry.verifier(), makeAddr("skill verifier"));
+        assertEq(enclaveRegistry.validity(), 8 days);
+    }
+
+    function test_createVault_fromTheExampleRulesFile() public {
+        (EnclaveRegistry enclaveRegistry,,) = new DeployPlatform().run();
+        vm.setEnv("ENCLAVE_REGISTRY_ADDRESS", vm.toString(address(enclaveRegistry)));
+        AgentVaultFactory factory = new DeployVaultFactory().run();
+        vm.setEnv("AGENT_VAULT_FACTORY_ADDRESS", vm.toString(address(factory)));
+        vm.setEnv("VAULT_RULES_FILE", "script/vault-rules.example.json");
+
+        AgentVault vault = AgentVault(new CreateVault().run());
+
+        assertTrue(factory.isVault(address(vault)));
+        assertEq(vault.owner(), vaultOwner, "the script's key is the owner");
+        assertEq(vault.policyOf(), keccak256(bytes(vm.readFile("script/vault-rules.example.json"))));
+        (bool listed, uint120 dailyCap, uint120 maxPerOp) = vault.limitOf(HederaTestnet.SAUCER_USDC);
+        assertTrue(listed);
+        assertEq(dailyCap, 2_000_000);
+        assertEq(maxPerOp, 500_000);
+        assertEq(vault.topUpToken(), HederaTestnet.USDC);
+        assertEq(vault.topUpDailyCap(), 400_000);
+        assertEq(vault.routerV2(), HederaTestnet.SAUCERSWAP_ROUTER_V2);
+        assertEq(vault.routerV1(), HederaTestnet.SAUCERSWAP_ROUTER_V1);
+        assertTrue(vault.isAllowedRecipient(HederaTestnet.SAUCERSWAP_ROUTER_V2));
+        assertTrue(vault.isAllowedRecipient(HederaTestnet.SAUCERSWAP_ROUTER_V1));
+        assertEq(vault.endsAt(), 1_797_033_600); // 2026-12-12 00:00 UTC
+        assertEq(vault.guardian(), address(0));
+    }
+
+    /// The deployment recorder (Node) finds the vault by its VaultCreated event: its topic must match.
+    function test_recorder_knowsTheVaultCreatedTopic() public view {
+        string memory recorder = vm.readFile("script/record-deployment.mjs");
+        string memory topic = vm.toString(AgentVaultFactory.VaultCreated.selector);
+        assertGt(vm.indexOf(recorder, topic), 0, "record-deployment.mjs has a stale VaultCreated topic");
+    }
+}
