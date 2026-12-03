@@ -24,7 +24,10 @@ export type FleetReads = {
   vault(vault: Address): Promise<VaultView>;
   tokenLimit(vault: Address, token: Address): Promise<{ listed: boolean; dailyCap: bigint; maxPerOp: bigint; spent: bigint }>;
   topUp(vault: Address): Promise<{ cap: bigint; spent: bigint }>;
-  request(vault: Address, id: bigint): Promise<{ action: number; token: Address; amount: bigint; approvedUntil: number; executed: boolean; requestedAt: number }>;
+  /** `requestOf(id)`: `agent` is the key that asked (only it can use the approval). */
+  request(vault: Address, id: bigint): Promise<{ action: number; token: Address; amount: bigint; approvedUntil: number; executed: boolean; requestedAt: number; agent: Address }>;
+  /** `pendingRequestOf(action)`: the only request of that action the owner can approve (0 = none). */
+  pendingRequest(vault: Address, action: number): Promise<bigint>;
   /** What remains of the owner's HIP-336 allowance to `spenderId` for `tokenId` (0 when none). */
   allowance(ownerId: string, spenderId: string, tokenId: string): Promise<bigint>;
   account(idOrAddress: string): Promise<{ accountId: string; hbarTinybars: bigint; tokens: Map<string, bigint> } | null>;
@@ -78,9 +81,10 @@ export function createFleetReads(options: { rpc: JsonRpcClient; mirror: MirrorNo
       return { cap, spent };
     },
     async request(vault, id) {
-      const r = await v<{ action: number; token: string; to: string; amount: bigint; requestedAt: bigint; approvedUntil: bigint; executed: boolean }>(vault, "requestOf", [id]);
-      return { action: r.action, token: low(r.token), amount: r.amount, approvedUntil: Number(r.approvedUntil), executed: r.executed, requestedAt: Number(r.requestedAt) };
+      const r = await v<{ action: number; token: string; to: string; amount: bigint; requestedAt: bigint; approvedUntil: bigint; executed: boolean; agent: string }>(vault, "requestOf", [id]);
+      return { action: r.action, token: low(r.token), amount: r.amount, approvedUntil: Number(r.approvedUntil), executed: r.executed, requestedAt: Number(r.requestedAt), agent: low(r.agent) };
     },
+    pendingRequest: (vault, action) => v<bigint>(vault, "pendingRequestOf", [action]),
     async allowance(ownerId, spenderId, tokenId) {
       const list = await mirror.getTokenAllowances(ownerId, { spenderId, tokenId });
       return list[0]?.amount ?? 0n;

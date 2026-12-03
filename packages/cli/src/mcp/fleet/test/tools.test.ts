@@ -60,10 +60,14 @@ describe("fleet_plan", () => {
         { token: "0x0000000000000000000000000000000000068cda", dailyCap: 400_000, maxPerOp: 400_000 },
       ],
       topUpDailyCap: 400_000,
-      recipients: ["0x0000000000000000000000000000000000004b40", "0x0000000000000000000000000000000000159398"],
+      recipients: [],
       routerV2: "0x0000000000000000000000000000000000159398",
       routerV1: "0x0000000000000000000000000000000000004b40",
       guardian: "0x0000000000000000000000000000000000000000",
+      swapRoutes: [
+        { venue: "V2", path: "0x0000000000000000000000000000000000001549000bb80000000000000000000000000000000000003ad2", minRate: 0 },
+        { venue: "V1", path: "0x00000000000000000000000000000000000015490000000000000000000000000000000000003ad2", minRate: 0 },
+      ],
     });
     expect(f.opened).toEqual([]);
     expect(f.ops).toEqual([]);
@@ -349,6 +353,24 @@ describe("fleet_approve and fleet_status", () => {
     expect(out).toMatchObject({ ok: true, agent: "dca-1", id: "3", message: "Approved 1.5 USDC for 30 minutes" });
     expect(f.ops.at(-1)).toMatchObject({ fn: "approve", args: [VAULT_ID, 3n] });
     expect(await tools.call("fleet_approve", { agent: "dca-1", id: "4" })).toMatchObject({ ok: false, error: { code: "invalid-input" } });
+    expect(f.confirmRequests.at(-1)!.message).toMatch(/one swap of 1\.5 USDC \(the exact route and minimum output the agent asked\)/);
+  });
+
+  it("refuses, before any signature, a replaced request, one over 1 hour old, one from a former agent", async () => {
+    const f = fakeFleet();
+    const { tools } = await launched(f);
+    const before = f.confirmRequests.length;
+    // Request 2 is older than the pending request 3 of the same action.
+    expect(await tools.call("fleet_approve", { agent: "dca-1", id: "2" })).toMatchObject({ ok: false, error: { code: "invalid-input", message: expect.stringMatching(/replaced by a newer request/) } });
+    const reads = f.deps.reads!;
+    const request = reads.request.bind(reads);
+    reads.request = async (vault, id) => ({ ...(await request(vault, id)), agent: "0x00000000000000000000000000000000000000aa" });
+    expect(await tools.call("fleet_approve", { agent: "dca-1", id: "3" })).toMatchObject({ ok: false, error: { message: expect.stringMatching(/former agent/) } });
+    reads.request = request;
+    f.advance(3_601_000);
+    expect(await tools.call("fleet_approve", { agent: "dca-1", id: "3" })).toMatchObject({ ok: false, error: { message: expect.stringMatching(/more than 1 hour old/) } });
+    expect(f.confirmRequests.length).toBe(before);
+    expect(f.ops.some((o) => o.fn === "approve")).toBe(false);
   });
 
   it("builds the status from the chain when the indexer is not there", async () => {

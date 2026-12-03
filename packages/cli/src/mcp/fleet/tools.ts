@@ -36,9 +36,11 @@ import {
   parseUsdc,
   rulesHashOfText,
   SetRulesMessageSchema,
+  swapRouteMinRate,
   templateLabel,
   toLongZeroAddress,
   truncateCodePoints,
+  VAULT_REQUEST_TTL_SECONDS,
   verifyBirthCertificate,
   type AgentsJsonAgent,
   type Deployments,
@@ -52,7 +54,7 @@ import {
 } from "@am/sdk";
 import { encodeFunctionData, type Hex } from "viem";
 import type { z } from "zod";
-import { VAULT_FACTORY_ABI, VAULT_OWNER_ABI } from "./abi.ts";
+import { VAULT_ACTION, VAULT_FACTORY_ABI, VAULT_OWNER_ABI, VAULT_VENUE } from "./abi.ts";
 import {
   FleetFileError,
   readAgentsFile,
@@ -154,6 +156,7 @@ function vaultConfig(rules: VaultRules, rulesHash: Hex) {
     endsAt: BigInt(rules.endsAt),
     guardian: rules.guardian as Address,
     rulesHash,
+    swapRoutes: rules.swapRoutes.map((r) => ({ venue: VAULT_VENUE[r.venue], path: r.path as Hex, minRate: swapRouteMinRate(r) })),
   };
 }
 
@@ -853,9 +856,23 @@ export function createFleetTools(deps: FleetDeps) {
     }
     if (request.requestedAt === 0) return fail("invalid-input", `The vault has no request ${input.id}.`);
     if (request.executed) return fail("invalid-input", `Request ${input.id} was already used.`);
+    // The vault's own conditions (AgentVault.approve), checked before anything is signed.
+    let current: Awaited<ReturnType<FleetReads["vault"]>>;
+    let pending: bigint;
+    try {
+      [current, pending] = await Promise.all([env.reads.vault(vaultAddress), env.reads.pendingRequest(vaultAddress, request.action)]);
+    } catch (e) {
+      return failFrom(e, "Reading the request");
+    }
+    if (pending !== BigInt(input.id)) return fail("invalid-input", `Request ${input.id} was replaced by a newer request of the agent: approve the latest one.`);
+    if (request.agent.toLowerCase() !== current.agent.toLowerCase()) return fail("invalid-input", `Request ${input.id} comes from a former agent key: it cannot be approved.`);
+    if (Math.floor(deps.now() / 1000) > request.requestedAt + VAULT_REQUEST_TTL_SECONDS) {
+      return fail("invalid-input", `Request ${input.id} is more than 1 hour old: the agent must ask again.`);
+    }
     const amount = formatUsdc(request.amount);
+    const what = request.action === VAULT_ACTION.swap ? `one swap of ${amount} USDC (the exact route and minimum output the agent asked)` : `one spend of ${amount} USDC`;
     const refusal = await confirmSpend(deps, {
-      message: `Approve request ${input.id} of ${agent.id}: one spend of ${amount} USDC, valid for 30 minutes. The vault and the allowances still cap it. Hedera testnet.`,
+      message: `Approve request ${input.id} of ${agent.id}: ${what}, valid for 30 minutes. The vault and the allowances still cap it. Hedera testnet.`,
       requiredField: { kind: "type-exact", name: "amount", title: `Type the amount to approve (${amount})`, mustEqual: amount },
     });
     if (refusal !== null) return refusal;

@@ -171,7 +171,17 @@ export function fakeFleet(options: { confirm?: (request: ConfirmRequest) => Prom
     },
     tokenLimit: async () => ({ listed: true, dailyCap: 2_000_000n, maxPerOp: 500_000n, spent: 500_000n }),
     topUp: async () => ({ cap: 400_000n, spent: 90_000n }),
-    request: async (_vault, id) => ({ action: 2, token: "0x0000000000000000000000000000000000001549", amount: id === 3n ? 1_500_000n : 0n, approvedUntil: 0, executed: false, requestedAt: id === 3n ? 1_796_319_000 : 0 }),
+    // Request 3: the latest swap request of the registered agent, made at the start of the test.
+    request: async (_vault, id) => ({
+      action: 2,
+      token: "0x0000000000000000000000000000000000001549",
+      amount: id === 3n ? 1_500_000n : 0n,
+      approvedUntil: 0,
+      executed: false,
+      requestedAt: id === 3n || id === 2n ? Math.floor(START_MS / 1000) : 0,
+      agent: AGENT,
+    }),
+    pendingRequest: async (_vault, action) => (action === 2 ? 3n : 0n),
     allowance: async (_owner, spender, token) => allowances.get(`${spender}|${token}`) ?? 0n,
     async account(id) {
       if (id === OWNER_ACCOUNT) return { accountId: OWNER_ACCOUNT, hbarTinybars: 100n * 100_000_000n, tokens: new Map([["0.0.5449", 50_000_000n]]) };
