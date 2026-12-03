@@ -1,0 +1,12 @@
+{
+  "name": "sealcell-video-cut",
+  "imageVersion": "0.1.0",
+  "enclaveRegistry": "TODO: EnclaveRegistry address from deployments/hedera-testnet.json",
+  "skillRegistry": "TODO: SkillRegistry address from deployments/hedera-testnet.json",
+  "gateImage": "TODO: <registry>/sealcell-skill-gate@sha256:<digest>",
+  "workerImage": "TODO: the worker image the verifier built (I13), <registry>/video-cut-worker@sha256:<digest>",
+  "gatewayUrl": "TODO: https://<the inference gateway>",
+  "manifest": "skills/video-cut/manifest.json",
+  "facilitatorUrls": ["https://api.testnet.blocky402.com", "https://x402.org/facilitator", "https://testnet.facilitator.launa.dev"],
+  "limits": { "memory": "1536m", "cpus": 1.5, "pids": 256, "inSize": "96m", "outSize": "256m" }
+}
