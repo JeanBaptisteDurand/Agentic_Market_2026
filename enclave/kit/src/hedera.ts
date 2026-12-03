@@ -33,7 +33,7 @@ export type FundingTransfer = {
 export interface HederaOps {
   /** The account Hedera created for this EVM address; null while the operator has not funded it. */
   findAccount(evmAddress: string): Promise<{ accountId: string; balanceTinybars: bigint } | null>;
-  /** The first HBAR transfer to the account (the operator's 25 HBAR). */
+  /** The operator's 25 HBAR: the first HBAR credit to the account of at least that amount (smaller gifts are ignored). */
   findFunding(accountId: string): Promise<FundingTransfer | null>;
   /** Creates a topic paid and signed by the machine, with its key as submit key (the first one completes the account). */
   createTopic(accountId: string, memo: string): Promise<{ topicId: string; txId: string }>;
@@ -52,8 +52,13 @@ const MirrorTransactionsSchema = z.object({
   ),
 });
 
+/** The operator's funding at admission (spec S2 § 3): 25 HBAR. */
+export const MACHINE_FUNDING_MIN_TINYBARS = 2_500_000_000n;
+
 export type HederaOpsOptions = {
   keys: MachineKeys;
+  /** The least credit taken as the operator's funding (tinybars); default 25 HBAR. */
+  minFundingTinybars?: bigint;
   mirrorBaseUrl?: string;
   fetch?: (url: string, init?: RequestInit) => Promise<Response>;
   /** Max fee per transaction, tinybars (default 2 HBAR). */
@@ -86,14 +91,17 @@ export function createHederaOps(options: HederaOpsOptions): HederaOps {
       return { accountId: account.account, balanceTinybars: account.balanceTinybars };
     },
     async findFunding(accountId) {
-      const url = `${mirrorBaseUrl}/api/v1/transactions?account.id=${accountId}&type=credit&transactiontype=CRYPTOTRANSFER&order=asc&limit=10`;
+      // the machine's address is public: anyone may send it a few tinybars first; only a credit of
+      // at least the funding amount is the operator's
+      const min = options.minFundingTinybars ?? MACHINE_FUNDING_MIN_TINYBARS;
+      const url = `${mirrorBaseUrl}/api/v1/transactions?account.id=${accountId}&type=credit&transactiontype=CRYPTOTRANSFER&order=asc&limit=100`;
       const response = await fetchFn(url, { headers: { accept: "application/json" } });
       if (!response.ok) return null;
       const parsed = MirrorTransactionsSchema.safeParse(await response.json());
       if (!parsed.success) return null;
       for (const tx of parsed.data.transactions) {
         if (tx.result !== "SUCCESS") continue;
-        const credit = tx.transfers?.find((t) => t.account === accountId && BigInt(t.amount) > 0n);
+        const credit = tx.transfers?.find((t) => t.account === accountId && BigInt(t.amount) >= min);
         if (!credit) continue;
         return { txId: dashTransactionId(tx.transaction_id), tinybars: BigInt(credit.amount), at: Number(tx.consensus_timestamp.split(".")[0]) };
       }
