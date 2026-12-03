@@ -37,6 +37,13 @@ export const LIMITS = {
    * frames grow past the size its header declares (a new H.264 SPS mid-stream).
    */
   maxInputPixels: 4096 * 4096,
+  /**
+   * Decoded pixels the render may hold at once. It opens one decoder per segment, and each keeps
+   * a dozen frames or so of its clip's size, so the segments' frame sizes add up to at most twenty
+   * 1080p frames: 20 cuts of 1080p clips, 11 of 1440p, 5 of 4K UHD, 2 of 4096x4096. About 1.1 GiB
+   * for the whole worker at this budget (measured in the image, ffmpeg 7.1).
+   */
+  maxDecodePixels: 20 * 1920 * 1080,
   maxInputFps: 120,
   /** Scene changes reported per clip by the analysis. */
   maxScenesPerClip: 30,

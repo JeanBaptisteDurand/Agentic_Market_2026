@@ -14,7 +14,7 @@ import { analyzeClip } from "./analyze.ts";
 import { WorkerError } from "./errors.ts";
 import { type Toolbox, runChecked } from "./exec.ts";
 import { fitPlan } from "./fit.ts";
-import { type ValidJob, parseJob } from "./job.ts";
+import { type ValidJob, decodePixels, parseJob } from "./job.ts";
 import { placeTexts } from "./overlays.ts";
 import { type ClipFile, resolveClip } from "./paths.ts";
 import { type Probe, ffmpegVersion, probeClip, probeDuration } from "./probe.ts";
@@ -151,6 +151,13 @@ async function render(
     }
     durations.set(segment.clip, probe.durationSeconds);
   });
+  const sizes = new Map([...clips].map(([name, { probe }]) => [name, probe]));
+  if (decodePixels(plan.segments, sizes) > LIMITS.maxDecodePixels) {
+    throw new WorkerError(
+      "INPUT_TOO_LARGE",
+      `plan: its segments decode more than ${LIMITS.maxDecodePixels} pixels at once (use fewer segments or smaller clips)`,
+    );
+  }
 
   const { fps } = OUTPUT;
   const frame = OUTPUT.sizes[job.resolution];

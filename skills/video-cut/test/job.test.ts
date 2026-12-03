@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { LIMITS } from "../src/limits.ts";
 import { WorkerError } from "../src/worker/errors.ts";
-import { parseJob, validateJob } from "../src/worker/job.ts";
+import { decodePixels, parseJob, validateJob } from "../src/worker/job.ts";
 import { checkClipName, sniffContainer } from "../src/worker/paths.ts";
 
 const plan = { segments: [{ clip: "a.mp4", from: 0, to: 3 }] };
@@ -105,6 +105,22 @@ describe("validateJob", () => {
       { requirePlan: true },
     );
     expect(job.cues).toEqual([{ start: 1, end: 2, text: "Hi" }]);
+  });
+});
+
+describe("decodePixels", () => {
+  it("adds up the frame size of each segment's clip, one decoder per segment", () => {
+    const sizes = new Map([
+      ["a.mp4", { width: 1920, height: 1080 }],
+      ["b.mov", { width: 3840, height: 2160 }],
+    ]);
+    const segments = [{ clip: "a.mp4" }, { clip: "b.mov" }, { clip: "a.mp4" }, { clip: "unknown.mp4" }];
+    expect(decodePixels(segments, sizes)).toBe(2 * 1920 * 1080 + 3840 * 2160);
+    // the budget: twenty 1080p segments, five of 4K UHD, two of the largest frames
+    expect(decodePixels(Array(20).fill({ clip: "a.mp4" }), sizes)).toBe(LIMITS.maxDecodePixels);
+    expect(decodePixels(Array(5).fill({ clip: "b.mov" }), sizes)).toBeLessThanOrEqual(LIMITS.maxDecodePixels);
+    expect(2 * LIMITS.maxInputPixels).toBeLessThanOrEqual(LIMITS.maxDecodePixels);
+    expect(3 * LIMITS.maxInputPixels).toBeGreaterThan(LIMITS.maxDecodePixels);
   });
 });
 

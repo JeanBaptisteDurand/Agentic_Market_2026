@@ -7,7 +7,7 @@ import { z } from "zod";
 import { CLIP_NAME_PATTERN, LIMITS, SKILL_NAME } from "../limits.ts";
 import type { ClipMetadata, Plan, Segment } from "../types.ts";
 import { WorkerError } from "../worker/errors.ts";
-import { validatePlan } from "../worker/job.ts";
+import { decodePixels, validatePlan } from "../worker/job.ts";
 import { toDisplayText } from "../worker/text.ts";
 
 export type PlanParseErrorCode =
@@ -16,6 +16,7 @@ export type PlanParseErrorCode =
   | "BAD_SHAPE"
   | "UNKNOWN_CLIP"
   | "BAD_TIMES"
+  | "TOO_MANY_SEGMENTS"
   | "INVALID_PLAN"
   | "BAD_ANALYSIS";
 
@@ -79,6 +80,10 @@ export function parsePlanAnswer(answer: string, context: { clips: readonly ClipM
     if (caption.length > 0) segment.caption = caption;
     return segment;
   });
+  const sizes = new Map(context.clips.map((clip) => [clip.name, clip]));
+  if (decodePixels(segments, sizes) > LIMITS.maxDecodePixels) {
+    throw new PlanParseError("TOO_MANY_SEGMENTS", "segments: too many for the clips' frame size");
+  }
   try {
     return validatePlan(
       { segments },

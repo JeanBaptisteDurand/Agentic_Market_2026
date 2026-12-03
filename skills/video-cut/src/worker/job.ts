@@ -122,6 +122,23 @@ export function validatePlan(raw: unknown, clips: readonly string[]): Plan {
   return { segments };
 }
 
+/** A clip's frame size, by clip name. */
+export type FrameSizes = ReadonlyMap<string, { width: number; height: number }>;
+
+/**
+ * Pixels the render's decoders hold at once: it opens one decoder per segment, each with frames
+ * of its clip's size (compared with `LIMITS.maxDecodePixels`). A clip missing from `sizes` counts
+ * as nothing: `validatePlan` refuses it.
+ */
+export function decodePixels(segments: readonly Pick<Segment, "clip">[], sizes: FrameSizes): number {
+  let total = 0;
+  for (const segment of segments) {
+    const size = sizes.get(segment.clip);
+    if (size) total += size.width * size.height;
+  }
+  return total;
+}
+
 /** A caption as it will be drawn (display text on one line), or null when absent or empty. */
 function checkCaption(value: unknown, where: string): string | null {
   if (value === undefined) return null;

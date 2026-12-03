@@ -22,6 +22,7 @@ export {
   type PlanModelRequest,
   type PlanPromptInput,
   buildPlanPrompt,
+  maxSegmentsFor,
   sanitizeInstruction,
 } from "./plan/prompt.ts";
 export {
@@ -34,5 +35,5 @@ export {
 } from "./plan/parse.ts";
 export { fallbackPlan } from "./plan/fallback.ts";
 export { type PlanModelClient, type PlanResult, makePlan } from "./plan/make.ts";
-export { parseJob, validateJob, validatePlan } from "./worker/job.ts";
+export { type FrameSizes, decodePixels, parseJob, validateJob, validatePlan } from "./worker/job.ts";
 export { WorkerError } from "./worker/errors.ts";

@@ -15,6 +15,7 @@ import {
   grayFrame,
   makeClips,
   makeGrowingClip,
+  makePlainClip,
   probeSeconds,
   probeStreams,
   sha256File,
@@ -64,6 +65,7 @@ describe.skipIf(!HAS_FFMPEG)("worker (ffmpeg)", () => {
     clipsDir = path.join(root, "clips");
     makeClips(clipsDir);
     makeGrowingClip(clipsDir, "grow.mkv");
+    makePlainClip(clipsDir, "wide.mp4", "2560x1440", 10, 1);
   });
 
   afterAll(() => {
@@ -300,6 +302,17 @@ describe.skipIf(!HAS_FFMPEG)("worker (ffmpeg)", () => {
           cpSync(path.join(clipsDir, "a.mp4"), path.join(base, "outside.mp4"));
           symlinkSync(path.join(base, "outside.mp4"), path.join(inDir, "link.mp4"));
         },
+      },
+      {
+        // 12 decoders of 2560x1440 frames: more than twenty 1080p frames at once
+        name: "more segments than the decode budget allows for the clip's frame size",
+        job: {
+          clips: ["wide.mp4"],
+          targetSeconds: 6,
+          plan: { segments: Array.from({ length: 12 }, () => ({ clip: "wide.mp4", from: 0, to: 0.6 })) },
+        },
+        code: "INPUT_TOO_LARGE",
+        setup: (inDir) => cpSync(path.join(clipsDir, "wide.mp4"), path.join(inDir, "wide.mp4")),
       },
       { name: "no plan", job: { clips: ["a.mp4"] }, code: "INVALID_JOB" },
       { name: "not JSON", job: "{ clips: [", code: "INVALID_JOB" },

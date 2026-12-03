@@ -55,6 +55,15 @@ export function makeClips(dir: string): void {
   ]);
 }
 
+/** A video-only H.264 clip of any size, rate and length (testsrc). */
+export function makePlainClip(dir: string, name: string, size: string, rate: number, seconds: number): void {
+  mkdirSync(dir, { recursive: true });
+  ffmpeg([
+    "-f", "lavfi", "-i", `testsrc=size=${size}:rate=${rate}:duration=${seconds}`,
+    "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", path.join(dir, name),
+  ]);
+}
+
 /**
  * A Matroska clip whose header says 320x240 but whose frames grow to 4112x4112 (more pixels
  * than 4096x4096) at 2 s, through a second H.264 SPS in the stream: ffprobe reports the small

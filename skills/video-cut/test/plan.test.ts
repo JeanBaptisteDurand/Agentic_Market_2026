@@ -9,6 +9,7 @@ import {
   buildPlanPrompt,
   fallbackPlan,
   makePlan,
+  maxSegmentsFor,
   parsePlanAnswer,
   readAnalysis,
   sanitizeInstruction,
@@ -38,9 +39,21 @@ const clips: ClipMetadata[] = [
   },
 ];
 
-function parseCode(answer: string): string | undefined {
+/** Three clips with the largest frames the worker accepts: two segments at most. */
+const bigClips: ClipMetadata[] = ["big-1.mov", "big-2.mov", "big-3.mov"].map((name) => ({
+  name,
+  durationSeconds: 10,
+  width: 4096,
+  height: 4096,
+  fps: 30,
+  hasAudio: false,
+  scenes: [],
+  loudnessDb: [],
+}));
+
+function parseCode(answer: string, context: readonly ClipMetadata[] = clips): string | undefined {
   try {
-    parsePlanAnswer(answer, { clips });
+    parsePlanAnswer(answer, { clips: context });
   } catch (error) {
     return error instanceof PlanParseError ? error.code : "not a PlanParseError";
   }
@@ -65,6 +78,7 @@ describe("buildPlanPrompt", () => {
     expect(request.messages[0]).toEqual({ role: "system", content: PLAN_SYSTEM_PROMPT });
     const user = request.messages[1]?.content ?? "";
     expect(user).toContain("TARGET_SECONDS: 30");
+    expect(user).toContain("MAX_SEGMENTS: 20");
     expect(user).toContain('"name":"beach.mp4","durationSeconds":20,"hasAudio":true,"scenes":[4.5,12]');
     expect(user).toContain("<<<\nUpbeat, show the beach first\n>>>");
   });
@@ -80,6 +94,16 @@ describe("buildPlanPrompt", () => {
     expect(user.match(/<<</g)).toHaveLength(1);
     expect(user.match(/>>>/g)).toHaveLength(1);
     expect(sanitizeInstruction("  a\t\tb  ")).toBe("a b");
+  });
+
+  it("asks for fewer segments when frames are large, so that any plan fits the decode budget", () => {
+    const sized = (width: number, height: number) => ({ width, height });
+    expect(maxSegmentsFor([sized(1920, 1080), sized(1280, 720)])).toBe(20);
+    expect(maxSegmentsFor([sized(2560, 1440)])).toBe(11);
+    expect(maxSegmentsFor([sized(1280, 720), sized(3840, 2160)])).toBe(5);
+    expect(maxSegmentsFor([sized(4096, 4096)])).toBe(2);
+    const user = buildPlanPrompt({ clips: bigClips, instruction: "" }).messages[1]?.content ?? "";
+    expect(user).toContain("MAX_SEGMENTS: 2");
   });
 });
 
@@ -117,6 +141,14 @@ describe("parsePlanAnswer", () => {
     expect(parseCode(JSON.stringify({ segments: [{ clip: "city.mov", from: 0, to: 9 }] }))).toBe("BAD_TIMES");
     expect(parseCode(JSON.stringify({ segments: [{ clip: "city.mov", from: 5, to: 2 }] }))).toBe("BAD_TIMES");
     expect(parseCode(JSON.stringify({ segments: [{ clip: "city.mov", from: 2, to: 2.2 }] }))).toBe("BAD_TIMES");
+  });
+
+  it("refuses more segments than the decode budget allows for the clips' frame size", () => {
+    const cut = (clip: string) => ({ clip, from: 0, to: 3 });
+    expect(parseCode(JSON.stringify({ segments: [cut("big-1.mov"), cut("big-2.mov")] }), bigClips)).toBeUndefined();
+    expect(
+      parseCode(JSON.stringify({ segments: [cut("big-1.mov"), cut("big-2.mov"), cut("big-1.mov")] }), bigClips),
+    ).toBe("TOO_MANY_SEGMENTS");
   });
 
   it("pulls a slightly late end back to the clip's end and cleans captions", () => {
@@ -177,6 +209,10 @@ describe("fallbackPlan", () => {
     });
     expect(fallbackPlan(clips, 30)).toEqual(plan);
     expect(() => validateJob({ clips: ["beach.mp4", "city.mov"], plan }, { requirePlan: true })).not.toThrow();
+  });
+
+  it("keeps the clips whose frames fit the decode budget, in order", () => {
+    expect(fallbackPlan(bigClips, 30).segments.map((segment) => segment.clip)).toEqual(["big-1.mov", "big-2.mov"]);
   });
 });
 

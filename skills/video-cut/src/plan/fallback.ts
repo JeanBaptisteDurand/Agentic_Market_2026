@@ -7,10 +7,18 @@ import type { ClipMetadata, Plan, Segment } from "../types.ts";
 
 /**
  * Gives each clip an equal share of the target, starting at the scene change (or 0) whose
- * stretch is the loudest; the worker then fits the total to the target exactly.
+ * stretch is the loudest; the worker then fits the total to the target exactly. Clips are
+ * taken in order while their frames fit the render's decode budget (one segment each).
  */
 export function fallbackPlan(clips: readonly ClipMetadata[], targetSeconds: number = LIMITS.defaultTargetSeconds): Plan {
-  const usable = clips.filter((clip) => clip.durationSeconds >= LIMITS.minSegmentSeconds + 1 / OUTPUT.fps);
+  const usable: ClipMetadata[] = [];
+  let pixels = 0;
+  for (const clip of clips) {
+    if (clip.durationSeconds < LIMITS.minSegmentSeconds + 1 / OUTPUT.fps) continue;
+    if (pixels + clip.width * clip.height > LIMITS.maxDecodePixels) continue;
+    usable.push(clip);
+    pixels += clip.width * clip.height;
+  }
   if (usable.length === 0) throw new Error("fallbackPlan: no clip is long enough");
   const share = Math.max(LIMITS.minSegmentSeconds, targetSeconds / usable.length);
   const segments = usable.map((clip): Segment => {
