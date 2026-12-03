@@ -83,6 +83,11 @@ export type X402Payer = {
    * failed. A network error before any 402 is thrown as it is.
    */
   fetchPaying(url: string, init: RequestInit, expectation: PaymentExpectation): Promise<PaidResponse>;
+  /**
+   * Gives a payment back to the day's count when the machine answered an error without
+   * settling it (no settlement header): the kit settles only after a successful run.
+   */
+  releaseUnsettled(record: PaymentRecord): Promise<boolean>;
 };
 
 type CallState = {
@@ -101,6 +106,11 @@ export function createX402Payer(options: {
   const baseFetch = options.fetch ?? globalThis.fetch;
 
   return {
+    async releaseUnsettled(record) {
+      if (record.transactionId !== null) return false;
+      await options.guard.release(record.day, record.amount);
+      return true;
+    },
     async fetchPaying(url, init, expectation) {
       const state: CallState = { refusal: null, reserved: null, signingFailed: false };
       const refuse = (code: PaymentRefusalCode, message: string) => {

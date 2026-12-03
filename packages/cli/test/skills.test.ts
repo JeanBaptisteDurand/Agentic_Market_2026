@@ -243,6 +243,16 @@ describe("skill_run", () => {
     await t.session.close();
   });
 
+  it("gives the payment back to today's caps when the skill fails without settling", async () => {
+    const t = await installed({ behaviour: { respond: () => ({ status: 500, body: { error: "the worker failed" } }) } });
+    const result = await call(t.session.client, "skill_run", { id: "video-cut", files: [t.clip] });
+    expect(result.structured.error?.code).toBe("skill-failed");
+    expect(t.sign).toHaveBeenCalledTimes(1);
+    expect(await t.guard.spentToday()).toBe(0n);
+    expect(await t.receipts.all()).toEqual([]);
+    await t.session.close();
+  });
+
   it("I1: a skill machine that is not admitted gets nothing", async () => {
     const t = await installed({ admitted: false });
     const result = await call(t.session.client, "skill_run", { id: "video-cut", files: [t.clip] });

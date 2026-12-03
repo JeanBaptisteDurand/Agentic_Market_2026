@@ -6,7 +6,7 @@
  *   the admitted key, the answer opened, its receipt checked and kept, the counters updated.
  * No silent fallback: when the gateway refuses or fails, the client gets a clear error.
  */
-import { toLongZeroAddress } from "@am/sdk";
+import { BRAND, hashBody, toLongZeroAddress } from "@am/sdk";
 import { z } from "zod";
 import type { ChainReads } from "../chain.ts";
 import { isSoldModel, soldModels } from "../config.ts";
@@ -106,7 +106,30 @@ export type GatewayStatus = {
   receiptProblems: number;
 };
 
-export type PayerHandle = { payer: X402Payer; address: `0x${string}`; accountId: string };
+export type PayerHandle = {
+  payer: X402Payer;
+  address: `0x${string}`;
+  accountId: string;
+  /** EIP-191 signature by the init wallet: the credit token's proof of possession (optional). */
+  signMessage?: (message: string) => Promise<`0x${string}`>;
+};
+
+/** The pack id inside a credit token (`<base64url of canonical JSON>.<signature>`); null when it is not readable. */
+export function creditPackId(token: string): string | null {
+  const dot = token.lastIndexOf(".");
+  if (dot <= 0) return null;
+  try {
+    const fields = JSON.parse(Buffer.from(token.slice(0, dot), "base64url").toString("utf8")) as { id?: unknown };
+    return typeof fields.id === "string" && /^[0-9a-f]{32}$/.test(fields.id) ? fields.id : null;
+  } catch {
+    return null;
+  }
+}
+
+/** What the payer signs to prove it holds the token, for one request body (the gateway's `x-credit-proof`). */
+export function creditProofMessage(packId: string, body: unknown): string {
+  return `${BRAND.name} credit v1\n${packId}\n${hashBody(JSON.stringify(body ?? null))}`;
+}
 
 export type GatewayDeps = {
   gatewayUrl: string;
@@ -204,7 +227,10 @@ export function createGatewayClient(deps: GatewayDeps): GatewayClient {
       if (error instanceof PaymentRefusedError) throw new BridgeError(402, error.code, error.message);
       throw new BridgeError(502, "gateway-unreachable", "the gateway did not answer the credit purchase; no other provider is tried");
     }
-    if (!paid.response.ok) throw new BridgeError(502, "credit-error", `the gateway did not sell a credit pack (HTTP ${paid.response.status}); no other provider is tried`);
+    if (!paid.response.ok) {
+      if (paid.payment) await handle.payer.releaseUnsettled(paid.payment);
+      throw new BridgeError(502, "credit-error", `the gateway did not sell a credit pack (HTTP ${paid.response.status}); no other provider is tried`);
+    }
     const parsed = CreditResponseSchema.safeParse(await paid.response.json().catch(() => null));
     if (!parsed.success) throw new BridgeError(502, "credit-error", "the gateway's credit token is malformed");
     const c = parsed.data;
@@ -244,11 +270,14 @@ export function createGatewayClient(deps: GatewayDeps): GatewayClient {
 
       for (let attempt = 0; attempt < 2; attempt++) {
         const credit = await ensureCredit(model, machine, handle);
+        // Proof of possession: a stolen token is useless without the init wallet's signature.
+        const packId = creditPackId(credit.token);
+        const proof = packId !== null && handle.signMessage ? await handle.signMessage(creditProofMessage(packId, forwarded)) : null;
         const message = await sealInner(machine.hpkePublicKey, {
           v: 1,
           method: "POST",
           path,
-          headers: { "x-credit-token": credit.token, ...headers },
+          headers: { "x-credit-token": credit.token, ...(proof !== null ? { "x-credit-proof": proof } : {}), ...headers },
           body: forwarded,
         });
         await deps.leaks.recordEncrypted(machine, message.plaintext.length);
@@ -274,6 +303,10 @@ export function createGatewayClient(deps: GatewayDeps): GatewayClient {
           inner = await openInner(message, new Uint8Array(await response.arrayBuffer()));
         } catch (error) {
           throw new BridgeError(502, "gateway-error", error instanceof Error ? error.message : "the gateway's answer cannot be read");
+        }
+        if (inner.status >= 400 && (inner.receipt === null || inner.receipt === undefined)) {
+          // An error answer is not paid: no receipt, and the pack keeps its request.
+          return { status: inner.status, body: inner.body, receipt: { ok: false, reason: "unpaid error answer" } };
         }
         const receipt = await checkReceipt(inner.receipt, { signer: machine.address, role: "inference", payer: handle.address, sent: message, sentBody: forwarded });
         if (receipt.ok) {

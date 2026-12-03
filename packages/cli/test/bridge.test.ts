@@ -13,6 +13,7 @@ import {
   GATEWAY_AGENT_ID,
   PAYER_ACCOUNT,
   addMachine,
+  creditToken,
   emptyWorld,
   fakeChain,
   fakeSigner,
@@ -76,7 +77,7 @@ async function setup(options: { admitted?: boolean; configureKey?: boolean; beha
     fetch: machine.fetchFn,
     reads,
     accountOf: async () => GATEWAY_ACCOUNT,
-    getPayer: async () => ({ payer, address: payerAddress, accountId: PAYER_ACCOUNT }),
+    getPayer: async () => ({ payer, address: payerAddress, accountId: PAYER_ACCOUNT, signMessage: (message: string) => testAccount("payer").signMessage({ message }) }),
     ...(options.now ? { now: options.now } : {}),
   });
   const host = `127.0.0.1:${config.bridgePort}`;
@@ -151,7 +152,8 @@ describe("the bridge relays through the seal", () => {
     expect(t.machine.log.sealedCalls).toHaveLength(2);
     const call = t.machine.log.sealedCalls[0] as SealedCall;
     expect(call.path).toBe("/v1/chat/completions");
-    expect(call.headers).toEqual({ "x-credit-token": "credit-token-1" });
+    expect(call.headers["x-credit-token"]).toBe(creditToken(1));
+    expect(t.machine.log.proofs).toEqual([true, true]); // proof of possession, signed by the init wallet
     expect(call.body).toEqual({ model: "deepseek/deepseek-v4.1-flash-1017", messages: [{ role: "user", content: "Say hello" }], temperature: 0.7 });
 
     const lines = (await readFile(configPath(t.config.configDir, "receipts"), "utf8")).trim().split("\n");
@@ -164,7 +166,7 @@ describe("the bridge relays through the seal", () => {
     expect(status.leaks.sentEncryptedToVerifiedBytes).toBeGreaterThan(0);
     expect(status.spend).toMatchObject({ spentToday: "0.15", dailyCap: "1", perCallCap: "0.20" });
     expect(status.machines).toMatchObject({ verified: 1, gateway: { account: GATEWAY_ACCOUNT, admitted: true } });
-    expect(JSON.stringify(status)).not.toContain("credit-token");
+    expect(JSON.stringify(status)).not.toContain(creditToken(1).slice(0, 20));
   });
 
   it("re-emits a complete OpenAI answer as SSE when the client asked for a stream", async () => {
@@ -201,7 +203,8 @@ describe("the bridge relays through the seal", () => {
     expect(JSON.parse(toolDelta.delta.partial_json)).toEqual({ file_path: "README.md" });
     expect(events.find((e) => e.type === "message_delta").delta.stop_reason).toBe("tool_use");
     const headers = t.machine.log.sealedCalls[0]?.headers ?? {};
-    expect(headers).toEqual({ "x-credit-token": "credit-token-1", "anthropic-version": "2023-06-01", "anthropic-beta": "tools-2025" });
+    expect(Object.keys(headers).sort()).toEqual(["anthropic-beta", "anthropic-version", "x-credit-proof", "x-credit-token"]);
+    expect(headers).toMatchObject({ "x-credit-token": creditToken(1), "anthropic-version": "2023-06-01", "anthropic-beta": "tools-2025" });
     expect(t.machine.log.sealedCalls[0]?.plaintext).not.toContain("should-not-travel");
   });
 
@@ -226,6 +229,23 @@ describe("the bridge relays through the seal", () => {
     const response = await runtime.app.request("/v1/chat/completions", { method: "POST", headers: { host: t.host, "content-type": "application/json" }, body: JSON.stringify(chatBody()) });
     expect(response.status).toBe(503);
     expect(JSON.stringify(await response.json())).toMatch(/no other provider is tried/);
+  });
+
+  it("passes an unpaid error answer through, without a receipt, keeping the pack's request", async () => {
+    let busy = true;
+    const t = await setup({
+      behaviour: {
+        respond: (call) => (busy ? { status: 429, body: { error: { message: "too many requests in flight for this payer" } } } : { body: completion(call) }),
+      },
+    });
+    const first = await t.post("/v1/chat/completions", chatBody());
+    expect(first.status).toBe(429);
+    expect(t.runtime.gateway.status().receiptProblems).toBe(0);
+    busy = false;
+    expect((await t.post("/v1/chat/completions", chatBody())).status).toBe(200);
+    expect(t.sign).toHaveBeenCalledTimes(1);
+    const credits = JSON.parse(await readFile(configPath(t.config.configDir, "credits"), "utf8"));
+    expect(credits.credits[0].remaining).toBe(9);
   });
 
   it("refuses a model the gateway does not sell, without paying", async () => {

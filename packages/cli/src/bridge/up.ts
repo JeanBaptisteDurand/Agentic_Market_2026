@@ -5,6 +5,7 @@
 import { BRAND, type BridgeStatus } from "@am/sdk";
 import { serve } from "@hono/node-server";
 import type { AddressInfo } from "node:net";
+import { privateKeyToAccount } from "viem/accounts";
 import { chainReadsFromConfig, type ChainReads } from "../chain.ts";
 import { configPath, type ResolvedConfig } from "../config.ts";
 import { createLeakCounter, createReceiptStore, formatBytes, type LeakTotals } from "../ledger.ts";
@@ -63,7 +64,13 @@ export function createBridgeRuntime(config: ResolvedConfig, overrides: BridgeOve
       payerHandle ??= (async () => {
         const wallet = await loadWalletSecret(config.configDir, "init");
         const signer = await createInitWalletSigner(wallet);
-        return { payer: createX402Payer({ signer, guard, payToReads: reads, fetch: fetchFn }), address: wallet.address, accountId: wallet.accountId as string };
+        const account = privateKeyToAccount(wallet.privateKey);
+        return {
+          payer: createX402Payer({ signer, guard, payToReads: reads, fetch: fetchFn }),
+          address: wallet.address,
+          accountId: wallet.accountId as string,
+          signMessage: (message: string) => account.signMessage({ message }),
+        };
       })();
       payerHandle.catch(() => {
         payerHandle = null;

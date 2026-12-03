@@ -381,7 +381,10 @@ export async function skillRun(deps: SkillToolDeps, input: { id: string; files?:
     if (error instanceof PaymentRefusedError) return failure(error.code, error.message);
     return failure("machine-unreachable", `the skill's machine did not answer: ${error instanceof Error ? error.message : "network error"}`);
   }
-  if (paid.response.status !== 200) return failure("machine-error", `the skill's machine answered HTTP ${paid.response.status}`);
+  if (paid.response.status !== 200) {
+    if (paid.payment) await handle.payer.releaseUnsettled(paid.payment);
+    return failure("machine-error", `the skill's machine answered HTTP ${paid.response.status}`);
+  }
   let inner;
   try {
     inner = await openInner(message, new Uint8Array(await paid.response.arrayBuffer()));
@@ -390,7 +393,11 @@ export async function skillRun(deps: SkillToolDeps, input: { id: string; files?:
   }
   const receipt = await checkReceipt(inner.receipt, { signer: machine.address, role, payer: handle.address, skillVersion: record.version, sent: message, sentBody: body });
   if (receipt.ok) await deps.receipts.append(receipt.signed);
-  if (inner.status !== 200) return failure("skill-failed", `the skill answered status ${inner.status}; nothing was written`);
+  if (inner.status !== 200) {
+    // An error answer is not settled by the machine: the reservation goes back to today's caps.
+    if (paid.payment && !receipt.ok) await handle.payer.releaseUnsettled(paid.payment);
+    return failure("skill-failed", `the skill answered status ${inner.status}; nothing was written`);
+  }
   const outputs = RunOutputSchema.safeParse(inner.body);
   if (!outputs.success) return failure("skill-failed", "the skill's outputs are malformed; nothing was written");
 

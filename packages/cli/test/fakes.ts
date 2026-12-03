@@ -4,6 +4,7 @@
  * speaks the wire format of COMMON.md.
  */
 import {
+  BRAND,
   DEFAULT_HPKE_INFO,
   buildReceipt,
   canonicalJson,
@@ -16,7 +17,7 @@ import {
 } from "@am/sdk";
 import { decodePaymentSignatureHeader, encodePaymentRequiredHeader, encodePaymentResponseHeader } from "@x402/core/http";
 import type { ClientHederaSigner } from "@x402/hedera";
-import { bytesToHex, keccak256, toBytes, type Hex } from "viem";
+import { bytesToHex, keccak256, recoverMessageAddress, toBytes, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { vi } from "vitest";
 import type { ChainReads, SkillOnChain } from "../src/chain.ts";
@@ -175,7 +176,14 @@ export type MachineBehaviour = {
 export type MachineLog = {
   requests: Array<{ method: string; path: string; bytes: number }>;
   sealedCalls: SealedCall[];
+  /** For each sealed call with a credit proof: did it recover to the payer? */
+  proofs: boolean[];
 };
+
+/** A credit token in the gateway's form: base64url of its JSON (with the pack id), a dot, a signature. */
+export function creditToken(n: number): string {
+  return `${Buffer.from(JSON.stringify({ v: 1, id: n.toString(16).padStart(32, "0") })).toString("base64url")}.0x${"00".repeat(65)}`;
+}
 
 const AAD = new TextEncoder().encode("POST /sealed/v1");
 
@@ -198,7 +206,7 @@ export async function signedModelAttestation(machine: Machine, overrides: Record
 
 /** Serves `/attestation`, `/model-attestation`, `/v1/credits` (gateway) and `/sealed/v1` for one machine. */
 export function sealedMachine(machine: Machine, baseUrl: string, behaviour: MachineBehaviour) {
-  const log: MachineLog = { requests: [], sealedCalls: [] };
+  const log: MachineLog = { requests: [], sealedCalls: [], proofs: [] };
   let creditCount = 0;
   const fetchFn = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const request = input instanceof Request ? input : new Request(input, init);
@@ -234,7 +242,7 @@ export function sealedMachine(machine: Machine, baseUrl: string, behaviour: Mach
       creditCount++;
       const body = JSON.parse(new TextDecoder().decode(raw)) as { model: string };
       return new Response(
-        JSON.stringify({ token: `credit-token-${creditCount}`, requests: 10, model: body.model, payer: behaviour.payer, expiresAt: new Date(Date.now() + 86_400_000).toISOString() }),
+        JSON.stringify({ token: creditToken(creditCount), requests: 10, model: body.model, payer: behaviour.payer, expiresAt: new Date(Date.now() + 86_400_000).toISOString() }),
         { status: 200, headers: { "content-type": "application/json", "PAYMENT-RESPONSE": settledHeader() } },
       );
     }
@@ -252,6 +260,14 @@ export function sealedMachine(machine: Machine, baseUrl: string, behaviour: Mach
       const inner = JSON.parse(plaintext) as { v: number; method: string; path: string; headers: Record<string, string>; body: unknown };
       const call: SealedCall = { path: inner.path, body: inner.body, headers: inner.headers, plaintext };
       log.sealedCalls.push(call);
+      const proof = inner.headers["x-credit-proof"];
+      const token = inner.headers["x-credit-token"];
+      if (proof !== undefined && token !== undefined) {
+        const id = JSON.parse(Buffer.from(token.slice(0, token.lastIndexOf(".")), "base64url").toString("utf8")).id as string;
+        const message = `${BRAND.name} credit v1\n${id}\n${hashBody(JSON.stringify(inner.body ?? null))}`;
+        const signer = await recoverMessageAddress({ message, signature: proof as Hex });
+        log.proofs.push(signer.toLowerCase() === behaviour.payer.toLowerCase());
+      }
       const answer = behaviour.respond?.(call) ?? { body: { echo: inner.body } };
       const responseBody = answer.body;
       const receipt = buildReceipt({
@@ -268,9 +284,14 @@ export function sealedMachine(machine: Machine, baseUrl: string, behaviour: Mach
       const signed = await signReceipt(receipt, machine.signer);
       const signedJson = JSON.parse(signedReceiptToJson(signed)) as Record<string, unknown>;
       if (behaviour.tamperReceipt) signedJson.receipt = tampered;
-      const innerResponse = { v: 1, status: answer.status ?? 200, headers: { "content-type": "application/json" }, body: responseBody, receipt: signedJson };
+      // As the enclave kit does: an error answer is not paid and carries no receipt.
+      const status = answer.status ?? 200;
+      const innerResponse = { v: 1, status, headers: { "content-type": "application/json" }, body: responseBody, receipt: status >= 400 ? null : signedJson };
       const sealed = await opened.sealResponse(new TextEncoder().encode(JSON.stringify(innerResponse)));
-      return new Response(sealed, { status: 200, headers: { "content-type": "application/octet-stream", "PAYMENT-RESPONSE": settledHeader() } });
+      // Settled only after a successful run (the kit's order): no settlement header on an error answer.
+      const outerHeaders: Record<string, string> = { "content-type": "application/octet-stream" };
+      if (status < 400) outerHeaders["PAYMENT-RESPONSE"] = settledHeader();
+      return new Response(sealed, { status: 200, headers: outerHeaders });
     }
     return new Response("not found", { status: 404 });
   };
