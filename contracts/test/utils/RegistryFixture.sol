@@ -117,6 +117,7 @@ abstract contract RegistryFixture is Test {
         a.hcsTopic = 7_001_001;
         a.hcsSequence = 42;
         a.expiresAt = uint64(block.timestamp + 8 days);
+        a.registry = address(registry);
     }
 
     function signAdmission(EnclaveRegistry.AttestedAdmission memory a, uint256 pk) internal view returns (bytes memory) {

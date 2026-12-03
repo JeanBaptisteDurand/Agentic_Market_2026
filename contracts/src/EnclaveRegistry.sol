@@ -56,13 +56,14 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
 
     /// @notice EIP-712 type of a route C admission, signed by an allowed verifier key.
     bytes32 public constant ADMISSION_TYPEHASH = keccak256(
-        "Admission(address key,string role,bytes32 hpkeKey,bytes32 imageId,bytes32 quoteHash,uint64 hcsTopic,uint64 hcsSequence,uint64 expiresAt)"
+        "Admission(address key,string role,bytes32 hpkeKey,bytes32 imageId,bytes32 quoteHash,uint64 hcsTopic,uint64 hcsSequence,uint64 expiresAt,address registry)"
     );
 
     /// @notice A route C admission, as signed by the verifier (EIP-712, domain in `Eip712`).
     /// @param quoteHash keccak256 of the raw quote, which is on the HCS `machines` topic
     /// @param hcsTopic entity number of the `machines` topic (the `x` of `0.0.x`)
     /// @param hcsSequence sequence number of the first message of the raw quote on that topic
+    /// @param registry the EnclaveRegistry it is for: a signed admission never works on another deployment
     struct AttestedAdmission {
         address key;
         string role;
@@ -72,6 +73,7 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
         uint64 hcsTopic;
         uint64 hcsSequence;
         uint64 expiresAt;
+        address registry;
     }
 
     mapping(bytes32 osId => bool) public osAllowed;
@@ -267,6 +269,7 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
     {
         (address signer, bytes32 digest) = Eip712.recover(admissionStructHash(attested), signature);
         require(signer != address(0) && isVerifier[signer], "EnclaveRegistry: not signed by an allowed verifier");
+        require(attested.registry == address(this), "EnclaveRegistry: admission signed for another registry");
         require(!attestationUsed[digest], "EnclaveRegistry: admission already used");
         expiresAt = attested.expiresAt;
         require(
@@ -465,7 +468,8 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
                 a.quoteHash,
                 a.hcsTopic,
                 a.hcsSequence,
-                a.expiresAt
+                a.expiresAt,
+                a.registry
             )
         );
     }

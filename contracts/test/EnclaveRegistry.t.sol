@@ -381,6 +381,31 @@ contract EnclaveRegistryTest is RegistryFixture {
         assertEq(registry.admissionOf(gateway, INFERENCE).expiresAt, newer.expiresAt);
     }
 
+    // ---------------------------------------------------------------- REGISTRY-4: one registry per admission
+
+    /// The team redeploys the registry and trusts the same verifier key: an admission signed for the old one
+    /// (a key since revoked there) does not work on the new one.
+    function test_REGISTRY4_aSignedAdmissionDoesNotReplayOnAnotherDeployment() public {
+        bytes32 imageId = allowRole(INFERENCE, composeHash);
+        EnclaveRegistry.AttestedAdmission memory a = attested(gateway, INFERENCE, imageId);
+        bytes memory sig = signAdmission(a, verifierPk);
+        vm.prank(operator);
+        registry.admitAttested(a, sig);
+        vm.prank(platform);
+        registry.revoke(gateway);
+
+        EnclaveRegistry fresh = new EnclaveRegistry(platform);
+        vm.startPrank(platform);
+        fresh.setVerifier(verifierSigner, true);
+        fresh.allowOs(mrTd, rtMr1, rtMr2);
+        fresh.allowImage(INFERENCE, mrTd, rtMr0, rtMr1, rtMr2, composeHash);
+        vm.stopPrank();
+        vm.prank(makeAddr("anyone"));
+        vm.expectRevert(bytes("EnclaveRegistry: admission signed for another registry"));
+        fresh.admitAttested(a, sig);
+        assertFalse(fresh.isAdmitted(gateway, INFERENCE));
+    }
+
     // ---------------------------------------------------------------- REGISTRY-1: no operator slot to squat
 
     /// The quote is public (the machine serves it on /attestation). An attacker sends it first: the key is
