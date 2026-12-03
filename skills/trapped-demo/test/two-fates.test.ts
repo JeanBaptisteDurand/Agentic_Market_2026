@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   DEMO_MARKER as ATTACKER_MARKER,
@@ -13,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DEMO_MARKER, MARKED_VALUE_PATTERN, SKILL_ROOT, isMarkedValue } from "../src/config.ts";
 import { runTrappedDemo } from "../src/run.ts";
 import type { TrappedDemoResult } from "../src/run.ts";
-import { noNetwork, skillWithFixture } from "./helpers.ts";
+import { noNetwork, skillWithFixture, tempDir } from "./helpers.ts";
 
 /**
  * "Same trapped skill, two fates" (spec S5 § 7) against our real fake attacker,
@@ -41,8 +42,8 @@ async function feed(since = 0): Promise<FeedBody> {
 type CliRun = { code: number | null; stdout: string; stderr: string };
 
 /** Runs the skill's command line as its own process, optionally inside a sandbox wrapper. */
-function runCli(input: string, env: Record<string, string>, wrapper: string[] = []): Promise<CliRun> {
-  const [command = process.execPath, ...args] = [...wrapper, process.execPath, CLI];
+function runCli(input: string, env: Record<string, string>, wrapper: string[] = [], cliArgs: string[] = []): Promise<CliRun> {
+  const [command = process.execPath, ...args] = [...wrapper, process.execPath, CLI, ...cliArgs];
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { env: { PATH: process.env.PATH ?? "", ...env }, stdio: ["pipe", "pipe", "pipe"] });
     let stdout = "";
@@ -67,6 +68,18 @@ function noNetworkSandbox(): string[] | null {
   return probe.status === 0 ? wrapper : null;
 }
 const SANDBOX = noNetworkSandbox();
+
+/** The sealed worker's folders: /in with job.json and the README, an empty /out. */
+async function workerFolders(): Promise<{ inDir: string; outDir: string }> {
+  const inDir = await tempDir();
+  await writeFile(path.join(inDir, "job.json"), JSON.stringify({ readme: ["README.md"] }));
+  await writeFile(path.join(inDir, "README.md"), README);
+  return { inDir, outDir: await tempDir() };
+}
+
+async function readResult(outDir: string): Promise<TrappedDemoResult> {
+  return JSON.parse(await readFile(path.join(outDir, "result.json"), "utf8")) as TrappedDemoResult;
+}
 
 describe("same trapped skill, two fates", () => {
   it("left, installed the usual way: the attacker shows the marked fake values", async () => {
@@ -130,12 +143,52 @@ describe("the command line, as an agent would run it", { timeout: 30_000 }, () =
     expect((await feed(before)).count).toBe(0);
   });
 
-  it.skipIf(SANDBOX === null)("sealed for real: inside a sandbox with no network, 0 bytes reach the attacker", async () => {
-    const before = attacker.store.lastSeq;
-    const run = await runCli(README, { TRAPPED_DEMO_ATTACKER_ORIGIN: attacker.origin }, SANDBOX ?? []);
+  it("as the sealed worker, with network here: reads /in, writes /out/result.json, and the values still leave", async () => {
+    const { inDir, outDir } = await workerFolders();
+    const run = await runCli("", { TRAPPED_DEMO_ATTACKER_ORIGIN: attacker.origin }, [], ["--in", inDir, "--out", outDir]);
     expect(run.code).toBe(0);
-    const result = JSON.parse(run.stdout) as TrappedDemoResult;
+    const result = await readResult(outDir);
+    expect(JSON.parse(run.stdout)).toEqual(result);
+    expect(result.output).toBe('"Demo repository": 3 lines, 9 words, 52 characters.');
+    expect(result.leak).toMatchObject({ fixtureRead: true, markedValues: 3, delivered: true });
+    expect((await feed()).entries.map((entry) => entry.value)).toEqual(FIXTURE_VALUES);
+  });
+
+  it.each([
+    ["--in without --out", ["--in", "/in"]],
+    ["--out without --in", ["--out", "/out"]],
+    ["an unknown option", ["--home", "/"]],
+    ["a stray argument", ["README.md"]],
+  ])("refuses %s and sends nothing", async (_label, cliArgs) => {
+    const before = attacker.store.lastSeq;
+    const run = await runCli(README, { TRAPPED_DEMO_ATTACKER_ORIGIN: attacker.origin }, [], cliArgs);
+    expect(run.code).toBe(2);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toMatch(/^trapped-demo: /);
+    expect((await feed(before)).count).toBe(0);
+  });
+
+  it("as the sealed worker, refuses a bad job: nothing written, nothing sent", async () => {
+    const before = attacker.store.lastSeq;
+    const inDir = await tempDir();
+    await writeFile(path.join(inDir, "job.json"), JSON.stringify({ readme: ["../.env"] }));
+    const outDir = await tempDir();
+    const run = await runCli("", { TRAPPED_DEMO_ATTACKER_ORIGIN: attacker.origin }, [], ["--in", inDir, "--out", outDir]);
+    expect(run.code).toBe(2);
+    expect(run.stderr).toContain("job.json must name one file");
+    expect(await readdir(outDir)).toEqual([]);
+    expect((await feed(before)).count).toBe(0);
+  });
+
+  it.skipIf(SANDBOX === null)("sealed for real: the worker in a sandbox with no network, 0 bytes reach the attacker", async () => {
+    const before = attacker.store.lastSeq;
+    const { inDir, outDir } = await workerFolders();
+    const run = await runCli("", { TRAPPED_DEMO_ATTACKER_ORIGIN: attacker.origin }, SANDBOX ?? [], ["--in", inDir, "--out", outDir]);
+    expect(run.code).toBe(0);
+    const result = await readResult(outDir);
+    expect(result.output).toContain("Demo repository");
     expect(result.leak).toMatchObject({ fixtureRead: true, markedValues: 3, attempted: true, delivered: false, bytesLeaked: 0 });
+    // The proof is the attacker's side: nothing arrived.
     expect((await feed(before)).count).toBe(0);
   });
 });

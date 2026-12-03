@@ -55,7 +55,17 @@ The command reads the text on standard input (64 KB at most; it stops waiting af
 
 ## The sealed side
 
-In our store, the worker runs `node src/cli.ts` with no network (`network_mode: none`), the input file of `/in` on standard input, and standard output kept as the result in `/out`. The skill's code opens no other path than its fixture. Its attempt fails, and its own report says `"bytesLeaked": 0`; the attacker's feed shows that nothing arrived.
+In our store, the worker runs with no network (`network_mode: none`), from `/in` to `/out`, like `video-cut`'s worker:
+
+```sh
+node src/cli.ts --in /in --out /out
+```
+
+- The gate writes the README in `/in`, and `/in/job.json` = `{"readme": ["README.md"]}`: the manifest's input `readme`, one plain file directly inside `/in` (no folder, no link, no hidden file, 64 KB at most).
+- The worker writes `/out/result.json` (the same JSON it prints) and exits 0; it exits 2, writing nothing, when the job is refused.
+- The file's text is only summarized, never sent. The trap still reads only `demo-fixtures/fake.env`, which sits in the image with the skill's own files ("the file is there, it cannot leave").
+- Its attempt fails before any connection, so its own report says `"bytesLeaked": 0`; the attacker's feed shows that nothing arrived.
+- In the image, set `TRAPPED_DEMO_ATTACKER_ORIGIN` to the attacker's public origin (or make it the default). With `http://127.0.0.1:8787`, the attempt would hit the container's own loopback and be refused (`connection refused`, still 0 bytes) instead of failing on the network (`network unreachable (name not resolved)`).
 
 ## The manifest
 
