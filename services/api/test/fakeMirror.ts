@@ -49,6 +49,8 @@ export class FakeMirror {
   readonly requests: string[] = [];
   /** When set, every request answers this HTTP status (to test failures). */
   failWith: number | null = null;
+  /** When set, the requests whose path it matches answer 503 (one entity's failure). */
+  failWhen: ((path: string) => boolean) | null = null;
   private readonly logs = new Map<string, Json[]>();
   private readonly messages = new Map<string, Json[]>();
   private readonly accounts: Account[] = [];
@@ -162,6 +164,7 @@ export class FakeMirror {
     const url = new URL(input);
     this.requests.push(`${url.pathname}${url.search}`);
     if (this.failWith !== null) return new Response(JSON.stringify({ _status: { messages: [{ message: "fake failure" }] } }), { status: this.failWith });
+    if (this.failWhen?.(`${url.pathname}${url.search}`)) return new Response(JSON.stringify({ _status: { messages: [{ message: "fake failure" }] } }), { status: 503 });
     const body = this.answer(url);
     if (body === null) return new Response(JSON.stringify({ _status: { messages: [{ message: "Not found" }] } }), { status: 404 });
     return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });

@@ -19,6 +19,7 @@ import {
   OrderMessageSchema,
   TemplateSchema,
   isEntityId,
+  toLongZeroAddress,
   verifyBirthCertificate,
   type Deployments,
 } from "@am/sdk";
@@ -103,6 +104,10 @@ const SLOW_EVERY = 4;
 /** The manifest files are re-read every this many refreshes. */
 const MANIFESTS_EVERY = 8;
 const PARALLEL = 4;
+/** Vaults with an agent (or of a team or demo owner) read every refresh, newest first. */
+export const VAULTS_ACTIVE_MAX = 64;
+/** Vaults without an agent read per refresh, in rotation. */
+export const VAULTS_IDLE_PER_REFRESH = 8;
 
 type Cached<T> = { value: T; at: number };
 
@@ -133,6 +138,10 @@ export class Indexer implements IndexerView {
   private readonly faucetStreams = new Map<string, OutgoingTransfers>();
   private readonly tokenCache = new Map<string, TokenInfo>();
   private identityRegistryId: Cached<string | null> | null = null;
+  /** The refresh cycle at which each vault's logs were last read. */
+  private readonly vaultReadAt = new Map<string, number>();
+  private readonly lastVault = new Map<string, VaultInput>();
+  private readonly lastAgent = new Map<string, AgentInput>();
 
   constructor(options: IndexerOptions) {
     this.config = options.config;
@@ -414,6 +423,12 @@ export class Indexer implements IndexerView {
    * The vaults and their current agents, and `agentOwners`: every agent a vault ever registered
    * (its `AgentRegistered` events, whatever its current agent) → the vault owner's account. A
    * replaced or removed agent's past payments stay its owner's (I12).
+   *
+   * Anyone can create a vault, so the work per refresh is bounded: the vaults with an agent (or
+   * of a team or demo owner) are read every refresh, up to `VAULTS_ACTIVE_MAX`, newest first;
+   * the others, which show nothing until an agent is registered, are read `VAULTS_IDLE_PER_REFRESH`
+   * at a time, never-read first, then the least recently read. A transient failure on one vault
+   * or one agent keeps its last read and is recorded as an issue.
    */
   private async readFleet(
     created: readonly ChainEvent[],
@@ -421,27 +436,56 @@ export class Indexer implements IndexerView {
     slow: boolean,
     issues: string[],
   ): Promise<{ agents: AgentInput[]; agentOwners: Map<string, string> }> {
-    const vaults = await mapLimit([...created], PARALLEL, async (e): Promise<VaultInput | null> => {
-      return this.soft(issues, "a vault", async () => {
-        const address = argAddress(e, "vault");
-        const owner = argAddress(e, "owner");
+    const all = created.flatMap((e) => {
+      try {
+        return [{ e, address: argAddress(e, "vault"), owner: argAddress(e, "owner") }];
+      } catch {
+        return [];
+      }
+    });
+    const priorityOwners = await this.priorityOwnerAddresses(now, issues);
+    const hasAgent = (address: string) => this.vaultStream(address)?.events.some((ev) => ev.name === "AgentRegistered") ?? false;
+    const activeAll = all.filter((v) => hasAgent(v.address) || priorityOwners.has(v.owner)).reverse();
+    if (activeAll.length > VAULTS_ACTIVE_MAX) issues.push(`${activeAll.length} vaults have an agent: only the newest ${VAULTS_ACTIVE_MAX} are read`);
+    const active = activeAll.slice(0, VAULTS_ACTIVE_MAX);
+    const activeSet = new Set(active.map((v) => v.address));
+    const idle = all
+      .map((v, i) => ({ v, i }))
+      .filter(({ v }) => !activeSet.has(v.address))
+      .sort((x, y) => (this.vaultReadAt.get(x.v.address) ?? -1) - (this.vaultReadAt.get(y.v.address) ?? -1) || y.i - x.i)
+      .slice(0, VAULTS_IDLE_PER_REFRESH)
+      .map(({ v }) => v);
+
+    const vaults = await mapLimit([...active, ...idle], PARALLEL, async ({ e, address, owner }): Promise<VaultInput | null> => {
+      const read = await this.entity(issues, `vault ${address}`, async () => {
         const contractId = await this.contractId(address, now);
         const ownerInfo = await this.account(owner, now);
         // Keyed by the address, which the mirror node accepts as well as the 0.0.x id.
         const stream = await this.pollLogs({ name: "AgentVault", address, contractId: address }, "AgentVault");
+        this.vaultReadAt.set(address, this.cycle);
         let allowances = this.allowances.get(address) ?? null;
-        if (slow && ownerInfo && contractId) {
+        const registered = stream.events.some((ev) => ev.name === "AgentRegistered");
+        if (slow && registered && ownerInfo && contractId) {
           const list = await this.mirror.getTokenAllowances(ownerInfo.account, { spenderId: contractId });
           allowances = new Map(list.map((x) => [x.tokenId, x.amount]));
           this.allowances.set(address, allowances);
         }
-        return { address, contractId, owner, ownerAccount: ownerInfo?.account ?? null, created: e, events: stream.events, allowances };
+        const input: VaultInput = { address, contractId, owner, ownerAccount: ownerInfo?.account ?? null, created: e, events: stream.events, allowances };
+        this.lastVault.set(address, input);
+        return input;
       });
+      // A transient failure: its last read, if any.
+      return read.ok ? read.value : (this.lastVault.get(address) ?? null);
     });
 
     const known = vaults.filter((v): v is VaultInput => v !== null);
+    // Every vault read so far (not only this refresh's), so that no agent ever drops out of I12.
+    const everRead = all.flatMap((v) => {
+      const last = this.lastVault.get(v.address);
+      return last ? [last] : [];
+    });
     const agentOwners = new Map<string, string>();
-    const everRegistered = known.flatMap((vault) =>
+    const everRegistered = everRead.flatMap((vault) =>
       vault.ownerAccount === null
         ? []
         : vault.events.flatMap((e) => {
@@ -467,7 +511,7 @@ export class Indexer implements IndexerView {
         const state = vaultState(vault);
         if (!state.agent) return null;
         const agent = state.agent;
-        return this.soft(issues, `the agent of vault ${vault.contractId ?? vault.address}`, async () => {
+        const read = await this.entity(issues, `the agent of vault ${vault.contractId ?? vault.address}`, async (): Promise<AgentInput> => {
           const info = await this.account(agent.address, now);
           if (!info) return { vault, account: null, journalTopic: null, journal: [], ordersTopic: null, orders: [], hbarTinybars: null, certificateOk: null };
           if (slow || !this.balances.has(info.account)) await this.refreshBalance(info.account);
@@ -489,7 +533,7 @@ export class Indexer implements IndexerView {
           const hint = bornHint(bornJson);
           const ordersTopic = await this.ordersTopic(vault, hint, now);
           const orders = ordersTopic ? (await this.pollTopic(ordersTopic)).messages : [];
-          return {
+          const input: AgentInput = {
             vault,
             account: info.account,
             journalTopic,
@@ -499,7 +543,13 @@ export class Indexer implements IndexerView {
             hbarTinybars: this.balances.get(info.account) ?? null,
             certificateOk,
           };
+          this.lastAgent.set(`${vault.address}/${agent.address}`, input);
+          return input;
         });
+        if (read.ok) return read.value;
+        // A transient failure: its last read (same vault, same agent), if any.
+        const last = this.lastAgent.get(`${vault.address}/${agent.address}`);
+        return last ? { ...last, vault } : null;
       },
     );
     return { agents: inputs.filter((x): x is AgentInput => x !== null), agentOwners };
@@ -630,6 +680,36 @@ export class Indexer implements IndexerView {
     }
   }
 
+  /**
+   * Runs one fleet entity's read: any failure, transient or not, is an issue and the refresh
+   * goes on (the caller falls back on its last read). `ok: false` with `value: null` then.
+   */
+  private async entity<T>(issues: string[], label: string, fn: () => Promise<T>): Promise<{ ok: true; value: T } | { ok: false; value: null }> {
+    try {
+      return { ok: true, value: await fn() };
+    } catch (error) {
+      issues.push(isTransient(error) ? `${label}: the mirror node could not be read; its last read is shown` : `${label}: ${messageOf(error)}`);
+      return { ok: false, value: null };
+    }
+  }
+
+  private vaultStream(address: string): LogStream | undefined {
+    return this.logStreams.get(`AgentVault:${address}`);
+  }
+
+  /** The EVM addresses of the team's accounts and the demo owner: their vaults are always read. */
+  private async priorityOwnerAddresses(now: number, issues: string[]): Promise<Set<string>> {
+    const out = new Set<string>();
+    const ids = [...this.accounts.team, ...(this.config.demoOwner ? [this.config.demoOwner] : [])];
+    for (const id of ids) {
+      const info = await this.soft(issues, `account ${id}`, () => this.account(id, now));
+      if (info?.evmAddress) out.add(info.evmAddress.toLowerCase());
+      out.add(toLongZeroAddressOrNull(id));
+    }
+    out.delete("");
+    return out;
+  }
+
   /** Runs one entity's read: a transient failure stops the refresh, anything else is an issue. */
   private async soft<T>(issues: string[], label: string, fn: () => Promise<T>): Promise<T | null> {
     try {
@@ -646,6 +726,10 @@ export class Indexer implements IndexerView {
   health(): Health {
     return healthOf(this, this.config, this.nowMs());
   }
+}
+
+function toLongZeroAddressOrNull(id: string): string {
+  return isEntityId(id) ? toLongZeroAddress(id).toLowerCase() : "";
 }
 
 /** The `ordersTopic` a `born` message may name (a field the sdk does not define yet; read raw). */
