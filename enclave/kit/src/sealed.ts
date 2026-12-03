@@ -116,3 +116,66 @@ export async function sealInnerRequest(
     },
   };
 }
+
+/** The HPKE `enc` (X25519: 32 bytes) at the head of a sealed message: unique per request. */
+export const HPKE_ENC_BYTES = 32;
+
+/**
+ * Refuses a sealed message seen before (a replay by whoever copied it on the way). A message is
+ * reserved while it is served and remembered once the machine has answered it inside the seal;
+ * an outer 402 or 503 (no sealed answer) gives it back, so the client may retry the same bytes
+ * with its `X-PAYMENT` header, as x402 does. Remembered for `ttlMs` (default 8 days: longer than
+ * a credit pack and an admission, so a replay can never consume a credit), `maxEntries` at most.
+ */
+export class ReplayGuard {
+  readonly #seen = new Map<string, number>();
+  readonly #inFlight = new Set<string>();
+  readonly #ttlMs: number;
+  readonly #maxEntries: number;
+  readonly #now: () => number;
+
+  constructor(options: { ttlMs?: number; maxEntries?: number; now?: () => number } = {}) {
+    this.#ttlMs = options.ttlMs ?? 8 * 86_400_000;
+    this.#maxEntries = options.maxEntries ?? 2_000_000;
+    this.#now = options.now ?? Date.now;
+  }
+
+  /** The replay key of a sealed message: its `enc`, in hex. */
+  static keyOf(message: Uint8Array): string {
+    return Buffer.from(message.subarray(0, HPKE_ENC_BYTES)).toString("hex");
+  }
+
+  /** Reserves a message; null if it was answered before or is being served now. */
+  reserve(message: Uint8Array): { commit(): void; release(): void } | null {
+    this.#prune();
+    const key = ReplayGuard.keyOf(message);
+    if (this.#seen.has(key) || this.#inFlight.has(key)) return null;
+    this.#inFlight.add(key);
+    let done = false;
+    return {
+      commit: () => {
+        if (done) return;
+        done = true;
+        this.#inFlight.delete(key);
+        this.#seen.set(key, this.#now());
+      },
+      release: () => {
+        if (done) return;
+        done = true;
+        this.#inFlight.delete(key);
+      },
+    };
+  }
+
+  get size(): number {
+    return this.#seen.size;
+  }
+
+  #prune(): void {
+    const oldest = this.#now() - this.#ttlMs;
+    for (const [key, at] of this.#seen) {
+      if (at > oldest && this.#seen.size < this.#maxEntries) break;
+      this.#seen.delete(key);
+    }
+  }
+}

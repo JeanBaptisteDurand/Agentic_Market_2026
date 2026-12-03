@@ -30,7 +30,7 @@ import { Ledger } from "./ledger.ts";
 import type { Logger } from "./log.ts";
 import { resolvePayer, type PayerDirectory, type PayerIdentity } from "./payers.ts";
 import { signMachineReceipt } from "./receipts.ts";
-import { MAX_SEALED_BYTES, openSealedRequest, responseHashOf, SealedEnvelopeError, SEALED_PATH, type InnerRequest, type InnerResponse } from "./sealed.ts";
+import { MAX_SEALED_BYTES, openSealedRequest, ReplayGuard, responseHashOf, SealedEnvelopeError, SEALED_PATH, type InnerRequest, type InnerResponse } from "./sealed.ts";
 import { PaymentUnavailableError, type PaymentGate, type Price, type VerifiedPayment } from "./x402.ts";
 
 /** What a route answers inside the seal. */
@@ -126,6 +126,7 @@ export class Machine {
   readonly #deps: MachineDeps;
   readonly #routes = new Map<string, SealedRoute>();
   readonly #inFlight = new Map<string, number>();
+  readonly #replays: ReplayGuard;
   readonly #now: () => number;
   #stopped = false;
 
@@ -135,6 +136,7 @@ export class Machine {
     this.proof = proof;
     this.#deps = deps;
     this.#now = deps.now ?? Date.now;
+    this.#replays = new ReplayGuard({ now: this.#now });
     deps.log.addSecret(Buffer.from(deps.keys.privateKeyBytesForHederaSdk()).toString("hex"));
     this.ledger = new Ledger({
       hedera: deps.hedera,
@@ -340,9 +342,29 @@ export class Machine {
       }
       throw error;
     }
+    // A message answered once is never served again (a replay could spend the sender's credit).
+    const ticket = this.#replays.reserve(body);
+    if (ticket === null) {
+      log.info("sealed.refused", { status: 400, reason: "replay" });
+      return json(400, { error: "this sealed request was already served" });
+    }
+    let answered = false;
+    try {
+      return await this.#serveSealed(c, opened, started, () => {
+        answered = true;
+      });
+    } finally {
+      if (answered) ticket.commit();
+      else ticket.release();
+    }
+  }
+
+  async #serveSealed(c: Context, opened: Awaited<ReturnType<typeof openSealedRequest>>, started: number, onAnswer: () => void): Promise<Response> {
+    const { log } = this.#deps;
     const { request } = opened;
     const answer = async (inner: InnerResponse, headers: Record<string, string> = {}): Promise<Response> => {
       const sealed = await opened.seal(inner);
+      onAnswer();
       log.info("sealed.served", { path: request.path, status: inner.status, bytesIn: opened.size, bytesOut: sealed.length, ms: this.#now() - started, receipt: inner.receipt !== null });
       return new Response(sealed, { status: 200, headers: { "content-type": "application/octet-stream", ...headers } });
     };

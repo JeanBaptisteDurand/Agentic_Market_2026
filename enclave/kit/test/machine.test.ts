@@ -89,6 +89,17 @@ describe("the sealed endpoint", () => {
     expect(inner.status).toBe(404);
   });
 
+  it("refuses a replayed message once it was answered, and serves nothing twice", async () => {
+    const { calls, routes } = echoRoutes();
+    const { machine } = await machineWith(routes);
+    const sealed = await sealInnerRequest(machine.keys.hpke.publicKey, { path: "/echo", body: { text: "once" } });
+    expect((await post(machine, sealed.message)).status).toBe(200);
+    const replay = await post(machine, sealed.message);
+    expect(replay.status).toBe(400);
+    expect(await replay.json()).toEqual({ error: "this sealed request was already served" });
+    expect(calls.free).toBe(1);
+  });
+
   it("accepts no paid call before the admission", async () => {
     const { calls, routes } = echoRoutes();
     const t = await machineWith(routes, { admitted: false });
@@ -147,6 +158,23 @@ describe("x402 on a sealed call", () => {
     expect(lines.map((l) => (l.ok ? l.message.line.kind : l.reason))).toEqual(["hbar-fee", "revenue"]);
     const revenue = lines[1]!.ok ? lines[1]!.message.line : null;
     expect(revenue).toMatchObject({ kind: "revenue", amount: "15000", asset: "USDC", counterparty: "0.0.8001", txId: "0.0.7000-1796900001-000000042", receiptHash: receiptHash(inner.receipt!.receipt) });
+  });
+
+  it("lets the client retry the same sealed bytes with its payment after a 402, but never a third time", async () => {
+    const { calls, routes } = echoRoutes();
+    const t = await machineWith(routes);
+    await t.boot();
+    const sealed = await sealInnerRequest(t.machine.keys.hpke.publicKey, { path: "/paid-echo", body: { text: "hi" } });
+    const required = await post(t.machine, sealed.message);
+    expect(required.status).toBe(402);
+    const { header } = payFor(required);
+    const paid = await post(t.machine, sealed.message, { "payment-signature": header });
+    expect(paid.status).toBe(200);
+    expect((await sealed.openResponse(new Uint8Array(await paid.arrayBuffer()))).receipt).not.toBeNull();
+    // a copy of the paid request, with or without the payment: refused, and nothing is charged again
+    expect((await post(t.machine, sealed.message, { "payment-signature": header })).status).toBe(400);
+    expect(calls.paid).toBe(1);
+    expect(t.facilitator.settled).toHaveLength(1);
   });
 
   it("accepts the X-PAYMENT header name too, and refuses an invalid payment", async () => {
