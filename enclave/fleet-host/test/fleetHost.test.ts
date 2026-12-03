@@ -26,7 +26,8 @@ import { createFleetHost, HostError, type FleetHost } from "../src/host/fleetHos
 import { HOST_WITHHELD_REASON } from "../src/host/journal.ts";
 import type { HostKit } from "../src/kit.ts";
 import { encodeV2Path, WHBAR_ADDRESS } from "../src/chain/saucerswap.ts";
-import { demoRules, DEPLOYMENTS, fakeHedera, NOW, OWNER, OWNER_ACCOUNT, SAUCER_USDC, VAULT, type FakeHedera } from "./fakeHedera.ts";
+import { DEMO_SWAP_ROUTES, demoRules, DEPLOYMENTS, fakeHedera, NOW, OWNER, OWNER_ACCOUNT, SAUCER_USDC, VAULT, type FakeHedera } from "./fakeHedera.ts";
+import { encodeV1Path } from "../src/chain/saucerswap.ts";
 
 const hostAccount = privateKeyToAccount(keccak256(toBytes("fleet host test: host key")));
 const HOST = hostAccount.address.toLowerCase();
@@ -330,6 +331,111 @@ describe("fleet host", () => {
           { fn: "topUp", amount: 1n },
         ),
       ).rejects.toBeInstanceOf(NotAllowedError);
+    });
+  });
+
+  describe("swap routes and large swaps (the reviewed vault)", () => {
+    const executeAs = (index: number) => {
+      const key = agentKeyFromAccount(privateKeyToAccount(keccak256(toBytes(`fleet host test: agent ${index}`))));
+      return (action: Parameters<typeof executeAction>[1]) =>
+        executeAction({ key, vault: VAULT, recipe: { id: "smart-dca-plus", allowedVaultFunctions: ["swap", "topUp"] }, reads: world.reads, evm: world.evm }, action);
+    };
+    const swapAction = (over: Partial<Extract<Parameters<typeof executeAction>[1], { fn: "swap" }>> = {}) => ({
+      fn: "swap" as const,
+      venue: "v2" as const,
+      tokenIn: SAUCER_USDC,
+      tokenOut: WHBAR_ADDRESS,
+      amountIn: 100_000n,
+      expectedOut: 4_000_000n,
+      minOut: 1n,
+      path: encodeV2Path(SAUCER_USDC, WHBAR_ADDRESS),
+      ...over,
+    });
+
+    it("refuses locally a swap on a route the rules do not allow, and one under the route's floor", async () => {
+      world = fakeHedera({ rules: demoRules(undefined, { swapRoutes: [DEMO_SWAP_ROUTES[0]!] }) });
+      world.admit(HOST, "fleet-host");
+      host = newHost();
+      const { address } = await activate();
+      await register(address);
+      const run = executeAs(0);
+      const before = world.sent.length;
+      expect(await run(swapAction({ venue: "v1", path: encodeV1Path([SAUCER_USDC, WHBAR_ADDRESS]) }))).toEqual({ status: "blocked", reason: "the swap route is not in the vault's rules" });
+      expect(await run(swapAction({ path: encodeV2Path(SAUCER_USDC, WHBAR_ADDRESS, 500) }))).toEqual({ status: "blocked", reason: "the swap route is not in the vault's rules" });
+      world.vault.routes.set([...world.vault.routes.keys()][0]!, 40n * 10n ** 18n); // at least 40 WHBAR units per USDC unit
+      expect(await run(swapAction({ minOut: 3_999_999n }))).toEqual({ status: "blocked", reason: "the minimum output is under the route's floor" });
+      expect(world.sent.length).toBe(before);
+      expect(await run(swapAction({ minOut: 4_000_000n }))).toMatchObject({ status: "done" });
+    });
+
+    it("buys only on a venue whose route the rules allow", async () => {
+      // V1 alone: the V2 quote (larger) is never read, the swap goes to V1.
+      world = fakeHedera({ rules: demoRules(undefined, { swapRoutes: [DEMO_SWAP_ROUTES[1]!] }) });
+      world.admit(HOST, "fleet-host");
+      host = newHost();
+      const { address } = await activate();
+      await register(address);
+      await turn();
+      const swaps = world.sent.filter((s) => s.fn === "swap");
+      expect(swaps).toHaveLength(1);
+      expect(swaps[0]!.args[3]).toBe(1);
+      expect(swaps[0]!.outcome.status).toBe("success");
+    });
+
+    it("asks the owner for a swap above the soft limit, then makes exactly that swap once approved", async () => {
+      world = fakeHedera({ rules: demoRules(undefined, { softLimit: 100_000 }) });
+      world.admit(HOST, "fleet-host");
+      host = newHost();
+      world.publishOrder(world.ordersTopic, { v: 1, type: "set-rules", rulesJson: world.rulesJson, rulesHash: rulesHash(world.rules) });
+      const born = await host.launch(launchRequest({ turnSeconds: 600 }));
+      world.fund(born.agent.address, 25n * HBAR, "0.0.7019501");
+      const active = await host.activate(born.agent.address);
+      await register(born.agent.address);
+      await turn(600);
+      expect(world.sent.filter((s) => s.fn === "swap")).toEqual([]);
+      const requested = world.sent.filter((s) => s.fn === "requestLargeSwap");
+      expect(requested).toHaveLength(1);
+      expect(requested[0]!.outcome.status).toBe("success");
+      const [amountIn, minOut, path, venue] = requested[0]!.args as [bigint, bigint, Hex, number];
+      expect(amountIn).toBeGreaterThan(100_000n);
+      expect(minOut).toBeGreaterThan(0n);
+      const ask = journalOf(world, active.agent.journalTopic).find((m) => m.type === "approval-request") as Extract<JournalMessage, { type: "approval-request" }>;
+      expect(ask).toMatchObject({ id: "1", amount: amountIn.toString(), tokenId: "0.0.5449" });
+      expect(ask.expiresAt).toBe(world.now() / 1000 + 3600);
+
+      // The owner has not answered: no new decision, nothing sent.
+      const quiet = world.sent.length;
+      await turn(600);
+      expect(world.sent.length).toBe(quiet);
+
+      world.approve(1n);
+      await turn(600);
+      const swaps = world.sent.filter((s) => s.fn === "swap");
+      expect(swaps).toHaveLength(1);
+      expect(swaps[0]!.args).toEqual([amountIn, minOut, path, venue]);
+      expect(swaps[0]!.outcome.status).toBe("success");
+      expect(world.vault.requests[0]!.executed).toBe(true);
+      expect(journalOf(world, active.agent.journalTopic).at(-1)).toMatchObject({ type: "action", op: "swap" });
+    });
+
+    it("drops a request the owner did not approve within 1 hour, and decides again", async () => {
+      world = fakeHedera({ rules: demoRules(undefined, { softLimit: 100_000 }) });
+      world.admit(HOST, "fleet-host");
+      host = newHost();
+      world.publishOrder(world.ordersTopic, { v: 1, type: "set-rules", rulesJson: world.rulesJson, rulesHash: rulesHash(world.rules) });
+      const born = await host.launch(launchRequest({ turnSeconds: 600 }));
+      world.fund(born.agent.address, 25n * HBAR, "0.0.7019501");
+      await host.activate(born.agent.address);
+      await register(born.agent.address);
+      await turn(600);
+      expect(world.sent.filter((s) => s.fn === "requestLargeSwap")).toHaveLength(1);
+      for (let i = 0; i < 6; i++) await turn(600);
+      // 3600 s later the request is still pending; one more turn and it is too old.
+      expect(world.sent.filter((s) => s.fn === "requestLargeSwap")).toHaveLength(1);
+      await turn(600);
+      expect(world.sent.filter((s) => s.fn === "requestLargeSwap")).toHaveLength(2);
+      expect(world.vault.pendingSwap).toBe(2n);
+      expect(world.sent.filter((s) => s.fn === "swap")).toEqual([]);
     });
   });
 

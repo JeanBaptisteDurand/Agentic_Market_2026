@@ -30,7 +30,7 @@ import {
   type VaultRules,
 } from "@am/sdk";
 import type { Hex } from "viem";
-import { ENCLAVE_REGISTRY_ABI } from "../abi.ts";
+import { AGENT_VAULT_ABI, ENCLAVE_REGISTRY_ABI, VAULT_ACTION, VAULT_REQUEST_TTL_SECONDS } from "../abi.ts";
 import {
   ACTIVATE_WITHIN_SECONDS,
   HOST_API_VERSION,
@@ -45,7 +45,7 @@ import {
 import { lower, readContract, ZERO_ADDRESS, type Address } from "../chain/evm.ts";
 import { readChainlinkLatest, readSupra, type OraclePrice } from "../chain/oracles.ts";
 import { createChainlinkHistory, type ChainlinkHistory } from "../chain/priceHistory.ts";
-import { encodeV2Path, quoteV1, quoteV2, VENUE_JOURNAL_NAME, WHBAR_ADDRESS } from "../chain/saucerswap.ts";
+import { encodeV2Path, quoteV1, quoteV2, swapPath, VENUE_JOURNAL_NAME, WHBAR_ADDRESS, type Venue } from "../chain/saucerswap.ts";
 import { readTokenWindow, readVaultGate, readVaultState } from "../chain/vault.ts";
 import type { AgentEvm, AgentHcs, HostKit, HostReads } from "../kit.ts";
 import { getRecipe, isAllowedVaultFunction, type Decision, type RecipeAction, type RecipeInfo, type SwapAction } from "../../recipes/index.ts";
@@ -150,6 +150,8 @@ type AgentRecord = {
   /** The Sentinel: what each watched vault had spent, and when (the last hour). */
   spendSamples: Map<Address, Array<{ spent: bigint; at: number }>>;
   pendingTest: TestReading | null;
+  /** P2 (I18): a swap above the soft limit, waiting for the owner's `approve(id)`; made with exactly these terms. */
+  pendingSwap: { id: bigint; action: SwapAction; requestedAt: number } | null;
   busy: boolean;
 };
 
@@ -328,6 +330,7 @@ export function createFleetHost(options: FleetHostOptions) {
       poolHistory: [],
       spendSamples: new Map(),
       pendingTest: null,
+      pendingSwap: null,
       busy: false,
     };
     agents.set(key.address, record);
@@ -499,13 +502,19 @@ export function createFleetHost(options: FleetHostOptions) {
     return `Refused by ${refusedBy}: ${cause}`;
   }
 
-  /** Runs one action and writes its result: `action`, or `refusal` (by the vault, the allowance or the host). */
-  async function runAction(record: AgentRecord, action: RecipeAction, flags: { test: boolean; skipRuleCheck?: boolean }): Promise<ExecutionResult | null> {
+  /**
+   * Runs one action and writes its result: `action`, `approval-request` (a swap above the soft
+   * limit, P2), or `refusal` (by the vault, the allowance or the host).
+   */
+  async function runAction(record: AgentRecord, action: RecipeAction, flags: { test: boolean; skipRuleCheck?: boolean; approved?: boolean }): Promise<ExecutionResult | null> {
     let result: ExecutionResult;
     const amount = action.fn === "swap" ? action.amountIn : action.fn === "topUp" ? action.amount : null;
     const tokenId = action.fn === "swap" ? tokenIdOf(action.tokenIn) : action.fn === "topUp" ? deployments.usdc.tokenId : null;
     try {
-      result = await executeAction({ key: record.key, vault: record.vault, recipe: record.recipe, reads, evm }, action, { skipRuleCheck: flags.skipRuleCheck === true });
+      result = await executeAction({ key: record.key, vault: record.vault, recipe: record.recipe, reads, evm }, action, {
+        skipRuleCheck: flags.skipRuleCheck === true,
+        approved: flags.approved === true,
+      });
     } catch (e) {
       if (e instanceof NotAllowedError) {
         await journal(record, {
@@ -557,6 +566,23 @@ export function createFleetHost(options: FleetHostOptions) {
         amount: amount === null ? null : amount.toString(),
         tokenId,
         text: storedText(refusalLine(result.refusedBy, amount, result.reason)),
+      });
+      return result;
+    }
+    if (result.status === "requested") {
+      if (action.fn !== "swap" || result.requestId === null) {
+        await journal(record, { v: 1, type: "error", turn: record.turn > 0 ? record.turn : null, reason: storedReason("The vault recorded a request whose id could not be read; nothing more done.") });
+        return result;
+      }
+      record.pendingSwap = { id: result.requestId, action, requestedAt: at };
+      await journal(record, {
+        v: 1,
+        type: "approval-request",
+        id: result.requestId.toString(),
+        amount: action.amountIn.toString(),
+        tokenId: tokenId ?? deployments.saucerUsdc.tokenId,
+        expiresAt: at + VAULT_REQUEST_TTL_SECONDS,
+        text: storedText(`Asks the owner to approve a swap of ${formatUsdc(action.amountIn, { minFractionDigits: 2 })} USDC on ${action.venue.toUpperCase()} (request ${result.requestId})`),
       });
       return result;
     }
@@ -722,11 +748,20 @@ export function createFleetHost(options: FleetHostOptions) {
     }
   }
 
+  /** True when the owner's rules allow this exact swap (`swapRoutes`); the vault refuses any other. */
+  function routeAllowed(rules: VaultRules, venue: Venue, tokenIn: Address): boolean {
+    const path = swapPath(venue, tokenIn, WHBAR_ADDRESS);
+    const name = venue === "v2" ? "V2" : "V1";
+    return rules.swapRoutes.some((r) => r.venue === name && r.path.toLowerCase() === path);
+  }
+
+  /** The quotes of the venues whose route the rules allow; a venue the rules do not allow is not quoted (null). */
   async function readQuotes(amountIn: bigint, at: number, record: AgentRecord): Promise<VenueQuotes> {
     const tokenIn = lower(deployments.saucerUsdc.address);
+    const rules = record.rules!;
     const [v2, v1] = await Promise.all([
-      quoteV2(reads.ethCall, deployments.quoterV2, tokenIn, WHBAR_ADDRESS, amountIn),
-      quoteV1(reads.ethCall, deployments.routerV1, tokenIn, WHBAR_ADDRESS, amountIn),
+      routeAllowed(rules, "v2", tokenIn) ? quoteV2(reads.ethCall, deployments.quoterV2, tokenIn, WHBAR_ADDRESS, amountIn) : Promise.resolve(null),
+      routeAllowed(rules, "v1", tokenIn) ? quoteV1(reads.ethCall, deployments.routerV1, tokenIn, WHBAR_ADDRESS, amountIn) : Promise.resolve(null),
     ]);
     if (v2 !== null) record.poolHistory.push(poolSample("v2", amountIn, v2, at));
     if (v1 !== null) record.poolHistory.push(poolSample("v1", amountIn, v1, at));
@@ -749,6 +784,8 @@ export function createFleetHost(options: FleetHostOptions) {
       return;
     }
     if (gate.paused || record.pausedByOrder) return;
+    // P2 (I18): a large swap waiting for the owner comes first; no new decision while it waits.
+    if (record.pendingSwap !== null && (await settlePendingSwap(record, vault)) !== "cleared") return;
     record.turn += 1;
     const now = nowS();
     const trading = rules.tokens[0]!;
@@ -804,6 +841,41 @@ export function createFleetHost(options: FleetHostOptions) {
       await runAction(record, action, { test: false });
     }
     if (decision.verb === "stop") await stopAgent(record, null);
+  }
+
+  /**
+   * The large swap the agent asked for (P2, I18): made with exactly the requested terms once the
+   * owner approved it (within its 30 minutes); dropped when it was used, replaced by a newer
+   * request, or not approved within `REQUEST_TTL` (1 hour), and the agent decides again on fresh
+   * quotes. "waiting": the owner has not answered yet.
+   */
+  async function settlePendingSwap(record: AgentRecord, vault: Address): Promise<"waiting" | "done" | "cleared"> {
+    const pending = record.pendingSwap!;
+    const now = nowS();
+    let request: { approvedUntil: bigint; executed: boolean; agent: string };
+    let latest: bigint;
+    try {
+      [request, latest] = await Promise.all([
+        readContract(reads.ethCall, { address: vault, abi: AGENT_VAULT_ABI, functionName: "requestOf", args: [pending.id] }),
+        readContract(reads.ethCall, { address: vault, abi: AGENT_VAULT_ABI, functionName: "pendingRequestOf", args: [VAULT_ACTION.swap] }),
+      ]);
+    } catch {
+      return "waiting";
+    }
+    const approved = request.approvedUntil !== 0n;
+    const usable = approved && !request.executed && BigInt(now) <= request.approvedUntil && lower(request.agent) === record.key.address;
+    if (usable) {
+      record.pendingSwap = null;
+      record.turn += 1;
+      await runAction(record, pending.action, { test: false, approved: true });
+      return "done";
+    }
+    const expired = request.executed || latest !== pending.id || (approved ? BigInt(now) > request.approvedUntil : now > pending.requestedAt + VAULT_REQUEST_TTL_SECONDS);
+    if (!expired) return "waiting";
+    // Not an error: the owner said nothing (the site shows the request as expired from the vault).
+    record.pendingSwap = null;
+    log("large-request-dropped", { executed: request.executed });
+    return "cleared";
   }
 
   /** `topUp` for the agent's own x402 purchases, through the executor (Smart DCA+ may call it). */

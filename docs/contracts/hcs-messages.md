@@ -206,7 +206,7 @@ data (80 characters at most, filtered), which the panel shows when the indexer i
 | `refusal` | `op`, `txId` (the reverted transaction, or null), `refusedBy` (`vault`, `allowance`, `host`), `reason`, `test`, `amount`, `tokenId` | a refused spend; the demo's is `test: true` |
 | `alert` | `cause` (`oracle-gap`, `stale-price`, `fast-spend`, `low-hbar`), `target`, `reason`, `test` | the Sentinel saw something |
 | `order-ack` | `orderType`, `orderSequence` | the host read an order and obeyed |
-| `approval-request` | `id` (the vault's request id), `amount`, `tokenId`, `expiresAt` | P2, the green light (I18) |
+| `approval-request` | `id` (the vault's request id), `amount`, `tokenId`, `expiresAt` | P2, the green light (I18): a swap above the soft limit was sent as `requestLargeSwap`; the owner can approve it until `expiresAt` = request time + 1 h (`REQUEST_TTL`), only while it is the latest swap request; the host then makes exactly that swap (same path and minimum output) within 30 minutes |
 | `error` | `turn`, `reason` | a failed turn (the agent shows in Error) |
 
 Amounts are base units (strings); times come from the consensus timestamp, not from the message.

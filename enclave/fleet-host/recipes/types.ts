@@ -9,7 +9,11 @@ import type { z } from "zod";
 import type { Address } from "../src/chain/evm.ts";
 import type { Venue } from "../src/chain/saucerswap.ts";
 
-/** The `AgentVault` functions an agent key can call (contracts/src/AgentVault.sol). */
+/**
+ * The `AgentVault` functions an agent key can call (contracts/src/AgentVault.sol). A swap above
+ * the token's soft limit is sent as `requestLargeSwap` under the same "swap" permission (the
+ * executor does it), never as `requestLarge`, which the vault refuses for a swap.
+ */
 export const VAULT_FUNCTIONS = ["swap", "topUp", "pay", "pause", "requestLarge"] as const;
 export type VaultFunction = (typeof VAULT_FUNCTIONS)[number];
 
