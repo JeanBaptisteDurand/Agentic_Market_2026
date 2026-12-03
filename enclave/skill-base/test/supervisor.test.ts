@@ -94,6 +94,21 @@ describe("the worker supervisor and the file channel", () => {
     expect(await readFile(path.join(dir, "secret"), "utf8")).toBe("gate file");
   });
 
+  it("never follows a link the worker put in place of the control folder", async () => {
+    const { FileWorker } = await import("../src/worker.ts");
+    const inDir = await tempDir();
+    const outDir = await tempDir();
+    const elsewhere = await tempDir();
+    await symlink(elsewhere, path.join(outDir, ".skill-base"));
+    const worker = new FileWorker({ inDir, outDir, timeoutMs: 300, graceMs: 100, pollMs: 10 });
+    const running = worker.run("run");
+    // a forged done report where the link points: it is never read
+    await new Promise((r) => setTimeout(r, 30));
+    const request = JSON.parse(await readFile(path.join(inDir, ".skill-base", "run.json"), "utf8")) as { id: string };
+    await writeFile(path.join(elsewhere, `done-${request.id}.json`), JSON.stringify({ v: 1, id: request.id, mode: "run", exitCode: 0, signal: null, timedOut: false, ms: 1 }));
+    expect(await running).toEqual({ ok: false, reason: "no-answer" });
+  });
+
   it("parses only well-formed run requests", () => {
     expect(parseRunRequest(JSON.stringify({ v: 1, id: "0".repeat(32), mode: "analyze" }))).toEqual({ v: 1, id: "0".repeat(32), mode: "analyze" });
     for (const bad of ["{", "null", JSON.stringify({ v: 2, id: "0".repeat(32), mode: "run" }), JSON.stringify({ v: 1, id: "../x", mode: "run" }), JSON.stringify({ v: 1, id: "0".repeat(32), mode: "Run;rm" })]) {

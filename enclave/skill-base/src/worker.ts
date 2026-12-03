@@ -134,7 +134,9 @@ export class FileWorker {
     const deadline = Date.now() + this.timeoutMs + this.#graceMs;
     const doneDir = path.join(this.outDir, CONTROL_DIR);
     while (Date.now() < deadline) {
-      const report = await readOutputFile(doneDir, doneFileName(id), 4096).catch(() => null);
+      // the control folder must be a real folder: a link made by the worker is never followed
+      const folder = await lstat(doneDir).catch(() => null);
+      const report = folder?.isDirectory() ? await readOutputFile(doneDir, doneFileName(id), 4096).catch(() => null) : null;
       if (report !== null) {
         const done = parseDone(report.toString("utf8"), id);
         if (done !== null) return { ok: true, exitCode: done.exitCode, signal: done.signal, timedOut: done.timedOut, ms: done.ms };
