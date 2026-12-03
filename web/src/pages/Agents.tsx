@@ -14,22 +14,26 @@ const CLASS: Record<PayerClass, { label: string; tone: Tone }> = {
   "funded-by-us": { label: "Funded by us", tone: "caution" },
   ours: { label: "Ours", tone: "quiet" },
   mixed: { label: "Partly funded by us", tone: "caution" },
+  unclassified: { label: "Not classified yet", tone: "quiet" },
 };
 
+/** `owner` comes from the address (`?owner=`): anything that is not a `0.0.x` id is refused, never used. */
 export function AgentsPage({ owner }: { owner: string | null }) {
   const api = useApi();
   const health = usePolled(() => api.health(), "agents-health", 60_000);
-  const shown = owner ?? health.data?.demoOwner ?? null;
+  const invalid = owner !== null && !EntityIdSchema.safeParse(owner).success;
+  const demoOwner = health.data?.demoOwner ?? null;
+  const shown = invalid ? null : (owner ?? (demoOwner !== null && EntityIdSchema.safeParse(demoOwner).success ? demoOwner : null));
   return (
     <div>
       <PageTitle lead="Online agents act for their owner within rules a contract enforces; sealed agents sell a service and keep their books on Hedera. Every line below links to its proof.">Agents</PageTitle>
-      <OwnerFleet owner={shown} isDemo={owner === null && shown !== null} />
+      <OwnerFleet owner={shown} isDemo={owner === null && shown !== null} invalid={invalid} />
       <Books />
     </div>
   );
 }
 
-function OwnerFleet({ owner, isDemo }: { owner: string | null; isDemo: boolean }) {
+function OwnerFleet({ owner, isDemo, invalid }: { owner: string | null; isDemo: boolean; invalid: boolean }) {
   const api = useApi();
   const fleet = usePolled(
     () => (owner ? api.fleet(owner) : Promise.resolve({ kind: "pending" as const, message: "No owner is chosen, and no demo fleet is set." })),
@@ -38,7 +42,7 @@ function OwnerFleet({ owner, isDemo }: { owner: string | null; isDemo: boolean }
   const owners = usePolled(() => api.owners(), "owners", 60_000);
   return (
     <Section title={isDemo ? "The demo fleet" : "Online agents"} aside={owner ? <>Owner <Id value={owner} href={hashscanAccountUrl(owner)} /></> : null}>
-      <OwnerForm current={owner} />
+      <OwnerForm key={`${owner}-${invalid}`} current={owner} initialError={invalid ? OWNER_ERROR : null} />
       {owners.data && owners.data.owners.length > 1 ? (
         <p className="mt-3 text-sm text-muted">
           Other owners:{" "}
@@ -60,7 +64,7 @@ function OwnerFleet({ owner, isDemo }: { owner: string | null; isDemo: boolean }
           <Gate polled={fleet} what="the fleet">
             {(data) => <FleetView fleet={data} />}
           </Gate>
-        ) : (
+        ) : invalid ? null : (
           <p className="text-muted">Enter an owner's account to see its agents.</p>
         )}
       </div>
@@ -68,14 +72,16 @@ function OwnerFleet({ owner, isDemo }: { owner: string | null; isDemo: boolean }
   );
 }
 
-function OwnerForm({ current }: { current: string | null }) {
+const OWNER_ERROR = "An owner is a Hedera account id, like 0.0.1234.";
+
+function OwnerForm({ current, initialError }: { current: string | null; initialError: string | null }) {
   const [value, setValue] = useState(current ?? "");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const v = value.trim();
     if (!EntityIdSchema.safeParse(v).success) {
-      setError("An owner is a Hedera account id, like 0.0.1234.");
+      setError(OWNER_ERROR);
       return;
     }
     setError(null);
@@ -212,7 +218,7 @@ export function RevenueView({ revenue: r }: { revenue: RevenueResponse }) {
       <dl className="tabular mt-4 grid gap-4 sm:grid-cols-3">
         <div>
           <dt className="text-sm font-semibold text-muted">External revenue</dt>
-          <dd className="m-0 text-2xl font-bold">{r.classification.complete ? `${r.totals.external} USDC` : "Not published"}</dd>
+          <dd className="m-0 text-2xl font-bold">{r.classification.complete && r.totals.external !== null ? `${r.totals.external} USDC` : "Not published"}</dd>
           <dd className="m-0 text-sm text-muted">paid by others, with their own USDC</dd>
         </div>
         <div>
@@ -261,7 +267,7 @@ export function LedgerView({ ledger }: { ledger: LedgerResponse }) {
                   </HashscanLink>
                   {!a.machineVerified ? <span className="block text-sm text-caution">machine not verified now</span> : null}
                 </td>
-                <td className="py-2 pr-4">{a.revenue.external}</td>
+                <td className="py-2 pr-4">{a.revenue.external ?? <span className="text-muted">not published</span>}</td>
                 <td className="py-2 pr-4">{a.revenue.fundedByUs}</td>
                 <td className="py-2 pr-4">{a.revenue.ours}</td>
                 <td className="py-2 pr-4">{a.costs.usdc}</td>

@@ -121,7 +121,7 @@ export function SkillView({ skill: s }: { skill: SkillDetail }) {
                   from <Id value={r.counterparty} href={hashscanAccountUrl(r.counterparty)} />
                 </span>
               ) : null}
-              {r.payerClass ? <span className="text-sm text-muted">({r.payerClass === "funded-by-us" ? "funded by us" : r.payerClass})</span> : null}
+              {r.payerClass ? <span className="text-sm text-muted">({r.payerClass === "funded-by-us" ? "funded by us" : r.payerClass === "unclassified" ? "not classified yet" : r.payerClass === "mixed" ? "partly funded by us" : r.payerClass})</span> : null}
               <span className="text-sm text-muted">
                 <When iso={r.at} relativeOnly />
               </span>

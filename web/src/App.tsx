@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { Component, useEffect, useState, type ReactNode } from "react";
 import type { ApiClient } from "./api/client.ts";
 import { Badge } from "./components/ui.tsx";
 import { SITE, leaveDemoMode } from "./config.ts";
@@ -86,12 +86,36 @@ export function App({ client }: { client: ApiClient }) {
         {client.demo ? <DemoBanner /> : null}
         <ProofStrip />
         <main id="main" className="mx-auto w-full max-w-[72rem] flex-1 px-4 py-10 sm:px-6">
-          {page}
+          <PageBoundary key={path}>{page}</PageBoundary>
         </main>
         <Footer />
       </div>
     </ApiContext.Provider>
   );
+}
+
+/**
+ * A page that fails to render shows a short message instead of blanking the whole site. It
+ * resets on navigation (keyed by the path). The error itself is never shown: it may quote data.
+ */
+export class PageBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+
+  override render(): ReactNode {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div role="alert" className="max-w-[60ch]">
+        <h1 className="text-2xl font-bold">This page could not be shown</h1>
+        <p className="mt-2 text-muted">
+          Something in its address or in the data it read did not fit. The rest of the site still works: <Link to="/">go to the home page</Link>.
+        </p>
+      </div>
+    );
+  }
 }
 
 function Header({ route }: { route: Route }) {
@@ -195,7 +219,7 @@ function ProofStrip() {
             </Link>
             <Link to="/agents#books" className="no-underline hover:underline">
               External revenue of our agents:{" "}
-              <strong>{r ? (r.classification.complete ? `${r.totals.external} USDC` : "not published yet") : "…"}</strong>
+              <strong>{r ? (r.classification.complete && r.totals.external !== null ? `${r.totals.external} USDC` : "not published yet") : "…"}</strong>
             </Link>
             {r && !r.classification.complete ? <Badge tone="caution">Classification incomplete</Badge> : null}
           </>
