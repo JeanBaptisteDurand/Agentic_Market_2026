@@ -259,9 +259,8 @@ export class Indexer implements IndexerView {
     if (machines) machines.machines = keepValid(machines.machines, MachineSchema, issues, "machine");
 
     // 3. The vaults, their agents, journals and orders.
-    const agents = factory && factoryLogs ? await this.readFleet(factoryLogs.named("VaultCreated"), now, slow, issues) : [];
-    const agentOwners = new Map<string, string>();
-    for (const a of agents) if (a.account && a.vault.ownerAccount) agentOwners.set(a.account, a.vault.ownerAccount);
+    const { agents, agentOwners } =
+      factory && factoryLogs ? await this.readFleet(factoryLogs.named("VaultCreated"), now, slow, issues) : { agents: [], agentOwners: new Map<string, string>() };
 
     // 4. The faucet's grants (its public USDC transfers) and the revenue classes (I12).
     const usdcTokenId = d.external.usdc.tokenId;
@@ -411,7 +410,17 @@ export class Indexer implements IndexerView {
 
   // ---------------------------------------------------------------- the fleet's public data
 
-  private async readFleet(created: readonly ChainEvent[], now: number, slow: boolean, issues: string[]): Promise<AgentInput[]> {
+  /**
+   * The vaults and their current agents, and `agentOwners`: every agent a vault ever registered
+   * (its `AgentRegistered` events, whatever its current agent) → the vault owner's account. A
+   * replaced or removed agent's past payments stay its owner's (I12).
+   */
+  private async readFleet(
+    created: readonly ChainEvent[],
+    now: number,
+    slow: boolean,
+    issues: string[],
+  ): Promise<{ agents: AgentInput[]; agentOwners: Map<string, string> }> {
     const vaults = await mapLimit([...created], PARALLEL, async (e): Promise<VaultInput | null> => {
       return this.soft(issues, "a vault", async () => {
         const address = argAddress(e, "vault");
@@ -430,8 +439,29 @@ export class Indexer implements IndexerView {
       });
     });
 
+    const known = vaults.filter((v): v is VaultInput => v !== null);
+    const agentOwners = new Map<string, string>();
+    const everRegistered = known.flatMap((vault) =>
+      vault.ownerAccount === null
+        ? []
+        : vault.events.flatMap((e) => {
+            if (e.name !== "AgentRegistered") return [];
+            try {
+              return [{ agent: argAddress(e, "agent"), owner: vault.ownerAccount! }];
+            } catch {
+              return [];
+            }
+          }),
+    );
+    const resolved = await mapLimit(everRegistered, PARALLEL, async ({ agent, owner }) => {
+      const info = await this.soft(issues, `agent ${agent}`, () => this.account(agent, now));
+      return info ? { account: info.account, owner } : null;
+    });
+    // In chain order; the first vault to register a key keeps it (a host certifies one vault per key).
+    for (const r of resolved) if (r && !agentOwners.has(r.account)) agentOwners.set(r.account, r.owner);
+
     const inputs = await mapLimit(
-      vaults.filter((v): v is VaultInput => v !== null),
+      known,
       PARALLEL,
       async (vault): Promise<AgentInput | null> => {
         const state = vaultState(vault);
@@ -472,7 +502,7 @@ export class Indexer implements IndexerView {
         });
       },
     );
-    return inputs.filter((x): x is AgentInput => x !== null);
+    return { agents: inputs.filter((x): x is AgentInput => x !== null), agentOwners };
   }
 
   /**

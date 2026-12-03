@@ -1,8 +1,11 @@
 import { writeFile } from "node:fs/promises";
+import { keccak256, toBytes } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";
+import { ABIS } from "../src/events.ts";
 import { LedgerResponseSchema, RevenueResponseSchema } from "../src/schemas.ts";
 import { hashscanLinksOk, start } from "./helpers.ts";
-import { ID } from "./world.ts";
+import { ID, KEYS, NOW, RULES_HASH, VAULT_ADDRESS, ts } from "./world.ts";
 
 describe("GET /api/revenue (I12: external, funded by us, ours)", () => {
   it("never counts our accounts, our machines or the team's agents as external", async () => {
@@ -33,6 +36,25 @@ describe("GET /api/revenue (I12: external, funded by us, ours)", () => {
     expect(classOf(ID.agent)).toEqual(["ours"]); // the demo owner's agent: its owner's money
     const mixed = ledger.lines.find((l) => l.counterparty === ID.servedSmall)!;
     expect(mixed.split).toEqual({ external: "0.05", fundedByUs: "0.10", ours: "0.00" });
+  });
+
+  it("keeps a replaced or removed agent's past payments its owner's (I12)", async () => {
+    const s = await start();
+    const vault = { id: ID.vault, address: VAULT_ADDRESS };
+    // The fleet host re-bears the agent: a new key is registered in the same vault, then removed.
+    const second = privateKeyToAccount(keccak256(toBytes("sealcell indexer test: dca-1, born again")));
+    s.world.mirror.addAccount("0.0.7019599", second.address, ts(NOW - 2000), 1_000_000_000n);
+    s.world.mirror.addEvent(vault, ABIS.AgentVault, "AgentRegistered", { agent: second.address, host: KEYS.host.address, templateHash: RULES_HASH, rulesHash: RULES_HASH, bornAt: BigInt(NOW - 1900) }, ts(NOW - 1800));
+    await s.indexer.refresh();
+    const classOf = async (payer: string) =>
+      LedgerResponseSchema.parse((await s.get("/api/ledger?kind=revenue&limit=500")).json)
+        .lines.filter((l) => l.counterparty === payer)
+        .map((l) => l.payerClass);
+    expect(await classOf(ID.agent)).toEqual(["ours"]);
+    s.world.mirror.addEvent(vault, ABIS.AgentVault, "AgentRemoved", { agent: second.address }, ts(NOW - 600));
+    await s.indexer.refresh();
+    expect(await classOf(ID.agent)).toEqual(["ours"]);
+    expect(RevenueResponseSchema.parse((await s.get("/api/revenue")).json).totals.external).toBe("0.10");
   });
 
   it("says the classification is incomplete until our accounts are all configured", async () => {
