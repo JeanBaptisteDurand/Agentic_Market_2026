@@ -7,6 +7,7 @@ import {AgentVaultFactory} from "../src/AgentVaultFactory.sol";
 import {EnclaveRegistry} from "../src/EnclaveRegistry.sol";
 import {ReceiptVotes} from "../src/ReceiptVotes.sol";
 import {SkillRegistry} from "../src/SkillRegistry.sol";
+import {AllowImage} from "../script/AllowImage.s.sol";
 import {CreateVault} from "../script/CreateVault.s.sol";
 import {DeployPlatform} from "../script/DeployPlatform.s.sol";
 import {DeployVaultFactory} from "../script/DeployVaultFactory.s.sol";
@@ -70,6 +71,31 @@ contract DeployScriptsTest is Test {
         assertTrue(vault.isAllowedRecipient(HederaTestnet.SAUCERSWAP_ROUTER_V1));
         assertEq(vault.endsAt(), 1_797_033_600); // 2026-12-12 00:00 UTC
         assertEq(vault.guardian(), address(0));
+    }
+
+    function test_allowImage_allowsTheSystemImageThenTheRoleImage() public {
+        (EnclaveRegistry enclaveRegistry,,) = new DeployPlatform().run();
+        vm.setEnv("ENCLAVE_REGISTRY_ADDRESS", vm.toString(address(enclaveRegistry)));
+        bytes memory mrTd = abi.encodePacked(keccak256("mrtd"), bytes16(keccak256("mrtd tail")));
+        bytes memory rtMr0 = abi.encodePacked(keccak256("rtmr0"), bytes16(keccak256("rtmr0 tail")));
+        bytes memory rtMr1 = abi.encodePacked(keccak256("rtmr1"), bytes16(keccak256("rtmr1 tail")));
+        bytes memory rtMr2 = abi.encodePacked(keccak256("rtmr2"), bytes16(keccak256("rtmr2 tail")));
+        bytes32 composeHash = sha256("app-compose.json");
+        vm.setEnv("ROLE", "inference");
+        vm.setEnv("MRTD", vm.toString(mrTd));
+        vm.setEnv("RTMR0", vm.toString(rtMr0));
+        vm.setEnv("RTMR1", vm.toString(rtMr1));
+        vm.setEnv("RTMR2", vm.toString(rtMr2));
+        vm.setEnv("COMPOSE_HASH", vm.toString(composeHash));
+
+        (bytes32 osId, bytes32 imageId) = new AllowImage().run();
+        assertTrue(enclaveRegistry.osAllowed(osId));
+        assertTrue(enclaveRegistry.imageAllowed(keccak256("inference"), imageId));
+        assertEq(imageId, enclaveRegistry.computeImageId(mrTd, rtMr0, rtMr1, rtMr2, composeHash));
+        // A second size of VM: the system image is already allowed, only the new image is added.
+        vm.setEnv("RTMR0", vm.toString(abi.encodePacked(keccak256("rtmr0 medium"), bytes16(0))));
+        (, bytes32 second) = new AllowImage().run();
+        assertTrue(enclaveRegistry.imageAllowed(keccak256("inference"), second));
     }
 
     /// The deployment recorder (Node) finds the vault by its VaultCreated event: its topic must match.
