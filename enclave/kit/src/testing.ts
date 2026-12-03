@@ -248,3 +248,10 @@ export async function createTestMachine(options: TestMachineOptions = {}): Promi
     },
   };
 }
+
+/** The x402 requirements of a 402 answer (its `PAYMENT-REQUIRED` header, decoded). */
+export function readPaymentRequired(response: Response) {
+  const encoded = response.headers.get("payment-required");
+  if (!encoded) throw new Error("not a 402 with a PAYMENT-REQUIRED header");
+  return decodePaymentRequiredHeader(encoded);
+}

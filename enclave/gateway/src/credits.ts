@@ -1,0 +1,173 @@
+/**
+ * Credit packs (spec S2 § 2; COMMON.md "Credit token"): `POST /v1/credits` sells 10 requests in one
+ * x402 payment (Blocky402 lets about 50 paid calls a minute through for the whole gateway). The
+ * gateway returns a signed token bound to the payer:
+ *
+ *   { "token": "<base64url of canonical JSON>.<signature>", "requests": 10, "model": "…", "payer": "0x…", "expiresAt": ISO-8601 }
+ *
+ * The token's JSON holds the pack: its id, this machine's address, the payer (EVM address and
+ * account), the model, the size, the price of one request, the purchase transaction and the times.
+ * The signature is EIP-191 by the machine key over those canonical bytes. The token rides in the
+ * sealed inner request, header `x-credit-token`.
+ *
+ * Bound to the payer: every receipt of a call served from the pack names the token's payer, and
+ * the ledger line names its account. A token is a bearer token inside the seal; for proof of
+ * possession, the inner request may carry `x-credit-proof`: the payer's EIP-191 signature over
+ * `<name> credit v1\n<pack id>\n<sha256 of JSON.stringify(body)>`. A proof signed by another key
+ * is refused (the token of another payer); with `requireProof`, a token without proof is refused.
+ *
+ * Packs live in memory: a restarted VM has new keys, so its old tokens are refused anyway.
+ */
+import { BRAND, canonicalJsonBytes, EntityIdSchema, hashBody, recoverDigestSigner } from "@am/sdk";
+import { signDocumentFields, type JsonSigner, type PayerIdentity, type PrepaidUse } from "@am/enclave-kit";
+import { bytesToHex, hashMessage } from "viem";
+import { z } from "zod";
+
+export const CREDIT_TOKEN_HEADER = "x-credit-token";
+export const CREDIT_PROOF_HEADER = "x-credit-proof";
+/** How long a pack stays usable. */
+export const CREDIT_PACK_TTL_SECONDS = 7 * 86_400;
+
+const Address = z.string().regex(/^0x[0-9a-f]{40}$/);
+
+export const CreditFieldsSchema = z.strictObject({
+  v: z.literal(1),
+  id: z.string().regex(/^[0-9a-f]{32}$/),
+  machine: Address,
+  payer: Address,
+  payerAccount: EntityIdSchema,
+  model: z.string().min(1).max(80),
+  requests: z.number().int().min(1).max(1000),
+  /** Base units of one request. */
+  perRequest: z.string().regex(/^[1-9]\d{0,17}$/),
+  /** The x402 settlement that bought the pack (dash form). */
+  purchaseTx: z.string().regex(/^\d+\.\d+\.\d+-\d{1,12}-\d{9}$/),
+  issuedAt: z.number().int().min(0),
+  expiresAt: z.number().int().min(0),
+});
+export type CreditFields = z.infer<typeof CreditFieldsSchema>;
+
+export type CreditPurchase = {
+  token: string;
+  requests: number;
+  model: string;
+  payer: string;
+  expiresAt: string;
+};
+
+const base64url = (bytes: Uint8Array): string => Buffer.from(bytes).toString("base64url");
+
+/** The message a payer signs to prove it holds the token, for one request body. */
+export function creditProofMessage(packId: string, body: unknown): string {
+  return `${BRAND.name} credit v1\n${packId}\n${hashBody(JSON.stringify(body ?? null))}`;
+}
+
+export class CreditBook {
+  readonly #machine: `0x${string}`;
+  readonly #signer: JsonSigner;
+  readonly #now: () => number;
+  readonly #requireProof: boolean;
+  readonly #packs = new Map<string, { fields: CreditFields; used: number; reserved: number }>();
+
+  constructor(options: { machine: `0x${string}`; signer: JsonSigner; now?: () => number; requireProof?: boolean }) {
+    this.#machine = options.machine;
+    this.#signer = options.signer;
+    this.#now = options.now ?? Date.now;
+    this.#requireProof = options.requireProof ?? false;
+  }
+
+  /** Issues the token of a paid pack. */
+  async issue(input: { payer: PayerIdentity; model: string; requests: number; perRequest: bigint; purchaseTx: string }): Promise<CreditPurchase> {
+    const issuedAt = Math.floor(this.#now() / 1000);
+    const fields = CreditFieldsSchema.parse({
+      v: 1,
+      id: bytesToHex(crypto.getRandomValues(new Uint8Array(16))).slice(2),
+      machine: this.#machine,
+      payer: input.payer.evmAddress,
+      payerAccount: input.payer.accountId,
+      model: input.model,
+      requests: input.requests,
+      perRequest: input.perRequest.toString(),
+      purchaseTx: input.purchaseTx,
+      issuedAt,
+      expiresAt: issuedAt + CREDIT_PACK_TTL_SECONDS,
+    });
+    const signature = await signDocumentFields(fields, this.#signer);
+    this.#packs.set(fields.id, { fields, used: 0, reserved: 0 });
+    return {
+      token: `${base64url(canonicalJsonBytes(fields))}.${signature}`,
+      requests: fields.requests,
+      model: fields.model,
+      payer: fields.payer,
+      expiresAt: new Date(fields.expiresAt * 1000).toISOString().replace(/\.\d{3}Z$/, "Z"),
+    };
+  }
+
+  /** Requests left in a pack (tests, `/health`). */
+  remaining(packId: string): number | null {
+    const pack = this.#packs.get(packId);
+    return pack ? pack.fields.requests - pack.used - pack.reserved : null;
+  }
+
+  /** Reads a token and takes one request from its pack (to commit after a successful answer). */
+  async use(token: string, request: { model: string; body: unknown; proof?: string | undefined }): Promise<{ use: PrepaidUse } | { refused: string }> {
+    const dot = token.lastIndexOf(".");
+    if (dot <= 0) return { refused: "invalid credit token" };
+    let fields: CreditFields;
+    let bytes: Uint8Array;
+    try {
+      bytes = new Uint8Array(Buffer.from(token.slice(0, dot), "base64url"));
+      const parsed = CreditFieldsSchema.safeParse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
+      if (!parsed.success) return { refused: "invalid credit token" };
+      fields = parsed.data;
+    } catch {
+      return { refused: "invalid credit token" };
+    }
+    const signer = await recoverDigestSigner(hashMessage({ raw: canonicalJsonBytes(fields) }), token.slice(dot + 1));
+    if (!signer.ok || signer.signer !== this.#machine) return { refused: "credit token not signed by this machine" };
+    const pack = this.#packs.get(fields.id);
+    if (!pack) return { refused: "unknown credit pack" };
+    if (Math.floor(this.#now() / 1000) >= fields.expiresAt) return { refused: "credit pack expired" };
+    if (fields.model !== request.model) return { refused: `this credit pack is for ${fields.model}` };
+    if (request.proof !== undefined) {
+      const proofSigner = await recoverDigestSigner(hashMessage(creditProofMessage(fields.id, request.body)), request.proof);
+      if (!proofSigner.ok || proofSigner.signer !== fields.payer) return { refused: "credit token of another payer" };
+    } else if (this.#requireProof) {
+      return { refused: "credit proof required" };
+    }
+    if (pack.used + pack.reserved >= fields.requests) return { refused: "credit pack used up" };
+    pack.reserved++;
+    let settled = false;
+    return {
+      use: {
+        payer: { accountId: fields.payerAccount, evmAddress: fields.payer as `0x${string}` },
+        amount: BigInt(fields.perRequest),
+        payment: `credit:${fields.id}`,
+        txId: fields.purchaseTx,
+        commit() {
+          if (settled) return;
+          settled = true;
+          pack.reserved--;
+          pack.used++;
+        },
+        release() {
+          if (settled) return;
+          settled = true;
+          pack.reserved--;
+        },
+      },
+    };
+  }
+}
+
+/** For callers that want the token's fields without checking it (display, tests). */
+export function decodeCreditToken(token: string): CreditFields | null {
+  const dot = token.lastIndexOf(".");
+  if (dot <= 0) return null;
+  try {
+    return CreditFieldsSchema.parse(JSON.parse(Buffer.from(token.slice(0, dot), "base64url").toString("utf8")));
+  } catch {
+    return null;
+  }
+}
+

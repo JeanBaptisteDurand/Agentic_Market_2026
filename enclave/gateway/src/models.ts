@@ -22,18 +22,29 @@ export type GatewayModel = {
   packRequests: number;
   /** Price of one request, base units: the pack price divided by its size. */
   perCallPrice: bigint;
+  /** What RedPill charges us, micro-dollars per million tokens (VERIFIED 1/12, spec S2 § 2): the declared off-chain cost. */
+  upstreamCost: { input: bigint; output: bigint };
 };
 
 export const PACK_REQUESTS = 10;
 
-function model(id: string, packPrice: bigint): GatewayModel {
-  return { id, label: aiModelLabel(id), packPrice, packRequests: PACK_REQUESTS, perCallPrice: packPrice / BigInt(PACK_REQUESTS) };
+function model(id: string, packPrice: bigint, upstreamCost: { input: bigint; output: bigint }): GatewayModel {
+  return { id, label: aiModelLabel(id), packPrice, packRequests: PACK_REQUESTS, perCallPrice: packPrice / BigInt(PACK_REQUESTS), upstreamCost };
 }
 
 /** The default model. */
 export const DEFAULT_MODEL_ID = "deepseek/deepseek-v4.1-flash-1017";
 
-export const GATEWAY_MODELS: readonly GatewayModel[] = [model(DEFAULT_MODEL_ID, 150_000n), model("z-ai/glm-5.3", 500_000n)];
+export const GATEWAY_MODELS: readonly GatewayModel[] = [
+  model(DEFAULT_MODEL_ID, 150_000n, { input: 300_000n, output: 1_200_000n }),
+  model("z-ai/glm-5.3", 500_000n, { input: 1_400_000n, output: 4_400_000n }),
+];
+
+/** The model cost of one request, micro-dollars, from the token counts the provider reports. */
+export function upstreamCostMicroUsd(model: GatewayModel, usage: { input: number; output: number }): bigint {
+  const tokens = (n: number) => BigInt(Number.isSafeInteger(n) && n > 0 ? n : 0);
+  return (tokens(usage.input) * model.upstreamCost.input + tokens(usage.output) * model.upstreamCost.output) / 1_000_000n;
+}
 
 /** The model of a request: its `model` field, or the default one when absent. Null when we do not sell it. */
 export function findModel(id: unknown): GatewayModel | null {
