@@ -34,5 +34,5 @@ The module's MCP server reads the agents and signs the owner's orders. The "Onli
 
 - "The panel shows public data and signs nothing." It holds no key and reads no file.
 - If asked whether a prompt could make the panel spend: a prompt can ask for a spend, but the MCP then asks a human to confirm in a dialog with a mandatory field, and the vault and the network cap the spend anyway.
-- Never say "only a human can answer", "real-time", "it protects your money" (the vault and the network do), or "it alerts you at night" (only while a Claude Code session is open).
+- Never claim that the dialog can only be answered by a person (a hook can answer it), that the pane is "real-time", that it protects the money (the vault and the network do), or that it alerts at night (only while a Claude Code session is open).
 - Hedera testnet only. Not investment advice. Links are HashScan testnet links, never with `@`.

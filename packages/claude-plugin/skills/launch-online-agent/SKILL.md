@@ -25,7 +25,7 @@ An online agent runs in a sealed machine and spends from its owner's account onl
 ## What to say, and what not to say
 
 - Say: "A human confirms in a dialog, and the vault and the network cap the spend anyway."
-- Never say "only a human can answer": a hook can answer a dialog.
+- Never claim that the dialog can only be answered by a person: a hook can answer it. The vault and the network are the limits that always hold.
 - Funds stay in the person's account; the vault can only pull what the rules allow, within two allowances that the network itself enforces.
 - Hedera testnet only. Not investment advice.
 - Links are HashScan testnet links, never with `@`: `https://hashscan.io/testnet/transaction/0.0.x-sss-nnn`.

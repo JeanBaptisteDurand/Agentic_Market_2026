@@ -63,6 +63,10 @@ test('the 7th state: No agent, with an example to try', async ($, on) => {
     expect((await ui.find({ type: 'Text', text: /^No online agent yet/ }))?.text).toBe('No online agent yet.')
     expect(await ui.find({ type: 'Button', key: 'use-example' })).toBeDefined()
     await ui.unmount()
+
+    const widget = await mountPane($, surface, 'widget')
+    expect((await widget.find({ type: 'Text' }))?.text).toBe('No online agent yet')
+    await widget.unmount()
   }
 })
 
@@ -91,6 +95,36 @@ test('dock: the 4 lines of an agent, and the selected row’s buttons only', asy
     expect(moved).toEqual(['agent:dca-2', 'agent:dca-1', 'pause:dca-1', 'stop:dca-1', 'topup:dca-1', 'log:dca-1', 'agent:sentinel-1'])
     await ui.press({ key: 'agent:dca-2' })
     await ui.unmount()
+  }
+})
+
+test('each of the 7 states in the inline seat and the widget', async ($, on) => {
+  const { clock } = install(on, {
+    fleetList: fleetList(SEVEN, [LAUNCH]),
+    http: { [fleetUrl(OWNER)]: json(fleet(OWNER, SEVEN)) },
+  })
+  await start($, clock)
+
+  for (const surface of SURFACES) {
+    const inline = await mountPane($, surface, 'inline')
+    const lines = (await inline.findAll({ type: 'Text', text: /^[●‖■✕○◌] / })).map(found => found.text.split(' · ').slice(0, 2).join(' · '))
+    expect(lines).toEqual([
+      '◌ Starting 3/7: allowances set',
+      '✕ dca-error · Error',
+      '○ dca-off · Offline',
+      '◌ dca-new · Starting',
+      '● dca-run · Running',
+      '‖ dca-pause · Paused',
+    ])
+    await inline.press({ key: 'toggle-stopped' })
+    expect((await inline.find({ type: 'Text', text: /dca-stop/ }))?.text).toStartWith('■ dca-stop · Stopped')
+    await inline.press({ key: 'toggle-stopped' })
+    await inline.unmount()
+
+    const widget = await mountPane($, surface, 'widget')
+    expect((await widget.find({ type: 'Text' }))?.text).toBe('6 agents · 0.20 USDC · 2 to check')
+    expect(await widget.findAll({ type: 'Button' })).toHaveLength(0)
+    await widget.unmount()
   }
 })
 
