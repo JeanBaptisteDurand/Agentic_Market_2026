@@ -124,6 +124,7 @@ export function fakeReads(options: {
   record?: Partial<SkillRecord> | null;
   manifestHash?: `0x${string}`;
   gatewayAddress?: string;
+  gatewayAccount?: string;
   gatewayHpke?: `0x${string}`;
   operator?: string | null;
   agentWallet?: string | null;
@@ -134,7 +135,7 @@ export function fakeReads(options: {
     [OPERATOR.address]: OPERATOR.account,
     [PLATFORM.address]: PLATFORM.account,
   };
-  if (options.gatewayAddress) accounts[options.gatewayAddress.toLowerCase()] = GATEWAY.account;
+  if (options.gatewayAddress) accounts[options.gatewayAddress.toLowerCase()] = options.gatewayAccount ?? GATEWAY.account;
   const self = {
     skillReads: 0,
     async skill() {
@@ -245,7 +246,7 @@ export async function createSkillTestMachine(options: {
       erc8004: createMockErc8004({ owner: keys.address }),
       registry: createMockRegistryOperator(),
       payments,
-      payers: createMockPayers(),
+      payers: createMockPayers({ "0.0.8001": "0x5b38da6a701c568545dcfcb03fcb875f56beddc4", "0.0.8002": "0xab8483f64d9c6d1ecf9b849ae677dd3315835cb2" }),
       log,
     },
   );
