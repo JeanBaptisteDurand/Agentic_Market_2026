@@ -20,7 +20,8 @@ export type Probe = {
  * Input options for one clip: only the file protocol, a forced demuxer, and a decoder held to
  * one thread and to frames of at most `LIMITS.maxInputPixels`. The header's frame size is checked
  * by `parseProbe`; `-max_pixels` refuses frames that grow past the limit later in the stream, and
- * one thread keeps each decoder (the render opens one per segment) to a few frames in memory.
+ * one thread stops each decoder from holding a frame per thread (the render opens one decoder per
+ * segment; `LIMITS.maxDecodePixels` caps their total).
  */
 export function inputOptions(clip: Pick<ClipFile, "container">): string[] {
   return [
