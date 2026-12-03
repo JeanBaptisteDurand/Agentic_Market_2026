@@ -1,0 +1,208 @@
+# The fleet host API
+
+> To move to `docs/contracts/fleet-host-api.md` at merge time (see the fleet journal, "Requests
+> to the lead": the sdk's `docsExamples.test.ts` lists the pages of `docs/contracts/` exactly).
+
+Served by the fleet host (`enclave/fleet-host`, lane C), a verified machine admitted on
+`EnclaveRegistry` for the role `fleet-host`. Called by the MCP's fleet tools
+(`packages/cli/src/mcp/fleet`, lane C) during `fleet_launch`. Spec S6 § 1 and § 4, flow F7.
+Schemas: `@am/fleet-host` (`src/api.ts`): `LaunchRequestSchema`, `LaunchResponseSchema`,
+`ActivateResponseSchema`, `AgentStatusSchema`, `HostErrorBodySchema`. The MCP side reads the same
+fields (`hostClient.ts`); `enclave/fleet-host/test/e2e.test.ts` runs both ends together.
+
+## Routes
+
+| Route | Where | What |
+|---|---|---|
+| `GET /attestation` | clear | the kit's attestation document, role `fleet-host` (COMMON.md format) |
+| `GET /health` | clear | `{ "v": 1, "ok": true, "role": "fleet-host", "agents": 1, "slots": 5, "version": "…" }` |
+| `GET /agents/<address>` | clear (also sealed) | the public status of one agent (below) |
+| `POST /agents` | **sealed** | launch: draw the agent key, sign its birth certificate citing the vault |
+| `POST /agents/<address>/activate` | **sealed** | after the owner funded the agent: journal, ledger, ERC-8004 identity, `born` |
+
+- **Sealed** = COMMON.md's envelope: `POST /sealed/v1`, `application/octet-stream`, body =
+  `sealRequest(...)` (`enc ‖ ciphertext`), HPKE `info` = the sdk default, `aad` = the UTF-8 bytes of
+  `POST /sealed/v1`. **The client takes the host's HPKE key from `EnclaveRegistry.admissionOf(host,
+  "fleet-host")`**, never from `/attestation` (which only gives the address), and sends nothing
+  unless `isAdmitted(host, "fleet-host")` is true now.
+- Inner request: `{ "v": 1, "method": "POST" | "GET", "path": "/agents" | "/agents/<address>/activate" | "/agents/<address>", "headers": {}, "body": … }`.
+- Inner response: `{ "v": 1, "status": 201 | 200 | 4xx | 5xx, "headers": {…}, "body": …, "receipt": null }`.
+  The fleet host is not paid: `receipt` is always `null`.
+- Outer errors are for the envelope only: `400` (cannot open, malformed), `413` (over 64 KB).
+  Host errors travel sealed, as an inner status and `{ "v": 1, "error": { "code", "message" } }`.
+- Why sealed: the launch carries the owner's strategy (its rules and params). "Nobody, even the
+  operator, reads the strategy or takes the key" (spec S6 § 7).
+
+## `POST /agents`: the birth
+
+The vault, its two allowances and `orders-<agent>` (with `set-rules` first) exist already: the
+certificate cites the vault (spec S6 § 4, steps 2 to 4).
+
+| Field | Type | Meaning |
+|---|---|---|
+| `v` | `1` | |
+| `name` | short name | `dca-1`, unique per owner among the host's live agents |
+| `template` | template id | `smart-dca-plus` or `sentinel` (the recipes of `recipes/`) |
+| `ownerAccount` | `0.0.x` | the owner's account (public; the certificate's `owner` is read on the vault) |
+| `vault` | address or null | the vault; null for the Sentinel |
+| `vaultId` | `0.0.x`, optional | the vault's id (for links) |
+| `ordersTopic` | `0.0.x` | `orders-<agent>`, created by the owner |
+| `rulesJson` | string or null | the exact text published in `set-rules`; null for the Sentinel |
+| `params` | object, default `{}` | the recipe's bounds, validated by its schema (strict); `{}` = defaults |
+| `aiModel` | model id or null | `deepseek/deepseek-v4.1-flash-1017`; ignored for a recipe without AI |
+| `turnSeconds` | 60 to 604800 | the period announced in `born` (3600; shorter in a demo) |
+| `watch` | array, Sentinel only | `{ name, account, vault }` of each watched agent |
+
+```json
+{
+  "v": 1,
+  "name": "dca-1",
+  "template": "smart-dca-plus",
+  "ownerAccount": "0.0.7019100",
+  "vault": "0x9a3e0f7c41d2b8e6a5c4b3d2e1f0a9b8c7d6e5f4",
+  "vaultId": "0.0.7019502",
+  "ordersTopic": "0.0.7019504",
+  "rulesJson": "{\"endsAt\":1796947200,…,\"version\":1}",
+  "params": {},
+  "aiModel": "deepseek/deepseek-v4.1-flash-1017",
+  "turnSeconds": 3600
+}
+```
+
+**What the host checks before drawing a key** (any failure: nothing is signed):
+1. the template has a recipe; the params pass its schema;
+2. the host itself is admitted now for `fleet-host` (else `503 not-admitted`);
+3. a free slot (5 at most) and a free name for this owner;
+4. the vault: `agent()` is the zero address, not killed, not past its end date;
+5. **`keccak256(rulesJson)` equals the vault's `policyOf()`** (`rules-mismatch` otherwise); for Smart
+   DCA+, the rules' first token is SaucerSwap USDC `0.0.5449`;
+6. the first message of `orders-<agent>` is `set-rules` with that hash (the host waits up to 30 s
+   for the mirror node);
+7. the Sentinel: every watched vault has the same owner.
+
+Then it draws the agent key in memory (secp256k1; never written, never logged) and signs, with its
+admitted key, the EIP-712 birth certificate `{ agent, owner = vault.owner(), templateHash =
+keccak256(template id), rulesHash = policyOf(), vault, bornAt }` (docs/contracts/receipts.md). For
+the Sentinel: `vault` = the zero address and `rulesHash` = keccak256 of the canonical JSON of
+`{ template, watch (vault addresses, sorted), params }`.
+
+```json
+{
+  "v": 1,
+  "agent": {
+    "name": "dca-1",
+    "address": "0x1f9840a85d5af5bf1d1762f925bdaddc4201f984",
+    "phase": "born",
+    "certificate": { "certificate": { "agent": "0x1f98…f984", "owner": "0x5b38…ddc4", "templateHash": "0x7dd3…f6ec", "rulesHash": "0x84db…809c", "vault": "0x9a3e…e5f4", "bornAt": 1796950800 }, "host": "0x…", "signature": "0x…" },
+    "activateBefore": "2026-12-05T00:10:00.000Z"
+  }
+}
+```
+
+The MCP checks the certificate with `verifyBirthCertificate(signed, { expectedHost, expectedVault,
+expectedRulesHash })` before sending any HBAR; the vault checks it again in `registerAgent` (I6).
+A birth not activated within 30 minutes is dropped and its slot freed.
+
+## `POST /agents/<address>/activate`
+
+After the owner sent the agent's HBAR to `address` (a hollow account, spec S6 § 4 step 6). The host:
+1. waits (up to 60 s) until the mirror node shows the account with at least 1 HBAR (`not-funded`
+   otherwise: call again);
+2. creates `journal-<agent>` with the agent key as payer and only submit key: the agent's first
+   transaction, which completes its account; then `ledger-<agent>` the same way;
+3. registers the agent's ERC-8004 identity: the agent key calls `register(agentURI)` (so it owns the
+   identity and its `agentWallet` is its own address); `agentURI` is a `data:application/json;base64`
+   card pointing to its journal (the certificate is its first message), orders, ledger, vault and
+   host; `supportedTrust: ["reputation"]` (an agent key is not an admitted machine);
+4. writes `born` (always the first journal message) with the certificate and the identity id.
+
+Idempotent: a second call returns the same answer.
+
+```json
+{
+  "v": 1,
+  "agent": {
+    "name": "dca-1",
+    "address": "0x1f9840a85d5af5bf1d1762f925bdaddc4201f984",
+    "account": "0.0.7019501",
+    "journalTopic": "0.0.7019503",
+    "ledgerTopic": "0.0.7019505",
+    "erc8004AgentId": "212",
+    "links": {
+      "journal": "https://hashscan.io/testnet/topic/0.0.7019503",
+      "ledger": "https://hashscan.io/testnet/topic/0.0.7019505",
+      "identity": "https://hashscan.io/testnet/transaction/0.0.7019501-1796950900-000000000"
+    },
+    "journalTxId": "0.0.7019501-1796950890-000000000"
+  }
+}
+```
+
+The agent then waits, without acting, until its vault registers it (`agent()` = its address, step 7
+of `fleet_launch`); it gives up after 2 hours.
+
+## `GET /agents/<address>`: public status
+
+```json
+{
+  "v": 1,
+  "name": "dca-1",
+  "template": "smart-dca-plus",
+  "address": "0x1f9840a85d5af5bf1d1762f925bdaddc4201f984",
+  "phase": "active",
+  "ownerAccount": "0.0.7019100",
+  "account": "0.0.7019501",
+  "vault": "0x9a3e0f7c41d2b8e6a5c4b3d2e1f0a9b8c7d6e5f4",
+  "ordersTopic": "0.0.7019504",
+  "journalTopic": "0.0.7019503",
+  "ledgerTopic": "0.0.7019505",
+  "erc8004AgentId": "212",
+  "rulesHash": "0x84dbe720533a2bbeb14259414747f32023ed52fa10201837d07c0e7729ad809c",
+  "registered": true,
+  "pausedByOrder": false,
+  "turn": 7,
+  "turnSeconds": 3600,
+  "lastTurnAt": "2026-12-05T08:00:00.000Z",
+  "nextTurnAt": "2026-12-05T09:00:00.000Z",
+  "lastError": null
+}
+```
+
+`phase`: `born` (key drawn, not activated), `active`, `stopped`, `failed`.
+
+## Errors
+
+| Code | Inner status | When |
+|---|---|---|
+| `bad-request` | 400 | malformed request, unknown field, invalid params, wrong rules format |
+| `unknown-template` | 400 | no recipe for the template |
+| `unknown-agent` | 404 | no agent with this address on this host |
+| `slots-full`, `name-taken` | 409 | 5 live agents already; the owner already has a live agent with this name |
+| `rules-mismatch` | 409 | keccak256 of `rulesJson` is not the vault's `policyOf()` |
+| `vault-not-ready` | 409 | the vault cannot be read, already has an agent, or is stopped |
+| `orders-not-ready` | 409 | the orders topic does not start with `set-rules` for these rules (yet) |
+| `not-funded` | 409 | the agent's account has not received its HBAR yet |
+| `wrong-phase` | 409 | e.g. activating an agent that was dropped |
+| `not-admitted` | 503 | the host is not admitted on `EnclaveRegistry` now |
+| `chain-error` | 502 | a Hedera write of the activation failed |
+| `internal` | 500 | anything else (no detail) |
+
+## What the host does with an active agent
+
+- **Orders:** it reads `orders-<agent>` on the mirror node every 5 s and obeys each order once, in
+  order, writing an `order-ack`: `set-rules` (accepted only if its hash is the vault's `policyOf()`),
+  `pause` / `resume` (the host stops or resumes acting; the vault's own pause is read on chain),
+  `stop`, `test-vault` (a swap of `amount` signed by the agent key **without** the host's rule check:
+  the vault refuses it on chain, and the journal gets a `refusal` with `test: true`), `test-sentinel`
+  (a fake reading marked TEST for a Sentinel; the pause it triggers is real).
+- **Turns** (one recipe per template, `recipes/`): before every action it reads the vault's
+  `agent()`, `paused()`, `killed()` and `isStopped()`; a spend also passes the local rule check
+  (per-operation maximum, the 24 h remainder, the top-up sub-cap). An action whose vault function is
+  not in the recipe's list is refused by the host (the Sentinel: `pause` only, I17).
+- **Journal:** one `decision` per turn (Smart DCA+), its reason filtered (200 characters, no link,
+  code or instruction words; a failing reason is replaced by "Reason withheld: it failed the host's
+  text filter."), with `aiModel` and `aiReceiptHash` when an AI decided; then `action` or `refusal`
+  (`refusedBy`: `vault`, `allowance` or `host`). The Sentinel writes on a pause, an alert, a TEST
+  reading, and a heartbeat every `turnSeconds` (it looks every 2 minutes).
+- **Ledger:** an `hbar-fee` line per EVM transaction of the agent (registration, swaps, top-ups,
+  refused ones too) and a `usdc-cost` line per AI decision bought (with the gateway's receipt hash).

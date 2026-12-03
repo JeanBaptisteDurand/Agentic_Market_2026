@@ -1,0 +1,24 @@
+{
+  "name": "@am/fleet-host",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "The fleet host: a verified machine (role fleet-host) where online agents are born, sign their birth certificate and run their recipe (spec S6).",
+  "exports": {
+    ".": "./src/index.ts",
+    "./recipes": "./recipes/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@am/sdk": "workspace:*",
+    "@hiero-ledger/sdk": "2.91.0",
+    "viem": "2.58.8",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@am/cli": "workspace:*"
+  }
+}
