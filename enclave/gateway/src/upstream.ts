@@ -72,8 +72,11 @@ export async function callUpstream(input: {
   const path = input.kind === "openai" ? "/chat/completions" : "/messages";
   const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json", authorization: `Bearer ${input.apiKey}` };
   if (input.kind === "anthropic") {
-    headers["anthropic-version"] = input.forwardHeaders?.["anthropic-version"] ?? "2023-06-01";
-    if (input.forwardHeaders?.["anthropic-beta"]) headers["anthropic-beta"] = input.forwardHeaders["anthropic-beta"];
+    // only these two, only printable ASCII (no header injection toward the provider)
+    const safe = (v: string | undefined) => (v !== undefined && /^[\x21-\x7e][\x20-\x7e]{0,199}$/.test(v) ? v : undefined);
+    headers["anthropic-version"] = safe(input.forwardHeaders?.["anthropic-version"]) ?? "2023-06-01";
+    const beta = safe(input.forwardHeaders?.["anthropic-beta"]);
+    if (beta !== undefined) headers["anthropic-beta"] = beta;
   }
   let response: Response;
   try {
