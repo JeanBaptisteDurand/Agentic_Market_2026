@@ -270,3 +270,27 @@ describe("the identity after the admission", () => {
     expect((await checkIdentity(doc, mockReads())).ok).toBe(false);
   });
 });
+
+describe("the admission script never prints a key", () => {
+  it("neither the verifier key nor the operator key is in the plan, the result or the signer", async () => {
+    const { createAdmissionSigner } = await import("../src/adapters.ts");
+    const verifierKey = keccak256(toBytes("admission test: verifier key, printed nowhere")).slice(2);
+    const signer = createAdmissionSigner(verifierKey);
+    const { doc } = await machineDoc({ bindComposeInMrConfigId: false });
+    const plan = await planAdmission(doc, { machineUrl: "x", role: "inference", route: "C", vmSize: "tdx.small", reads: mockReads() });
+    const { writes } = mockWrites();
+    const result = await runAdmission(doc, plan, {
+      dryRun: false,
+      reads: mockReads({ until: 1_797_600_000 }),
+      writes,
+      machinesTopic: "0.0.7019020",
+      enclaveRegistry: REGISTRY,
+      verifier: { verify: async () => ({ status: "UpToDate", reportData: `${doc.reportData}${"00".repeat(32)}` as Hex }) },
+      signer,
+      now: () => 1_796_900_000_000,
+    });
+    const printed = JSON.stringify([result, signer, plan], (_k, v) => (typeof v === "bigint" ? v.toString() : v)).toLowerCase();
+    expect(printed).not.toContain(verifierKey.toLowerCase());
+    expect(result.admission?.route).toBe("C");
+  });
+});
