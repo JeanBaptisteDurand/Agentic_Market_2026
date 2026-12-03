@@ -20,8 +20,9 @@ describe("canonical JSON", () => {
 
   it("sorts keys by UTF-16 code units, as RFC 8785 says", () => {
     // U+FFFF sorts after U+1F600 by code point, but before it by UTF-16 code unit (0xD83D < 0xFFFF).
-    expect(canonicalJson({ "￿": 1, "😀": 2, "€": 3, é: 4, a: 5, Z: 6 })).toBe(
-      '{"Z":6,"a":5,"é":4,"€":3,"😀":2,"￿":1}',
+    const last = String.fromCodePoint(0xffff);
+    expect(canonicalJson({ [last]: 1, "😀": 2, "€": 3, é: 4, a: 5, Z: 6 })).toBe(
+      `{"Z":6,"a":5,"é":4,"€":3,"😀":2,"${last}":1}`,
     );
   });
 
