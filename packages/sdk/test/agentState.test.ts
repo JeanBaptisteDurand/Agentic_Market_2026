@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ALERT_MESSAGES, agentGroup, deriveAgentState, type AgentStateInput } from "../src/agentState.ts";
-import { ALERT_CODES } from "../src/contracts/agentState.ts";
+import { ALERT_TEXTS, agentGroup, deriveAgentState, type AgentStateInput } from "../src/agentState.ts";
+import { ALERT_KINDS } from "../src/contracts/agentState.ts";
 
 const now = 1_796_900_000;
 const healthy: AgentStateInput = {
@@ -29,11 +29,8 @@ describe("deriveAgentState (spec S7 § 5)", () => {
     expect(deriveAgentState({ ...healthy, launchStep: 8 }).state).toBe("running");
   });
 
-  it("paused: the vault is paused, and it says when the Sentinel did it", () => {
+  it("paused: the vault is paused", () => {
     expect(deriveAgentState({ ...healthy, vault: { ...healthy.vault!, paused: true } })).toEqual({ state: "paused", alerts: [] });
-    expect(
-      deriveAgentState({ ...healthy, vault: { ...healthy.vault!, paused: true }, pausedByGuardian: true }),
-    ).toEqual({ state: "paused", alerts: ["paused-by-guardian"] });
   });
 
   it("a paused agent that goes quiet is still paused, not offline", () => {
@@ -43,7 +40,7 @@ describe("deriveAgentState (spec S7 § 5)", () => {
   });
 
   it("offline: no journal entry for more than 2 turns while the vault is active", () => {
-    expect(deriveAgentState({ ...healthy, lastJournalAt: now - 7201 })).toEqual({ state: "offline", alerts: ["no-news"] });
+    expect(deriveAgentState({ ...healthy, lastJournalAt: now - 7201 })).toEqual({ state: "offline", alerts: ["silent"] });
     expect(deriveAgentState({ ...healthy, lastJournalAt: now - 7200 }).state).toBe("running");
     expect(deriveAgentState({ ...healthy, lastJournalAt: null }).state).toBe("offline");
   });
@@ -54,28 +51,34 @@ describe("deriveAgentState (spec S7 § 5)", () => {
 
   it("error: low HBAR, AI budget spent, host admission ending, or a failed turn", () => {
     expect(deriveAgentState({ ...healthy, hbarBalanceTinybars: 499_999_999n })).toEqual({ state: "error", alerts: ["low-hbar"] });
-    expect(deriveAgentState({ ...healthy, aiSpentToday: 400_000n })).toEqual({ state: "error", alerts: ["ai-budget-exhausted"] });
+    expect(deriveAgentState({ ...healthy, aiSpentToday: 400_000n })).toEqual({ state: "error", alerts: ["ai-budget-spent"] });
     expect(deriveAgentState({ ...healthy, hostExpiresAt: now + 3600 })).toEqual({ state: "error", alerts: ["host-expiring"] });
-    expect(deriveAgentState({ ...healthy, lastTurnFailed: true })).toEqual({ state: "error", alerts: ["turn-failed"] });
+    expect(deriveAgentState({ ...healthy, lastTurnFailed: true })).toEqual({ state: "error", alerts: ["other"] });
   });
 
   it("works without a vault (the Sentinel)", () => {
     expect(deriveAgentState({ ...healthy, vault: null }).state).toBe("running");
   });
+
+  it("flags an unwanted refusal without changing the state", () => {
+    expect(deriveAgentState({ ...healthy, unexpectedRefusal: true })).toEqual({ state: "running", alerts: ["refusal"] });
+  });
 });
 
 describe("agentGroup (spec S7 § 4.2)", () => {
-  it("puts Error, Offline and unexpected refusals in To check", () => {
+  it("puts Error, Offline and unwanted refusals in To check; launches in Starting", () => {
     expect(agentGroup("error")).toBe("to-check");
     expect(agentGroup("offline")).toBe("to-check");
-    expect(agentGroup("running", ["unexpected-refusal"])).toBe("to-check");
+    expect(agentGroup("running", ["refusal"])).toBe("to-check");
+    expect(agentGroup("running", [{ kind: "refusal", isTest: true }])).toBe("running");
+    expect(agentGroup("running", [{ kind: "refusal" }])).toBe("to-check");
     expect(agentGroup("running")).toBe("running");
-    expect(agentGroup("starting")).toBe("running");
+    expect(agentGroup("starting")).toBe("starting");
     expect(agentGroup("paused")).toBe("paused");
     expect(agentGroup("stopped")).toBe("stopped");
   });
 
-  it("has an English message for every alert", () => {
-    for (const code of ALERT_CODES) expect(ALERT_MESSAGES[code].length).toBeGreaterThan(0);
+  it("has an English text for every alert kind", () => {
+    for (const kind of ALERT_KINDS) expect(ALERT_TEXTS[kind].length).toBeGreaterThan(0);
   });
 });

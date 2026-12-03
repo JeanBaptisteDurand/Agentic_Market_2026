@@ -6,7 +6,7 @@
  * whatever the state (a paused agent can still be low on HBAR).
  */
 import { LOW_HBAR_TINYBARS } from "./constants.ts";
-import type { AgentGroup, AgentRowState, AlertCode } from "./contracts/agentState.ts";
+import type { AgentGroup, AgentRowState, AlertKind } from "./contracts/agentState.ts";
 
 export type AgentStateInput = {
   /** Now, unix seconds. */
@@ -26,13 +26,11 @@ export type AgentStateInput = {
   aiDailyCap?: bigint | null;
   /** When the host's admission ends, unix seconds. */
   hostExpiresAt?: number | null;
-  /** The vault was paused by its guardian (the Sentinel), not by the owner. */
-  pausedByGuardian?: boolean;
   /** A refusal that no test asked for (a `fleet_test_vault` refusal is expected). */
   unexpectedRefusal?: boolean;
 };
 
-export type DerivedAgentState = { state: AgentRowState; alerts: AlertCode[] };
+export type DerivedAgentState = { state: AgentRowState; alerts: AlertKind[] };
 
 /** An agent is offline after this many turns without a journal entry. */
 export const OFFLINE_AFTER_TURNS = 2;
@@ -40,18 +38,17 @@ export const OFFLINE_AFTER_TURNS = 2;
 export const HOST_EXPIRY_WARNING_SECONDS = 24 * 3600;
 
 export function deriveAgentState(input: AgentStateInput): DerivedAgentState {
-  const alerts: AlertCode[] = [];
+  const alerts: AlertKind[] = [];
   const lowHbar = input.hbarBalanceTinybars != null && input.hbarBalanceTinybars < LOW_HBAR_TINYBARS;
   const aiSpent =
     input.aiSpentToday != null && input.aiDailyCap != null && input.aiDailyCap > 0n && input.aiSpentToday >= input.aiDailyCap;
   const hostExpiring = input.hostExpiresAt != null && input.hostExpiresAt - input.now < HOST_EXPIRY_WARNING_SECONDS;
   const turnFailed = input.lastTurnFailed === true;
   if (lowHbar) alerts.push("low-hbar");
-  if (aiSpent) alerts.push("ai-budget-exhausted");
+  if (aiSpent) alerts.push("ai-budget-spent");
   if (hostExpiring) alerts.push("host-expiring");
-  if (turnFailed) alerts.push("turn-failed");
-  if (input.pausedByGuardian) alerts.push("paused-by-guardian");
-  if (input.unexpectedRefusal) alerts.push("unexpected-refusal");
+  if (input.unexpectedRefusal) alerts.push("refusal");
+  if (turnFailed) alerts.push("other");
 
   const vault = input.vault;
   if (vault && (vault.killed || (vault.endsAt !== null && input.now >= vault.endsAt))) return { state: "stopped", alerts };
@@ -60,28 +57,32 @@ export function deriveAgentState(input: AgentStateInput): DerivedAgentState {
 
   const silentFor = input.lastJournalAt === null ? Number.POSITIVE_INFINITY : input.now - input.lastJournalAt;
   if (silentFor > OFFLINE_AFTER_TURNS * input.turnSeconds) {
-    alerts.push("no-news");
+    alerts.push("silent");
     return { state: "offline", alerts };
   }
   if (turnFailed || lowHbar || aiSpent || hostExpiring) return { state: "error", alerts };
   return { state: "running", alerts };
 }
 
-/** The list group of an agent: Error, Offline and unexpected refusals go to "To check". */
-export function agentGroup(state: AgentRowState, alerts: readonly AlertCode[] = []): AgentGroup {
-  if (state === "error" || state === "offline" || alerts.includes("unexpected-refusal")) return "to-check";
+/**
+ * The list group of an agent (spec S7 § 4.2): Error, Offline and unwanted refusals go to
+ * "To check"; launches have their own group, just under it.
+ */
+export function agentGroup(state: AgentRowState, alerts: ReadonlyArray<AlertKind | { kind: AlertKind; isTest?: boolean }> = []): AgentGroup {
+  const unwantedRefusal = alerts.some((a) => (typeof a === "string" ? a === "refusal" : a.kind === "refusal" && a.isTest !== true));
+  if (state === "error" || state === "offline" || unwantedRefusal) return "to-check";
+  if (state === "starting") return "starting";
   if (state === "paused") return "paused";
   if (state === "stopped") return "stopped";
   return "running";
 }
 
-/** The default English text of each alert (the indexer may say more, never less). */
-export const ALERT_MESSAGES: Record<AlertCode, string> = {
+/** The default English text of each alert kind (the indexer may say more, never less). */
+export const ALERT_TEXTS: Record<AlertKind, string> = {
   "low-hbar": "Less than 5 HBAR left for fees",
-  "ai-budget-exhausted": "Today's AI budget is spent",
+  "ai-budget-spent": "Today's AI budget is spent",
   "host-expiring": "The host's admission ends within 24 h",
-  "no-news": "No journal entry for 2 turns",
-  "turn-failed": "The last turn failed",
-  "unexpected-refusal": "A spend was refused unexpectedly",
-  "paused-by-guardian": "Paused by the Sentinel",
+  silent: "No news for 2 turns",
+  refusal: "A spend was refused",
+  other: "The last turn failed",
 };

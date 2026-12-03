@@ -2,9 +2,11 @@
  * The 7 states of an agent in the panel (spec S7 § 5), its alerts (spec S4 § 2.1) and the
  * groups of the list (spec S7 § 4.2). The rule that computes a state is `deriveAgentState`
  * (src/agentState.ts), shared by the indexer and the panel's mirror-node fallback.
+ *
+ * The alert fields and kinds are those the panel reads (packages/claude-plugin/types).
  */
 import { z } from "zod";
-import { IsoDateTimeSchema } from "./primitives.ts";
+import { HashscanUrlSchema, IsoDateTimeSchema } from "./primitives.ts";
 
 /**
  * - `no-agent`: the owner has no agent (the panel's empty state; never the state of a row);
@@ -23,28 +25,30 @@ export type AgentState = z.infer<typeof AgentStateSchema>;
 export const AgentRowStateSchema = AgentStateSchema.exclude(["no-agent"]);
 export type AgentRowState = z.infer<typeof AgentRowStateSchema>;
 
-export const ALERT_CODES = [
-  "low-hbar",
-  "ai-budget-exhausted",
-  "host-expiring",
-  "no-news",
-  "turn-failed",
-  "unexpected-refusal",
-  "paused-by-guardian",
-] as const;
-export const AlertCodeSchema = z.enum(ALERT_CODES);
-export type AlertCode = z.infer<typeof AlertCodeSchema>;
+/**
+ * - `low-hbar`: under 5 HBAR for fees;
+ * - `ai-budget-spent`: today's AI budget is spent;
+ * - `host-expiring`: the host's admission ends within 24 h;
+ * - `silent`: no journal entry for 2 turns;
+ * - `refusal`: a refused spend (unwanted unless `isTest`);
+ * - `other`: anything else (a failed turn), with its text.
+ */
+export const ALERT_KINDS = ["low-hbar", "ai-budget-spent", "host-expiring", "silent", "refusal", "other"] as const;
+export const AlertKindSchema = z.enum(ALERT_KINDS);
+export type AlertKind = z.infer<typeof AlertKindSchema>;
 
-export const AlertSchema = z.strictObject({
-  code: AlertCodeSchema,
+export const AlertSchema = z.object({
+  kind: AlertKindSchema,
   /** English text for the screen, written by our code (never by an AI). */
-  message: z.string().min(1).max(120),
-  /** Since when, if known. */
-  since: IsoDateTimeSchema.nullable(),
+  text: z.string().min(1).max(120),
+  at: IsoDateTimeSchema.optional(),
+  link: HashscanUrlSchema.optional(),
+  /** A refusal the owner asked for (the demo's `fleet_test_vault`): not "to check". */
+  isTest: z.boolean().optional(),
 });
 export type Alert = z.infer<typeof AlertSchema>;
 
-/** The groups of the list, in display order: "To check" first, "Stopped" folded. */
-export const AGENT_GROUPS = ["to-check", "running", "paused", "stopped"] as const;
+/** The groups of the list, in display order: "To check" first, then launches, "Stopped" folded. */
+export const AGENT_GROUPS = ["to-check", "starting", "running", "paused", "stopped"] as const;
 export const AgentGroupSchema = z.enum(AGENT_GROUPS);
 export type AgentGroup = z.infer<typeof AgentGroupSchema>;

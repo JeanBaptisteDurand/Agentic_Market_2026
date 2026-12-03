@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AGENT_GROUPS, AGENT_STATES, AgentRowStateSchema, AgentStateSchema, AlertSchema } from "../../src/contracts/agentState.ts";
+import { AGENT_GROUPS, AGENT_STATES, ALERT_KINDS, AgentRowStateSchema, AgentStateSchema, AlertSchema } from "../../src/contracts/agentState.ts";
 
 describe("agent states", () => {
   it("has the 7 states of spec S7 § 5, as string literals", () => {
@@ -14,12 +14,22 @@ describe("agent states", () => {
   });
 
   it("lists the groups in display order", () => {
-    expect(AGENT_GROUPS).toEqual(["to-check", "running", "paused", "stopped"]);
+    expect(AGENT_GROUPS).toEqual(["to-check", "starting", "running", "paused", "stopped"]);
   });
 
-  it("validates an alert", () => {
-    expect(AlertSchema.safeParse({ code: "low-hbar", message: "Less than 5 HBAR left for fees", since: null }).success).toBe(true);
-    expect(AlertSchema.safeParse({ code: "low-hbar", message: "", since: null }).success).toBe(false);
-    expect(AlertSchema.safeParse({ code: "panic", message: "x", since: null }).success).toBe(false);
+  it("validates an alert with the panel's kinds", () => {
+    expect(ALERT_KINDS).toEqual(["low-hbar", "ai-budget-spent", "host-expiring", "silent", "refusal", "other"]);
+    expect(AlertSchema.safeParse({ kind: "low-hbar", text: "3.10 HBAR left" }).success).toBe(true);
+    expect(
+      AlertSchema.safeParse({
+        kind: "refusal",
+        text: "Refused by vault: 200 > daily cap",
+        at: "2026-12-05T08:20:00Z",
+        link: "https://hashscan.io/testnet/transaction/0.0.7019501-1796458800-000000000",
+        isTest: true,
+      }).success,
+    ).toBe(true);
+    expect(AlertSchema.safeParse({ kind: "low-hbar", text: "" }).success).toBe(false);
+    expect(AlertSchema.safeParse({ kind: "panic", text: "x" }).success).toBe(false);
   });
 });
