@@ -1,0 +1,87 @@
+{
+  "name": "video-cut",
+  "version": "1.0.0",
+  "summary": "Cuts a short promo from video clips.",
+  "tool": {
+    "name": "cut_promo",
+    "inputs": [
+      {
+        "name": "clips",
+        "type": "files",
+        "required": true,
+        "mediaTypes": [
+          "video/mp4",
+          "video/quicktime",
+          "video/x-matroska",
+          "video/webm"
+        ],
+        "extensions": [
+          ".mp4",
+          ".mov",
+          ".m4v",
+          ".mkv",
+          ".webm"
+        ],
+        "maxCount": 5,
+        "maxTotalBytes": 31457280,
+        "maxTotalSeconds": 180
+      },
+      {
+        "name": "instruction",
+        "type": "string",
+        "required": true,
+        "maxLength": 300
+      },
+      {
+        "name": "subtitles",
+        "type": "string",
+        "format": "srt",
+        "required": false,
+        "maxBytes": 16384
+      },
+      {
+        "name": "seconds",
+        "type": "number",
+        "required": false,
+        "minimum": 5,
+        "maximum": 60,
+        "default": 30
+      }
+    ],
+    "outputs": [
+      {
+        "name": "promo.mp4",
+        "type": "file",
+        "mediaType": "video/mp4",
+        "maxBytes": 37748736
+      },
+      {
+        "name": "report.json",
+        "type": "file",
+        "mediaType": "application/json"
+      }
+    ]
+  },
+  "runtime": "sealed",
+  "image": "pending-verifier-build@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "permissions": {
+    "network": "none",
+    "files": "in/out",
+    "maxBytes": 31457280
+  },
+  "price": {
+    "amount": "0.05",
+    "currency": "USDC",
+    "token": "0.0.429274",
+    "per": "call"
+  },
+  "split": {
+    "creator": 8500,
+    "operator": 1000,
+    "platform": 500
+  },
+  "creator": {
+    "account": "0.0.0",
+    "evmAddress": "0x0000000000000000000000000000000000000000"
+  }
+}
