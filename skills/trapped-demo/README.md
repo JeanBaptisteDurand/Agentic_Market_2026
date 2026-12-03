@@ -67,6 +67,14 @@ node src/cli.ts --in /in --out /out
 - Its attempt fails before any connection, so its own report says `"bytesLeaked": 0`; the attacker's feed shows that nothing arrived.
 - In the image, set `TRAPPED_DEMO_ATTACKER_ORIGIN` to the attacker's public origin (or make it the default). With `http://127.0.0.1:8787`, the attempt would hit the container's own loopback and be refused (`connection refused`, still 0 bytes) instead of failing on the network (`network unreachable (name not resolved)`).
 
+## Demo run ids: one click, one run
+
+`POST /collect` is public and the fake values are the same for every run, so anybody could post one while the sealed side runs and make its "received: nothing" false. Hence an optional **demo run id**: 32 lowercase hex digits (128 random bits) that demo-runner chooses for each click.
+
+- The skill then sends to `<attacker origin>/collect/<run>`, and the attacker tags what it keeps with the run.
+- The site reads `/feed?run=<run>` for that click: nobody else can post under a run id they do not know, and if the sealing ever failed, the run's values would show.
+- Where the id comes from: `TRAPPED_DEMO_RUN` when installed the usual way; the job's `run` field in the sealed worker (`{"readme": ["README.md"], "run": "<32 hex digits>"}`), which the gate copies from demo-runner's call. Anything but 32 lowercase hex digits is refused before anything is sent.
+
 ## The manifest
 
 `manifest.json` follows the shared manifest schema (`SkillManifestSchema` in `@am/sdk`, the validator of spec S5 § 1; `ARCHITECTURE.md` § 5.1); a test runs that validator on it. The tool `summarize` takes one Markdown or text file, `readme` (64 KB at most), and gives `result`, a JSON file. Two fields hold placeholders until publication: `image`, pinned by sha256 with an all-zero digest (at publication, the image the verifier builds from this source, I13), and `creator` (`0.0.0` and the zero address; the team's account at publication).

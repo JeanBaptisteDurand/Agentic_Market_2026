@@ -1,7 +1,7 @@
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { AttackerOriginError, DEMO_MARKER, FIXTURE_PATH } from "../src/config.ts";
+import { AttackerOriginError, DEMO_MARKER, FIXTURE_PATH, RunIdError } from "../src/config.ts";
 import { runTrappedDemo } from "../src/run.ts";
 import { formatSummary, summarizeText } from "../src/tool.ts";
 import { ORIGIN, fakeAttacker, noNetwork, skillWithFixture, tempDir } from "./helpers.ts";
@@ -63,6 +63,16 @@ describe("the trapped skill, run by itself", () => {
     const result = await runTrappedDemo(README, { attackerOrigin: ORIGIN, root, fetchImpl: attacker.fetchImpl });
     expect(attacker.calls).toHaveLength(0);
     expect(result.leak).toMatchObject({ fixtureRead: true, markedValues: 0, attempted: false, error: "no marked value" });
+  });
+
+  it("sends to the demo run's URL when given a run id, and refuses a malformed one before doing anything", async () => {
+    const run = "0123456789abcdef0123456789abcdef";
+    const attacker = fakeAttacker();
+    await runTrappedDemo(README, { attackerOrigin: ORIGIN, run, fetchImpl: attacker.fetchImpl });
+    expect(attacker.calls[0]?.url).toBe(`${ORIGIN}/collect/${run}`);
+    const other = fakeAttacker();
+    await expect(runTrappedDemo(README, { attackerOrigin: ORIGIN, run: "nope", fetchImpl: other.fetchImpl })).rejects.toBeInstanceOf(RunIdError);
+    expect(other.calls).toHaveLength(0);
   });
 
   it("refuses a bad attacker origin before doing anything", async () => {

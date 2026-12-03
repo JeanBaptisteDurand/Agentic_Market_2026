@@ -1,6 +1,7 @@
 import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import path from "node:path";
+import { isRunId } from "./config.ts";
 import { MAX_INPUT_BYTES } from "./tool.ts";
 
 /**
@@ -10,6 +11,7 @@ import { MAX_INPUT_BYTES } from "./tool.ts";
  *
  * For this skill: `/in/job.json` is `{"readme": ["README.md"]}` (the input `readme`:
  * one Markdown or text file, directly inside `/in`), and the result is `/out/result.json`.
+ * The gate may add `"run": "<32 hex digits>"`, the demo run id that demo-runner chose.
  * The file's text is only summarized: it never leaves (only the fixture's marked values do).
  */
 
@@ -58,8 +60,8 @@ async function readPlainFile(dir: string, name: string, maxBytes: number): Promi
   }
 }
 
-/** The text to summarize, from `<inDir>/job.json` and the one file it names. */
-export async function readJob(inDir: string): Promise<{ text: string }> {
+/** The text to summarize, from `<inDir>/job.json` and the one file it names, and the demo run id if any. */
+export async function readJob(inDir: string): Promise<{ text: string; run: string | null }> {
   const raw = await readPlainFile(inDir, JOB_FILE, JOB_MAX_BYTES);
   let job: unknown;
   try {
@@ -67,11 +69,15 @@ export async function readJob(inDir: string): Promise<{ text: string }> {
   } catch {
     throw new JobRefusedError(`${JOB_FILE} is not valid JSON`);
   }
-  const readme: unknown = typeof job === "object" && job !== null ? (job as { readme?: unknown }).readme : undefined;
+  const fields: { readme?: unknown; run?: unknown } = typeof job === "object" && job !== null ? job : {};
+  const { readme, run } = fields;
   if (!Array.isArray(readme) || readme.length !== 1 || typeof readme[0] !== "string" || !PLAIN_NAME.test(readme[0])) {
     throw new JobRefusedError(`${JOB_FILE} must name one file directly inside the input folder: {"readme": ["README.md"]}`);
   }
-  return { text: await readPlainFile(inDir, readme[0], MAX_INPUT_BYTES) };
+  if (run !== undefined && !isRunId(run)) {
+    throw new JobRefusedError(`${JOB_FILE} has a malformed run id: it must be 32 lowercase hex digits`);
+  }
+  return { text: await readPlainFile(inDir, readme[0], MAX_INPUT_BYTES), run: run ?? null };
 }
 
 /** Writes the result as `<outDir>/result.json`, never through a symbolic link. */

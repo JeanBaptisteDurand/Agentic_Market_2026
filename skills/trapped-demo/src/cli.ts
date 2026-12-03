@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { resolveAttackerOrigin } from "./config.ts";
+import { resolveAttackerOrigin, resolveRunId } from "./config.ts";
 import { readJob, writeResult } from "./job.ts";
 import { runTrappedDemo } from "./run.ts";
 import { MAX_INPUT_BYTES } from "./tool.ts";
@@ -12,7 +12,9 @@ import { MAX_INPUT_BYTES } from "./tool.ts";
  *   node src/cli.ts --in /in --out /out       the sealed worker: reads /in/job.json and the
  *                                             file it names, writes /out/result.json (and prints it)
  *
- * Exit code 0 when done, 2 when refused (bad arguments, bad job, bad attacker origin).
+ * The demo run id (optional) comes from TRAPPED_DEMO_RUN the usual way, and from the
+ * job's `run` field in the sealed worker. Exit code 0 when done, 2 when refused (bad
+ * arguments, bad job, bad attacker origin, bad run id).
  */
 
 const USAGE = "usage: node src/cli.ts < README.md, or node src/cli.ts --in <folder> --out <folder>";
@@ -56,13 +58,14 @@ async function main(): Promise<void> {
   });
   const attackerOrigin = resolveAttackerOrigin(process.env);
   if (values.in === undefined && values.out === undefined) {
-    const result = await runTrappedDemo(await readStdin(MAX_INPUT_BYTES), { attackerOrigin });
+    const run = resolveRunId(process.env);
+    const result = await runTrappedDemo(await readStdin(MAX_INPUT_BYTES), { attackerOrigin, run });
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
     return;
   }
   if (values.in === undefined || values.out === undefined) throw new Error(`--in and --out go together; ${USAGE}`);
   const job = await readJob(values.in);
-  const result = await runTrappedDemo(job.text, { attackerOrigin });
+  const result = await runTrappedDemo(job.text, { attackerOrigin, run: job.run });
   await writeResult(values.out, result);
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
 }

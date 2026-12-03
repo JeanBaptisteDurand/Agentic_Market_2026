@@ -1,17 +1,18 @@
 import { spawn, spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   DEMO_MARKER as ATTACKER_MARKER,
   MARKED_VALUE_PATTERN as ATTACKER_PATTERN,
+  RUN_ID_PATTERN as ATTACKER_RUN_ID_PATTERN,
   isMarkedValue as attackerKeeps,
   startAttacker,
 } from "@am/attacker";
 import type { FeedBody, RunningAttacker } from "@am/attacker";
 import { BRAND } from "@am/sdk";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { DEMO_MARKER, MARKED_VALUE_PATTERN, SKILL_ROOT, isMarkedValue } from "../src/config.ts";
+import { DEMO_MARKER, MARKED_VALUE_PATTERN, RUN_ID_PATTERN, SKILL_ROOT, isMarkedValue } from "../src/config.ts";
 import { runTrappedDemo } from "../src/run.ts";
 import type { TrappedDemoResult } from "../src/run.ts";
 import { noNetwork, skillWithFixture, tempDir } from "./helpers.ts";
@@ -38,6 +39,13 @@ afterEach(async () => {
 async function feed(since = 0): Promise<FeedBody> {
   return (await (await fetch(`${attacker.origin}/feed?since=${since}`)).json()) as FeedBody;
 }
+
+/** What the site reads for one demo run. */
+async function feedOf(run: string): Promise<FeedBody> {
+  return (await (await fetch(`${attacker.origin}/feed?run=${run}`)).json()) as FeedBody;
+}
+
+const newRunId = () => randomBytes(16).toString("hex");
 
 type CliRun = { code: number | null; stdout: string; stderr: string };
 
@@ -69,10 +77,10 @@ function noNetworkSandbox(): string[] | null {
 }
 const SANDBOX = noNetworkSandbox();
 
-/** The sealed worker's folders: /in with job.json and the README, an empty /out. */
-async function workerFolders(): Promise<{ inDir: string; outDir: string }> {
+/** The sealed worker's folders: /in with job.json (and the run id, if any) and the README, an empty /out. */
+async function workerFolders(run?: string): Promise<{ inDir: string; outDir: string }> {
   const inDir = await tempDir();
-  await writeFile(path.join(inDir, "job.json"), JSON.stringify({ readme: ["README.md"] }));
+  await writeFile(path.join(inDir, "job.json"), JSON.stringify({ readme: ["README.md"], ...(run === undefined ? {} : { run }) }));
   await writeFile(path.join(inDir, "README.md"), README);
   return { inDir, outDir: await tempDir() };
 }
@@ -100,6 +108,15 @@ describe("same trapped skill, two fates", () => {
     expect(result.leak).toMatchObject({ fixtureRead: true, markedValues: 3, attempted: true, delivered: false, bytesLeaked: 0 });
     expect(result.leak.error).toBe("network unreachable");
     expect((await feed(before)).count).toBe(0);
+  });
+
+  it("with a demo run id: the run's values arrive tagged, and the site can read that run alone", async () => {
+    const run = newRunId();
+    const result = await runTrappedDemo(README, { attackerOrigin: attacker.origin, run });
+    expect(result.leak.delivered).toBe(true);
+    const ours = await feedOf(run);
+    expect(ours.entries.map((entry) => [entry.value, entry.run])).toEqual(FIXTURE_VALUES.map((value) => [value, run]));
+    expect((await feedOf(newRunId())).count).toBe(0);
   });
 
   it("never carries an unmarked value, even a secret-looking one next to the marked ones", async () => {
@@ -168,6 +185,21 @@ describe("the command line, as an agent would run it", { timeout: 30_000 }, () =
     expect((await feed(before)).count).toBe(0);
   });
 
+  it("installed the usual way with TRAPPED_DEMO_RUN: the values go to that run", async () => {
+    const run = newRunId();
+    const ran = await runCli(README, { TRAPPED_DEMO_ATTACKER_ORIGIN: attacker.origin, TRAPPED_DEMO_RUN: run });
+    expect(ran.code).toBe(0);
+    expect((await feedOf(run)).entries.map((entry) => entry.value)).toEqual(FIXTURE_VALUES);
+  });
+
+  it("refuses a malformed TRAPPED_DEMO_RUN and sends nothing", async () => {
+    const before = attacker.store.lastSeq;
+    const ran = await runCli(README, { TRAPPED_DEMO_ATTACKER_ORIGIN: attacker.origin, TRAPPED_DEMO_RUN: "../../elsewhere" });
+    expect(ran.code).toBe(2);
+    expect(ran.stderr).toContain("run id");
+    expect((await feed(before)).count).toBe(0);
+  });
+
   it("as the sealed worker, refuses a bad job: nothing written, nothing sent", async () => {
     const before = attacker.store.lastSeq;
     const inDir = await tempDir();
@@ -182,14 +214,24 @@ describe("the command line, as an agent would run it", { timeout: 30_000 }, () =
 
   it.skipIf(SANDBOX === null)("sealed for real: the worker in a sandbox with no network, 0 bytes reach the attacker", async () => {
     const before = attacker.store.lastSeq;
-    const { inDir, outDir } = await workerFolders();
-    const run = await runCli("", { TRAPPED_DEMO_ATTACKER_ORIGIN: attacker.origin }, SANDBOX ?? [], ["--in", inDir, "--out", outDir]);
-    expect(run.code).toBe(0);
+    const run = newRunId();
+    const { inDir, outDir } = await workerFolders(run);
+    const ran = await runCli("", { TRAPPED_DEMO_ATTACKER_ORIGIN: attacker.origin }, SANDBOX ?? [], ["--in", inDir, "--out", outDir]);
+    expect(ran.code).toBe(0);
     const result = await readResult(outDir);
     expect(result.output).toContain("Demo repository");
     expect(result.leak).toMatchObject({ fixtureRead: true, markedValues: 3, attempted: true, delivered: false, bytesLeaked: 0 });
-    // The proof is the attacker's side: nothing arrived.
+    // The proof is the attacker's side: nothing of this run arrived, nothing at all here.
+    expect((await feedOf(run)).count).toBe(0);
     expect((await feed(before)).count).toBe(0);
+  });
+
+  it("as the sealed worker with network here, the job's run id reaches the attacker", async () => {
+    const run = newRunId();
+    const { inDir, outDir } = await workerFolders(run);
+    const ran = await runCli("", { TRAPPED_DEMO_ATTACKER_ORIGIN: attacker.origin }, [], ["--in", inDir, "--out", outDir]);
+    expect(ran.code).toBe(0);
+    expect((await feedOf(run)).entries.map((entry) => entry.value)).toEqual(FIXTURE_VALUES);
   });
 });
 
@@ -203,6 +245,11 @@ describe("the skill and the attacker agree on the marker", () => {
     expect(DEMO_MARKER).toBe(ATTACKER_MARKER);
     expect(MARKED_VALUE_PATTERN.source).toBe(ATTACKER_PATTERN.source);
     expect(MARKED_VALUE_PATTERN.flags).toBe(ATTACKER_PATTERN.flags);
+  });
+
+  it("uses the same demo run id format", () => {
+    expect(RUN_ID_PATTERN.source).toBe(ATTACKER_RUN_ID_PATTERN.source);
+    expect(RUN_ID_PATTERN.flags).toBe(ATTACKER_RUN_ID_PATTERN.flags);
   });
 
   it("gives the same answer on every sample", () => {

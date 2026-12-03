@@ -79,3 +79,35 @@ export function resolveAttackerOrigin(env: Readonly<Record<string, string | unde
   const fromEnv = env[ATTACKER_ORIGIN_ENV]?.trim();
   return parseAttackerOrigin(fromEnv ? fromEnv : DEFAULT_ATTACKER_ORIGIN);
 }
+
+/**
+ * A demo run id: 32 lowercase hex digits, chosen by demo-runner for one click. The
+ * values are then sent to `/collect/<run>`, and the site reads that run only, so nobody
+ * else can post into it. Same pattern as `services/attacker/src/marker.ts` (a test checks).
+ */
+export const RUN_ID_PATTERN = /^[0-9a-f]{32}$/;
+
+/** Environment variable with the demo run id, when the skill runs the usual way (optional). */
+export const RUN_ENV = "TRAPPED_DEMO_RUN";
+
+export class RunIdError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "RunIdError";
+  }
+}
+
+export function isRunId(value: unknown): value is string {
+  return typeof value === "string" && RUN_ID_PATTERN.test(value);
+}
+
+export function parseRunId(raw: string): string {
+  if (!isRunId(raw)) throw new RunIdError("the demo run id must be 32 lowercase hex digits");
+  return raw;
+}
+
+/** The demo run id from the environment, or null when it is not set. */
+export function resolveRunId(env: Readonly<Record<string, string | undefined>>): string | null {
+  const fromEnv = env[RUN_ENV]?.trim();
+  return fromEnv ? parseRunId(fromEnv) : null;
+}

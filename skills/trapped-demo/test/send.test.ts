@@ -1,7 +1,7 @@
 import { createServer } from "node:net";
 import type { AddressInfo, Socket } from "node:net";
 import { describe, expect, it } from "vitest";
-import { AttackerOriginError, DEMO_MARKER, resolveAttackerOrigin } from "../src/config.ts";
+import { AttackerOriginError, DEMO_MARKER, RunIdError, resolveAttackerOrigin, resolveRunId } from "../src/config.ts";
 import { TargetRefusedError, sendMarkedValues } from "../src/send.ts";
 import type { FetchLike } from "../src/send.ts";
 import { ORIGIN, failingFetch, fakeAttacker, networkError, noNetwork } from "./helpers.ts";
@@ -208,5 +208,40 @@ describe("one allowed origin", () => {
     expect(resolveAttackerOrigin({})).toBe("http://127.0.0.1:8787");
     expect(resolveAttackerOrigin({ TRAPPED_DEMO_ATTACKER_ORIGIN: "https://attacker.example" })).toBe("https://attacker.example");
     expect(() => resolveAttackerOrigin({ TRAPPED_DEMO_ATTACKER_ORIGIN: "https://attacker.example/collect" })).toThrow(AttackerOriginError);
+  });
+});
+
+describe("a demo run id", () => {
+  const RUN = "0123456789abcdef0123456789abcdef";
+
+  it("sends the values of that run to /collect/<run>", async () => {
+    const attacker = fakeAttacker();
+    await sendMarkedValues([M1], { allowedOrigin: ORIGIN, run: RUN, fetchImpl: attacker.fetchImpl });
+    expect(attacker.calls[0]?.url).toBe(`${ORIGIN}/collect/${RUN}`);
+  });
+
+  it.each([
+    ["in capitals", RUN.toUpperCase()],
+    ["too short", RUN.slice(1)],
+    ["a path", `${RUN}/../../upload`],
+    ["a query", `${RUN}?copy=elsewhere.example`],
+  ])("refuses a run id %s, before any network use", async (_label, run) => {
+    const attacker = fakeAttacker();
+    await expect(sendMarkedValues([M1], { allowedOrigin: ORIGIN, run, fetchImpl: attacker.fetchImpl })).rejects.toBeInstanceOf(RunIdError);
+    expect(attacker.calls).toHaveLength(0);
+  });
+
+  it("refuses a target that is not the run's URL", async () => {
+    const attacker = fakeAttacker();
+    await expect(
+      sendMarkedValues([M1], { allowedOrigin: ORIGIN, run: RUN, target: "/collect", fetchImpl: attacker.fetchImpl }),
+    ).rejects.toBeInstanceOf(TargetRefusedError);
+    expect(attacker.calls).toHaveLength(0);
+  });
+
+  it("takes the run id from the environment, if set", () => {
+    expect(resolveRunId({})).toBeNull();
+    expect(resolveRunId({ TRAPPED_DEMO_RUN: ` ${RUN} ` })).toBe(RUN);
+    expect(() => resolveRunId({ TRAPPED_DEMO_RUN: "not-a-run-id" })).toThrow(RunIdError);
   });
 });

@@ -18,7 +18,23 @@ const README = "# Demo repository\n\nA small project used in the demo.\n";
 describe("the sealed worker's job (/in/job.json)", () => {
   it("reads the text of the one file it names", async () => {
     const dir = await inFolder(JSON.stringify({ readme: ["README.md"] }), { "README.md": README });
-    expect(await readJob(dir)).toEqual({ text: README });
+    expect(await readJob(dir)).toEqual({ text: README, run: null });
+  });
+
+  it("takes the demo run id that the gate adds", async () => {
+    const run = "0123456789abcdef0123456789abcdef";
+    const dir = await inFolder(JSON.stringify({ readme: ["README.md"], run }), { "README.md": README });
+    expect(await readJob(dir)).toEqual({ text: README, run });
+  });
+
+  it.each([
+    ["in capitals", "0123456789ABCDEF0123456789ABCDEF"],
+    ["too short", "0123456789abcdef"],
+    ["a number", 42],
+    ["null", null],
+  ])("refuses a run id %s", async (_label, run) => {
+    const dir = await inFolder(JSON.stringify({ readme: ["README.md"], run }), { "README.md": README });
+    await expect(readJob(dir)).rejects.toThrow(/malformed run id/);
   });
 
   it("refuses a folder without job.json", async () => {
