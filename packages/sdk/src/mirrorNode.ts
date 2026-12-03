@@ -127,7 +127,8 @@ const ContractResultSchema = z.object({
   function_parameters: z.string().nullable().optional(),
   gas_used: IntSchema.nullable().optional(),
   hash: z.string(),
-  result: z.string(),
+  /** Only in the detail endpoint (`/contracts/results/{id}`), not in lists (verified on testnet, 3/12). */
+  result: z.string().nullable().optional(),
   status: z.string().nullable().optional(),
   timestamp: z.string(),
   error_message: z.string().nullable().optional(),
@@ -141,9 +142,9 @@ export type ContractResult = {
   gasUsed: bigint | null;
   /** The EVM transaction hash. */
   hash: string;
-  /** `SUCCESS`, `CONTRACT_REVERT_EXECUTED`… */
-  result: string;
-  /** `0x1` success, `0x0` failure. */
+  /** `SUCCESS`, `CONTRACT_REVERT_EXECUTED`…; null in lists (the mirror node gives it in the detail only). */
+  result: string | null;
+  /** `0x1` success, `0x0` failure; null in lists. */
   status: string | null;
   consensusTimestamp: string;
   /** Revert data or message, if any. */
@@ -156,7 +157,8 @@ const LogSchema = z.object({
   data: z.string().nullable().optional(),
   index: z.number().int(),
   topics: z.array(z.string()),
-  timestamp: z.string(),
+  /** Absent from the logs inside a contract result detail (verified on testnet, 3/12). */
+  timestamp: z.string().optional(),
   transaction_hash: z.string().nullable().optional(),
 });
 
@@ -177,20 +179,20 @@ const toContractResult = (r: z.output<typeof ContractResultSchema>): ContractRes
   functionParameters: r.function_parameters ?? null,
   gasUsed: r.gas_used ?? null,
   hash: r.hash,
-  result: r.result,
+  result: r.result ?? null,
   status: r.status ?? null,
   consensusTimestamp: r.timestamp,
   errorMessage: r.error_message ?? null,
 });
 
-const toLog = (l: z.output<typeof LogSchema>): ContractLog => ({
+const toLog = (l: z.output<typeof LogSchema>, parent?: { timestamp: string; hash: string }): ContractLog => ({
   address: l.address,
   contractId: l.contract_id ?? null,
   data: l.data ?? "0x",
   index: l.index,
   topics: l.topics,
-  consensusTimestamp: l.timestamp,
-  transactionHash: l.transaction_hash ?? null,
+  consensusTimestamp: l.timestamp ?? parent?.timestamp ?? "",
+  transactionHash: l.transaction_hash ?? parent?.hash ?? null,
 });
 
 export type MirrorNodeOptions = {
@@ -319,9 +321,13 @@ export function createMirrorNodeClient(options: MirrorNodeOptions = {}) {
     checkId(ownerId, "owner");
     if (filter.spenderId !== undefined) checkId(filter.spenderId, "spender");
     if (filter.tokenId !== undefined) checkId(filter.tokenId, "token");
-    const path = `/api/v1/accounts/${ownerId}/allowances/tokens${query({ "spender.id": filter.spenderId, "token.id": filter.tokenId, limit: 100 })}`;
+    // The mirror node refuses `token.id` without `spender.id` (HTTP 400, verified on testnet, 3/12): filter here then.
+    const serverTokenFilter = filter.spenderId !== undefined ? filter.tokenId : undefined;
+    const path = `/api/v1/accounts/${ownerId}/allowances/tokens${query({ "spender.id": filter.spenderId, "token.id": serverTokenFilter, limit: 100 })}`;
     const { items } = await collect(path, AllowancesSchema, (p) => p.allowances, filter.maxPages ?? 5, "allowances");
-    return items.map((a) => ({ owner: a.owner, spender: a.spender, tokenId: a.token_id, amount: a.amount, amountGranted: a.amount_granted }));
+    return items
+      .filter((a) => filter.tokenId === undefined || a.token_id === filter.tokenId)
+      .map((a) => ({ owner: a.owner, spender: a.spender, tokenId: a.token_id, amount: a.amount, amountGranted: a.amount_granted }));
   }
 
   /** Raw topic messages (one per chunk), after a consensus timestamp; `next` is the path of the next page. */
@@ -373,7 +379,7 @@ export function createMirrorNodeClient(options: MirrorNodeOptions = {}) {
     const json = await getJson(`/api/v1/contracts/results/${ref}`);
     if (json === null) return null;
     const r = parse(ContractResultSchema.extend({ logs: z.array(LogSchema).optional() }), json, "contract result");
-    return { ...toContractResult(r), logs: (r.logs ?? []).map(toLog) };
+    return { ...toContractResult(r), logs: (r.logs ?? []).map((l) => toLog(l, r)) };
   }
 
   /** Event logs of a contract, oldest first by default; filter by `topic0` (pair it with `afterTimestamp`). */
@@ -391,7 +397,7 @@ export function createMirrorNodeClient(options: MirrorNodeOptions = {}) {
       limit: options.limit ?? 100,
     })}`;
     const { items } = await collect(path, z.object({ logs: z.array(LogSchema), links: LinksSchema }), (p) => p.logs, options.maxPages ?? 5, "logs");
-    return items.map(toLog);
+    return items.map((l) => toLog(l));
   }
 
   return {
