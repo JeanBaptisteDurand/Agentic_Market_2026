@@ -1,0 +1,7 @@
+# The image gets the worker's files only (see the Dockerfile).
+*
+!package.json
+!src/limits.ts
+!src/types.ts
+!src/worker
+!src/worker/**
