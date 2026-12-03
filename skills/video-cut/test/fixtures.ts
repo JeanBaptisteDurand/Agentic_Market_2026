@@ -3,7 +3,7 @@
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 function runs(tool: string): boolean {
@@ -53,6 +53,23 @@ export function makeClips(dir: string): void {
     "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0[v]",
     "-map", "[v]", "-map", "2:a", ...h264, "-c:a", "aac", path.join(dir, "s.mp4"),
   ]);
+}
+
+/**
+ * A Matroska clip whose header says 320x240 but whose frames grow to 4112x4112 (more pixels
+ * than 4096x4096) at 2 s, through a second H.264 SPS in the stream: ffprobe reports the small
+ * size, only a decoder meets the large frames.
+ */
+export function makeGrowingClip(dir: string, name: string): void {
+  mkdirSync(dir, { recursive: true });
+  const small = path.join(dir, `${name}.small.h264`);
+  const large = path.join(dir, `${name}.large.h264`);
+  const joined = path.join(dir, `${name}.h264`);
+  const annexB = ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-f", "h264"];
+  ffmpeg(["-f", "lavfi", "-i", "testsrc=size=320x240:rate=30:duration=2", ...annexB, small]);
+  ffmpeg(["-f", "lavfi", "-i", "color=c=green:size=4112x4112:rate=30:duration=0.1", ...annexB, large]);
+  writeFileSync(joined, Buffer.concat([readFileSync(small), readFileSync(large)]));
+  ffmpeg(["-f", "h264", "-framerate", "30", "-i", joined, "-c", "copy", path.join(dir, name)]);
 }
 
 /** One frame of a video as 8-bit gray pixels. */

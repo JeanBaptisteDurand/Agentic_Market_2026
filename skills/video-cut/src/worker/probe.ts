@@ -16,9 +16,23 @@ export type Probe = {
   hasAudio: boolean;
 };
 
-/** Input options for one clip: only the file protocol, and a forced demuxer. */
+/**
+ * Input options for one clip: only the file protocol, a forced demuxer, and a decoder held to
+ * one thread and to frames of at most `LIMITS.maxInputPixels`. The header's frame size is checked
+ * by `parseProbe`; `-max_pixels` refuses frames that grow past the limit later in the stream, and
+ * one thread keeps each decoder (the render opens one per segment) to a few frames in memory.
+ */
 export function inputOptions(clip: Pick<ClipFile, "container">): string[] {
-  return ["-protocol_whitelist", "file", "-f", clip.container];
+  return [
+    "-threads",
+    "1",
+    "-max_pixels",
+    String(LIMITS.maxInputPixels),
+    "-protocol_whitelist",
+    "file",
+    "-f",
+    clip.container,
+  ];
 }
 
 export function probeArgs(clip: Pick<ClipFile, "path" | "container">): string[] {

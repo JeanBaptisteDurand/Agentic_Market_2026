@@ -32,6 +32,11 @@ export const LIMITS = {
   /** Input video streams the worker agrees to decode. */
   maxInputWidth: 4096,
   maxInputHeight: 4096,
+  /**
+   * Largest frame a decoder may allocate (ffmpeg's `-max_pixels`): it also holds a stream whose
+   * frames grow past the size its header declares (a new H.264 SPS mid-stream).
+   */
+  maxInputPixels: 4096 * 4096,
   maxInputFps: 120,
   /** Scene changes reported per clip by the analysis. */
   maxScenesPerClip: 30,

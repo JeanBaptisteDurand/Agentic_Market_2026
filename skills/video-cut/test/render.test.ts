@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { LIMITS } from "../src/limits.ts";
 import { buildRenderArgs, fadeFrames, type RenderSpec } from "../src/worker/render.ts";
 import { analysisArgs, parseAnalysis } from "../src/worker/analyze.ts";
 import { parseProbe, probeArgs } from "../src/worker/probe.ts";
@@ -48,6 +49,15 @@ describe("buildRenderArgs", () => {
     expect(inputs[2]?.options.join(" ")).toContain("-f rawvideo -pixel_format rgba -video_size 120x40");
   });
 
+  it("holds every clip decoder to one thread and the pixel limit, segment by segment", () => {
+    const clips = inputsOf(args).filter((input) => !input.file.endsWith(".rgba"));
+    expect(clips).toHaveLength(spec.segments.length);
+    for (const input of clips) {
+      expect(input.options.join(" ")).toContain(`-threads 1 -max_pixels ${LIMITS.maxInputPixels} -protocol_whitelist file`);
+    }
+    expect(LIMITS.maxInputPixels).toBe(LIMITS.maxInputWidth * LIMITS.maxInputHeight);
+  });
+
   it("cuts exact frame counts, pads the held segment and fades each segment", () => {
     expect(graph).toContain("trim=end_frame=90,setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop=90,trim=end_frame=90");
     expect(graph).toContain("trim=end_frame=60,setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop=90,trim=end_frame=90");
@@ -94,13 +104,14 @@ describe("buildRenderArgs", () => {
 });
 
 describe("probe and analysis", () => {
-  it("probes with a forced demuxer and the file protocol only", () => {
+  it("probes with a forced demuxer, the file protocol only, and the decoder limits", () => {
+    const limits = `-threads 1 -max_pixels ${LIMITS.maxInputPixels}`;
     expect(probeArgs({ path: "/in/c.mkv", container: "matroska" }).join(" ")).toContain(
-      "-protocol_whitelist file -f matroska",
+      `${limits} -protocol_whitelist file -f matroska`,
     );
-    expect(analysisArgs({ path: "/in/a.mp4", container: "mov" }, true).join(" ")).toContain(
-      "-protocol_whitelist file -f mov -i /in/a.mp4",
-    );
+    const analysis = analysisArgs({ path: "/in/a.mp4", container: "mov" }, true).join(" ");
+    expect(analysis).toContain(`${limits} -protocol_whitelist file -f mov -i /in/a.mp4`);
+    expect(analysis.match(/-threads/g)).toHaveLength(1);
   });
 
   it("reads ffprobe's JSON, falling back to the container duration", () => {

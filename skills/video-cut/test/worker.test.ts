@@ -5,6 +5,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symli
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { LIMITS } from "../src/limits.ts";
 import type { Job } from "../src/types.ts";
 import { runWorker, type WorkerMode, type WorkerOptions } from "../src/worker/run.ts";
 import {
@@ -13,6 +14,7 @@ import {
   changedShare,
   grayFrame,
   makeClips,
+  makeGrowingClip,
   probeSeconds,
   probeStreams,
   sha256File,
@@ -61,6 +63,7 @@ describe.skipIf(!HAS_FFMPEG)("worker (ffmpeg)", () => {
     root = mkdtempSync(path.join(tmpdir(), "video-cut-test-"));
     clipsDir = path.join(root, "clips");
     makeClips(clipsDir);
+    makeGrowingClip(clipsDir, "grow.mkv");
   });
 
   afterAll(() => {
@@ -226,6 +229,29 @@ describe.skipIf(!HAS_FFMPEG)("worker (ffmpeg)", () => {
     expect(cut.some((time) => Math.abs(time - 2) < 0.1)).toBe(true);
     expect(byName.get("b.mp4")).toMatchObject({ width: 640, height: 360, fps: 25 });
     expect(existsSync(path.join(outDir, "promo.mp4"))).toBe(false);
+  });
+
+  it("refuses a clip whose frames grow past the pixel limit after its header, in both modes", async () => {
+    const analysis = await run("analyze", { clips: ["grow.mkv"] }, ["grow.mkv"]);
+    const job: Job = {
+      clips: ["grow.mkv"],
+      targetSeconds: 5,
+      resolution: "480p",
+      plan: { segments: [{ clip: "grow.mkv", from: 0, to: 2 }] },
+    };
+    const render = await run("render", job, ["grow.mkv"]);
+    for (const { outcome, outDir, commands } of [analysis, render]) {
+      if (outcome.ok) throw new Error(`${outcome.mode}: accepted a clip that grows past the limit`);
+      expect(outcome.report.error.code, outcome.mode).toBe("INPUT_TOO_LARGE");
+      const result = outcome.mode === "render" ? "report.json" : "analysis.json";
+      expect(JSON.parse(readFileSync(path.join(outDir, result), "utf8"))).toEqual(outcome.report);
+      expect(existsSync(path.join(outDir, "promo.mp4"))).toBe(false);
+      // the header passed the probe: the decoders' pixel limit is what refused the clip
+      const decoders = commands.filter((c) => c.args.some((arg) => arg.endsWith("/grow.mkv")));
+      expect(decoders.length).toBeGreaterThan(0);
+      for (const c of decoders) expect(c.args.join(" ")).toContain(`-threads 1 -max_pixels ${LIMITS.maxInputPixels}`);
+    }
+    expect(renders(render.commands)).toHaveLength(1);
   });
 
   describe("refuses invalid jobs, writes an error report and no promo", () => {

@@ -33,6 +33,7 @@ The image runs as user 10001, with Node 24 and Debian's ffmpeg; it holds the wor
 
 - **Confined names:** a clip is a plain file name directly inside `/in` (no folder, no `..`, no absolute path, no symbolic link), with a video extension, and its first bytes must be MP4/QuickTime or Matroska/WebM.
 - **No demuxer guessing:** ffmpeg and ffprobe run with the demuxer forced from those bytes and `-protocol_whitelist file`, so a file disguised as a video (a playlist, a concat list) cannot make ffmpeg read anything else.
+- **Bounded decoders:** every decoder runs with one thread and `-max_pixels` (4096x4096). A stream whose frames grow past that after its header (a new H.264 SPS) is refused with `INPUT_TOO_LARGE`, in the analysis and in the render.
 - **No shell:** ffmpeg and ffprobe are started with argument arrays, a minimal environment, a deadline (110 s per run) and capped output.
 - **Limits:** 5 clips, 30 MB and 180 s in total, frames up to 4096x4096 and 120 fps, 20 segments, 60 subtitle cues, 16 KB of SRT, promo of 5 to 60 s and 36 MB at most (`src/limits.ts`).
 - **Exact length:** the plan is fitted to the target in whole frames (segments shortened or lengthened in proportion; the last frame is held if the clips run out); the promo's measured duration must be within 0.5 s of the target.

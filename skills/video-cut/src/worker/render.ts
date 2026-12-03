@@ -2,10 +2,12 @@
  * The ffmpeg command that renders the promo (spec S5 § 4, step 4): H.264 and AAC, fixed size and
  * frame rate, a fade in and out on each segment, text overlays. Pure: it only builds arguments.
  * Fixed thread counts and bit-exact flags make the output depend on the inputs only.
+ * Each segment opens its clip as its own input, with the same decoder limits as the analysis.
  */
 import { OUTPUT } from "../limits.ts";
 import type { FittedSegment } from "./fit.ts";
 import type { Container } from "./paths.ts";
+import { inputOptions } from "./probe.ts";
 
 export type RenderSource = {
   path: string;
@@ -61,10 +63,7 @@ export function buildRenderArgs(spec: RenderSpec): string[] {
     const source = spec.sources.get(segment.clip);
     if (!source) throw new Error(`buildRenderArgs: no source for segment ${i}`);
     args.push(
-      "-protocol_whitelist",
-      "file",
-      "-f",
-      source.container,
+      ...inputOptions(source),
       "-ss",
       seconds(segment.from),
       "-t",

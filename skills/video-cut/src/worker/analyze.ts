@@ -26,8 +26,6 @@ export function analysisArgs(clip: Pick<ClipFile, "path" | "container">, hasAudi
     "-nostats",
     "-loglevel",
     "info",
-    "-threads",
-    "1",
     ...inputOptions(clip),
     "-i",
     clip.path,

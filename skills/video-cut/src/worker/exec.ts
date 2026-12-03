@@ -4,6 +4,7 @@
  */
 import { spawn } from "node:child_process";
 import path from "node:path";
+import { LIMITS } from "../limits.ts";
 import { WorkerError } from "./errors.ts";
 
 export type Toolbox = {
@@ -60,9 +61,24 @@ export function runTool(tools: Toolbox, command: string, args: readonly string[]
   });
 }
 
-/** Runs a tool and fails with FFMPEG_FAILED (with the end of its error output) on a non-zero exit. */
+/**
+ * What a decoder logs when it refuses a frame over `-max_pixels` (see `inputOptions` in probe.ts):
+ * the stream grew past the limit after its header. Anchored on ffmpeg's own log prefixes, so that
+ * a clip's metadata (printed indented) is never read as this line.
+ */
+const OVERSIZED_FRAME_LINE =
+  /^(?:\[[^\]\n]+ @ [^\]\n]+\] )?\[IMGUTILS @ [^\]\n]+\] Picture size \d+x\d+ exceeds specified max pixel count/m;
+
+/**
+ * Runs a tool and fails with INPUT_TOO_LARGE when a decoder met a frame over the pixel limit
+ * (ffmpeg goes on without those frames), or with FFMPEG_FAILED (with the end of its error output)
+ * on a non-zero exit.
+ */
 export async function runChecked(tools: Toolbox, command: string, args: readonly string[]): Promise<ToolRun> {
   const run = await runTool(tools, command, args);
+  if (OVERSIZED_FRAME_LINE.test(run.stderr)) {
+    throw new WorkerError("INPUT_TOO_LARGE", `clips: a frame has more than ${LIMITS.maxInputPixels} pixels`);
+  }
   if (run.code !== 0) {
     const tail = run.stderr.trim().split("\n").slice(-3).join(" | ").slice(0, 400);
     throw new WorkerError("FFMPEG_FAILED", `${path.basename(command)} exited with code ${run.code}: ${tail}`);
