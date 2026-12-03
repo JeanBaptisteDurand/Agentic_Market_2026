@@ -38,7 +38,7 @@ import {
 } from "@am/sdk";
 import { tsIso, tsSeconds, type TopicMessage } from "../chain.ts";
 import { argAddress, argBigint, argBytes32, argNumber, type ChainEvent } from "../events.ts";
-import { HBAR_DECIMALS, fitText, fmtAmount, textAmount, tokenIdOfAddress, unixToIso, type TokenInfo } from "../format.ts";
+import { HBAR_DECIMALS, fitText, fmtAmount, textAmount, tokenIdOfAddress, unixToIso } from "../format.ts";
 import { decisionModel, journalLine, refusalText, shownReason, type TokenLookup } from "../journalText.ts";
 import type { LedgerRow, Machine, OwnersResponse } from "../schemas.ts";
 import { TEMPLATE_CATALOG } from "../templates.ts";
@@ -619,12 +619,4 @@ function buildTemplates(
     });
   }
   return { updatedAt: input.updatedAt, templates: templates.slice(0, 16) };
-}
-
-/** Exposed for the tests: the token info of a vault's limits. */
-export function tokenInfos(state: VaultState, tokens: TokenLookup): TokenInfo[] {
-  return state.tokens.flatMap((t) => {
-    const id = tokenIdOfAddress(t.token);
-    return id ? [tokens(id)] : [];
-  });
 }
