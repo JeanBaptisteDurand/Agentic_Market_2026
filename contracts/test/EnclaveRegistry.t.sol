@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
+import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {EnclaveRegistry} from "../src/EnclaveRegistry.sol";
 import {IEnclaveRegistry} from "../src/interfaces/IEnclaveRegistry.sol";
 import {SkillRegistry} from "../src/SkillRegistry.sol";
@@ -14,7 +15,7 @@ contract EnclaveRegistryTest is RegistryFixture {
     // ---------------------------------------------------------------- platform settings
 
     function test_allowOs_onlyPlatform() public {
-        vm.expectRevert();
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, address(this)));
         registry.allowOs(devMrTd, devRtMr1, devRtMr2);
         assertTrue(registry.osAllowed(osId));
     }
@@ -27,7 +28,7 @@ contract EnclaveRegistryTest is RegistryFixture {
 
     function test_allowImage_onlyPlatform() public {
         vm.prank(operator);
-        vm.expectRevert();
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, operator));
         registry.allowImage(INFERENCE, mrTd, rtMr0, rtMr1, rtMr2, composeHash);
     }
 

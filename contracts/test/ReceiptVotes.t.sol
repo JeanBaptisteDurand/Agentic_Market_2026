@@ -198,4 +198,28 @@ contract ReceiptVotesTest is RegistryFixture {
         third.vote(fresh, freshSig, 4);
         assertEq(third.tallyOf("video-cut").votes, 1);
     }
+
+    // ---------------------------------------------------------------- REST-5: a key votes only for its own role
+
+    /// A machine admitted for skill:video-cut cannot sign a receipt that votes for another skill.
+    function test_REST5_aSkillKeyCannotSignForAnotherSkill() public {
+        ReceiptVotes.Receipt memory r = _receipt(50_000, keccak256("other skill"));
+        r.role = "skill:other-skill";
+        bytes memory sig = _sign(r, skillMachinePk);
+        vm.prank(payer);
+        vm.expectRevert(bytes("ReceiptVotes: receipt not signed by an admitted machine"));
+        votes.vote(r, sig, 5);
+    }
+
+    /// A machine admitted only for inference cannot sign a skill receipt.
+    function test_REST5_anInferenceKeyCannotSignASkillReceipt() public {
+        (address gateway, uint256 gatewayPk) = makeAddrAndKey("inference gateway key");
+        allowRole("inference", composeHash);
+        admitC(gateway, "inference", registry.computeImageId(mrTd, rtMr0, rtMr1, rtMr2, composeHash));
+        ReceiptVotes.Receipt memory r = _receipt(50_000, keccak256("from the gateway"));
+        bytes memory sig = _sign(r, gatewayPk);
+        vm.prank(payer);
+        vm.expectRevert(bytes("ReceiptVotes: receipt not signed by an admitted machine"));
+        votes.vote(r, sig, 5);
+    }
 }

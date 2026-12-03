@@ -196,7 +196,7 @@ contract SkillRegistryTest is Test {
 
     function test_setVerifier_onlyPlatform() public {
         vm.prank(creator);
-        vm.expectRevert();
+        vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, creator));
         skills.setVerifier(creator);
     }
 

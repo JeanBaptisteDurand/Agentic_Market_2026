@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
+import {IERC20Errors} from "@openzeppelin/contracts/interfaces/draft-IERC6093.sol";
 import {AgentVault} from "../src/AgentVault.sol";
 import {VaultFixture} from "./utils/VaultFixture.sol";
 
@@ -8,6 +9,13 @@ contract AgentVaultTest is VaultFixture {
     function setUp() public override {
         super.setUp();
         registerAgent();
+    }
+
+    /// The revert of a token `transferFrom` beyond the allowance the owner gave the vault.
+    function _allowanceError(uint256 allowance, uint256 needed) internal view returns (bytes memory) {
+        return abi.encodeWithSelector(
+            IERC20Errors.ERC20InsufficientAllowance.selector, address(vault), allowance, needed
+        );
     }
 
     // ================================================================ I6: only a born agent key
@@ -370,12 +378,13 @@ contract AgentVaultTest is VaultFixture {
         saucerUsdc.approve(address(vault), 0);
         vm.stopPrank();
 
+        // The token itself refuses (on Hedera: AMOUNT_EXCEEDS_ALLOWANCE in the child record), not the vault rules.
         vm.startPrank(agent);
-        vm.expectRevert(); // on Hedera: AMOUNT_EXCEEDS_ALLOWANCE in the child record
+        vm.expectRevert(_allowanceError(0, 100_000));
         vault.pay(address(usdc), gateway, 100_000, bytes32(0));
-        vm.expectRevert();
+        vm.expectRevert(_allowanceError(0, 100_000));
         vault.topUp(100_000);
-        vm.expectRevert();
+        vm.expectRevert(_allowanceError(0, 100_000));
         vault.swap(100_000, 1, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
         vm.stopPrank();
         assertEq(usdc.balanceOf(owner), 100e6);
@@ -387,8 +396,9 @@ contract AgentVaultTest is VaultFixture {
         usdc.approve(address(vault), 250_000);
         pay(USDC_PER_OP);
         vm.prank(agent);
-        vm.expectRevert();
+        vm.expectRevert(_allowanceError(50_000, USDC_PER_OP));
         vault.pay(address(usdc), gateway, USDC_PER_OP, bytes32(0));
+        assertEq(usdc.balanceOf(gateway), USDC_PER_OP, "the allowance, not the cap, stopped the second payment");
     }
 
     // ================================================================ I17: the guardian can only pause
