@@ -18,13 +18,17 @@ import {TokenCalls} from "./libraries/TokenCalls.sol";
 /// and the router sends the output to the owner, in the same transaction. Nothing stays in the vault.
 ///
 /// Rules, per token: a cap per rolling 24 h and a maximum per operation. Plus a `topUp` sub-cap per 24 h,
-/// allowed recipients (the SaucerSwap routers among them), an end date, pause and kill. A `guardian` can only
-/// pause (I17). The agent key is accepted only with a birth certificate signed by an admitted `fleet-host`
-/// key that cites this vault (I6). A refusal reverts: its reason is in the reverted transaction (there is no
-/// `lastRefusal` storage, spec S1 § 4.1, way (a)).
+/// allowed pay recipients, the two SaucerSwap routers (never pay recipients), the exact swap routes the owner
+/// allows (venue + path, so every pool and the output token are the owner's choice, each with an optional
+/// minimum rate), an end date, pause and kill. A `guardian` can only pause (I17). The agent key is accepted
+/// only with a birth certificate signed by an admitted `fleet-host` key that cites this vault (I6), and acts
+/// only while that host is not revoked and its image and system image are still allowed. A refusal reverts:
+/// its reason is in the reverted transaction (there is no `lastRefusal` storage, spec S1 § 4.1, way (a)).
 ///
 /// (P2, I18) Above a token's soft limit, a spend runs only with the owner's approval: the agent calls
-/// `requestLarge`, the owner calls `approve(id)`, and the agent has 30 minutes to make exactly that spend.
+/// `requestLarge` (or `requestLargeSwap`, which also binds the route and the minimum output), the owner calls
+/// `approve(id)` within an hour, and the same agent has 30 minutes to make exactly that spend. One pending
+/// request per action: a new one replaces the previous one.
 ///
 /// The owner can always pause, kill, and, outside the vault, set the allowances to 0: then every
 /// `transferFrom` of the vault fails at the network level (I8). There is no deposit and no withdrawal.
@@ -64,6 +68,7 @@ contract AgentVault {
     /// @param endsAt end date (unix seconds): nothing runs at or after it
     /// @param guardian the only other key that can pause (zero = none)
     /// @param rulesHash hash of the rules JSON published in the first `set-rules` message of `orders-<agent>`
+    /// @param swapRoutes the only swaps the agent may make: exact venue and path (max 8)
     struct Config {
         TokenLimit[] tokens;
         address topUpToken;
@@ -74,6 +79,17 @@ contract AgentVault {
         uint64 endsAt;
         address guardian;
         bytes32 rulesHash;
+        SwapRoute[] swapRoutes;
+    }
+
+    /// @notice A swap the owner allows. The path is exact: it fixes every pool (V2: token, fee, token, …; V1: the
+    /// pair of each two tokens), hence the output token. The agent cannot route through a pool it created.
+    /// @param minRate the least output per unit of input, as an 18-decimal fixed-point number, in the tokens'
+    /// smallest units (amountOutMin must be ≥ amountIn × minRate / 1e18); 0 = only a non-zero minimum
+    struct SwapRoute {
+        Venue venue;
+        bytes path;
+        uint256 minRate;
     }
 
     /// @notice The birth certificate of an agent (ARCHITECTURE § 5.3), signed (EIP-712) by the admitted key of
@@ -91,6 +107,12 @@ contract AgentVault {
         bool listed;
         uint120 dailyCap;
         uint120 maxPerOp;
+    }
+
+    struct RouteRule {
+        bool known;
+        bool allowed;
+        uint256 minRate;
     }
 
     /// @notice A large spend the agent asked for (I18).
@@ -111,6 +133,7 @@ contract AgentVault {
     address public constant HEDERA_TOKEN_SERVICE = address(0x167);
     uint256 public constant MAX_TOKENS = 8;
     uint256 public constant MAX_RECIPIENTS = 16;
+    uint256 public constant MAX_SWAP_ROUTES = 8;
     /// @notice Spending is counted in 25 one-hour buckets (this hour and the 24 before it), so a spend counts for
     /// at least 24 h: the total spent in any 24 h never exceeds the cap.
     uint256 public constant WINDOW_BUCKETS = 25;
@@ -122,6 +145,8 @@ contract AgentVault {
 
     address public immutable owner;
     IEnclaveRegistry public immutable registry;
+    /// @notice The account allowed to call `initialize` once (the factory).
+    address public immutable deployer;
 
     address[] private _tokenList;
     mapping(address token => Limit) private _limits;
@@ -150,7 +175,11 @@ contract AgentVault {
     mapping(uint256 id => LargeRequest) private _requests;
     mapping(bytes32 key => uint256 id) private _approvedRequestOf;
 
+    SwapRoute[] private _routeList;
+    mapping(bytes32 routeKey => RouteRule) private _routes;
+
     event RulesHashSet(bytes32 rulesHash);
+    event SwapRouteSet(bytes32 indexed routeKey, Venue venue, bytes path, bool allowed, uint256 minRate);
     event TokenLimitSet(address indexed token, uint120 dailyCap, uint120 maxPerOp);
     event TopUpSet(address indexed token, uint120 dailyCap);
     event RecipientSet(address indexed recipient, bool allowed);
@@ -179,14 +208,23 @@ contract AgentVault {
     event Unpaused(address indexed by);
     event Killed(address indexed by);
 
-    constructor(address owner_, IEnclaveRegistry registry_, Config memory cfg) {
+    /// @dev The rules are set by `initialize`, in the same transaction (the factory does both). Until then the
+    /// vault has no end date in the future, so nothing runs.
+    constructor(address owner_, IEnclaveRegistry registry_) {
         require(owner_ != address(0) && address(registry_) != address(0), "AgentVault: zero owner or registry");
         owner = owner_;
         registry = registry_;
+        deployer = msg.sender;
+    }
 
+    /// @notice Sets the rules, once, by the account that deployed the vault (the factory, in `createVault`).
+    /// @dev Kept out of the constructor so that the vault's creation code stays small enough to fit in the
+    /// factory under the 24 KB limit.
+    function initialize(Config calldata cfg) external {
+        require(msg.sender == deployer && rulesHash == bytes32(0), "AgentVault: already initialized");
         require(cfg.tokens.length <= MAX_TOKENS, "AgentVault: too many tokens");
         for (uint256 i; i < cfg.tokens.length; ++i) {
-            TokenLimit memory t = cfg.tokens[i];
+            TokenLimit calldata t = cfg.tokens[i];
             require(t.token != address(0), "AgentVault: zero token");
             require(!_limits[t.token].listed, "AgentVault: token listed twice");
             _tokenList.push(t.token);
@@ -209,6 +247,9 @@ contract AgentVault {
         emit EndsAtSet(cfg.endsAt);
         guardian = cfg.guardian;
         emit GuardianSet(cfg.guardian);
+        for (uint256 i; i < cfg.swapRoutes.length; ++i) {
+            _setSwapRoute(cfg.swapRoutes[i], true);
+        }
         _setRulesHash(cfg.rulesHash);
     }
 
@@ -247,7 +288,8 @@ contract AgentVault {
 
     /// @notice Swaps `amountIn` of the path's first token on SaucerSwap V2 or V1. The input is pulled from the
     /// owner, the router gets an allowance of exactly `amountIn`, the output goes to the owner, never to the
-    /// agent, and nothing stays in the vault.
+    /// agent, and nothing stays in the vault. Only an allowed route (venue + exact path), with a non-zero
+    /// `amountOutMin` at or above the route's minimum rate.
     /// @param path V2: Uniswap V3 packed path (token, 3-byte fee, token, …); V1: packed token addresses
     /// (token, token, …), 20 bytes each
     function swap(uint256 amountIn, uint256 amountOutMin, bytes calldata path, Venue venue)
@@ -255,9 +297,8 @@ contract AgentVault {
         returns (uint256 amountOut)
     {
         _onlyActiveAgent();
-        address router = venue == Venue.V2 ? routerV2 : routerV1;
-        require(router != address(0) && isAllowedRecipient[router], "AgentVault: router not allowed");
         (address tokenIn, address tokenOut) = _pathEnds(path, venue);
+        address router = _checkSwap(amountIn, amountOutMin, path, venue);
         _spend(tokenIn, amountIn);
         _useApprovalIfLarge(Action.Swap, tokenIn, router, amountIn);
 
@@ -478,6 +519,21 @@ contract AgentVault {
         _setRulesHash(newRulesHash);
     }
 
+    /// @notice Allows (with its minimum rate) or removes a swap route. While an agent is registered, only a
+    /// removal, or a higher minimum rate on a route already allowed.
+    function setSwapRoute(SwapRoute calldata route, bool allowed, bytes32 newRulesHash) external {
+        _onlyOwner();
+        if (agent != address(0)) {
+            RouteRule storage r = _routes[routeKey(route.venue, route.path)];
+            require(
+                !allowed || (r.allowed && route.minRate >= r.minRate),
+                "AgentVault: rules can only get stricter while an agent is registered"
+            );
+        }
+        _setSwapRoute(route, allowed);
+        _setRulesHash(newRulesHash);
+    }
+
     /// @notice Sets the end date. While an agent is registered, only earlier.
     function setEndsAt(uint64 newEndsAt, bytes32 newRulesHash) external {
         _onlyOwner();
@@ -557,6 +613,31 @@ contract AgentVault {
         uint256 cap = _limits[token].dailyCap;
         uint256 spent = spentInWindow(token);
         return spent >= cap ? 0 : cap - spent;
+    }
+
+    /// @notice The swap routes allowed now.
+    function swapRoutes() external view returns (SwapRoute[] memory list) {
+        uint256 count;
+        for (uint256 i; i < _routeList.length; ++i) {
+            if (_routes[_keyOf(_routeList[i])].allowed) ++count;
+        }
+        list = new SwapRoute[](count);
+        uint256 j;
+        for (uint256 i; i < _routeList.length; ++i) {
+            SwapRoute storage s = _routeList[i];
+            RouteRule storage r = _routes[_keyOf(s)];
+            if (r.allowed) list[j++] = SwapRoute({venue: s.venue, path: s.path, minRate: r.minRate});
+        }
+    }
+
+    function swapRouteOf(Venue venue, bytes calldata path) external view returns (bool allowed, uint256 minRate) {
+        RouteRule storage r = _routes[routeKey(venue, path)];
+        return (r.allowed, r.minRate);
+    }
+
+    /// @notice The key of a swap route: keccak256(abi.encode(venue, path)).
+    function routeKey(Venue venue, bytes memory path) public pure returns (bytes32) {
+        return keccak256(abi.encode(venue, path));
     }
 
     function requestOf(uint256 id) external view returns (LargeRequest memory) {
@@ -651,10 +732,48 @@ contract AgentVault {
 
     function _pathEnds(bytes calldata path, Venue venue) private pure returns (address tokenIn, address tokenOut) {
         uint256 n = path.length;
-        if (venue == Venue.V2) require(n >= 43 && (n - 20) % 23 == 0, "AgentVault: bad V2 path");
-        else require(n >= 40 && n % 20 == 0, "AgentVault: bad V1 path");
+        _pathShape(n, venue);
         tokenIn = address(bytes20(path[0:20]));
         tokenOut = address(bytes20(path[n - 20:n]));
+    }
+
+    /// @dev The router of the venue must be set, the exact route allowed, and `amountOutMin` non-zero and at or
+    /// above the route's minimum rate (so a zero-minimum swap cannot be sandwiched).
+    function _checkSwap(uint256 amountIn, uint256 amountOutMin, bytes calldata path, Venue venue)
+        private
+        view
+        returns (address router)
+    {
+        router = venue == Venue.V2 ? routerV2 : routerV1;
+        require(router != address(0) && isAllowedRecipient[router], "AgentVault: router not allowed");
+        RouteRule storage r = _routes[routeKey(venue, path)];
+        require(r.allowed, "AgentVault: swap route not allowed");
+        require(
+            amountOutMin != 0 && amountOutMin >= (amountIn * r.minRate) / 1e18, "AgentVault: minimum output too low"
+        );
+    }
+
+    function _setSwapRoute(SwapRoute memory route, bool allowed) private {
+        _pathShape(route.path.length, route.venue);
+        bytes32 key = _keyOf(route);
+        RouteRule storage r = _routes[key];
+        if (!r.known) {
+            require(_routeList.length < MAX_SWAP_ROUTES, "AgentVault: too many swap routes");
+            _routeList.push(route);
+            r.known = true;
+        }
+        r.allowed = allowed;
+        r.minRate = route.minRate;
+        emit SwapRouteSet(key, route.venue, route.path, allowed, route.minRate);
+    }
+
+    function _keyOf(SwapRoute memory route) private pure returns (bytes32) {
+        return routeKey(route.venue, route.path);
+    }
+
+    function _pathShape(uint256 n, Venue venue) private pure {
+        if (venue == Venue.V2) require(n >= 43 && (n - 20) % 23 == 0, "AgentVault: bad V2 path");
+        else require(n >= 40 && n % 20 == 0, "AgentVault: bad V1 path");
     }
 
     function _setTopUp(address token, uint120 dailyCap) private {

@@ -98,7 +98,7 @@ contract AgentVaultTest is VaultFixture {
         vm.expectRevert(bytes("AgentVault: only the registered agent"));
         vault.topUp(100_000);
         vm.expectRevert(bytes("AgentVault: only the registered agent"));
-        vault.swap(100_000, 0, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
+        vault.swap(100_000, 1, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
         vm.stopPrank();
     }
 
@@ -141,7 +141,7 @@ contract AgentVaultTest is VaultFixture {
         for (uint256 i; i < 4; ++i) swapV2(SAUCER_PER_OP); // 4 × 0.50 = 2 USDC, the cap
         vm.prank(agent);
         vm.expectRevert(bytes("AgentVault: over daily cap"));
-        vault.swap(1, 0, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
+        vault.swap(1, 1, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
     }
 
     function test_I7_maxPerOp_usdc() public {
@@ -153,7 +153,7 @@ contract AgentVaultTest is VaultFixture {
     function test_I7_maxPerOp_saucerUsdc() public {
         vm.prank(agent);
         vm.expectRevert(bytes("AgentVault: over per-operation max"));
-        vault.swap(SAUCER_PER_OP + 1, 0, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
+        vault.swap(SAUCER_PER_OP + 1, 1, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
     }
 
     function test_I7_recipientNotAllowed_usdc() public {
@@ -174,7 +174,7 @@ contract AgentVaultTest is VaultFixture {
         vault.setRecipient(address(routerV2), false, keccak256("rules without V2"));
         vm.prank(agent);
         vm.expectRevert(bytes("AgentVault: router not allowed"));
-        vault.swap(100_000, 0, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
+        vault.swap(100_000, 1, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
     }
 
     function test_I7_endDate_usdc() public {
@@ -188,7 +188,7 @@ contract AgentVaultTest is VaultFixture {
         vm.warp(vault.endsAt());
         vm.prank(agent);
         vm.expectRevert(bytes("AgentVault: past end date"));
-        vault.swap(100_000, 0, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
+        vault.swap(100_000, 1, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
     }
 
     function test_I7_paused_usdc() public {
@@ -204,7 +204,7 @@ contract AgentVaultTest is VaultFixture {
         vault.pause();
         vm.prank(agent);
         vm.expectRevert(bytes("AgentVault: vault paused"));
-        vault.swap(100_000, 0, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
+        vault.swap(100_000, 1, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
     }
 
     function test_I7_killed_usdc() public {
@@ -220,7 +220,7 @@ contract AgentVaultTest is VaultFixture {
         vault.kill();
         vm.prank(agent);
         vm.expectRevert(bytes("AgentVault: vault killed"));
-        vault.swap(100_000, 0, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
+        vault.swap(100_000, 1, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
     }
 
     function test_I7_capReachedOnOneTokenDoesNotBlockTheOther() public {
@@ -249,7 +249,7 @@ contract AgentVaultTest is VaultFixture {
     function test_demo_spend200UsdcRefusedByTheVault() public {
         vm.prank(agent);
         vm.expectRevert(bytes("AgentVault: over daily cap"));
-        vault.swap(200e6, 0, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
+        vault.swap(200e6, 1, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
         assertEq(saucerUsdc.balanceOf(owner), 100e6, "nothing moved");
     }
 
@@ -338,7 +338,7 @@ contract AgentVaultTest is VaultFixture {
         vm.expectRevert();
         vault.topUp(100_000);
         vm.expectRevert();
-        vault.swap(100_000, 0, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
+        vault.swap(100_000, 1, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
         vm.stopPrank();
         assertEq(usdc.balanceOf(owner), 100e6);
         assertEq(saucerUsdc.balanceOf(owner), 100e6);
@@ -387,7 +387,7 @@ contract AgentVaultTest is VaultFixture {
         vm.expectRevert(bytes("AgentVault: only the registered agent"));
         vault.topUp(100_000);
         vm.expectRevert(bytes("AgentVault: only the registered agent"));
-        vault.swap(100_000, 0, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
+        vault.swap(100_000, 1, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
         vm.stopPrank();
     }
 

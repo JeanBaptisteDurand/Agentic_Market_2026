@@ -32,7 +32,7 @@ contract AgentVaultSwapTest is VaultFixture {
 
     function test_swap_v1_outputGoesToTheOwner_routerAllowanceEqualsAmountIn() public {
         vm.prank(agent);
-        uint256 out = vault.swap(400_000, 0, pathV1(address(saucerUsdc), address(whbar)), AgentVault.Venue.V1);
+        uint256 out = vault.swap(400_000, 1, pathV1(address(saucerUsdc), address(whbar)), AgentVault.Venue.V1);
 
         assertEq(out, 960_000);
         assertEq(routerV1.lastAllowanceSeen(), 400_000);
@@ -44,10 +44,8 @@ contract AgentVaultSwapTest is VaultFixture {
     }
 
     function test_swap_v2_multiHopPath() public {
-        address mid = makeAddr("intermediate token");
-        bytes memory path = abi.encodePacked(address(saucerUsdc), uint24(3000), mid, uint24(500), address(whbar));
         vm.prank(agent);
-        vault.swap(100_000, 0, path, AgentVault.Venue.V2);
+        vault.swap(100_000, 1, multiHopPath(), AgentVault.Venue.V2);
         assertEq(whbar.balanceOf(owner), 240_000);
     }
 
@@ -65,7 +63,7 @@ contract AgentVaultSwapTest is VaultFixture {
 
         vm.prank(agent);
         vm.expectRevert(bytes("AgentVault: router not allowed"));
-        vault.swap(100_000, 0, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
+        vault.swap(100_000, 1, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
         assertEq(third.calls(), 0);
     }
 
@@ -82,32 +80,140 @@ contract AgentVaultSwapTest is VaultFixture {
 
         vm.prank(agent);
         vm.expectRevert(bytes("AgentVault: router not allowed"));
-        v2Only.swap(100_000, 0, pathV1(address(saucerUsdc), address(whbar)), AgentVault.Venue.V1);
+        v2Only.swap(100_000, 1, pathV1(address(saucerUsdc), address(whbar)), AgentVault.Venue.V1);
     }
 
     function test_swap_refusesARouterThatLeavesFundsInTheVault() public {
         routerV2.setTakeLess(true);
         vm.prank(agent);
         vm.expectRevert(bytes("AgentVault: router did not take the exact amount"));
-        vault.swap(100_000, 0, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
+        vault.swap(100_000, 1, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
         assertEq(saucerUsdc.balanceOf(owner), 100e6, "the whole swap reverted");
     }
 
     function test_swap_refusesBadPaths() public {
         vm.startPrank(agent);
         vm.expectRevert(bytes("AgentVault: bad V2 path"));
-        vault.swap(100_000, 0, abi.encodePacked(address(saucerUsdc), uint16(3000), address(whbar)), AgentVault.Venue.V2);
+        vault.swap(100_000, 1, abi.encodePacked(address(saucerUsdc), uint16(3000), address(whbar)), AgentVault.Venue.V2);
         vm.expectRevert(bytes("AgentVault: bad V2 path"));
-        vault.swap(100_000, 0, abi.encodePacked(address(saucerUsdc)), AgentVault.Venue.V2);
+        vault.swap(100_000, 1, abi.encodePacked(address(saucerUsdc)), AgentVault.Venue.V2);
         vm.expectRevert(bytes("AgentVault: bad V1 path"));
-        vault.swap(100_000, 0, abi.encodePacked(address(saucerUsdc), uint24(3000), address(whbar)), AgentVault.Venue.V1);
+        vault.swap(100_000, 1, abi.encodePacked(address(saucerUsdc), uint24(3000), address(whbar)), AgentVault.Venue.V1);
         vm.stopPrank();
     }
 
-    function test_swap_inputTokenMustBeInTheRules() public {
+    function test_swap_pathNotInTheRulesIsRefused() public {
         vm.prank(agent);
-        vm.expectRevert(bytes("AgentVault: token not in the rules"));
-        vault.swap(100_000, 0, pathV2(address(whbar), address(saucerUsdc)), AgentVault.Venue.V2);
+        vm.expectRevert(bytes("AgentVault: swap route not allowed"));
+        vault.swap(100_000, 1, pathV2(address(whbar), address(saucerUsdc)), AgentVault.Venue.V2);
+    }
+
+    // ================================================================ VAULT-1: the owner picks every swap route
+
+    /// The agent creates a pool with a token it minted and routes the owner's swap budget through it, with a
+    /// minimum of 0: refused, the route (venue + exact path, so every pool and the output token) is not allowed.
+    function test_VAULT1_agentCannotRouteTheSwapThroughItsOwnPool() public {
+        address junk = makeAddr("token minted by the agent");
+        vm.startPrank(agent);
+        vm.expectRevert(bytes("AgentVault: swap route not allowed"));
+        vault.swap(SAUCER_PER_OP, 1, pathV1(address(saucerUsdc), junk), AgentVault.Venue.V1);
+        vm.expectRevert(bytes("AgentVault: swap route not allowed"));
+        vault.swap(SAUCER_PER_OP, 1, pathV2(address(saucerUsdc), junk), AgentVault.Venue.V2);
+        // Same tokens, another fee tier: another pool (one the agent could have created), refused too.
+        vm.expectRevert(bytes("AgentVault: swap route not allowed"));
+        vault.swap(SAUCER_PER_OP, 1, abi.encodePacked(address(saucerUsdc), uint24(100), address(whbar)), AgentVault.Venue.V2);
+        // Through an extra hop.
+        vm.expectRevert(bytes("AgentVault: swap route not allowed"));
+        vault.swap(
+            SAUCER_PER_OP, 1, abi.encodePacked(address(saucerUsdc), junk, address(whbar)), AgentVault.Venue.V1
+        );
+        // An allowed path on the other venue is another route.
+        vm.expectRevert(bytes("AgentVault: swap route not allowed"));
+        vault.swap(SAUCER_PER_OP, 1, multiHopPathV1(), AgentVault.Venue.V1);
+        vm.stopPrank();
+        assertEq(saucerUsdc.balanceOf(owner), 100e6, "nothing left the owner's account");
+        assertEq(routerV1.calls() + routerV2.calls(), 0);
+    }
+
+    function test_VAULT1_minimumOutputMustBeNonZero() public {
+        vm.prank(agent);
+        vm.expectRevert(bytes("AgentVault: minimum output too low"));
+        vault.swap(100_000, 0, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
+    }
+
+    function test_VAULT1_minimumOutputMustMeetTheRouteMinimumRate() public {
+        // At most 10 % under the 2.4 rate of the test pool: 2.16 output units per input unit.
+        AgentVault.SwapRoute memory route =
+            AgentVault.SwapRoute(AgentVault.Venue.V2, pathV2(address(saucerUsdc), address(whbar)), 2.16e18);
+        vm.prank(owner);
+        vault.setSwapRoute(route, true, keccak256("rules with a minimum rate"));
+        (bool allowed, uint256 minRate) = vault.swapRouteOf(route.venue, route.path);
+        assertTrue(allowed);
+        assertEq(minRate, 2.16e18);
+
+        vm.prank(agent);
+        vm.expectRevert(bytes("AgentVault: minimum output too low"));
+        vault.swap(100_000, 215_999, route.path, route.venue);
+        vm.prank(agent);
+        vault.swap(100_000, 216_000, route.path, route.venue);
+        assertEq(whbar.balanceOf(owner), 240_000);
+    }
+
+    function test_VAULT1_routesOnlyStricterWhileAnAgentIsRegistered() public {
+        string memory err = "AgentVault: rules can only get stricter while an agent is registered";
+        AgentVault.SwapRoute memory route =
+            AgentVault.SwapRoute(AgentVault.Venue.V2, pathV2(address(saucerUsdc), address(whbar)), 1e18);
+        AgentVault.SwapRoute memory other =
+            AgentVault.SwapRoute(AgentVault.Venue.V1, pathV1(address(saucerUsdc), makeAddr("junk")), 0);
+        vm.startPrank(owner);
+        vm.expectRevert(bytes(err));
+        vault.setSwapRoute(other, true, keccak256("r"));
+        vault.setSwapRoute(route, true, keccak256("r")); // a higher minimum rate: stricter
+        route.minRate = 0.5e18;
+        vm.expectRevert(bytes(err));
+        vault.setSwapRoute(route, true, keccak256("r"));
+        vault.setSwapRoute(route, false, keccak256("r")); // a removal
+        vm.stopPrank();
+        assertEq(vault.swapRoutes().length, 2);
+
+        vm.prank(agent);
+        vm.expectRevert(bytes("AgentVault: swap route not allowed"));
+        vault.swap(100_000, 1, route.path, route.venue);
+
+        vm.startPrank(owner);
+        vault.removeAgent();
+        vault.setSwapRoute(other, true, keccak256("r2"));
+        vm.stopPrank();
+        assertEq(vault.swapRoutes().length, 3);
+    }
+
+    function test_VAULT1_routesAreCheckedAndBounded() public {
+        AgentVault.Config memory cfg = defaultConfig();
+        cfg.swapRoutes[0].path = abi.encodePacked(address(saucerUsdc), uint16(3000), address(whbar));
+        vm.prank(owner);
+        vm.expectRevert(bytes("AgentVault: bad V2 path"));
+        factory.createVault(cfg);
+
+        cfg = defaultConfig();
+        cfg.swapRoutes = new AgentVault.SwapRoute[](9);
+        for (uint256 i; i < 9; ++i) {
+            cfg.swapRoutes[i] = AgentVault.SwapRoute(AgentVault.Venue.V1, pathV1(address(saucerUsdc), address(uint160(i + 1))), 0);
+        }
+        vm.prank(owner);
+        vm.expectRevert(bytes("AgentVault: too many swap routes"));
+        factory.createVault(cfg);
+    }
+
+    function test_VAULT1_readsListTheAllowedRoutes() public view {
+        AgentVault.SwapRoute[] memory list = vault.swapRoutes();
+        assertEq(list.length, 3);
+        assertEq(uint8(list[1].venue), uint8(AgentVault.Venue.V1));
+        assertEq(list[1].path, pathV1(address(saucerUsdc), address(whbar)));
+        assertEq(vault.routeKey(list[0].venue, list[0].path), keccak256(abi.encode(list[0].venue, list[0].path)));
+    }
+
+    function multiHopPathV1() internal view returns (bytes memory) {
+        return abi.encodePacked(address(saucerUsdc), midToken, address(whbar));
     }
 
     function test_swap_minimumOutputIsPassedToTheRouter() public {

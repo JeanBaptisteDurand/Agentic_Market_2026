@@ -51,6 +51,26 @@ contract CreateVault is Script {
         cfg.routerV1 = vm.parseJsonAddress(json, ".routerV1");
         cfg.endsAt = SafeCast.toUint64(vm.parseJsonUint(json, ".endsAt"));
         cfg.guardian = vm.parseJsonAddress(json, ".guardian");
+        cfg.swapRoutes = swapRoutesFromJson(json);
         cfg.rulesHash = keccak256(bytes(json));
+    }
+
+    /// @dev `swapRoutes`: `[{ "venue": "V2" | "V1", "path": "0x…", "minRate": n }]`, `minRate` optional (0).
+    /// V2 path: token, 3-byte fee, token, …; V1 path: token, token, … (packed addresses).
+    function swapRoutesFromJson(string memory json) public view returns (AgentVault.SwapRoute[] memory routes) {
+        uint256 count;
+        while (vm.keyExistsJson(json, string.concat(".swapRoutes[", vm.toString(count), "]"))) ++count;
+        routes = new AgentVault.SwapRoute[](count);
+        for (uint256 i; i < count; ++i) {
+            string memory at = string.concat(".swapRoutes[", vm.toString(i), "]");
+            bytes32 venue = keccak256(bytes(vm.parseJsonString(json, string.concat(at, ".venue"))));
+            require(venue == keccak256("V2") || venue == keccak256("V1"), "CreateVault: venue is V2 or V1");
+            string memory minRate = string.concat(at, ".minRate");
+            routes[i] = AgentVault.SwapRoute({
+                venue: venue == keccak256("V2") ? AgentVault.Venue.V2 : AgentVault.Venue.V1,
+                path: vm.parseJsonBytes(json, string.concat(at, ".path")),
+                minRate: vm.keyExistsJson(json, minRate) ? vm.parseJsonUint(json, minRate) : 0
+            });
+        }
     }
 }

@@ -10,6 +10,8 @@ library HederaTestnet {
     address internal constant USDC = 0x0000000000000000000000000000000000068cDa;
     /// SaucerSwap test USDC, HTS 0.0.5449, 6 decimals: only the night agent's swaps.
     address internal constant SAUCER_USDC = 0x0000000000000000000000000000000000001549;
+    /// Wrapped HBAR, HTS 0.0.15058, 8 decimals: what the night agent buys (output of its swap routes).
+    address internal constant WHBAR = 0x0000000000000000000000000000000000003aD2;
     /// SaucerSwap V2 SwapRouter 0.0.1414040 and V1 RouterV3 0.0.19264.
     address internal constant SAUCERSWAP_ROUTER_V2 = 0x0000000000000000000000000000000000159398;
     address internal constant SAUCERSWAP_ROUTER_V1 = 0x0000000000000000000000000000000000004b40;

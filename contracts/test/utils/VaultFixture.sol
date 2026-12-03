@@ -10,7 +10,8 @@ import {RegistryFixture} from "./RegistryFixture.sol";
 /// @notice A vault with the demo rules of spec S6 § 2, created through the factory, before the agent is born:
 /// - Circle USDC: 1 USDC per 24 h, 0.20 per operation; `topUp` sub-cap 0.40 per 24 h;
 /// - SaucerSwap USDC: 2 USDC per 24 h, 0.50 per operation;
-/// - recipients: the AI gateway and the two SaucerSwap routers; 7 days; a guardian (the Sentinel).
+/// - recipients: the AI gateway and the two SaucerSwap routers; 7 days; a guardian (the Sentinel);
+/// - swap routes: SaucerSwap USDC -> WHBAR on V2 and on V1, and one V2 multi-hop path, no minimum rate.
 /// The fleet host is admitted for `fleet-host` (route C) and signs the agent's birth certificate.
 abstract contract VaultFixture is RegistryFixture {
     AgentVaultFactory internal factory;
@@ -27,6 +28,7 @@ abstract contract VaultFixture is RegistryFixture {
     address internal host;
     uint256 internal hostPk;
     address internal agent = makeAddr("night agent key");
+    address internal midToken = makeAddr("intermediate token");
 
     uint120 internal constant USDC_DAILY = 1_000_000;
     uint120 internal constant USDC_PER_OP = 200_000;
@@ -77,6 +79,14 @@ abstract contract VaultFixture is RegistryFixture {
         cfg.endsAt = uint64(block.timestamp + 7 days);
         cfg.guardian = sentinel;
         cfg.rulesHash = rulesHash;
+        cfg.swapRoutes = new AgentVault.SwapRoute[](3);
+        cfg.swapRoutes[0] = AgentVault.SwapRoute(AgentVault.Venue.V2, pathV2(address(saucerUsdc), address(whbar)), 0);
+        cfg.swapRoutes[1] = AgentVault.SwapRoute(AgentVault.Venue.V1, pathV1(address(saucerUsdc), address(whbar)), 0);
+        cfg.swapRoutes[2] = AgentVault.SwapRoute(AgentVault.Venue.V2, multiHopPath(), 0);
+    }
+
+    function multiHopPath() internal view returns (bytes memory) {
+        return abi.encodePacked(address(saucerUsdc), uint24(3000), midToken, uint24(500), address(whbar));
     }
 
     function certificate(address agentKey) internal view returns (AgentVault.BirthCertificate memory cert) {
@@ -112,7 +122,7 @@ abstract contract VaultFixture is RegistryFixture {
 
     function swapV2(uint256 amountIn) internal returns (uint256) {
         vm.prank(agent);
-        return vault.swap(amountIn, 0, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
+        return vault.swap(amountIn, 1, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
     }
 
     function pay(uint256 amount) internal {

@@ -71,6 +71,13 @@ contract DeployScriptsTest is Test {
         assertTrue(vault.isAllowedRecipient(HederaTestnet.SAUCERSWAP_ROUTER_V1));
         assertEq(vault.endsAt(), 1_797_033_600); // 2026-12-12 00:00 UTC
         assertEq(vault.guardian(), address(0));
+        // VAULT-1: the two SaucerSwap USDC -> WHBAR routes (V2 pool at 0.3 %, V1 pair), no minimum rate yet.
+        AgentVault.SwapRoute[] memory routes = vault.swapRoutes();
+        assertEq(routes.length, 2);
+        assertEq(uint8(routes[0].venue), uint8(AgentVault.Venue.V2));
+        assertEq(routes[0].path, abi.encodePacked(HederaTestnet.SAUCER_USDC, uint24(3000), HederaTestnet.WHBAR));
+        assertEq(uint8(routes[1].venue), uint8(AgentVault.Venue.V1));
+        assertEq(routes[1].path, abi.encodePacked(HederaTestnet.SAUCER_USDC, HederaTestnet.WHBAR));
     }
 
     function test_allowImage_allowsTheSystemImageThenTheRoleImage() public {

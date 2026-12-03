@@ -39,7 +39,7 @@ contract AgentVaultApprovalTest is VaultFixture {
             ? pathV2(address(saucerUsdc), address(whbar))
             : pathV1(address(saucerUsdc), address(whbar));
         vm.prank(agent);
-        vault.swap(amount, 0, path, venue);
+        vault.swap(amount, 1, path, venue);
     }
 
     function test_I18_aboveTheSoftLimitWithoutApprovalRefused() public {
