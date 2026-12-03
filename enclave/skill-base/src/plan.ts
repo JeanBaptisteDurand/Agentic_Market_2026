@@ -1,0 +1,316 @@
+/**
+ * The gate buys for its worker (spec S5 § 4 step 3, § 5): the worker has no network (I3), so the
+ * gate makes the paid AI call itself, from the machine's own account, and gives the worker the
+ * plan as a file. For video-cut: one sealed call to our gateway's `/v1/chat/completions`, paid in
+ * x402 (0.015 USDC of Circle, DeepSeek V4.1 Flash).
+ *
+ * Before anything is sealed or signed:
+ * 1. the gateway's `/attestation` (a GET, no content) gives the key it claims; its role must be
+ *    `inference`; `EnclaveRegistry` must admit that key now, and **its HPKE key is read on chain**
+ *    (I1), never taken from the gateway;
+ * 2. on the 402: Hedera testnet, scheme `exact`, Circle USDC, **exactly the plan price** (any other
+ *    amount is refused), **I16** (`payTo` is a key admitted now for `inference` and the
+ *    `agentWallet` of the gateway's ERC-8004 identity), and the **daily cap**; the signer is called
+ *    only after all of them pass.
+ * After: the gateway's receipt is checked (signer, role, payer, amount, request hash) and the cost
+ * becomes one `usdc-cost` line on `ledger-<agent>`, with the settlement transaction.
+ */
+import { checkPayTo, formatUsdc, hashBody, HEDERA_TESTNET_EXTERNAL, isTransactionId, ledgerLineFromReceipt, LedgerLineSchema, parseHpkePublicKey, toDashTransactionId, toLongZeroAddress, verifyReceipt, type LedgerLine, type SignedReceipt } from "@am/sdk";
+import { sealInnerRequest, SEALED_PATH, type Logger } from "@am/enclave-kit";
+import { decodePaymentRequiredHeader, decodePaymentResponseHeader, encodePaymentSignatureHeader } from "@x402/core/http";
+import { x402Client } from "@x402/core/client";
+import type { PaymentRequired, PaymentRequirements, SchemeNetworkClient } from "@x402/core/types";
+import { z } from "zod";
+import type { GateChainReads } from "./chain.ts";
+
+export const PLAN_ROLE = "inference";
+const X402_NETWORK = "hedera:testnet";
+const USDC_IDS = new Set<string>([HEDERA_TESTNET_EXTERNAL.usdc.tokenId, toLongZeroAddress(HEDERA_TESTNET_EXTERNAL.usdc.tokenId)]);
+const TIMEOUT_MS = 60_000;
+
+export type PlanRefusalCode =
+  | "gateway-unreachable"
+  | "bad-attestation"
+  | "not-admitted"
+  | "wrong-network"
+  | "wrong-asset"
+  | "unexpected-amount"
+  | "pay-to-refused"
+  | "over-daily-cap"
+  | "payment-failed"
+  | "bad-answer";
+
+export class PlanPurchaseError extends Error {
+  override name = "PlanPurchaseError";
+  readonly code: PlanRefusalCode;
+  /** True when the machine signed nothing. */
+  readonly nothingSigned: boolean;
+  constructor(code: PlanRefusalCode, message: string, nothingSigned: boolean) {
+    super(message);
+    this.code = code;
+    this.nothingSigned = nothingSigned;
+  }
+}
+
+/** What one purchase cost, for the ledger and the split. */
+export type Purchase = {
+  amount: bigint;
+  /** The x402 settlement (dash form). */
+  txId: string;
+  /** The gateway's account (`0.0.x`). */
+  payee: string;
+  /** The gateway's receipt, when it checked. */
+  receipt: SignedReceipt | null;
+  line: LedgerLine;
+};
+
+/** The daily spend of the plan purchases (UTC days), in memory. */
+export class DailySpend {
+  readonly #cap: bigint;
+  readonly #now: () => number;
+  #day = "";
+  #spent = 0n;
+
+  constructor(cap: bigint, now: () => number = Date.now) {
+    this.#cap = cap;
+    this.#now = now;
+  }
+
+  #today(): string {
+    const day = new Date(this.#now()).toISOString().slice(0, 10);
+    if (day !== this.#day) {
+      this.#day = day;
+      this.#spent = 0n;
+    }
+    return day;
+  }
+
+  /** Reserves `amount`; false over the cap. */
+  reserve(amount: bigint): boolean {
+    this.#today();
+    if (this.#spent + amount > this.#cap) return false;
+    this.#spent += amount;
+    return true;
+  }
+
+  release(amount: bigint): void {
+    this.#today();
+    this.#spent = this.#spent > amount ? this.#spent - amount : 0n;
+  }
+
+  get spent(): bigint {
+    this.#today();
+    return this.#spent;
+  }
+}
+
+const AttestationSchema = z.object({
+  v: z.literal(1),
+  role: z.string().max(64),
+  address: z.string().regex(/^0x[0-9a-fA-F]{40}$/),
+  erc8004: z.object({ agentId: z.union([z.string().regex(/^\d{1,78}$/), z.number().int().min(0), z.null()]) }).optional(),
+});
+
+const ChatAnswerSchema = z.object({
+  choices: z.array(z.object({ message: z.object({ content: z.string().max(64_000) }) })).min(1),
+});
+
+export type PlanBuyerOptions = {
+  gatewayUrl: string;
+  reads: GateChainReads;
+  /** The x402 `exact` client of Hedera, signing for the machine's account (made on demand). */
+  scheme: () => SchemeNetworkClient;
+  /** The machine's EVM address: the payer the gateway's receipt must name. */
+  machineAddress: string;
+  /** The one accepted price (base units). */
+  price: bigint;
+  daily: DailySpend;
+  log: Logger;
+  fetch?: typeof globalThis.fetch;
+  now?: () => number;
+};
+
+async function fetchWithTimeout(fetchFn: typeof globalThis.fetch, url: string, init: RequestInit, signal?: AbortSignal): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const onAbort = () => controller.abort();
+  signal?.addEventListener("abort", onAbort, { once: true });
+  try {
+    return await fetchFn(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
+  }
+}
+
+export class PlanBuyer {
+  readonly #o: PlanBuyerOptions;
+  readonly #fetch: typeof globalThis.fetch;
+  readonly #now: () => number;
+  /** Purchases signed by this machine (for the tests and `GET /skill`). */
+  readonly signed: Array<{ amount: bigint; payTo: string }> = [];
+
+  constructor(options: PlanBuyerOptions) {
+    this.#o = options;
+    this.#fetch = options.fetch ?? globalThis.fetch;
+    this.#now = options.now ?? Date.now;
+  }
+
+  /** The gateway's key, admitted now for `inference`, its HPKE key from the chain, its ERC-8004 identity (claimed, checked by I16). */
+  async #gateway(signal?: AbortSignal): Promise<{ address: string; hpke: Uint8Array; agentId: string | null }> {
+    const base = this.#o.gatewayUrl.replace(/\/+$/, "");
+    let raw: unknown;
+    try {
+      const response = await fetchWithTimeout(this.#fetch, `${base}/attestation`, { method: "GET", headers: { accept: "application/json" } }, signal);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      raw = await response.json();
+    } catch {
+      throw new PlanPurchaseError("gateway-unreachable", "the gateway's attestation could not be read", true);
+    }
+    const attestation = AttestationSchema.safeParse(raw);
+    if (!attestation.success || attestation.data.role !== PLAN_ROLE) throw new PlanPurchaseError("bad-attestation", "the gateway's attestation is malformed or not for inference", true);
+    const address = attestation.data.address.toLowerCase();
+    let admission: Awaited<ReturnType<GateChainReads["admissionOf"]>>;
+    try {
+      if (!(await this.#o.reads.isAdmitted(address, PLAN_ROLE))) throw new PlanPurchaseError("not-admitted", "the gateway's key is not admitted now on Hedera", true);
+      admission = await this.#o.reads.admissionOf(address, PLAN_ROLE);
+    } catch (error) {
+      if (error instanceof PlanPurchaseError) throw error;
+      throw new PlanPurchaseError("not-admitted", "the gateway's admission could not be read", true);
+    }
+    if (admission === null || admission.expiresAt * 1000 <= this.#now()) throw new PlanPurchaseError("not-admitted", "the gateway has no admission in force", true);
+    const agentId = attestation.data.erc8004?.agentId;
+    return { address, hpke: parseHpkePublicKey(admission.hpkeKey), agentId: agentId === undefined || agentId === null ? null : String(agentId) };
+  }
+
+  /**
+   * One paid chat completion; returns the first choice's text and what it cost. Throws
+   * `PlanPurchaseError` (with `nothingSigned`) when a check refuses or the call fails.
+   */
+  async buy(body: Record<string, unknown>, signal?: AbortSignal): Promise<{ text: string; purchase: Purchase }> {
+    const gateway = await this.#gateway(signal);
+    const sealed = await sealInnerRequest(gateway.hpke, { path: "/v1/chat/completions", body });
+    const url = `${this.#o.gatewayUrl.replace(/\/+$/, "")}${SEALED_PATH}`;
+    const post = (headers: Record<string, string>) =>
+      fetchWithTimeout(this.#fetch, url, { method: "POST", headers: { "content-type": "application/octet-stream", ...headers }, body: sealed.message as Uint8Array<ArrayBuffer> }, signal);
+
+    let first: Response;
+    try {
+      first = await post({});
+    } catch {
+      throw new PlanPurchaseError("gateway-unreachable", "the gateway did not answer", true);
+    }
+    if (first.status !== 402) throw new PlanPurchaseError("payment-failed", `the gateway answered HTTP ${first.status} instead of asking for payment`, true);
+    const header = first.headers.get("payment-required");
+    let required: PaymentRequired;
+    try {
+      if (header === null) throw new Error("no header");
+      required = decodePaymentRequiredHeader(header);
+    } catch {
+      throw new PlanPurchaseError("payment-failed", "the gateway's 402 has no readable requirements", true);
+    }
+
+    // every check, before the signer is ever called
+    let reserved: { amount: bigint; payTo: string } | null = null;
+    let refusal: PlanPurchaseError | null = null;
+    const refuse = (code: PlanRefusalCode, message: string) => {
+      refusal = new PlanPurchaseError(code, `plan purchase refused, nothing signed: ${message}`, true);
+      return { abort: true as const, reason: message };
+    };
+    const client = new x402Client();
+    client.setSpendControls(false);
+    client.register(X402_NETWORK, this.#o.scheme());
+    client.onBeforePaymentCreation(async ({ selectedRequirements }) => {
+      const r: PaymentRequirements = selectedRequirements;
+      if (r.network !== X402_NETWORK || r.scheme !== "exact") return refuse("wrong-network", `${r.scheme} on ${r.network} is not exact on Hedera testnet`);
+      if (!USDC_IDS.has(String(r.asset).toLowerCase())) return refuse("wrong-asset", "the asset is not Circle USDC");
+      if (typeof r.amount !== "string" || !/^[1-9]\d{0,30}$/.test(r.amount) || BigInt(r.amount) !== this.#o.price) {
+        return refuse("unexpected-amount", `the gateway asks ${typeof r.amount === "string" && /^\d{1,30}$/.test(r.amount) ? formatUsdc(BigInt(r.amount)) : "?"} USDC, the plan price is ${formatUsdc(this.#o.price)} USDC`);
+      }
+      const payTo = await checkPayTo({ payTo: String(r.payTo), role: PLAN_ROLE, agentId: gateway.agentId }, this.#o.reads);
+      if (!payTo.ok) return refuse("pay-to-refused", payTo.message.replace(/^payment refused, nothing signed: /, ""));
+      if (payTo.address !== gateway.address) return refuse("pay-to-refused", "payTo is not the key the gateway sealed for");
+      if (!this.#o.daily.reserve(this.#o.price)) return refuse("over-daily-cap", "the daily cap of plan purchases is reached");
+      reserved = { amount: this.#o.price, payTo: String(r.payTo) };
+      return undefined;
+    });
+    let payment: string;
+    try {
+      const payload = await client.createPaymentPayload(required);
+      payment = encodePaymentSignatureHeader(payload);
+    } catch {
+      if (refusal !== null) {
+        this.#o.log.info("plan.refused", { code: (refusal as PlanPurchaseError).code });
+        throw refusal;
+      }
+      if (reserved !== null) this.#o.daily.release((reserved as { amount: bigint }).amount);
+      throw new PlanPurchaseError("payment-failed", "the payment could not be signed", true);
+    }
+    const held = reserved as { amount: bigint; payTo: string } | null;
+    if (held === null) throw new PlanPurchaseError("payment-failed", "the payment was not checked", true);
+    this.signed.push({ amount: held.amount, payTo: held.payTo });
+
+    let paid: Response;
+    try {
+      paid = await post({ "payment-signature": payment });
+    } catch {
+      // signed and sent: it may have settled, so it stays counted
+      throw new PlanPurchaseError("payment-failed", "the paid call failed after signing", false);
+    }
+    if (paid.status === 402) {
+      this.#o.daily.release(held.amount);
+      throw new PlanPurchaseError("payment-failed", "the gateway refused the payment", false);
+    }
+    if (paid.status !== 200) throw new PlanPurchaseError("payment-failed", `the gateway answered HTTP ${paid.status}`, false);
+    const txId = settlementOf(paid);
+    let inner;
+    try {
+      inner = await sealed.openResponse(new Uint8Array(await paid.arrayBuffer()));
+    } catch {
+      throw new PlanPurchaseError("bad-answer", "the gateway's answer cannot be opened", false);
+    }
+    const receipt = await this.#checkReceipt(inner.receipt, gateway.address, sealed.plaintext, inner.body);
+    if (inner.status !== 200) throw new PlanPurchaseError("bad-answer", `the gateway's inner status is ${inner.status}`, false);
+    if (txId === null) throw new PlanPurchaseError("bad-answer", "the gateway's answer names no settlement", false);
+    const answer = ChatAnswerSchema.safeParse(inner.body);
+    const payee = held.payTo;
+    const line = receipt !== null
+      ? ledgerLineFromReceipt(receipt, { kind: "usdc-cost", counterparty: payee })
+      : LedgerLineSchema.parse({ kind: "usdc-cost", amount: held.amount.toString(), asset: "USDC", counterparty: payee, txId, receiptHash: null, at: Math.floor(this.#now() / 1000) });
+    const purchase: Purchase = { amount: held.amount, txId, payee, receipt, line };
+    if (!answer.success) throw Object.assign(new PlanPurchaseError("bad-answer", "the gateway's answer has no text", false), { purchase });
+    this.#o.log.info("plan.bought", { tx: txId, amount: formatUsdc(held.amount), receipt: receipt !== null });
+    return { text: answer.data.choices[0]!.message.content, purchase };
+  }
+
+  async #checkReceipt(raw: SignedReceipt | null, gateway: string, plaintext: Uint8Array, body: unknown): Promise<SignedReceipt | null> {
+    if (raw === null) return null;
+    try {
+      const verified = await verifyReceipt(raw);
+      const r = raw.receipt;
+      const ok =
+        verified.ok &&
+        raw.signer.toLowerCase() === gateway &&
+        r.role === PLAN_ROLE &&
+        r.payer.toLowerCase() === this.#o.machineAddress.toLowerCase() &&
+        BigInt(r.amount) === this.#o.price &&
+        r.requestHash.toLowerCase() === hashBody(plaintext).toLowerCase() &&
+        r.responseHash.toLowerCase() === hashBody(JSON.stringify(body ?? null)).toLowerCase();
+      if (!ok) this.#o.log.warn("plan.receipt.refused");
+      return ok ? raw : null;
+    } catch {
+      return null;
+    }
+  }
+}
+
+function settlementOf(response: Response): string | null {
+  const header = response.headers.get("payment-response");
+  if (header === null) return null;
+  try {
+    const settle = decodePaymentResponseHeader(header);
+    return typeof settle.transaction === "string" && isTransactionId(settle.transaction) ? toDashTransactionId(settle.transaction) : null;
+  } catch {
+    return null;
+  }
+}
