@@ -8,3 +8,7 @@ export const COMMANDS = [
   { name: "wallet", summary: "show the wallets (never the keys)" },
   { name: "leaks", summary: "show the leak counter" },
 ] as const;
+
+export type { BridgeRuntime, RunningBridge } from "./bridge/up.ts";
+export type { ConfirmOutcome, Confirmer } from "./mcp/confirm.ts";
+export type { ResolvedConfig } from "./config.ts";
