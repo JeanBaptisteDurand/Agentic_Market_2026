@@ -1,0 +1,9 @@
+#!/bin/sh
+# Commit messages in this repository carry no AI attribution:
+# no AI co-author line, no tool signature. Authors are the team members only.
+msg_file="$1"
+if grep -i -E -q 'co-authored-by:.*(noreply@anthropic|bot)|claude|anthropic|generated with|🤖' "$msg_file"; then
+  echo "commit-msg: the message contains an AI attribution or a tool name. Remove it and commit again." >&2
+  exit 1
+fi
+exit 0

@@ -1,0 +1,33 @@
+#!/bin/sh
+# 1) Identity guard: an AI identity is never an author or a committer.
+author=$(git var GIT_AUTHOR_IDENT)
+committer=$(git var GIT_COMMITTER_IDENT)
+if printf '%s\n%s\n' "$author" "$committer" | grep -i -E -q 'claude|anthropic'; then
+  echo "pre-commit: an AI identity is set as author or committer. Use your own name and GitHub noreply address." >&2
+  exit 1
+fi
+# Optional per-clone guard: git config hooks.requiredEmail <your noreply address>
+required=$(git config --get hooks.requiredEmail)
+if [ -n "$required" ]; then
+  for ident in "$author" "$committer"; do
+    case "$ident" in
+      *"<$required>"*) ;;
+      *) echo "pre-commit: identity must use <$required> (hooks.requiredEmail)." >&2; exit 1 ;;
+    esac
+  done
+fi
+
+# 2) Secrets: gitleaks on the staged changes, with our Hedera key rules.
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks git --pre-commit --staged --redact --no-banner --config .gitleaks.toml || {
+    echo "pre-commit: gitleaks found a possible secret. Nothing was committed." >&2
+    exit 1
+  }
+else
+  echo "pre-commit: gitleaks is not installed (brew install gitleaks). Running the fallback check only." >&2
+  if git diff --cached -U0 | grep -E -q '3030020100300706052b8104000a04220420[0-9a-fA-F]{64}|302e020100300506032b657004220420[0-9a-fA-F]{64}|BEGIN [A-Z ]*PRIVATE KEY'; then
+    echo "pre-commit: a private key pattern is staged. Nothing was committed." >&2
+    exit 1
+  fi
+fi
+exit 0

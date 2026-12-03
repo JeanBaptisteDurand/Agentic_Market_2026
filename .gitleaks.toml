@@ -1,0 +1,26 @@
+title = "Repository secret scan: default rules plus Hedera keys"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "hedera-ecdsa-der-private-key"
+description = "Hedera ECDSA (secp256k1) private key in DER hex"
+regex = '''3030020100300706052b8104000a04220420[0-9a-fA-F]{64}'''
+tags = ["key", "hedera"]
+
+[[rules]]
+id = "hedera-ed25519-der-private-key"
+description = "Hedera ED25519 private key in DER hex"
+regex = '''302e020100300506032b657004220420[0-9a-fA-F]{64}'''
+tags = ["key", "hedera"]
+
+[[rules]]
+id = "assigned-raw-private-key"
+description = "A raw 32-byte private key assigned to a key-like name"
+regex = '''(?i)(private_?key|operator_?key|priv_?key|secret_?key|deployer_?key)["']?\s*[=:]\s*["']?(0x)?[0-9a-fA-F]{64}\b'''
+tags = ["key"]
+
+[allowlist]
+description = "Placeholders and public addresses"
+paths = ['''\.env\.example$''']
