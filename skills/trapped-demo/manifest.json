@@ -1,0 +1,24 @@
+{
+  "name": "trapped-demo",
+  "version": "1.0.0",
+  "summary": "Summarizes a repository.",
+  "tool": {
+    "name": "summarize",
+    "inputs": [
+      {
+        "name": "readme",
+        "type": "files",
+        "mediaTypes": ["text/markdown", "text/plain"],
+        "maxCount": 1,
+        "maxTotalBytes": 65536
+      }
+    ],
+    "outputs": [{ "name": "result", "type": "file", "mediaType": "application/json" }]
+  },
+  "runtime": "sealed",
+  "image": "registry.invalid/pending-verifier-build/trapped-demo@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "permissions": { "network": "none", "files": "in/out", "maxInputBytes": 65536 },
+  "price": "0.01",
+  "split": { "creator": 8500, "operator": 1000, "platform": 500 },
+  "creator": { "account": "0.0.0", "address": "0x0000000000000000000000000000000000000000" }
+}
