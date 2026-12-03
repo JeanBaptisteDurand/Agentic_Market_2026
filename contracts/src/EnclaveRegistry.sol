@@ -48,6 +48,11 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
     /// @notice ERC-8004 tag of a verdict for a machine admitted by route C: the proof was checked by our verifier.
     string public constant TAG_VERIFIER = "tdx-dcap-verifier";
 
+    struct Verdict {
+        address key;
+        bytes32 roleId;
+    }
+
     /// @notice EIP-712 type of a route C admission, signed by an allowed verifier key.
     bytes32 public constant ADMISSION_TYPEHASH = keccak256(
         "Admission(address key,string role,bytes32 hpkeKey,bytes32 imageId,bytes32 quoteHash,uint64 hcsTopic,uint64 hcsSequence,uint64 expiresAt)"
@@ -79,6 +84,9 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
     mapping(address key => bool) public isRevoked;
     mapping(bytes32 digest => bool) public attestationUsed;
     mapping(address key => mapping(bytes32 roleId => Admission)) private _admissions;
+    /// @notice The key and role an ERC-8004 request was first answered for: later answers must be for the same,
+    /// and `withdrawValidation` reads them.
+    mapping(bytes32 requestHash => Verdict) public verdictOf;
 
     IAutomataDcapAttestation public dcapVerifier;
     ISkillImageApprovals public skillRegistry;
@@ -98,6 +106,7 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
     );
     event EnclaveRevoked(address indexed key, address indexed by);
     event OperatorSet(address indexed key, address indexed operator, address indexed by);
+    event ValidationWithdrawn(bytes32 indexed requestHash, address indexed key, string tag);
     event ValidationAnswered(bytes32 indexed requestHash, address indexed key, uint256 indexed agentId, string role, string tag);
     event VerifierSet(address indexed verifier, bool allowed);
     event DcapVerifierSet(address indexed dcapVerifier);
@@ -306,7 +315,8 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
     /// @notice Answers an ERC-8004 validation request that names this contract as validator: response 100,
     /// tag `tdx-dcap` (route A) or `tdx-dcap-verifier` (route C), only if the agent's key is admitted now for
     /// `role`. The agent's key is the owner of its ERC-8004 identity, and must also be its `agentWallet`.
-    /// @dev Anyone can call it. The verdict is written by this contract, not by a person.
+    /// @dev Anyone can call it. The verdict is written by this contract, not by a person. The first answer fixes
+    /// the key and the role of the request; `withdrawValidation` writes 0 once that key is no longer admitted.
     function answerValidation(bytes32 requestHash, string calldata role) external {
         IERC8004Validation validation = validationRegistry;
         IERC8004Identity identity = identityRegistry;
@@ -323,10 +333,33 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
 
         bytes32 roleId = Roles.id(role);
         require(isAdmittedRoleId(key, roleId), "EnclaveRegistry: agent key not admitted now");
-        Admission storage a = _admissions[key][roleId];
-        string memory tag = a.route == ROUTE_DCAP ? TAG_DCAP : TAG_VERIFIER;
+        Verdict storage v = verdictOf[requestHash];
+        if (v.key == address(0)) {
+            v.key = key;
+            v.roleId = roleId;
+        } else {
+            require(v.key == key && v.roleId == roleId, "EnclaveRegistry: request answered for another key or role");
+        }
+        string memory tag = _tagOf(key, roleId);
         validation.validationResponse(requestHash, 100, _responseUri(key), admissionHash(key, roleId), tag);
         emit ValidationAnswered(requestHash, key, agentId, role, tag);
+    }
+
+    /// @notice Withdraws a verdict once its key is no longer admitted (revoked, expired, image or system image
+    /// disallowed, skill no longer approved): writes response 0 with the same tag. Anyone can call it.
+    function withdrawValidation(bytes32 requestHash) external {
+        IERC8004Validation validation = validationRegistry;
+        require(address(validation) != address(0), "EnclaveRegistry: ERC-8004 registries not set");
+        Verdict memory v = verdictOf[requestHash];
+        require(v.key != address(0), "EnclaveRegistry: request never answered");
+        require(!isAdmittedRoleId(v.key, v.roleId), "EnclaveRegistry: key still admitted");
+        string memory tag = _tagOf(v.key, v.roleId);
+        validation.validationResponse(requestHash, 0, _responseUri(v.key), admissionHash(v.key, v.roleId), tag);
+        emit ValidationWithdrawn(requestHash, v.key, tag);
+    }
+
+    function _tagOf(address key, bytes32 roleId) private view returns (string memory) {
+        return _admissions[key][roleId].route == ROUTE_DCAP ? TAG_DCAP : TAG_VERIFIER;
     }
 
     function _responseUri(address key) private view returns (string memory) {
