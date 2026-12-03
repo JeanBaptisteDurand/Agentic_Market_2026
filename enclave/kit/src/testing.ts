@@ -8,6 +8,7 @@ import type { FacilitatorClient } from "@x402/core/server";
 import type { PaymentPayload, PaymentRequirements, SettleResponse, SupportedResponse, VerifyResponse } from "@x402/core/types";
 import { BRAND } from "@am/sdk";
 import type { AdmissionReader } from "./admission.ts";
+import type { TeeAttester } from "./attestation/evidence.ts";
 import { createMockAttester } from "./attestation/mock.ts";
 import type { Erc8004Ops } from "./erc8004.ts";
 import type { HederaOps } from "./hedera.ts";
@@ -182,6 +183,8 @@ export function createMockPayers(table: Record<string, string> = { "0.0.8001": "
 
 export type TestMachineOptions = {
   role?: string;
+  /** The fake TEE (a mock attester with a given app-compose, for example). */
+  attester?: TeeAttester;
   config?: Partial<MachineConfig>;
   keys?: MachineKeys;
   admitted?: boolean;
@@ -224,7 +227,7 @@ export async function createTestMachine(options: TestMachineOptions = {}): Promi
     },
     {
       keys,
-      attester: createMockAttester(),
+      attester: options.attester ?? createMockAttester(),
       hedera,
       admission,
       erc8004,

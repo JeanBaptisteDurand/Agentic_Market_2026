@@ -1,0 +1,327 @@
+/**
+ * The admission of a machine (spec S2 § 3; ARCHITECTURE F1), run by the operator outside the
+ * enclave. Every check runs before anything is sent; `dryRun` sends nothing at all.
+ *
+ * 1. Read the machine's `/attestation` (in the clear).
+ * 2. Check it offline: REPORTDATA binds its address, HPKE key and role (in the document and in the
+ *    quote's TD report); a TDX quote, not a debug TD; dstack 0.6.6; the app-compose it serves is
+ *    the one measured (sha256 = compose hash) and passes the I14 checks; for route A, MRCONFIGID
+ *    binds that compose hash.
+ * 3. Compute `osId = keccak256(MRTD ‖ RTMR1 ‖ RTMR2)` and `imageId = keccak256(MRTD ‖ RTMR0 ‖ RTMR1 ‖
+ *    RTMR2 ‖ composeHash)` (contracts/README.md) and read on chain that both are allowed.
+ * 4. Fund the machine: 25 HBAR to its EVM address (this creates its hollow account; the machine
+ *    writes the 25 HBAR as its HBAR cost in its own ledger).
+ * 5. Admit: route A, `EnclaveRegistry.admit(quote, role, address, hpkeKey)` in one jumbo
+ *    transaction (Automata's DCAP verifier on chain); route C, the quote is verified off chain
+ *    (`@phala/dcap-qvl`), the raw proof is published on the HCS `machines` topic, the verifier key
+ *    signs the EIP-712 `Admission`, and anyone sends `admitAttested`.
+ * 6. Publish the proof (route A too) and the verdict on `machines` when the topic is set.
+ * 7. ERC-8004: the machine registers its own identity once admitted (its key must own it, so that
+ *    its `agentWallet` is its `payTo`, I16); the script waits for it and checks the wallet.
+ */
+import { BRAND, bytesToBase64, encodeHcsMessage, HEDERA_TESTNET_CHAIN_ID, MachinesTopicMessageSchema, parseEntityId } from "@am/sdk";
+import { AttestationDocumentSchema, composeHashFromMrConfigId, parseTdxQuote, reportDataFor, reportDataMatches, type AttestationDocument, type TdReport } from "@am/enclave-kit";
+import { concat, hexToBytes, keccak256, sha256, stringToBytes, type Hex } from "viem";
+import { checkAppCompose } from "./composeCheck.ts";
+import { DSTACK_IMAGE } from "./phala.ts";
+
+/** 25 HBAR: the machine's account and its HCS fees until 10/12 (≈ 1 600 messages, spec S2 § 3). */
+export const MACHINE_FUNDING_TINYBARS = 2_500_000_000n;
+export const EXPECTED_DSTACK = "0.6.6";
+/** An admission lasts 8 days (spec S1 § 1); route C signatures may not go further. */
+export const ADMISSION_SECONDS = 8 * 86_400;
+/** TCB statuses the contract accepts by default (0, 1, 2): route C applies the same rule off chain. */
+export const ACCEPTED_TCB_STATUSES = ["UpToDate", "SWHardeningNeeded", "ConfigurationAndSWHardeningNeeded"] as const;
+
+export type Route = "A" | "C";
+export type Check = { name: string; ok: boolean; detail: string };
+export type Step = { name: string; detail: string; hbar?: string };
+
+export type AdmissionPlan = {
+  machine: { url: string; role: string; address: `0x${string}`; hpkePublicKey: Hex; composeHash: Hex; dstack: string; account: string | null; agentId: string | null };
+  route: Route;
+  vmSize: string;
+  measurements: Pick<TdReport, "mrTd" | "rtMr0" | "rtMr1" | "rtMr2" | "rtMr3" | "mrConfigId" | "debug"> | null;
+  osId: Hex | null;
+  imageId: Hex | null;
+  quoteHash: Hex;
+  alreadyAdmitted: boolean;
+  checks: Check[];
+  steps: Step[];
+  ok: boolean;
+};
+
+/** The read-only chain and mirror calls of the admission. */
+export interface AdmissionReads {
+  osAllowed(osId: Hex): Promise<boolean>;
+  imageAllowed(role: string, imageId: Hex): Promise<boolean>;
+  isAdmitted(address: string, role: string): Promise<boolean>;
+  /** The admission's end (unix seconds), 0 if none. */
+  admissionExpiry(address: string, role: string): Promise<number>;
+  /** The machine's account, once funded. */
+  accountOf(evmAddress: string): Promise<string | null>;
+  /** The ERC-8004 agent wallet of an identity. */
+  agentWalletOf(agentId: bigint): Promise<string | null>;
+}
+
+/** The transactions of the admission (the operator's and, route C, the verifier's keys). */
+export interface AdmissionWrites {
+  fund(evmAddress: string, tinybars: bigint): Promise<{ txId: string }>;
+  publish(topicId: string, message: Uint8Array): Promise<{ sequenceNumber: number; txId: string }>;
+  admitRouteA(input: { quote: Hex; role: string; address: `0x${string}`; hpkeKey: Hex }): Promise<{ txHash: Hex }>;
+  admitRouteC(input: { attested: AttestedAdmission; signature: Hex }): Promise<{ txHash: Hex }>;
+}
+
+/** Route C: the off-chain quote verification (`@phala/dcap-qvl` against Phala's PCCS). */
+export interface QuoteVerifier {
+  verify(quote: Uint8Array): Promise<{ status: string; reportData: Hex }>;
+}
+
+/** Route C: the verifier key that signs admissions (EIP-712). */
+export interface AdmissionSigner {
+  address: `0x${string}`;
+  signTypedData(args: { domain: typeof ADMISSION_DOMAIN; types: typeof ADMISSION_TYPES; primaryType: "Admission"; message: AttestedAdmission }): Promise<Hex>;
+}
+
+/** `EnclaveRegistry.AttestedAdmission` (contracts/README.md, route C). */
+export type AttestedAdmission = {
+  key: `0x${string}`;
+  role: string;
+  hpkeKey: Hex;
+  imageId: Hex;
+  quoteHash: Hex;
+  hcsTopic: bigint;
+  hcsSequence: bigint;
+  expiresAt: bigint;
+};
+
+export const ADMISSION_DOMAIN = { name: BRAND.name, version: "1", chainId: HEDERA_TESTNET_CHAIN_ID } as const;
+export const ADMISSION_TYPES = {
+  Admission: [
+    { name: "key", type: "address" },
+    { name: "role", type: "string" },
+    { name: "hpkeKey", type: "bytes32" },
+    { name: "imageId", type: "bytes32" },
+    { name: "quoteHash", type: "bytes32" },
+    { name: "hcsTopic", type: "uint64" },
+    { name: "hcsSequence", type: "uint64" },
+    { name: "expiresAt", type: "uint64" },
+  ],
+} as const;
+
+/** `keccak256(MRTD ‖ RTMR1 ‖ RTMR2)`: the system image (contracts/README.md). */
+export function osIdOf(report: Pick<TdReport, "mrTd" | "rtMr1" | "rtMr2">): Hex {
+  return keccak256(concat([report.mrTd, report.rtMr1, report.rtMr2]));
+}
+
+/** `keccak256(MRTD ‖ RTMR0 ‖ RTMR1 ‖ RTMR2 ‖ composeHash)`: the software image, one per VM size. */
+export function imageIdOf(report: Pick<TdReport, "mrTd" | "rtMr0" | "rtMr1" | "rtMr2">, composeHash: Hex): Hex {
+  return keccak256(concat([report.mrTd, report.rtMr0, report.rtMr1, report.rtMr2, composeHash]));
+}
+
+export class AdmissionError extends Error {
+  override name = "AdmissionError";
+}
+
+/** Reads `/attestation` and parses it (never trusts it: the checks follow). */
+export async function fetchAttestation(machineUrl: string, fetchFn: (url: string) => Promise<Response> = (u) => fetch(u)): Promise<AttestationDocument> {
+  const response = await fetchFn(`${machineUrl.replace(/\/+$/, "")}/attestation`);
+  if (!response.ok) throw new AdmissionError(`/attestation answered ${response.status}`);
+  const parsed = AttestationDocumentSchema.safeParse(await response.json());
+  if (!parsed.success) throw new AdmissionError(`/attestation is malformed: ${parsed.error.issues[0]?.path.join(".") ?? "?"}`);
+  return parsed.data;
+}
+
+export type PlanOptions = {
+  machineUrl: string;
+  role: string;
+  route: Route;
+  vmSize: string;
+  reads?: AdmissionReads;
+};
+
+/** Every check and the steps to come; nothing is sent. */
+export async function planAdmission(doc: AttestationDocument, options: PlanOptions): Promise<AdmissionPlan> {
+  const checks: Check[] = [];
+  const check = (name: string, ok: boolean, detail: string) => checks.push({ name, ok, detail });
+  const quote = hexToBytes(doc.quote as Hex);
+  const quoteHash = keccak256(quote);
+  const composeHash = doc.composeHash as Hex;
+
+  check("role", doc.role === options.role, `the machine serves role ${doc.role}; expected ${options.role}`);
+  const expected = reportDataFor(doc.address, doc.hpkePublicKey as Hex, doc.role);
+  check("reportdata", doc.reportData === expected, "REPORTDATA = sha256(address ‖ HPKE key ‖ role)");
+
+  let report: TdReport | null = null;
+  try {
+    report = parseTdxQuote(quote);
+    check("tdx-quote", true, `a TDX quote v${report.quoteVersion}`);
+  } catch (error) {
+    check("tdx-quote", false, error instanceof Error ? error.message : "not a TDX quote");
+  }
+  if (report) {
+    check("quote-binds-keys", reportDataMatches(hexToBytes(report.reportData), expected), "the quote's REPORTDATA is the machine's, zero padded");
+    check("not-debug", !report.debug, "the TD is not in debug mode");
+  }
+  check("dstack-version", doc.dstack === EXPECTED_DSTACK, `dstack ${doc.dstack}; only ${DSTACK_IMAGE} production is allowed (I14)`);
+
+  const appCompose = doc.appCompose ?? null;
+  if (appCompose === null) {
+    check("compose-measured", false, "the machine does not serve its app-compose");
+  } else {
+    check("compose-measured", sha256(stringToBytes(appCompose)) === composeHash, "sha256(app-compose served) = the compose hash");
+    const i14 = checkAppCompose(appCompose, { role: options.role });
+    check("compose-i14", i14.ok, i14.ok ? "no dev-box mark, logs and system information private, images pinned" : i14.errors.join("; "));
+  }
+  if (report) {
+    const bound = composeHashFromMrConfigId(report.mrConfigId);
+    const ok = bound === composeHash;
+    if (options.route === "A") check("mrconfigid", ok, ok ? "MRCONFIGID binds the compose hash" : "MRCONFIGID does not bind the compose hash: use route C");
+    else checks.push({ name: "mrconfigid", ok: true, detail: ok ? "MRCONFIGID binds the compose hash" : "MRCONFIGID holds no compose hash (route C checks RTMR3 through the verifier)" });
+  }
+
+  const osId = report ? osIdOf(report) : null;
+  const imageId = report ? imageIdOf(report, composeHash) : null;
+  let alreadyAdmitted = false;
+  let account: string | null = doc.account ?? null;
+  if (options.reads && osId && imageId) {
+    check("os-allowed", await options.reads.osAllowed(osId), `osId ${osId} allowed on EnclaveRegistry (dstack 0.6.6 production only)`);
+    check("image-allowed", await options.reads.imageAllowed(doc.role, imageId), `imageId ${imageId} allowed for ${doc.role} (VM size ${options.vmSize})`);
+    alreadyAdmitted = await options.reads.isAdmitted(doc.address, doc.role);
+    account ??= await options.reads.accountOf(doc.address);
+  }
+
+  const steps: Step[] = [];
+  if (account === null) steps.push({ name: "fund", detail: `send 25 HBAR to ${doc.address}: creates its hollow account; the machine writes it as its HBAR cost`, hbar: "25" });
+  if (alreadyAdmitted) steps.push({ name: "admitted", detail: "already admitted now: nothing to send" });
+  else if (options.route === "A") steps.push({ name: "admit-route-a", detail: "EnclaveRegistry.admit(quote, role, address, hpkeKey), one jumbo transaction (≈ 7 M gas, ≈ 12 HBAR, to measure at test S2)" });
+  else {
+    steps.push({ name: "verify-quote", detail: "verify the quote off chain with @phala/dcap-qvl (Phala PCCS), TCB status 0, 1 or 2" });
+    steps.push({ name: "publish-proof", detail: "machine-proof on the HCS machines topic" });
+    steps.push({ name: "admit-route-c", detail: "the verifier signs the EIP-712 Admission; admitAttested(attested, signature)" });
+  }
+  steps.push({ name: "publish-verdict", detail: "machine-verdict on the HCS machines topic (with the proof's sequence number)" });
+  steps.push({ name: "erc8004", detail: "the machine registers its own ERC-8004 identity once admitted; its agentWallet must be its address" });
+
+  return {
+    machine: { url: options.machineUrl, role: doc.role, address: doc.address as `0x${string}`, hpkePublicKey: doc.hpkePublicKey as Hex, composeHash, dstack: doc.dstack, account, agentId: doc.erc8004.agentId },
+    route: options.route,
+    vmSize: options.vmSize,
+    measurements: report ? { mrTd: report.mrTd, rtMr0: report.rtMr0, rtMr1: report.rtMr1, rtMr2: report.rtMr2, rtMr3: report.rtMr3, mrConfigId: report.mrConfigId, debug: report.debug } : null,
+    osId,
+    imageId,
+    quoteHash,
+    alreadyAdmitted,
+    checks,
+    steps,
+    ok: checks.every((c) => c.ok),
+  };
+}
+
+/** The `machine-proof` message (several HCS chunks: the quote is a few KB). */
+export function machineProofMessage(doc: AttestationDocument, vmSize: string): Uint8Array {
+  const eventLog = bytesToBase64(new TextEncoder().encode(JSON.stringify(doc.eventLog)));
+  return encodeHcsMessage(MachinesTopicMessageSchema, {
+    v: 1,
+    type: "machine-proof",
+    role: doc.role,
+    address: doc.address,
+    hpkePublicKey: doc.hpkePublicKey,
+    composeHash: doc.composeHash,
+    quote: bytesToBase64(hexToBytes(doc.quote as Hex)),
+    ...(eventLog.length <= 60_000 ? { eventLog } : {}),
+    osImage: DSTACK_IMAGE,
+    vmSize,
+  });
+}
+
+export type RunOptions = {
+  dryRun: boolean;
+  reads: AdmissionReads;
+  writes?: AdmissionWrites;
+  verifier?: QuoteVerifier;
+  signer?: AdmissionSigner;
+  /** The HCS `machines` topic (`0.0.x`); route C needs it. */
+  machinesTopic?: string;
+  now?: () => number;
+};
+
+export type AdmissionResult = {
+  dryRun: boolean;
+  plan: AdmissionPlan;
+  funded?: { txId: string; tinybars: string };
+  proofSequence?: number;
+  admission?: { route: Route; txHash: Hex; expiresAt: number };
+  verdictSequence?: number;
+};
+
+/** Runs the plan: refuses if a check failed; sends nothing in a dry run. */
+export async function runAdmission(doc: AttestationDocument, plan: AdmissionPlan, options: RunOptions): Promise<AdmissionResult> {
+  if (!plan.ok) throw new AdmissionError(`refused: ${plan.checks.filter((c) => !c.ok).map((c) => `${c.name} (${c.detail})`).join(", ")}`);
+  if (options.dryRun) return { dryRun: true, plan };
+  const writes = options.writes;
+  if (!writes) throw new AdmissionError("no keys to send transactions (OPERATOR_ID, OPERATOR_KEY)");
+  const result: AdmissionResult = { dryRun: false, plan };
+  const now = options.now ?? Date.now;
+
+  if (plan.machine.account === null) {
+    const funded = await writes.fund(plan.machine.address, MACHINE_FUNDING_TINYBARS);
+    result.funded = { txId: funded.txId, tinybars: MACHINE_FUNDING_TINYBARS.toString() };
+  }
+
+  if (options.machinesTopic) result.proofSequence = (await writes.publish(options.machinesTopic, machineProofMessage(doc, plan.vmSize))).sequenceNumber;
+
+  if (!plan.alreadyAdmitted) {
+    let txHash: Hex;
+    if (plan.route === "A") {
+      txHash = (await writes.admitRouteA({ quote: doc.quote as Hex, role: doc.role, address: plan.machine.address, hpkeKey: plan.machine.hpkePublicKey })).txHash;
+    } else {
+      if (!options.verifier || !options.signer || !options.machinesTopic || result.proofSequence === undefined || !plan.imageId) {
+        throw new AdmissionError("route C needs the quote verifier, the verifier key (VERIFIER_KEY) and the machines topic");
+      }
+      const verified = await options.verifier.verify(hexToBytes(doc.quote as Hex));
+      if (!(ACCEPTED_TCB_STATUSES as readonly string[]).includes(verified.status)) throw new AdmissionError(`TCB status ${verified.status} is not accepted`);
+      if (!reportDataMatches(hexToBytes(verified.reportData), doc.reportData as Hex)) throw new AdmissionError("the verified quote does not carry the machine's REPORTDATA");
+      const attested: AttestedAdmission = {
+        key: plan.machine.address,
+        role: doc.role,
+        hpkeKey: plan.machine.hpkePublicKey,
+        imageId: plan.imageId,
+        quoteHash: plan.quoteHash,
+        hcsTopic: parseEntityId(options.machinesTopic).num,
+        hcsSequence: BigInt(result.proofSequence),
+        // a margin under the contract's 8-day limit, so that mining time never pushes it over
+        expiresAt: BigInt(Math.floor(now() / 1000) + ADMISSION_SECONDS - 600),
+      };
+      const signature = await options.signer.signTypedData({ domain: ADMISSION_DOMAIN, types: ADMISSION_TYPES, primaryType: "Admission", message: attested });
+      txHash = (await writes.admitRouteC({ attested, signature })).txHash;
+    }
+    result.admission = { route: plan.route, txHash, expiresAt: await options.reads.admissionExpiry(plan.machine.address, doc.role) };
+  }
+
+  if (options.machinesTopic && result.proofSequence !== undefined && plan.imageId) {
+    const verdict = encodeHcsMessage(MachinesTopicMessageSchema, {
+      v: 1,
+      type: "machine-verdict",
+      role: doc.role,
+      address: plan.machine.address,
+      imageId: plan.imageId,
+      route: plan.route,
+      verdict: "admitted",
+      expiresAt: result.admission?.expiresAt ?? (await options.reads.admissionExpiry(plan.machine.address, doc.role)),
+      admissionTxId: null,
+      proofSequence: result.proofSequence,
+    });
+    result.verdictSequence = (await writes.publish(options.machinesTopic, verdict)).sequenceNumber;
+  }
+  return result;
+}
+
+/** After the admission: the machine's ERC-8004 identity, and whether its agent wallet is its own address (I16). */
+export async function checkIdentity(doc: AttestationDocument, reads: AdmissionReads): Promise<Check> {
+  const agentId = doc.erc8004.agentId;
+  if (agentId === null) return { name: "erc8004", ok: false, detail: "the machine has no ERC-8004 identity yet (it registers once admitted)" };
+  const wallet = await reads.agentWalletOf(BigInt(agentId));
+  const ok = wallet !== null && wallet.toLowerCase() === doc.address;
+  return { name: "erc8004", ok, detail: ok ? `identity ${agentId}, agentWallet = the machine's address (its payTo)` : `identity ${agentId}: agentWallet ${wallet ?? "unset"} is not the machine's address` };
+}
