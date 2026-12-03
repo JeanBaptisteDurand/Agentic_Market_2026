@@ -1,0 +1,8 @@
+{
+  "name": "sealcell-video-cut",
+  "skillId": "video-cut",
+  "gateImage": "TODO: <registry>/sealcell-gate@sha256:<digest>",
+  "workerImage": "TODO: the image the verifier built from source (I13), @sha256:<digest>",
+  "imageVersion": "0.1.0",
+  "enclaveRegistry": "TODO: EnclaveRegistry address from deployments/hedera-testnet.json"
+}

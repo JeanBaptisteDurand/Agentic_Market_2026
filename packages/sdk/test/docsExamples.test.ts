@@ -16,13 +16,14 @@ const EXAMPLE_RE = /<!-- schema: (\w+) -->\s*```json\n([\s\S]*?)```/g;
 type Parser = { safeParse: (v: unknown) => { success: boolean; error?: { issues: Array<{ path: PropertyKey[]; message: string }> } } };
 
 describe("docs/contracts examples", () => {
-  it("has the five pages of the brief and an index", () => {
-    expect(pages.sort()).toEqual(["README.md", "deployments.md", "fleet-api.md", "fleet-tools.md", "hcs-messages.md", "receipts.md"]);
+  it("has the five pages of the brief, the fleet host API, the machines' API and an index", () => {
+    expect(pages.sort()).toEqual(["README.md", "deployments.md", "enclave-api.md", "fleet-api.md", "fleet-host-api.md", "fleet-tools.md", "hcs-messages.md", "receipts.md"]);
   });
 
   for (const page of pages) {
     const examples = [...read(page).matchAll(EXAMPLE_RE)];
-    if (page !== "README.md") {
+    // The index and the fleet host API (its bodies are checked by the fleet host's own tests) carry no schema examples.
+    if (page !== "README.md" && page !== "fleet-host-api.md") {
       it(`${page} has examples`, () => expect(examples.length).toBeGreaterThan(0));
     }
     examples.forEach(([, schemaName, json], i) => {

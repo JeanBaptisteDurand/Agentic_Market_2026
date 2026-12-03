@@ -1,8 +1,5 @@
 # The fleet host API
 
-> To move to `docs/contracts/fleet-host-api.md` at merge time (see the fleet journal, "Requests
-> to the lead": the sdk's `docsExamples.test.ts` lists the pages of `docs/contracts/` exactly).
-
 Served by the fleet host (`enclave/fleet-host`, lane C), a verified machine admitted on
 `EnclaveRegistry` for the role `fleet-host`. Called by the MCP's fleet tools
 (`packages/cli/src/mcp/fleet`, lane C) during `fleet_launch`. Spec S6 § 1 and § 4, flow F7.

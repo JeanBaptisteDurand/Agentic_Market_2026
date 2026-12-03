@@ -1,0 +1,647 @@
+/**
+ * A sealed machine (spec S2 § 1; ARCHITECTURE F1): what every role builds on.
+ *
+ * Boot, in order (each step retried until it succeeds; the process never crashes on a network
+ * error):
+ * 1. keys born in memory, REPORTDATA bound to them, Intel proof asked to dstack (`Machine.create`);
+ * 2. `/attestation` served at once (in the clear), so the operator can read and admit it;
+ * 3. wait for the operator's 25 HBAR (the hollow account appears on the mirror node);
+ * 4. first transaction: create `ledger-<agent>` with the machine key as submit key (completes
+ *    the account), then write the 25 HBAR as the machine's HBAR cost;
+ * 5. wait for `EnclaveRegistry.isAdmitted(address, role)`: no paid call before (503);
+ * 6. name its operator on `EnclaveRegistry` (`setOperator`, signed by the machine key) when
+ *    `operator` is set: sending an admission gives no right, the key or the platform names who
+ *    may revoke it;
+ * 7. register the ERC-8004 identity (P0), then ask for the "tee-attestation" verdict (P1); after a
+ *    lapse (a verdict withdrawn by `withdrawValidation`), a new admission answers it again.
+ *
+ * A quote admits once (either route): a renewal needs a new one. `POST /attestation/renew` asks
+ * dstack for a new quote over the same REPORTDATA (same keys, same role), at most once a minute.
+ *
+ * Routes of the kit: `GET /health`, `GET /attestation`, `POST /attestation/renew`,
+ * `GET /.well-known/agent-registration.json`, `POST /sealed/v1`. A role adds its sealed routes (`sealedRoute`) and its clear routes (`app`).
+ * Every paid call: payment (credit or x402) → work → settlement → signed receipt → one ledger
+ * line (I9). Logs hold sizes, durations and codes, never content.
+ */
+import { BRAND, ledgerLineFromReceipt, type SignedReceipt } from "@am/sdk";
+import { Hono, type Context } from "hono";
+import { keccak256, type Hex } from "viem";
+import { AdmissionWatch, type AdmissionReader, type RegistryOperatorOps } from "./admission.ts";
+import { attestationDocument, ProofError, proveMachine, type MachineProof } from "./attestation/document.ts";
+import type { TeeAttester } from "./attestation/evidence.ts";
+import { readBodyLimited } from "./body.ts";
+import { registrationFile, validationRequestHash, type Erc8004Ops } from "./erc8004.ts";
+import type { HederaOps } from "./hedera.ts";
+import { normalizeTransactionId } from "./ids.ts";
+import type { MachineKeys } from "./keys.ts";
+import { Ledger } from "./ledger.ts";
+import type { Logger } from "./log.ts";
+import { resolvePayer, type PayerDirectory, type PayerIdentity } from "./payers.ts";
+import { signMachineReceipt } from "./receipts.ts";
+import { MAX_SEALED_BYTES, openSealedRequest, ReplayGuard, responseHashOf, SealedEnvelopeError, SEALED_PATH, type InnerRequest, type InnerResponse } from "./sealed.ts";
+import { PaymentUnavailableError, type PaymentGate, type Price, type VerifiedPayment } from "./x402.ts";
+
+/** What a route answers inside the seal. */
+export type InnerResult = {
+  status: number;
+  headers?: Record<string, string>;
+  body: unknown;
+  /** The gateway's GPU check hash for the receipt (32 zero bytes otherwise). */
+  gpuCheckHash?: Hex;
+};
+
+/** A prepaid way to pay one call (the gateway's credit token). */
+export type PrepaidUse = {
+  payer: PayerIdentity;
+  /** Base units this call counts for (the pack price divided by its size). */
+  amount: bigint;
+  /** The receipt's `payment`: `credit:<id>`. */
+  payment: string;
+  /** The transaction that bought the pack: the ledger line's `txId`. */
+  txId: string;
+  /** Consumes the call (after a successful answer). */
+  commit(): void;
+  /** Gives the call back (the answer failed). */
+  release(): void;
+};
+
+export type SealedRoute = {
+  /** The price of this call (a paid route), or an answer that refuses it before any payment. Absent: a free route. */
+  price?(request: InnerRequest): Price | InnerResult;
+  /** Checked before taking any payment (the gateway's provider check, I2): not ok → outer 503. */
+  available?(): Promise<{ ok: true } | { ok: false; reason: string }>;
+  /** A prepaid payment carried by the request (`x-credit-token`): used instead of x402. */
+  prepaid?(request: InnerRequest, price: Price): Promise<{ use: PrepaidUse } | { refused: string } | null>;
+  /** The work. A status of 400 or more is not charged and gets no receipt. */
+  handle(request: InnerRequest, context: { payer: PayerIdentity | null; signal: AbortSignal }): Promise<InnerResult>;
+};
+
+export type MachineConfig = {
+  role: string;
+  /** For `skill:<id>`: the skill version in receipts. */
+  skillVersion?: string;
+  /** The image version shown in `/attestation`. */
+  imageVersion: string;
+  /** This machine's public base URL (the agentURI and the 402 resources are built from it). */
+  publicUrl: string | null;
+  /** `EnclaveRegistry`'s address (the ERC-8004 validator), when deployed. */
+  enclaveRegistry: string | null;
+  /** The ERC-8004 registration file's name, description, image and services. */
+  identity: { name: string; description: string; image?: string; services: Array<{ name: string; endpoint: string; version?: string }> };
+  /** Paid calls in flight per payer (20 for the gateway, 1 for a skill). */
+  maxInFlightPerPayer?: number;
+  /** Time limit of a sealed call (ms); default 120 s. */
+  requestTimeoutMs?: number;
+  /** Poll periods (ms). */
+  pollMs?: { funding?: number; admission?: number; retry?: number };
+  /** Run the ERC-8004 steps (P0 identity, P1 verdict); default true when `publicUrl` is set. */
+  registerIdentity?: boolean;
+  /** The operator to name on `EnclaveRegistry` (`setOperator`) once admitted; none: nobody but the platform and the key may revoke it. */
+  operator?: string | null;
+  /** Least time between two new quotes asked by `POST /attestation/renew` (ms); default 60 s. */
+  renewProofMinIntervalMs?: number;
+};
+
+export type MachineDeps = {
+  keys: MachineKeys;
+  attester: TeeAttester;
+  hedera: HederaOps;
+  admission: AdmissionReader;
+  erc8004: Erc8004Ops | null;
+  /** `operatorOf` / `setOperator` on `EnclaveRegistry`, signed by the machine key (null: not named). */
+  registry?: RegistryOperatorOps | null;
+  payments: PaymentGate;
+  payers: PayerDirectory;
+  log: Logger;
+  now?: () => number;
+};
+
+export type MachineState = {
+  account: string | null;
+  ledgerTopic: string | null;
+  erc8004AgentId: bigint | null;
+  validationRequestHash: Hex | null;
+  fundingRecorded: boolean;
+  /** The operator named on `EnclaveRegistry` by this machine (null until done). */
+  operatorNamed: string | null;
+};
+
+const json = (status: number, body: unknown, headers: Record<string, string> = {}): Response =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref?.());
+
+export class Machine {
+  readonly config: MachineConfig;
+  readonly keys: MachineKeys;
+  #proof: MachineProof;
+  #lastRenewAt = 0;
+  readonly ledger: Ledger;
+  readonly admission: AdmissionWatch;
+  readonly app: Hono;
+  readonly state: MachineState = { account: null, ledgerTopic: null, erc8004AgentId: null, validationRequestHash: null, fundingRecorded: false, operatorNamed: null };
+  readonly #deps: MachineDeps;
+  readonly #routes = new Map<string, SealedRoute>();
+  readonly #inFlight = new Map<string, number>();
+  readonly #replays: ReplayGuard;
+  readonly #now: () => number;
+  #stopped = false;
+
+  private constructor(config: MachineConfig, deps: MachineDeps, proof: MachineProof) {
+    this.config = config;
+    this.keys = deps.keys;
+    this.#proof = proof;
+    this.#deps = deps;
+    this.#now = deps.now ?? Date.now;
+    this.#replays = new ReplayGuard({ now: this.#now });
+    deps.log.addSecret(Buffer.from(deps.keys.privateKeyBytesForHederaSdk()).toString("hex"));
+    this.ledger = new Ledger({
+      hedera: deps.hedera,
+      target: () => (this.state.account && this.state.ledgerTopic ? { accountId: this.state.account, topicId: this.state.ledgerTopic } : null),
+      log: deps.log,
+      retryMs: config.pollMs?.retry ?? 5_000,
+    });
+    this.admission = new AdmissionWatch({
+      reader: deps.admission,
+      address: deps.keys.address,
+      role: config.role,
+      pollMs: config.pollMs?.admission ?? 60_000,
+      now: this.#now,
+      log: deps.log,
+    });
+    this.admission.onAdmitted(() => void this.#answerAgain());
+    this.app = this.#buildApp();
+  }
+
+  /** The proof served now (REPORTDATA bound to the keys and role, the quote). */
+  get proof(): MachineProof {
+    return this.#proof;
+  }
+
+  /**
+   * Asks the TEE for a new quote over the same REPORTDATA (a quote admits once: a renewal needs a
+   * new one). Same keys, same role; the new quote is checked like the first before it is served.
+   */
+  async renewProof(): Promise<MachineProof> {
+    const proof = await proveMachine(this.keys, this.config.role, this.#deps.attester);
+    if (keccak256(proof.evidence.quote) === keccak256(this.#proof.evidence.quote)) throw new ProofError("the TEE gave the same quote again");
+    this.#proof = proof;
+    this.#deps.log.info("machine.proof.renewed", { role: this.config.role });
+    return proof;
+  }
+
+  /** Steps 1 and 2: the proof is asked and checked before anything is served. */
+  static async create(config: MachineConfig, deps: MachineDeps): Promise<Machine> {
+    const proof = await proveMachine(deps.keys, config.role, deps.attester);
+    deps.log.info("machine.proved", { role: config.role, address: deps.keys.address, composeHash: proof.info.composeHash, dstack: proof.info.dstackVersion });
+    return new Machine(config, deps, proof);
+  }
+
+  /** Adds a sealed route (`/v1/chat/completions`, `/run`…). */
+  sealedRoute(path: string, route: SealedRoute): this {
+    this.#routes.set(path, route);
+    return this;
+  }
+
+  get admitted(): boolean {
+    return this.admission.admitted;
+  }
+
+  /** The `payTo` of this machine: its own account, once funded. */
+  get payTo(): string | null {
+    return this.state.account;
+  }
+
+  /** Steps 3 to 6, in the background; resolves when they are all done (or the machine stops). */
+  async start(): Promise<void> {
+    const { hedera, log } = this.#deps;
+    const retry = this.config.pollMs?.retry ?? 5_000;
+    const fundingPoll = this.config.pollMs?.funding ?? 10_000;
+    // 3. the operator's 25 HBAR create the hollow account
+    while (!this.#stopped && this.state.account === null) {
+      try {
+        const account = await hedera.findAccount(this.keys.address);
+        if (account) {
+          this.state.account = account.accountId;
+          log.info("machine.funded", { account: account.accountId, tinybars: Number(account.balanceTinybars) });
+          break;
+        }
+      } catch {
+        log.warn("machine.funding.read.failed");
+      }
+      await sleep(fundingPoll);
+    }
+    // 4. first transaction: our ledger topic, which completes the account
+    while (!this.#stopped && this.state.ledgerTopic === null && this.state.account !== null) {
+      try {
+        const topic = await hedera.createTopic(this.state.account, `${BRAND.name}:ledger:${this.config.role}:${this.keys.address}`);
+        this.state.ledgerTopic = topic.topicId;
+        log.info("machine.ledger.created", { topic: topic.topicId, tx: topic.txId });
+      } catch {
+        log.warn("machine.ledger.create.failed");
+        await sleep(retry);
+      }
+    }
+    for (let attempt = 0; !this.#stopped && !this.state.fundingRecorded && this.state.account !== null && attempt < 10; attempt++) {
+      try {
+        const funding = await hedera.findFunding(this.state.account);
+        if (funding) {
+          this.ledger.recordFunding(funding);
+          this.state.fundingRecorded = true;
+          break;
+        }
+      } catch {
+        log.warn("machine.funding.tx.read.failed");
+      }
+      await sleep(retry);
+    }
+    this.ledger.kick();
+    // 5. the admission
+    this.admission.start();
+    await this.admission.untilAdmitted();
+    if (this.#stopped) return;
+    // 6. the operator, named by the key itself
+    await this.#nameOperator(retry);
+    // 7. the ERC-8004 identity (P0), then the verdict (P1)
+    await this.#registerIdentity(retry);
+  }
+
+  async #nameOperator(retry: number): Promise<void> {
+    const { registry, log } = this.#deps;
+    const operator = this.config.operator?.toLowerCase() ?? null;
+    if (!registry || operator === null) return;
+    for (let attempt = 0; !this.#stopped && attempt < 10; attempt++) {
+      try {
+        if ((await registry.operatorOf(this.keys.address)) !== operator) await registry.setOperator(operator);
+        this.state.operatorNamed = operator;
+        log.info("machine.operator.named", { operator });
+        return;
+      } catch {
+        log.warn("machine.operator.failed");
+        await sleep(retry);
+      }
+    }
+  }
+
+  /** A new admission after a lapse: the ERC-8004 verdict (withdrawn meanwhile, maybe) is answered again. */
+  async #answerAgain(): Promise<void> {
+    const { erc8004, log } = this.#deps;
+    const requestHash = this.state.validationRequestHash;
+    const registry = this.config.enclaveRegistry;
+    if (!erc8004 || !registry || requestHash === null || this.#stopped) return;
+    try {
+      await erc8004.answerValidation({ enclaveRegistry: registry, requestHash, role: this.config.role });
+      log.info("machine.erc8004.verdict", { requestHash, again: true });
+    } catch {
+      log.warn("machine.erc8004.verdict.failed");
+    }
+  }
+
+  async #registerIdentity(retry: number): Promise<void> {
+    const { erc8004, log } = this.#deps;
+    const publicUrl = this.config.publicUrl;
+    if (!erc8004 || !publicUrl || this.config.registerIdentity === false) return;
+    while (!this.#stopped && this.state.erc8004AgentId === null) {
+      try {
+        const { agentId } = await erc8004.register(`${publicUrl.replace(/\/+$/, "")}/.well-known/agent-registration.json`);
+        this.state.erc8004AgentId = agentId;
+        const wallet = await erc8004.agentWalletOf(agentId).catch(() => null);
+        log.info("machine.erc8004.registered", { agentId: agentId.toString(), walletIsMachine: wallet === this.keys.address });
+      } catch {
+        log.warn("machine.erc8004.register.failed");
+        await sleep(retry);
+      }
+    }
+    const registry = this.config.enclaveRegistry;
+    if (!registry || this.state.erc8004AgentId === null || this.#stopped) return;
+    try {
+      const requestHash = validationRequestHash({
+        address: this.keys.address,
+        role: this.config.role,
+        quoteHash: keccak256(this.proof.evidence.quote),
+        requestedAt: Math.floor(this.#now() / 1000),
+      });
+      await erc8004.requestValidation({ validator: registry, agentId: this.state.erc8004AgentId, requestURI: `${publicUrl.replace(/\/+$/, "")}/attestation`, requestHash });
+      this.state.validationRequestHash = requestHash;
+      await erc8004.answerValidation({ enclaveRegistry: registry, requestHash, role: this.config.role });
+      log.info("machine.erc8004.verdict", { requestHash });
+    } catch {
+      log.warn("machine.erc8004.verdict.failed");
+    }
+  }
+
+  stop(): void {
+    this.#stopped = true;
+    this.admission.stop();
+  }
+
+  /** The `/attestation` document. */
+  attestation() {
+    return attestationDocument(
+      this.keys,
+      this.proof,
+      { erc8004AgentId: this.state.erc8004AgentId, ledgerTopic: this.state.ledgerTopic, account: this.state.account },
+      this.config.imageVersion,
+    );
+  }
+
+  /** The ERC-8004 registration file. */
+  registration() {
+    return registrationFile({ ...this.config.identity, agentId: this.state.erc8004AgentId });
+  }
+
+  #buildApp(): Hono {
+    const app = new Hono();
+    app.get("/health", (c) =>
+      c.json({
+        ok: true,
+        role: this.config.role,
+        admitted: this.admitted,
+        funded: this.state.account !== null,
+        ledger: this.state.ledgerTopic !== null,
+        ledgerPending: this.ledger.pending,
+      }),
+    );
+    app.get("/attestation", (c) => c.json(this.attestation()));
+    app.post("/attestation/renew", async (c) => {
+      const minInterval = this.config.renewProofMinIntervalMs ?? 60_000;
+      const wait = this.#lastRenewAt + minInterval - this.#now();
+      if (wait > 0) return json(429, { error: "a new quote was asked less than a minute ago" }, { "retry-after": String(Math.ceil(wait / 1000)) });
+      this.#lastRenewAt = this.#now();
+      try {
+        await this.renewProof();
+      } catch {
+        this.#deps.log.warn("machine.proof.renew.failed");
+        return json(503, { error: "the TEE gave no new quote; try again later" });
+      }
+      return c.json(this.attestation());
+    });
+    app.get("/.well-known/agent-registration.json", (c) => c.json(this.registration()));
+    app.post(SEALED_PATH, (c) => this.#sealed(c));
+    return app;
+  }
+
+  /** The resource URL of a path, for 402 answers. */
+  resourceUrl(path: string): string {
+    return this.config.publicUrl ? `${this.config.publicUrl.replace(/\/+$/, "")}${path}` : path;
+  }
+
+  #acquire(payer: PayerIdentity): boolean {
+    const limit = this.config.maxInFlightPerPayer ?? 20;
+    const current = this.#inFlight.get(payer.evmAddress) ?? 0;
+    if (current >= limit) return false;
+    this.#inFlight.set(payer.evmAddress, current + 1);
+    return true;
+  }
+
+  #releaseSlot(payer: PayerIdentity): void {
+    const current = this.#inFlight.get(payer.evmAddress) ?? 1;
+    if (current <= 1) this.#inFlight.delete(payer.evmAddress);
+    else this.#inFlight.set(payer.evmAddress, current - 1);
+  }
+
+  async #readBody(c: Context): Promise<Uint8Array | Response> {
+    // read as a stream under the limit: a chunked body without content-length stops at 1 MB too
+    const body = await readBodyLimited(c.req.raw, MAX_SEALED_BYTES);
+    if (body === null) return json(413, { error: "request too large (1 MB at most)" });
+    return body;
+  }
+
+  async #sealed(c: Context): Promise<Response> {
+    const started = this.#now();
+    const { log } = this.#deps;
+    const body = await this.#readBody(c);
+    if (body instanceof Response) return body;
+    let opened: Awaited<ReturnType<typeof openSealedRequest>>;
+    try {
+      opened = await openSealedRequest(this.keys.hpke, body);
+    } catch (error) {
+      if (error instanceof SealedEnvelopeError) {
+        log.info("sealed.refused", { status: 400, bytes: body.length });
+        return json(400, { error: error.message });
+      }
+      throw error;
+    }
+    // A message answered once is never served again (a replay could spend the sender's credit).
+    const ticket = this.#replays.reserve(body);
+    if (ticket === null) {
+      log.info("sealed.refused", { status: 400, reason: "replay" });
+      return json(400, { error: "this sealed request was already served" });
+    }
+    let answered = false;
+    try {
+      return await this.#serveSealed(c, opened, started, () => {
+        answered = true;
+      });
+    } finally {
+      if (answered) ticket.commit();
+      else ticket.release();
+    }
+  }
+
+  async #serveSealed(c: Context, opened: Awaited<ReturnType<typeof openSealedRequest>>, started: number, onAnswer: () => void): Promise<Response> {
+    const { log } = this.#deps;
+    const { request } = opened;
+    const answer = async (inner: InnerResponse, headers: Record<string, string> = {}): Promise<Response> => {
+      const sealed = await opened.seal(inner);
+      onAnswer();
+      log.info("sealed.served", { path: request.path, status: inner.status, bytesIn: opened.size, bytesOut: sealed.length, ms: this.#now() - started, receipt: inner.receipt !== null });
+      return new Response(sealed, { status: 200, headers: { "content-type": "application/octet-stream", ...headers } });
+    };
+    const route = this.#routes.get(request.path);
+    if (!route) return answer({ v: 1, status: 404, headers: {}, body: { error: { message: `no route ${request.path}` } }, receipt: null });
+
+    const paid = route.price !== undefined;
+    if (paid && !this.admitted) {
+      log.info("sealed.refused", { path: request.path, status: 503, reason: "not admitted" });
+      return json(503, { error: "this machine is not admitted on Hedera yet: no paid call is accepted" });
+    }
+    if (route.available) {
+      const availability = await route.available();
+      if (!availability.ok) {
+        log.info("sealed.refused", { path: request.path, status: 503, reason: availability.reason });
+        return json(503, { error: availability.reason });
+      }
+    }
+
+    // Free route: no payment, no receipt.
+    if (!route.price) {
+      const result = await this.#run(route, request, null);
+      return answer({ v: 1, status: result.status, headers: result.headers ?? {}, body: result.body, receipt: null });
+    }
+
+    const priced = route.price(request);
+    if (!("amount" in priced)) return answer({ v: 1, status: priced.status, headers: priced.headers ?? {}, body: priced.body, receipt: null });
+    const price = priced;
+
+    // Payment: a prepaid credit first, otherwise x402 on this outer request.
+    let prepaid: PrepaidUse | null = null;
+    let verified: VerifiedPayment | null = null;
+    let payer: PayerIdentity | null = null;
+    const pre = route.prepaid ? await route.prepaid(request, price) : null;
+    if (pre && "use" in pre) {
+      prepaid = pre.use;
+      payer = prepaid.payer;
+    } else {
+      let decision: Awaited<ReturnType<PaymentGate["check"]>>;
+      try {
+        decision = await this.#deps.payments.check(c.req.raw.headers, price);
+      } catch (error) {
+        if (error instanceof PaymentUnavailableError) return json(503, { error: error.message });
+        log.error("x402.unavailable");
+        return json(503, { error: "payments are unavailable right now" });
+      }
+      if (decision.kind === "required") {
+        log.info("sealed.payment.required", { path: request.path, prepaid: pre ? pre.refused : "none" });
+        return pre && "refused" in pre ? withPaymentError(decision.response, pre.refused) : decision.response;
+      }
+      verified = decision.payment;
+      payer = await resolvePayer(verified.payer, this.#deps.payers);
+      if (payer === null) {
+        this.#deps.payments.release(verified);
+        return json(402, { error: "the payer's account could not be found" });
+      }
+    }
+
+    if (!this.#acquire(payer)) {
+      prepaid?.release();
+      if (verified) this.#deps.payments.release(verified);
+      return answer({ v: 1, status: 429, headers: {}, body: { error: { message: "too many requests in flight for this payer" } }, receipt: null });
+    }
+    let result: InnerResult;
+    try {
+      result = await this.#run(route, request, payer);
+    } finally {
+      this.#releaseSlot(payer);
+    }
+    if (result.status >= 400) {
+      prepaid?.release();
+      if (verified) this.#deps.payments.release(verified);
+      return answer({ v: 1, status: result.status, headers: result.headers ?? {}, body: result.body, receipt: null });
+    }
+
+    // Settlement (x402) or consumption (credit).
+    let payment: string;
+    let txId: string | undefined;
+    let amount: bigint;
+    let outerHeaders: Record<string, string> = {};
+    if (verified) {
+      const settled = await this.#deps.payments.settle(verified, price);
+      if (!settled.ok) return settled.response;
+      const tx = normalizeTransactionId(settled.transaction);
+      if (tx === null) {
+        log.error("receipt.unrecorded", { reason: "settlement without a Hedera transaction id" });
+        return answer({ v: 1, status: result.status, headers: result.headers ?? {}, body: result.body, receipt: null }, settled.headers);
+      }
+      payment = tx;
+      amount = price.amount;
+      outerHeaders = settled.headers;
+    } else {
+      prepaid!.commit();
+      payment = prepaid!.payment;
+      txId = prepaid!.txId;
+      amount = prepaid!.amount;
+    }
+
+    const receipt = await this.#receipt({ payer, amount, payment, requestHash: opened.requestHash, body: result.body, gpuCheckHash: result.gpuCheckHash });
+    this.#ledgerRevenue(receipt, payer, txId);
+    return answer({ v: 1, status: result.status, headers: result.headers ?? {}, body: result.body, receipt }, outerHeaders);
+  }
+
+  async #run(route: SealedRoute, request: InnerRequest, payer: PayerIdentity | null): Promise<InnerResult> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.config.requestTimeoutMs ?? 120_000);
+    try {
+      return await route.handle(request, { payer, signal: controller.signal });
+    } catch {
+      this.#deps.log.warn("route.failed", { path: request.path, timeout: controller.signal.aborted });
+      return controller.signal.aborted
+        ? { status: 504, body: { error: { message: "the request took too long" } } }
+        : { status: 500, body: { error: { message: "the machine could not serve this request" } } };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async #receipt(input: { payer: PayerIdentity; amount: bigint; payment: string; requestHash: Hex; body: unknown; gpuCheckHash?: Hex | undefined }): Promise<SignedReceipt> {
+    return signMachineReceipt(
+      this.keys,
+      {
+        role: this.config.role,
+        ...(this.config.skillVersion === undefined ? {} : { skillVersion: this.config.skillVersion }),
+        payer: input.payer.evmAddress,
+        amount: input.amount,
+        payment: input.payment,
+        requestHash: input.requestHash,
+        responseHash: responseHashOf(input.body),
+        ...(input.gpuCheckHash === undefined ? {} : { gpuCheckHash: input.gpuCheckHash }),
+      },
+      this.#now,
+    );
+  }
+
+  /** One revenue line per receipt (I9): its hash only, never its content. */
+  #ledgerRevenue(receipt: SignedReceipt, payer: PayerIdentity, txId: string | undefined): void {
+    try {
+      this.ledger.append(ledgerLineFromReceipt(receipt, { kind: "revenue", counterparty: payer.accountId, ...(txId === undefined ? {} : { txId }) }));
+    } catch {
+      this.#deps.log.error("ledger.line.invalid");
+    }
+  }
+
+  /**
+   * A paid route in the clear (the gateway's `POST /v1/credits`): x402 on the request itself,
+   * `run` before the settlement (it may refuse without charging), `finish` after it.
+   */
+  async paidClear<T>(
+    c: Context,
+    price: Price,
+    work: {
+      available?: () => Promise<{ ok: true } | { ok: false; reason: string }>;
+      run(payer: PayerIdentity): Promise<{ ok: true; value: T } | { ok: false; response: Response }>;
+      finish(value: T, paid: { payer: PayerIdentity; txId: string }): Promise<Response>;
+    },
+  ): Promise<Response> {
+    const { log } = this.#deps;
+    if (!this.admitted) return json(503, { error: "this machine is not admitted on Hedera yet: no paid call is accepted" });
+    if (work.available) {
+      const availability = await work.available();
+      if (!availability.ok) return json(503, { error: availability.reason });
+    }
+    let decision: Awaited<ReturnType<PaymentGate["check"]>>;
+    try {
+      decision = await this.#deps.payments.check(c.req.raw.headers, price);
+    } catch (error) {
+      if (error instanceof PaymentUnavailableError) return json(503, { error: error.message });
+      return json(503, { error: "payments are unavailable right now" });
+    }
+    if (decision.kind === "required") return decision.response;
+    const payer = await resolvePayer(decision.payment.payer, this.#deps.payers);
+    if (payer === null) {
+      this.#deps.payments.release(decision.payment);
+      return json(402, { error: "the payer's account could not be found" });
+    }
+    const ran = await work.run(payer).catch(() => null);
+    if (ran === null || !ran.ok) {
+      this.#deps.payments.release(decision.payment);
+      return ran?.response ?? json(500, { error: "the machine could not serve this request" });
+    }
+    const settled = await this.#deps.payments.settle(decision.payment, price);
+    if (!settled.ok) return settled.response;
+    const txId = normalizeTransactionId(settled.transaction);
+    if (txId === null) {
+      log.error("receipt.unrecorded", { reason: "settlement without a Hedera transaction id" });
+      return json(502, { error: "the payment settled without a readable transaction id" }, settled.headers);
+    }
+    const response = await work.finish(ran.value, { payer, txId });
+    for (const [k, v] of Object.entries(settled.headers)) response.headers.set(k, v);
+    log.info("paid.served", { status: response.status });
+    return response;
+  }
+}
+
+function withPaymentError(response: Response, message: string): Response {
+  const headers = new Headers(response.headers);
+  headers.set("x-credit-refused", message.replace(/[^\x20-\x7e]/g, "").slice(0, 120));
+  return new Response(response.body, { status: response.status, headers });
+}
