@@ -337,6 +337,50 @@ contract EnclaveRegistryTest is RegistryFixture {
         assertEq(registry.operatorOf(gateway), operator, "the operator is unchanged");
     }
 
+    // ---------------------------------------------------------------- REGISTRY-2: renewals need a new proof
+
+    function test_REGISTRY2_aQuoteAdmitsOnlyOnce() public {
+        allowRole(INFERENCE, composeHash);
+        bytes memory quote = quoteFor(tdFields(gateway, INFERENCE, composeHash));
+        vm.prank(operator);
+        registry.admit(quote, INFERENCE, gateway, hpkeOf(gateway));
+        assertTrue(registry.quoteUsed(keccak256(quote)));
+        vm.warp(block.timestamp + 7 days);
+        vm.prank(operator);
+        vm.expectRevert(bytes("EnclaveRegistry: quote already used"));
+        registry.admit(quote, INFERENCE, gateway, hpkeOf(gateway));
+    }
+
+    function test_REGISTRY2_aRouteCAdmissionOfAnUsedQuoteIsRefused() public {
+        bytes32 imageId = allowRole(INFERENCE, composeHash);
+        EnclaveRegistry.AttestedAdmission memory a = attested(gateway, INFERENCE, imageId);
+        bytes memory sig = signAdmission(a, verifierPk);
+        vm.prank(operator);
+        registry.admitAttested(a, sig);
+        a.expiresAt -= 1 hours; // another signed admission of the same quote
+        sig = signAdmission(a, verifierPk);
+        vm.prank(operator);
+        vm.expectRevert(bytes("EnclaveRegistry: quote already used"));
+        registry.admitAttested(a, sig);
+    }
+
+    function test_REGISTRY2_anOlderSignedAdmissionCannotReplaceANewerOne() public {
+        bytes32 imageId = allowRole(INFERENCE, composeHash);
+        EnclaveRegistry.AttestedAdmission memory older = attested(gateway, INFERENCE, imageId);
+        older.expiresAt = uint64(block.timestamp + 1 days);
+        older.quoteHash = keccak256("older quote");
+        bytes memory olderSig = signAdmission(older, verifierPk);
+        EnclaveRegistry.AttestedAdmission memory newer = attested(gateway, INFERENCE, imageId);
+        bytes memory newerSig = signAdmission(newer, verifierPk);
+
+        vm.startPrank(operator);
+        registry.admitAttested(newer, newerSig);
+        vm.expectRevert(bytes("EnclaveRegistry: an older admission cannot replace a newer one"));
+        registry.admitAttested(older, olderSig);
+        vm.stopPrank();
+        assertEq(registry.admissionOf(gateway, INFERENCE).expiresAt, newer.expiresAt);
+    }
+
     // ---------------------------------------------------------------- REGISTRY-1: no operator slot to squat
 
     /// The quote is public (the machine serves it on /attestation). An attacker sends it first: the key is

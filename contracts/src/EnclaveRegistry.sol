@@ -22,7 +22,8 @@ import {Roles} from "./libraries/Roles.sol";
 ///   route A (`admit`) verifies the Intel quote on chain with Automata's DCAP verifier; route C (`admitAttested`)
 ///   accepts an admission signed by an allowed verifier key, which checked the quote off chain and published it
 ///   on the HCS `machines` topic.
-/// - Renewing is admitting again with a fresh quote (route A) or a fresh signed admission (route C). Anyone can
+/// - Renewing is admitting again with a new quote (route A) or a new signed admission of a new quote (route C): a
+///   quote is used once, and an admission never replaces one that ends later. Anyone can
 ///   send an admission or a renewal: the proof, not the sender, is what counts. Sending one gives no right.
 /// - A key's operator (who may revoke it, with the platform and the key itself) is named by the platform or by
 ///   the key, never by being the first to send the key's quote (a public quote could be sent by anyone).
@@ -83,6 +84,9 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
     mapping(address key => address) public operatorOf;
     mapping(address key => bool) public isRevoked;
     mapping(bytes32 digest => bool) public attestationUsed;
+    /// @notice Quotes (keccak256 of the raw quote) already used for an admission, by either route: a renewal
+    /// needs a new quote, so an old one cannot keep a dead machine admitted.
+    mapping(bytes32 quoteHash => bool) public quoteUsed;
     mapping(address key => mapping(bytes32 roleId => Admission)) private _admissions;
     /// @notice The key and role an ERC-8004 request was first answered for: later answers must be for the same,
     /// and `withdrawValidation` reads them.
@@ -305,6 +309,12 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
         require(!isRevoked[key], "EnclaveRegistry: key revoked");
         bytes32 roleId = Roles.id(role);
         require(imageAllowedNow(roleId, a.imageId), "EnclaveRegistry: image not allowed for this role");
+        require(!quoteUsed[a.quoteHash], "EnclaveRegistry: quote already used");
+        quoteUsed[a.quoteHash] = true;
+        require(
+            a.expiresAt >= _admissions[key][roleId].expiresAt,
+            "EnclaveRegistry: an older admission cannot replace a newer one"
+        );
         a.admittedAt = uint64(block.timestamp);
         _admissions[key][roleId] = a;
         emit EnclaveAdmitted(key, roleId, a.imageId, role, a.expiresAt, a.route, msg.sender);
