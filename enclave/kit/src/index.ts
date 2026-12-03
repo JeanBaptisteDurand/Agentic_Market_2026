@@ -7,3 +7,8 @@ export * from "./keys.ts";
 export * from "./reportData.ts";
 export * from "./signedJson.ts";
 export * from "./log.ts";
+export * from "./attestation/evidence.ts";
+export * from "./attestation/tdxQuote.ts";
+export * from "./attestation/document.ts";
+export * from "./attestation/dstack.ts";
+export * from "./attestation/mock.ts";
