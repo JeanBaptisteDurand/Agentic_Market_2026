@@ -4,7 +4,8 @@
  * spending of the `init` wallet. No key, no request content.
  */
 import { z } from "zod";
-import { BaseUnitsSchema, EntityIdSchema, IsoDateTimeSchema } from "./primitives.ts";
+import { TokenAmountSchema } from "./fleetApi.ts";
+import { EntityIdSchema, IsoDateTimeSchema } from "./primitives.ts";
 
 /** The path of the status JSON on the bridge. */
 export const BRIDGE_STATUS_PATH = "/local/status";
@@ -25,11 +26,11 @@ export const BridgeStatusSchema = z.object({
   spend: z.object({
     /** The UTC day the counter covers (`2026-12-05`). */
     day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    /** Circle USDC base units spent today by the `init` wallet. */
-    spentToday: BaseUnitsSchema,
-    /** I11 caps: 1 USDC per day, 0.20 USDC per call (base units). */
-    dailyCap: BaseUnitsSchema,
-    perCallCap: BaseUnitsSchema,
+    /** Circle USDC spent today by the `init` wallet, in token units (`"0.15"`). */
+    spentToday: TokenAmountSchema,
+    /** I11 caps, in token units: 1 USDC per day, 0.20 USDC per call. */
+    dailyCap: TokenAmountSchema,
+    perCallCap: TokenAmountSchema,
   }),
   machines: z.object({
     /** Machines the bridge verified on Hedera in this session. */

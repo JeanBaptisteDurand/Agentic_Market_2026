@@ -116,21 +116,22 @@ describe("@am/sdk exports", () => {
     expectTypeOf<Receipt["amount"]>().toEqualTypeOf<string>();
     expectTypeOf<SkillManifest["runtime"]>().toEqualTypeOf<"sealed" | "local">();
     expectTypeOf<LedgerLine["kind"]>().toEqualTypeOf<"revenue" | "usdc-cost" | "hbar-fee" | "offchain-cost">();
-    expectTypeOf<BirthCertificate["vault"]>().toEqualTypeOf<string>();
+    expectTypeOf<BirthCertificate["bornAt"]>().toEqualTypeOf<number>();
     expectTypeOf<VaultRules["version"]>().toEqualTypeOf<1>();
     expectTypeOf<FleetResponse["source"]>().toEqualTypeOf<"indexer" | "mirror node">();
     expectTypeOf<AgentDetail["journal"]>().toBeArray();
-    expectTypeOf<Template["examplePrompt"]>().toEqualTypeOf<string>();
+    expectTypeOf<Template["sentence"]>().toEqualTypeOf<string>();
     expectTypeOf<AgentsJson["version"]>().toEqualTypeOf<1>();
     expectTypeOf<BridgeStatus["version"]>().toEqualTypeOf<1>();
     expectTypeOf<MachinesTopicMessage["type"]>().toEqualTypeOf<"machine-proof" | "machine-verdict">();
     expectTypeOf<SkillsTopicMessage["op"]>().toEqualTypeOf<"register" | "update" | "delete">();
     expectTypeOf<VerifyReportMessage["type"]>().toEqualTypeOf<"verify-report">();
     expectTypeOf<LedgerLineMessage["type"]>().toEqualTypeOf<"ledger-line">();
-    expectTypeOf<JournalMessage["type"]>().toEqualTypeOf<"journal">();
-    expectTypeOf<OrderMessage["order"]["op"]>().toEqualTypeOf<
-      "set-rules" | "pause" | "resume" | "stop" | "test-vault" | "test-sentinel"
+    expectTypeOf<JournalMessage["type"]>().toEqualTypeOf<
+      "born" | "decision" | "action" | "refusal" | "alert" | "order-ack" | "approval-request" | "error"
     >();
+    expectTypeOf<OrderMessage["type"]>().toEqualTypeOf<"set-rules" | "pause" | "resume" | "stop" | "test-vault" | "test-sentinel">();
+    expectTypeOf<Receipt["skillVersion"]>().toEqualTypeOf<string>();
     for (const ok of [
       true as FleetListOutput["ok"],
       true as FleetPlanOutput["ok"],
@@ -151,12 +152,13 @@ describe("@am/sdk exports", () => {
 });
 
 describe("plain Node", () => {
-  it("runs the TypeScript sources directly (erasable syntax only), as the other lanes do", () => {
+  // A child process loads viem, zod and hpke from source: slow on a loaded machine, hence the long timeout.
+  it("runs the TypeScript sources directly (erasable syntax only), as the other lanes do", { timeout: 60_000 }, () => {
     const index = fileURLToPath(new URL("../src/index.ts", import.meta.url));
     const script = `const m = await import(${JSON.stringify(index)});
-      const r = m.buildVaultRules({ tokens: { "0.0.5449": { dailyCap: 2000000n, maxPerOp: 500000n } }, topUpDailyCap: 0n, recipients: [], endsAt: 1796947200 });
+      const r = m.buildVaultRules({ template: "smart-dca-plus", tokens: [{ token: "0.0.5449", dailyCap: 2000000n, maxPerOp: 500000n }], topUpToken: "0.0.5449", topUpDailyCap: 0n, recipients: [], endsAt: 1796947200 });
       console.log(m.BRAND.name, m.rulesHash(r).length, m.hashscanTransactionUrl("0.0.5@1796947200.000000001"));`;
-    const out = execFileSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8" }).trim();
+    const out = execFileSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 55_000 }).trim();
     expect(out).toBe("sealcell 66 https://hashscan.io/testnet/transaction/0.0.5-1796947200-000000001");
   });
 });

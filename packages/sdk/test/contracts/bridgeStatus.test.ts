@@ -5,7 +5,7 @@ const status = {
   version: 1,
   updatedAt: "2026-12-05T08:21:30Z",
   leaks: { sentInClearToUnverifiedBytes: 0, sentEncryptedToVerifiedBytes: 1_843_200, requests: 24 },
-  spend: { day: "2026-12-05", spentToday: "150000", dailyCap: "1000000", perCallCap: "200000" },
+  spend: { day: "2026-12-05", spentToday: "0.15", dailyCap: "1", perCallCap: "0.20" },
   machines: { verified: 2, gateway: { account: "0.0.7019010", admitted: true, expiresAt: "2026-12-12T09:00:00Z" } },
 };
 
@@ -19,5 +19,6 @@ describe("the bridge's local status JSON", () => {
     expect(BridgeStatusSchema.safeParse({ ...status, leaks: { ...status.leaks, sentInClearToUnverifiedBytes: -1 } }).success).toBe(false);
     expect(BridgeStatusSchema.safeParse({ ...status, leaks: { ...status.leaks, requests: 1.5 } }).success).toBe(false);
     expect(BridgeStatusSchema.safeParse({ ...status, spend: { ...status.spend, day: "05/12/2026" } }).success).toBe(false);
+    expect(BridgeStatusSchema.safeParse({ ...status, spend: { ...status.spend, spentToday: 0.15 } }).success).toBe(false);
   });
 });

@@ -4,25 +4,20 @@
  * spec S7 § 6 and § 8.1). docs/contracts/fleet-tools.md lists inputs, outputs, errors and
  * which tools must open the confirmation dialog (I15).
  *
- * Every output is `{ ok: true, ... }` or `{ ok: false, error: { code, message } }`.
- * Inputs typed by a person or a model use decimal amounts (`"2.00"`); outputs use base units.
+ * Every output is `{ ok: true, ... }` or `{ ok: false, error: { code, message } }`; the MCP
+ * returns it as `structuredContent`. Field names follow what the panel sends and reads
+ * (packages/claude-plugin). Amounts are decimal strings in token units (`"2.00"`).
  */
 import { z } from "zod";
 import { AgentRowStateSchema } from "./agentState.ts";
 import { AgentsJsonAgentSchema } from "./agentsJson.ts";
-import { FleetAgentSchema, JournalRowSchema } from "./fleetApi.ts";
+import { DisplayNameSchema, FleetAgentSchema, JournalRowSchema, TokenAmountSchema } from "./fleetApi.ts";
 import {
   AgentNameSchema,
-  AiModelIdSchema,
-  BaseUnitsSchema,
-  Bytes32Schema,
   EntityIdSchema,
   HashscanUrlSchema,
   HbarDecimalSchema,
   IsoDateTimeSchema,
-  TemplateIdSchema,
-  TransactionIdSchema,
-  TxRefSchema,
   UsdcDecimalSchema,
 } from "./primitives.ts";
 import { VaultRulesSchema } from "./vaultRules.ts";
@@ -115,62 +110,45 @@ function toolResult<T extends z.ZodRawShape>(shape: T) {
 
 // ---------------------------------------------------------------- shared pieces
 
-/** A message written on an HCS topic: its topic, sequence number, transaction and link. */
-export const HcsRefSchema = z.object({
-  topicId: EntityIdSchema,
-  sequence: z.number().int().min(1),
-  txId: TransactionIdSchema,
-  url: HashscanUrlSchema,
-});
-export type HcsRef = z.infer<typeof HcsRefSchema>;
-
 export const DraftIdSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{3,39}$/, "expected a draft id like draft-7f3a9c");
 
-/** One step of `fleet_launch` (spec S6 § 4): 1 confirmation, 2 vault, 3 allowances, 4 orders topic and set-rules, 5 birth, 6 HBAR, journal and ERC-8004, 7 registerAgent and agents.json. */
-export const LaunchStepSchema = z.object({
-  step: z.number().int().min(1).max(7),
-  label: z.string().min(1).max(60),
-  /** The step's transaction on HashScan; null for a step without one (the confirmation). */
-  url: HashscanUrlSchema.nullable(),
-});
-export type LaunchStep = z.infer<typeof LaunchStepSchema>;
-
-/** A launch in progress (spec S7 § 8.1). */
+/** A launch in progress (spec S7 § 8.1): "Starting 3/7: allowances set ↗". */
 export const LaunchSchema = z.object({
   draftId: DraftIdSchema,
-  /** The step running now, 1 to 7 (the agent shows "Starting 3/7"). */
+  /** The step running now, 1 to 7 (spec S6 § 4). */
   step: z.number().int().min(1).max(7),
   stepLabel: z.string().min(1).max(60),
-  /** The steps already done, with their links. */
-  steps: z.array(LaunchStepSchema).max(7),
+  /** The HashScan link of each step done that has a transaction, in order. */
+  stepLinks: z.array(HashscanUrlSchema).max(7),
 });
 export type Launch = z.infer<typeof LaunchSchema>;
 
 /** What `fleet_plan` transcribed: rules and total budget. Nothing is signed, nothing is recommended. */
 export const DraftSchema = z.object({
   draftId: DraftIdSchema,
-  template: TemplateIdSchema,
-  aiModel: AiModelIdSchema.nullable(),
+  /** The card's line ("Draft: Smart DCA+ · 0.50/trade · 2.00/day · 7 days · total budget …"). */
+  summary: z.string().min(1).max(160),
+  /** Display names. */
+  template: DisplayNameSchema,
+  aiModel: DisplayNameSchema.nullable(),
+  /** The trading token's limits, in token units. */
+  maxPerOperation: TokenAmountSchema,
+  dailyCap: TokenAmountSchema,
+  days: z.number().int().min(1).max(30),
+  /** The total budget the confirmation dialog shows: SaucerSwap USDC, Circle USDC for the AI, HBAR for fees. */
+  budgetUsdc: TokenAmountSchema,
+  budgetAiUsdc: TokenAmountSchema,
+  budgetHbar: TokenAmountSchema,
   /** The rules as they would be published; `fleet_launch` sets `endsAt` again from the launch time. */
   rules: VaultRulesSchema,
-  rulesHash: Bytes32Schema,
-  durationDays: z.number().int().min(1).max(30),
-  /** The total budget the confirmation dialog shows, in base units. */
-  totalBudget: z.object({
-    /** SaucerSwap USDC `0.0.5449` (swaps). */
-    saucerUsdc: BaseUnitsSchema,
-    /** Circle USDC `0.0.429274` (`topUp` and `pay`: the agent's AI). */
-    circleUsdc: BaseUnitsSchema,
-    /** HBAR for the agent's fees, in tinybars. */
-    hbar: BaseUnitsSchema,
-  }),
-  /** The card the panel shows ("Draft: Smart DCA+ · 0.50/trade · 2.00/day · 7 days · total budget …"). */
-  card: z.string().min(1).max(200),
   expiresAt: IsoDateTimeSchema,
 });
 export type Draft = z.infer<typeof DraftSchema>;
 
 const AgentInput = { agent: AgentNameSchema };
+
+/** A short English line for the person ("Paused · HCS ✓ · vault ✓"); never a key or a keyed URL. */
+const MessageSchema = z.string().min(1).max(160);
 
 // ---------------------------------------------------------------- inputs
 
@@ -184,28 +162,32 @@ export const FleetStatusInputSchema = z.strictObject(AgentInput);
 export const FleetLogsInputSchema = z.strictObject({ ...AgentInput, limit: z.number().int().min(1).max(50).optional() });
 export const FleetPauseInputSchema = z.strictObject(AgentInput);
 export const FleetResumeInputSchema = z.strictObject(AgentInput);
-export const FleetStopInputSchema = z.strictObject(AgentInput);
-export const FleetTopupInputSchema = z
-  .strictObject({
-    ...AgentInput,
-    /** Raise the SaucerSwap USDC allowance by this much (decimal, 6 digits at most). */
-    saucerUsdc: UsdcDecimalSchema.optional(),
-    /** Raise the Circle USDC allowance by this much. */
-    circleUsdc: UsdcDecimalSchema.optional(),
-    /** Send this much HBAR to the agent's account. */
-    hbar: HbarDecimalSchema.optional(),
-  })
-  .refine(
-    (i) => [i.saucerUsdc, i.circleUsdc, i.hbar].some((v) => v !== undefined && /[1-9]/.test(v)),
-    "give at least one amount above zero",
-  );
+export const FleetStopInputSchema = z.strictObject({
+  ...AgentInput,
+  /** Also set both allowances to 0 (the box of the stop question, unticked by default). */
+  zeroAllowances: z.boolean().optional(),
+});
+/** Amounts are optional: without them, the confirmation dialog asks for them (the panel sends only `agent`). */
+export const FleetTopupInputSchema = z.strictObject({
+  ...AgentInput,
+  /** Raise the SaucerSwap USDC allowance by this much (decimal, 6 digits at most). */
+  saucerUsdc: UsdcDecimalSchema.optional(),
+  /** Raise the Circle USDC allowance by this much. */
+  circleUsdc: UsdcDecimalSchema.optional(),
+  /** Send this much HBAR to the agent's account. */
+  hbar: HbarDecimalSchema.optional(),
+});
 export const FleetTestVaultInputSchema = z.strictObject({
   ...AgentInput,
   /** SaucerSwap USDC to try to swap; default "200" (spec S6 § 5). */
   amount: UsdcDecimalSchema.optional(),
 });
 export const FleetTestSentinelInputSchema = z.strictObject(AgentInput);
-export const FleetApproveInputSchema = z.strictObject({ ...AgentInput, requestId: z.string().regex(/^[0-9]{1,20}$/) });
+export const FleetApproveInputSchema = z.strictObject({
+  ...AgentInput,
+  /** The vault's request id (`approvals[].id`). */
+  id: z.string().regex(/^[0-9]{1,20}$/),
+});
 
 // ---------------------------------------------------------------- outputs
 
@@ -217,8 +199,11 @@ export const FleetListOutputSchema = toolResult({
 });
 export const FleetPlanOutputSchema = toolResult({ draft: DraftSchema });
 export const FleetLaunchOutputSchema = toolResult({
+  /** The new entry of `agents.json`. */
   agent: AgentsJsonAgentSchema,
-  steps: z.array(LaunchStepSchema).length(7),
+  /** The HashScan link of each step that has a transaction, in order. */
+  stepLinks: z.array(HashscanUrlSchema).max(7),
+  message: MessageSchema,
 });
 export const FleetStatusOutputSchema = toolResult({ agent: FleetAgentSchema });
 export const FleetLogsOutputSchema = toolResult({
@@ -227,56 +212,64 @@ export const FleetLogsOutputSchema = toolResult({
   lines: z.array(JournalRowSchema).max(50),
 });
 
+/** An order's two proofs (spec S7 § 9: "HCS ✓ ↗ · vault ✓ ↗"), as the panel reads them. */
 const OrderResultShape = {
   agent: AgentNameSchema,
   /** The state read on chain after the order. */
   state: AgentRowStateSchema,
-  /** The order written on `orders-<agent>` ("HCS ✓ ↗"). */
-  order: HcsRefSchema,
-  /** The vault call ("vault ✓ ↗"); null for an agent without a vault. */
-  vaultTx: TxRefSchema.nullable(),
+  /** The order written on `orders-<agent>`: its transaction on HashScan. */
+  hcs: HashscanUrlSchema,
+  /** The vault call on HashScan; null for an agent without a vault. */
+  vault: HashscanUrlSchema.nullable(),
+  message: MessageSchema,
 };
 export const FleetPauseOutputSchema = toolResult(OrderResultShape);
 export const FleetResumeOutputSchema = toolResult(OrderResultShape);
 export const FleetStopOutputSchema = toolResult({
   ...OrderResultShape,
-  /** The person ticked "Also set its allowances to 0?" and it was done. */
+  /** Both allowances were set to 0 (the person ticked the box). */
   allowancesZeroed: z.boolean(),
-  allowanceTxs: z.array(TxRefSchema).max(4),
+  allowanceLinks: z.array(HashscanUrlSchema).max(4),
 });
 export const FleetTopupOutputSchema = toolResult({
   agent: AgentNameSchema,
+  /** Each allowance raised, in token units. */
   allowances: z
-    .array(z.object({ tokenId: EntityIdSchema, previous: BaseUnitsSchema, current: BaseUnitsSchema, tx: TxRefSchema }))
+    .array(z.object({ tokenId: EntityIdSchema, previous: TokenAmountSchema, current: TokenAmountSchema, link: HashscanUrlSchema }))
     .max(4),
-  /** Tinybars sent to the agent; null if none. */
-  hbarSent: BaseUnitsSchema.nullable(),
-  hbarTx: TxRefSchema.nullable(),
+  /** HBAR sent to the agent; null if none. */
+  hbarSent: TokenAmountSchema.nullable(),
+  hbarLink: HashscanUrlSchema.nullable(),
+  message: MessageSchema,
 });
 export const FleetTestVaultOutputSchema = toolResult({
   agent: AgentNameSchema,
   /** The `test-vault` order. */
-  order: HcsRefSchema,
+  hcs: HashscanUrlSchema,
+  /** The refused (reverted) transaction; null while pending. */
+  vault: HashscanUrlSchema.nullable(),
   /** `refused`: the expected result; `pending`: no answer from the host yet; `unexpected-success`: an alarm. */
   outcome: z.enum(["refused", "pending", "unexpected-success"]),
   /** `vault`: CONTRACT_REVERT_EXECUTED by our contract; `allowance`: AMOUNT_EXCEEDS_ALLOWANCE. */
   refusedBy: z.enum(["vault", "allowance"]).nullable(),
-  /** The refused (reverted) transaction. */
-  tx: TxRefSchema.nullable(),
   reason: z.string().max(200).nullable(),
+  message: MessageSchema,
 });
 export const FleetTestSentinelOutputSchema = toolResult({
   agent: AgentNameSchema,
   /** The `test-sentinel` order (a fake reading, marked TEST). */
-  order: HcsRefSchema,
+  hcs: HashscanUrlSchema,
   outcome: z.enum(["paused", "pending", "no-pause"]),
   /** The real pauses it triggered. */
-  pausedVaults: z.array(z.object({ agentAccount: EntityIdSchema, tx: TxRefSchema })).max(8),
+  pausedVaults: z.array(z.object({ agentAccount: EntityIdSchema, link: HashscanUrlSchema })).max(8),
+  message: MessageSchema,
 });
 export const FleetApproveOutputSchema = toolResult({
   agent: AgentNameSchema,
-  requestId: z.string().regex(/^[0-9]{1,20}$/),
-  tx: TxRefSchema,
+  id: z.string().regex(/^[0-9]{1,20}$/),
+  /** The `approve(id)` transaction. */
+  vault: HashscanUrlSchema,
+  message: MessageSchema,
 });
 
 export type FleetListOutput = z.infer<typeof FleetListOutputSchema>;

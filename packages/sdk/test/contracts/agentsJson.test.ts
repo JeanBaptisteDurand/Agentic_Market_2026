@@ -8,6 +8,14 @@ describe("~/.config/<name>/agents.json", () => {
     expect(emptyAgentsJson()).toEqual({ version: 1, owner: null, agents: [] });
   });
 
+  it("has the fields of spec S7 § 8.1, as the panel reads them", () => {
+    const { templateId: _t, vaultAddress: _v, ...panelFields } = agentsJsonAgent;
+    expect(Object.keys(panelFields).sort()).toEqual(
+      ["id", "template", "aiModel", "account", "vault", "journalTopic", "ordersTopic", "rulesHash", "bornAt"].sort(),
+    );
+    expect(AgentsJsonSchema.safeParse({ version: 1, owner: null, agents: [panelFields] }).success).toBe(true);
+  });
+
   it("refuses two agents with the same id", () => {
     expect(
       AgentsJsonSchema.safeParse({ version: 1, owner: "0.0.7019100", agents: [agentsJsonAgent, agentsJsonAgent] }).success,

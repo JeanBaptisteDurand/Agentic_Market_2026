@@ -73,7 +73,7 @@ describe("deployments/vault-<owner>.json", () => {
     const vault = VaultDeploymentSchema.parse({
       owner: "0.0.7019100",
       vault: { address: "0x9a3e0f7c41d2b8e6a5c4b3d2e1f0a9b8c7d6e5f4", contractId: "0.0.7019101", deployTx: tx(9) },
-      rulesHash: "0x4de051f63ebb1a75e6e22233cf3dc59861be8d5ecf5d4d9fff59dbd78ba0192a",
+      rulesHash: "0x84dbe720533a2bbeb14259414747f32023ed52fa10201837d07c0e7729ad809c",
       updatedAt: "2026-12-04T23:10:00Z",
     });
     expect(vault.owner).toBe("0.0.7019100");

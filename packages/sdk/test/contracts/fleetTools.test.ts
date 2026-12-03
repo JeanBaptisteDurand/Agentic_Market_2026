@@ -11,7 +11,7 @@ import {
   FleetTopupInputSchema,
   isFleetSpendTool,
 } from "../../src/contracts/fleetTools.ts";
-import { RULES_HASH, agentsJsonAgent, fleetAgent, hcsRef, journalRows, ruleset, txRef } from "../fixtures.ts";
+import { HCS_LINK, VAULT_LINK, agentsJsonAgent, fleetAgent, journalRows, ruleset } from "../fixtures.ts";
 
 describe("the fleet_* tools", () => {
   it("covers every tool of spec S3 § 3", () => {
@@ -43,21 +43,27 @@ describe("inputs", () => {
       fleet_logs: { agent: "dca-1", limit: 20 },
       fleet_pause: { agent: "dca-1" },
       fleet_resume: { agent: "dca-1" },
-      fleet_stop: { agent: "dca-1" },
+      fleet_stop: { agent: "dca-1", zeroAllowances: false },
       fleet_topup: { agent: "dca-1", saucerUsdc: "2", hbar: "5" },
       fleet_test_vault: { agent: "dca-1", amount: "200" },
       fleet_test_sentinel: { agent: "sentinel-1" },
-      fleet_approve: { agent: "dca-1", requestId: "3" },
+      fleet_approve: { agent: "dca-1", id: "3" },
     };
     for (const name of FLEET_TOOL_NAMES) {
       expect(FLEET_TOOLS[name].input.safeParse(examples[name]).success, name).toBe(true);
     }
   });
 
-  it("refuses unknown parameters and amounts in base units or floats", () => {
+  it("accepts exactly what the panel sends (spec S7 § 6; packages/claude-plugin)", () => {
+    expect(FLEET_TOOLS.fleet_stop.input.safeParse({ agent: "dca-1" }).success).toBe(true);
+    // The panel sends no amount: the MCP's confirmation dialog asks for it.
+    expect(FleetTopupInputSchema.safeParse({ agent: "dca-1" }).success).toBe(true);
+    expect(FLEET_TOOLS.fleet_test_vault.input.safeParse({ agent: "dca-1" }).success).toBe(true);
+  });
+
+  it("refuses unknown parameters and amounts as numbers or with too many decimals", () => {
     expect(FLEET_TOOLS.fleet_pause.input.safeParse({ agent: "dca-1", force: true }).success).toBe(false);
-    expect(FleetTopupInputSchema.safeParse({ agent: "dca-1" }).success).toBe(false);
-    expect(FleetTopupInputSchema.safeParse({ agent: "dca-1", saucerUsdc: "0.00" }).success).toBe(false);
+    expect(FLEET_TOOLS.fleet_approve.input.safeParse({ agent: "dca-1", requestId: "3" }).success).toBe(false);
     expect(FleetTopupInputSchema.safeParse({ agent: "dca-1", saucerUsdc: 2 }).success).toBe(false);
     expect(FleetTopupInputSchema.safeParse({ agent: "dca-1", circleUsdc: "0.0000001" }).success).toBe(false);
   });
@@ -69,17 +75,7 @@ describe("outputs", () => {
       ok: true,
       owner: "0.0.7019100",
       agents: [agentsJsonAgent],
-      launches: [
-        {
-          draftId: "draft-9b2e41",
-          step: 3,
-          stepLabel: "allowances set",
-          steps: [
-            { step: 1, label: "confirmed", url: null },
-            { step: 2, label: "vault created", url: txRef.url },
-          ],
-        },
-      ],
+      launches: [{ draftId: "draft-9b2e41", step: 3, stepLabel: "allowances set", stepLinks: [VAULT_LINK] }],
     };
     expect(FleetListOutputSchema.safeParse(output).success).toBe(true);
   });
@@ -89,13 +85,16 @@ describe("outputs", () => {
       ok: true,
       draft: {
         draftId: "draft-7f3a9c",
-        template: "smart-dca-plus",
-        aiModel: "deepseek/deepseek-v4.1-flash-1017",
+        summary: "Draft: Smart DCA+ · 0.50/trade · 2.00/day · 7 days · total budget 14 USDC + 2.80 USDC AI + 25 HBAR",
+        template: "Smart DCA+",
+        aiModel: "DeepSeek V4.1 Flash",
+        maxPerOperation: "0.50",
+        dailyCap: "2.00",
+        days: 7,
+        budgetUsdc: "14",
+        budgetAiUsdc: "2.80",
+        budgetHbar: "25",
         rules: ruleset,
-        rulesHash: RULES_HASH,
-        durationDays: 7,
-        totalBudget: { saucerUsdc: "14000000", circleUsdc: "2800000", hbar: "2500000000" },
-        card: "Draft: Smart DCA+ · 0.50/trade · 2.00/day · 7 days · total budget 14 USDC + 2.80 USDC AI + 25 HBAR",
         expiresAt: "2026-12-05T09:00:00Z",
       },
     };
@@ -110,20 +109,23 @@ describe("outputs", () => {
     expect(FleetPlanOutputSchema.safeParse(noRecommendation).success).toBe(true);
   });
 
-  it("fleet_stop: the order, the vault call and the allowances", () => {
-    const output = { ok: true, agent: "dca-1", state: "stopped", order: hcsRef, vaultTx: txRef, allowancesZeroed: true, allowanceTxs: [txRef, txRef] };
-    expect(FleetStopOutputSchema.safeParse(output).success).toBe(true);
+  it("an order: its two proofs, as the panel reads them (hcs, vault, message)", () => {
+    const paused = { ok: true, agent: "dca-1", state: "paused", hcs: HCS_LINK, vault: VAULT_LINK, message: "Paused · HCS ✓ · vault ✓" };
+    expect(FLEET_TOOLS.fleet_pause.output.safeParse(paused).success).toBe(true);
+    const stopped = { ...paused, state: "stopped", message: "Stopped · allowances set to 0", allowancesZeroed: true, allowanceLinks: [VAULT_LINK] };
+    expect(FleetStopOutputSchema.safeParse(stopped).success).toBe(true);
   });
 
   it("fleet_test_vault: the refusal and its link", () => {
     const output = {
       ok: true,
       agent: "dca-1",
-      order: hcsRef,
+      hcs: HCS_LINK,
+      vault: "https://hashscan.io/testnet/transaction/0.0.7019501-1796458800-000000000",
       outcome: "refused",
       refusedBy: "vault",
-      tx: txRef,
       reason: "refused by vault: over daily cap",
+      message: "Refused by vault: 200 > daily cap",
     };
     expect(FleetTestVaultOutputSchema.safeParse(output).success).toBe(true);
   });

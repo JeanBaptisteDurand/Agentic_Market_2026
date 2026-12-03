@@ -35,8 +35,19 @@ describe("GET /api/fleet", () => {
     }
   });
 
-  it("accepts the panel's own fallback source, and an empty fleet", () => {
+  it("uses the sub-field names the panel reads", () => {
+    const agent = FleetAgentSchema.parse(fleetAgent);
+    expect(Object.keys(agent.budget!.tokens[0]!)).toEqual(["tokenId", "symbol", "spentToday", "dailyCap", "maxPerOperation", "allowanceLeft"]);
+    expect(Object.keys(agent.host!)).toEqual(["account", "admittedAt", "expiresAt", "admissionLink"]);
+    expect(Object.keys(agent.lastAction!)).toEqual(["text", "at", "link"]);
+  });
+
+  it("accepts the panel's own fallback source, an empty fleet, a Sentinel row and a paused row", () => {
     expect(FleetResponseSchema.safeParse({ ...fleetResponse, source: "mirror node", agents: [] }).success).toBe(true);
+    const sentinel = { ...fleetAgent, name: "sentinel-1", template: "Sentinel", aiModel: null, vault: null, budget: null, watching: ["dca-1"] };
+    expect(FleetAgentSchema.safeParse(sentinel).success).toBe(true);
+    const paused = { ...fleetAgent, state: "paused", pausedBy: "sentinel", alerts: [{ kind: "other", text: "Paused by the Sentinel: oracles differ by 18%" }] };
+    expect(FleetAgentSchema.safeParse(paused).success).toBe(true);
   });
 
   it("strips unknown fields, so a newer indexer does not break an older panel", () => {
@@ -49,36 +60,38 @@ describe("GET /api/fleet", () => {
     const bad = [
       { ...fleetAgent, state: "no-agent" },
       { ...fleetAgent, lastAction: { ...fleetAgent.lastAction, text: "x".repeat(61) } },
-      { ...fleetAgent, lastAction: { ...fleetAgent.lastAction, url: "https://hashscan.io/testnet/transaction/0.0.7019501@1796457605.000000000" } },
+      { ...fleetAgent, lastAction: { ...fleetAgent.lastAction, link: "https://hashscan.io/testnet/transaction/0.0.7019501@1796457605.000000000" } },
       { ...fleetAgent, budget: { ...fleetAgent.budget, hbarBalance: 24.12 } },
+      { ...fleetAgent, budget: { ...fleetAgent.budget, hbarBalance: "2412000000n" } },
       { ...fleetAgent, account: "0x9a3e0f7c41d2b8e6a5c4b3d2e1f0a9b8c7d6e5f4" },
+      { ...fleetAgent, pausedBy: "guardian" },
     ];
     for (const agent of bad) expect(FleetAgentSchema.safeParse(agent).success).toBe(false);
   });
 });
 
-describe("GET /api/agents/:id", () => {
+describe("GET /api/agents/<name>?owner=<0.0.x>", () => {
   it("parses the example: the fleet row plus rules, journal, refusals, approvals and links", () => {
     const parsed = AgentDetailSchema.parse(agentDetail);
-    expect(parsed.rules?.matches).toBe(true);
+    expect(parsed.rulesHash).toBe(parsed.policyHash);
     expect(parsed.journal).toHaveLength(2);
-    expect(parsed.refusals[0]?.test).toBe(true);
+    expect(parsed.refusals[0]?.isTest).toBe(true);
   });
 
-  it("keeps at most 20 journal lines", () => {
-    const journal = Array.from({ length: 21 }, (_, i) => ({ ...agentDetail.journal[0]!, sequence: i + 1 }));
+  it("keeps at most 20 journal lines, each with a decision", () => {
+    const journal = Array.from({ length: 21 }, () => agentDetail.journal[0]!);
     expect(AgentDetailSchema.safeParse({ ...agentDetail, journal }).success).toBe(false);
+    expect(AgentDetailSchema.safeParse({ ...agentDetail, journal: [{ ...agentDetail.journal[0]!, decision: "" }] }).success).toBe(false);
   });
 
-  it("refuses rules that are not in the normalized form", () => {
-    const rules = { ...agentDetail.rules, json: { ...agentDetail.rules.json, recipients: [...agentDetail.rules.json.recipients].reverse() } };
-    expect(AgentDetailSchema.safeParse({ ...agentDetail, rules }).success).toBe(false);
+  it("refuses rules that are not in the vault's format", () => {
+    expect(AgentDetailSchema.safeParse({ ...agentDetail, rules: { ...agentDetail.rules, tokens: [] } }).success).toBe(false);
   });
 });
 
 describe("GET /api/templates", () => {
   it("parses the example", () => {
-    expect(TemplatesResponseSchema.parse(templatesResponse).templates[0]?.name).toBe("Smart DCA+");
+    expect(TemplatesResponseSchema.parse(templatesResponse).templates[0]?.sentence).toContain("buys HBAR");
   });
 
   it("allows a template without AI or a live agent", () => {
