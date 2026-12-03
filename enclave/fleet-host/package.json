@@ -13,6 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@am/cli": "workspace:*",
     "@am/enclave-kit": "workspace:*",
     "@am/sdk": "workspace:*",
     "@hiero-ledger/sdk": "2.91.0",
@@ -20,6 +21,6 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@am/cli": "workspace:*"
+    "@am/gateway": "workspace:*"
   }
 }
