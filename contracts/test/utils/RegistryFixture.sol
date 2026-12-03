@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.28;
+
+import {Test} from "forge-std/Test.sol";
+import {EnclaveRegistry} from "../../src/EnclaveRegistry.sol";
+import {MockDcapVerifier} from "../mocks/MockDcapVerifier.sol";
+import {TdxOutputBuilder} from "./TdxOutputBuilder.sol";
+
+/// @notice Deploys an EnclaveRegistry with a production system image allowed, a route C verifier key and a
+/// mock DCAP verifier, and offers helpers to allow images and admit keys by route A or route C.
+abstract contract RegistryFixture is Test {
+    EnclaveRegistry internal registry;
+    MockDcapVerifier internal dcap;
+    address internal platform = makeAddr("platform");
+    address internal operator = makeAddr("operator");
+    address internal verifierSigner;
+    uint256 internal verifierPk;
+
+    // System image measurements (stand-ins for dstack 0.6.6 production, measured at test S3).
+    bytes internal mrTd;
+    bytes internal rtMr0;
+    bytes internal rtMr1;
+    bytes internal rtMr2;
+    bytes32 internal osId;
+    // An old "dev" image: never in osAllowed (I14).
+    bytes internal devMrTd;
+    bytes internal devRtMr1;
+    bytes internal devRtMr2;
+
+    bytes32 internal composeHash = sha256("app-compose.json of our gateway");
+    bytes32 internal devBoxComposeHash = sha256("same compose plus a dev-box service");
+
+    function setUp() public virtual {
+        mrTd = m48("mrtd dstack-0.6.6");
+        rtMr0 = m48("rtmr0 tdx.small");
+        rtMr1 = m48("rtmr1 dstack-0.6.6 kernel");
+        rtMr2 = m48("rtmr2 dstack-0.6.6 cmdline and initrd");
+        devMrTd = m48("mrtd dstack-dev-0.5.12");
+        devRtMr1 = m48("rtmr1 dstack-dev-0.5.12");
+        devRtMr2 = m48("rtmr2 dstack-dev-0.5.12");
+
+        (verifierSigner, verifierPk) = makeAddrAndKey("route C verifier");
+        registry = new EnclaveRegistry(platform);
+        dcap = new MockDcapVerifier();
+        vm.startPrank(platform);
+        registry.setDcapVerifier(address(dcap));
+        registry.setVerifier(verifierSigner, true);
+        osId = registry.allowOs(mrTd, rtMr1, rtMr2);
+        vm.stopPrank();
+        vm.warp(1_764_900_000); // Thursday 2026-12-03 evening, roughly
+    }
+
+    /// @notice A 48-byte measurement derived from a label.
+    function m48(string memory label) internal pure returns (bytes memory) {
+        return abi.encodePacked(keccak256(bytes(label)), bytes16(keccak256(abi.encodePacked(label, "#"))));
+    }
+
+    function hpkeOf(address key) internal pure returns (bytes32) {
+        return keccak256(abi.encodePacked("hpke public key of", key));
+    }
+
+    function allowRole(string memory role, bytes32 compose) internal returns (bytes32 imageId) {
+        vm.prank(platform);
+        imageId = registry.allowImage(role, mrTd, rtMr0, rtMr1, rtMr2, compose);
+    }
+
+    // ---------------------------------------------------------------- route A
+
+    function tdFields(address key, string memory role, bytes32 compose)
+        internal
+        view
+        returns (TdxOutputBuilder.Fields memory f)
+    {
+        f.quoteVersion = 4;
+        f.bodyType = 2;
+        f.tcbStatus = 0;
+        f.fmspc = bytes6(hex"90c06f000000");
+        f.tdAttributes = bytes8(hex"0000001000000000");
+        f.mrTd = mrTd;
+        f.mrConfigId = TdxOutputBuilder.configIdV1(compose);
+        f.rtMr0 = rtMr0;
+        f.rtMr1 = rtMr1;
+        f.rtMr2 = rtMr2;
+        f.rtMr3 = m48("rtmr3 runtime events");
+        f.reportDataHead = registry.reportDataFor(key, hpkeOf(key), role);
+    }
+
+    /// @notice Registers `f` as the verified output of a quote and returns that quote.
+    function quoteFor(TdxOutputBuilder.Fields memory f) internal returns (bytes memory quote) {
+        quote = abi.encodePacked("tdx quote #", keccak256(abi.encode(f.reportDataHead, f.mrConfigId, f.tcbStatus, f.mrTd)));
+        dcap.setResult(quote, true, TdxOutputBuilder.output(f));
+    }
+
+    function admitA(address key, string memory role, bytes32 compose) internal returns (uint64 expiresAt) {
+        bytes memory quote = quoteFor(tdFields(key, role, compose));
+        vm.prank(operator);
+        expiresAt = registry.admit(quote, role, key, hpkeOf(key));
+    }
+
+    // ---------------------------------------------------------------- route C
+
+    function attested(address key, string memory role, bytes32 imageId)
+        internal
+        view
+        returns (EnclaveRegistry.AttestedAdmission memory a)
+    {
+        a.key = key;
+        a.role = role;
+        a.hpkeKey = hpkeOf(key);
+        a.imageId = imageId;
+        a.quoteHash = keccak256(abi.encodePacked("raw quote on HCS of", key));
+        a.hcsTopic = 7_001_001;
+        a.hcsSequence = 42;
+        a.expiresAt = uint64(block.timestamp + 8 days);
+    }
+
+    function signAdmission(EnclaveRegistry.AttestedAdmission memory a, uint256 pk) internal view returns (bytes memory) {
+        bytes32 digest =
+            keccak256(abi.encodePacked("\x19\x01", registry.domainSeparator(), registry.admissionStructHash(a)));
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk, digest);
+        return abi.encodePacked(r, s, v);
+    }
+
+    function admitC(address key, string memory role, bytes32 imageId) internal returns (uint64) {
+        EnclaveRegistry.AttestedAdmission memory a = attested(key, role, imageId);
+        bytes memory sig = signAdmission(a, verifierPk);
+        vm.prank(operator);
+        return registry.admitAttested(a, sig);
+    }
+}
