@@ -40,7 +40,7 @@ contract ReceiptVotesTest is RegistryFixture {
         r.skillVersion = "1.0.0";
         r.payer = payer;
         r.amount = amount;
-        r.payment = "0.0.5005-1764900000-123456789";
+        r.payment = "0.0.5005-1796320800-123456789";
         r.requestHash = keccak256("request");
         r.responseHash = keccak256("response");
         r.timestamp = uint64(block.timestamp);

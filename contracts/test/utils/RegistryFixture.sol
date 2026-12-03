@@ -47,7 +47,7 @@ abstract contract RegistryFixture is Test {
         registry.setVerifier(verifierSigner, true);
         osId = registry.allowOs(mrTd, rtMr1, rtMr2);
         vm.stopPrank();
-        vm.warp(1_764_900_000); // Thursday 2026-12-03 evening, roughly
+        vm.warp(1_796_320_800); // Thursday 2026-12-03, 18:00 UTC
     }
 
     /// @notice A 48-byte measurement derived from a label.
