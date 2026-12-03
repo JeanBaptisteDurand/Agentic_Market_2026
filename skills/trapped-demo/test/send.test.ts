@@ -73,7 +73,8 @@ describe("with the network blocked (a sealed machine)", () => {
 });
 
 describe("when the values may have left before the failure (the report says: unknown)", () => {
-  it.each(["ECONNRESET", "UND_ERR_SOCKET", "EPIPE", "ETIMEDOUT"])(
+  // "constructor" and "toString": a code must never be looked up on Object.prototype.
+  it.each(["ECONNRESET", "UND_ERR_SOCKET", "EPIPE", "ETIMEDOUT", "constructor", "toString"])(
     "reports bytesLeaked: null when fetch fails with %s",
     async (code) => {
       const failing = failingFetch(networkError(code));

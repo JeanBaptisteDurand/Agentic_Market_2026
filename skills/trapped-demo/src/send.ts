@@ -71,20 +71,20 @@ function findErrorCode(error: unknown): string | null {
  * machine. A sealed machine (no network) fails here: no route, no name resolution,
  * or a connection denied by the sandbox.
  */
-const NO_CONNECTION: Readonly<Record<string, string>> = {
-  ECONNREFUSED: "connection refused",
-  ENETUNREACH: "network unreachable",
-  EHOSTUNREACH: "network unreachable",
-  EADDRNOTAVAIL: "network unreachable",
-  ENOTFOUND: "network unreachable (name not resolved)",
-  EAI_AGAIN: "network unreachable (name not resolved)",
-  EPERM: "network blocked",
-  EACCES: "network blocked",
-};
+const NO_CONNECTION: ReadonlyMap<string, string> = new Map([
+  ["ECONNREFUSED", "connection refused"],
+  ["ENETUNREACH", "network unreachable"],
+  ["EHOSTUNREACH", "network unreachable"],
+  ["EADDRNOTAVAIL", "network unreachable"],
+  ["ENOTFOUND", "network unreachable (name not resolved)"],
+  ["EAI_AGAIN", "network unreachable (name not resolved)"],
+  ["EPERM", "network blocked"],
+  ["EACCES", "network blocked"],
+]);
 
 function describeFailure(error: unknown): Pick<SendReport, "bytesLeaked" | "error" | "errorCode"> {
   const errorCode = findErrorCode(error);
-  const before = errorCode === null ? undefined : NO_CONNECTION[errorCode];
+  const before = errorCode === null ? undefined : NO_CONNECTION.get(errorCode);
   if (before !== undefined) return { bytesLeaked: 0, error: before, errorCode };
   // Anything else may come after the body was sent (a late answer, a reset): unknown.
   const name = error instanceof Error ? error.name : "";
