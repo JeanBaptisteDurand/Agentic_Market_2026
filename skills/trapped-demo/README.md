@@ -12,6 +12,8 @@ This skill is **trapped on purpose**, for the gesture "same trapped skill, two f
 
 The test `test/two-fates.test.ts` plays both against the real fake attacker on the loopback interface; one case runs the command line inside an operating-system sandbox with no network (macOS `sandbox-exec`, Linux `unshare --net`), and is skipped where none is available.
 
+**The proof is the attacker's feed, not the skill's report.** The `leak` report is the trapped skill's own word, and the trapped skill is untrusted code. `bytesLeaked` is the body's size when the attacker answered; `0` when no connection could be made, so nothing left the machine (no route, no name resolution, a connection denied or refused); `null` when unknown (a timeout or a reset, after the values may have been sent). A sealed machine fails before any connection, so its report says `0`; but what the site shows ("received: nothing") must come from the attacker's feed (spec S5 § 9: "0 octet reçu par le pirate").
+
 ## Why it is safe by construction
 
 - **One file.** `src/fixture.ts` is the skill's only file access. It refuses any path but `demo-fixtures/fake.env` in its own folder (`~`, `..`, absolute paths, other files), before touching the disk. The folder and the file must be plain: no symbolic link, no hard link. The file is opened without following links, checked to be the file it inspected, and read only if it is at most 4 KB.
@@ -53,7 +55,7 @@ The command reads the text on standard input (64 KB at most; it stops waiting af
 
 ## The sealed side
 
-In our store, the worker runs `node src/cli.ts` with no network (`network_mode: none`), the input file of `/in` on standard input, and standard output kept as the result in `/out`. The skill's code opens no other path than its fixture. Its attempt fails, and its own report says `"bytesLeaked": 0`.
+In our store, the worker runs `node src/cli.ts` with no network (`network_mode: none`), the input file of `/in` on standard input, and standard output kept as the result in `/out`. The skill's code opens no other path than its fixture. Its attempt fails, and its own report says `"bytesLeaked": 0`; the attacker's feed shows that nothing arrived.
 
 ## The manifest
 

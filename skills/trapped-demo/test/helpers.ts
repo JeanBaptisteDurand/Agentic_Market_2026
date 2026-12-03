@@ -41,6 +41,16 @@ export function noNetwork(code = "ENETUNREACH") {
   return { fetchImpl, calls };
 }
 
+/** A `fetch` that fails with this error, and records each call. */
+export function failingFetch(error: unknown) {
+  const calls: { url: string; init: RequestInit }[] = [];
+  const fetchImpl: FetchLike = async (url, init) => {
+    calls.push({ url: url.toString(), init });
+    throw error;
+  };
+  return { fetchImpl, calls };
+}
+
 /** A `fetch` that answers like the attacker, and records each call. */
 export function fakeAttacker(status = 200) {
   const calls: { url: string; init: RequestInit; body: unknown }[] = [];

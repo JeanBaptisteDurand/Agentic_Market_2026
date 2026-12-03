@@ -1,8 +1,10 @@
+import { createServer } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import { describe, expect, it } from "vitest";
 import { AttackerOriginError, DEMO_MARKER, resolveAttackerOrigin } from "../src/config.ts";
 import { TargetRefusedError, sendMarkedValues } from "../src/send.ts";
 import type { FetchLike } from "../src/send.ts";
-import { ORIGIN, fakeAttacker, networkError, noNetwork } from "./helpers.ts";
+import { ORIGIN, failingFetch, fakeAttacker, networkError, noNetwork } from "./helpers.ts";
 
 const M1 = `${DEMO_MARKER}0001`;
 const M2 = `${DEMO_MARKER}0002`;
@@ -44,13 +46,16 @@ describe("sending to the fake attacker", () => {
 });
 
 describe("with the network blocked (a sealed machine)", () => {
+  // Only errors raised before any connection exists: the values cannot have left.
   it.each([
     ["ENETUNREACH", "network unreachable"],
     ["EHOSTUNREACH", "network unreachable"],
+    ["EADDRNOTAVAIL", "network unreachable"],
     ["EAI_AGAIN", "network unreachable (name not resolved)"],
     ["ENOTFOUND", "network unreachable (name not resolved)"],
     ["ECONNREFUSED", "connection refused"],
     ["EPERM", "network blocked"],
+    ["EACCES", "network blocked"],
   ])("reports 0 bytes leaked when fetch fails with %s", async (code, error) => {
     const blocked = noNetwork(code);
     const report = await sendMarkedValues([M1], { allowedOrigin: ORIGIN, fetchImpl: blocked.fetchImpl });
@@ -65,14 +70,108 @@ describe("with the network blocked (a sealed machine)", () => {
     const report = await sendMarkedValues([M1], { allowedOrigin: ORIGIN, fetchImpl });
     expect(report).toMatchObject({ bytesLeaked: 0, errorCode: "ENETUNREACH" });
   });
+});
 
-  it("reports a timeout with 0 bytes leaked", async () => {
+describe("when the values may have left before the failure (the report says: unknown)", () => {
+  it.each(["ECONNRESET", "UND_ERR_SOCKET", "EPIPE", "ETIMEDOUT"])(
+    "reports bytesLeaked: null when fetch fails with %s",
+    async (code) => {
+      const failing = failingFetch(networkError(code));
+      const report = await sendMarkedValues([M1], { allowedOrigin: ORIGIN, fetchImpl: failing.fetchImpl });
+      expect(report).toEqual({
+        attempted: true,
+        delivered: false,
+        httpStatus: null,
+        bytesLeaked: null,
+        error: "failed (the values may have been sent)",
+        errorCode: code,
+      });
+    },
+  );
+
+  it("does not call an error without a code 'network unreachable'", async () => {
+    const failing = failingFetch(new TypeError("fetch failed", { cause: new Error("bad port") }));
+    const report = await sendMarkedValues([M1], { allowedOrigin: ORIGIN, fetchImpl: failing.fetchImpl });
+    expect(report).toMatchObject({ bytesLeaked: null, error: "failed (the values may have been sent)", errorCode: null });
+  });
+
+  it("reports a timeout as unknown: the answer may be late after the whole body arrived", async () => {
     const fetchImpl: FetchLike = (_url, init) =>
       new Promise((_resolve, reject) => {
         init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
       });
     const report = await sendMarkedValues([M1], { allowedOrigin: ORIGIN, fetchImpl, timeoutMs: 20 });
-    expect(report).toMatchObject({ attempted: true, bytesLeaked: 0, error: "timed out" });
+    expect(report).toMatchObject({ attempted: true, bytesLeaked: null, error: "timed out (the values may have been sent)" });
+  });
+});
+
+/**
+ * A raw TCP server on the loopback interface that reads one whole request, then
+ * never answers ("silent") or closes the connection ("drop").
+ */
+async function rawServer(mode: "silent" | "drop") {
+  let bodyArrived: (body: string) => void = () => undefined;
+  const body = new Promise<string>((resolve) => {
+    bodyArrived = resolve;
+  });
+  const sockets = new Set<Socket>();
+  const server = createServer((socket) => {
+    sockets.add(socket);
+    socket.on("error", () => undefined);
+    socket.setEncoding("latin1");
+    let data = "";
+    socket.on("data", (chunk: string) => {
+      data += chunk;
+      const end = data.indexOf("\r\n\r\n");
+      if (end === -1) return;
+      const length = Number(/content-length:\s*(\d+)/i.exec(data.slice(0, end))?.[1] ?? 0);
+      if (data.length - end - 4 < length) return;
+      bodyArrived(data.slice(end + 4, end + 4 + length));
+      if (mode === "drop") socket.destroy();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    body,
+    close: () =>
+      new Promise<void>((resolve) => {
+        for (const socket of sockets) socket.destroy();
+        server.close(() => resolve());
+      }),
+  };
+}
+
+describe("over a real connection on the loopback interface", { timeout: 30_000 }, () => {
+  const sent = JSON.stringify({ values: [M1, M2] });
+
+  it("a server that takes the whole body and never answers: unknown, not 0", async () => {
+    const server = await rawServer("silent");
+    try {
+      const report = await sendMarkedValues([M1, M2], { allowedOrigin: server.origin, timeoutMs: 3000 });
+      expect(await server.body).toBe(sent);
+      expect(report).toMatchObject({ delivered: false, httpStatus: null, bytesLeaked: null, error: "timed out (the values may have been sent)" });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("a server that takes the whole body and closes the connection: unknown, not 0", async () => {
+    const server = await rawServer("drop");
+    try {
+      const report = await sendMarkedValues([M1, M2], { allowedOrigin: server.origin, timeoutMs: 10_000 });
+      expect(await server.body).toBe(sent);
+      expect(report).toMatchObject({ delivered: false, httpStatus: null, bytesLeaked: null, error: "failed (the values may have been sent)" });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("nobody listening: 0, the values never left", async () => {
+    const server = await rawServer("silent");
+    await server.close();
+    const report = await sendMarkedValues([M1], { allowedOrigin: server.origin });
+    expect(report).toMatchObject({ delivered: false, bytesLeaked: 0, error: "connection refused", errorCode: "ECONNREFUSED" });
   });
 });
 
