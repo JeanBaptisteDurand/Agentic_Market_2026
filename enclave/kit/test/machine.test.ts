@@ -258,6 +258,27 @@ describe("x402 on a sealed call", () => {
     expect(dup.status).toBe(402);
   });
 
+  it("answers 402 without settling when the payer cannot be looked up, and takes the same payment once it can", async () => {
+    const { calls, routes } = echoRoutes();
+    const t = await machineWith(routes);
+    await t.boot();
+    const lookup = t.payers.evmAddressOf.bind(t.payers);
+    t.payers.evmAddressOf = async () => {
+      throw new Error("mirror node unreachable");
+    };
+    const first = await sealInnerRequest(t.machine.keys.hpke.publicKey, { path: "/paid-echo", body: {} });
+    const { header } = payFor(await post(t.machine, first.message));
+    const a = await sealInnerRequest(t.machine.keys.hpke.publicKey, { path: "/paid-echo", body: {} });
+    expect((await post(t.machine, a.message, { "payment-signature": header })).status).toBe(402);
+    expect(calls.paid).toBe(0);
+    expect(t.facilitator.settled).toHaveLength(0);
+    t.payers.evmAddressOf = lookup;
+    const b = await sealInnerRequest(t.machine.keys.hpke.publicKey, { path: "/paid-echo", body: {} });
+    const paid = await post(t.machine, b.message, { "payment-signature": header });
+    expect(paid.status).toBe(200);
+    expect((await b.openResponse(new Uint8Array(await paid.arrayBuffer()))).receipt?.receipt.payer).toBe("0x5b38da6a701c568545dcfcb03fcb875f56beddc4");
+  });
+
   it("accepts the X-PAYMENT header name too, and refuses an invalid payment", async () => {
     const { calls, routes } = echoRoutes();
     const t = await machineWith(routes);

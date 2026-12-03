@@ -3,7 +3,7 @@
  * its EVM address (lowercase), because `ReceiptVotes` checks `payer == msg.sender`; a ledger line
  * names it by its account (the indexer classes revenues by account). The mirror node links both.
  */
-import { createMirrorNodeClient, fromLongZeroAddress, isEntityId, toLongZeroAddress, type MirrorNodeClient } from "@am/sdk";
+import { createMirrorNodeClient, fromLongZeroAddress, isEntityId, type MirrorNodeClient } from "@am/sdk";
 
 export type PayerIdentity = {
   /** The payer's Hedera account, `0.0.x`. */
@@ -31,9 +31,12 @@ export function createPayerDirectory(options: { mirror?: MirrorNodeClient } = {}
 }
 
 /**
- * Both names of a payer from what the facilitator gave (`0.0.x` or `0x…`). A failed lookup of an
- * account's alias falls back to its long-zero address; an EVM address whose account cannot be
- * found gives null (no ledger line can name it).
+ * Both names of a payer from what the facilitator gave (`0.0.x` or `0x…`). The mirror node gives an
+ * account's EVM address (its ECDSA alias, or its long-zero address when it has none). A failed or
+ * empty lookup gives null, never a guess: a receipt naming the long-zero address of an account
+ * that has an alias could not be voted on (`ReceiptVotes` checks `payer == msg.sender`), and its
+ * credit proofs would never match. The caller answers 402 before any settlement; only real
+ * answers are cached.
  */
 export async function resolvePayer(raw: string, directory: PayerDirectory): Promise<PayerIdentity | null> {
   let resolved = caches.get(directory);
@@ -52,7 +55,7 @@ export async function resolvePayer(raw: string, directory: PayerDirectory): Prom
     } catch {
       evm = null;
     }
-    identity = { accountId: raw, evmAddress: (evm ?? toLongZeroAddress(raw)).toLowerCase() as `0x${string}` };
+    identity = evm !== null && /^0x[0-9a-fA-F]{40}$/.test(evm) ? { accountId: raw, evmAddress: evm.toLowerCase() as `0x${string}` } : null;
   } else if (/^0x[0-9a-fA-F]{40}$/.test(raw)) {
     const longZero = fromLongZeroAddress(raw);
     let accountId = longZero;
