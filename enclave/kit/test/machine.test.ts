@@ -1,6 +1,8 @@
 import { DEFAULT_HPKE_INFO, decodeHcsMessage, hashBody, LedgerLineMessageSchema, receiptHash, sealRequest, verifyReceipt } from "@am/sdk";
 import { decodePaymentRequiredHeader } from "@x402/core/http";
 import { afterEach, describe, expect, it } from "vitest";
+import { keccak256, recoverAddress } from "viem";
+import { hostKitOf } from "../src/hostKit.ts";
 import { createMachineKeys } from "../src/keys.ts";
 import type { Machine, SealedRoute } from "../src/machine.ts";
 import { responseHashOf, sealInnerRequest, SEALED_AAD } from "../src/sealed.ts";
@@ -281,5 +283,69 @@ describe("keys never leave the machine", () => {
     const all = [...texts, ...lines].join("\n").toLowerCase();
     expect(lines.length).toBeGreaterThan(3);
     for (const secret of forbidden) expect(all).not.toContain(secret.toLowerCase());
+  });
+});
+
+describe("the operator, the renewal and the verdict after a lapse", () => {
+  it("names its operator on EnclaveRegistry with its own key once admitted, and only when it differs", async () => {
+    const operator = "0x00000000000000000000000000000000000a11ce";
+    const t = await machineWith({}, { admitted: true, config: { operator } });
+    await t.boot();
+    expect(t.registry.sets).toEqual([operator]);
+    expect(t.machine.state.operatorNamed).toBe(operator);
+    const again = await machineWith({}, { admitted: true, config: { operator } });
+    again.registry.operator = operator;
+    await again.boot();
+    expect(again.registry.sets).toEqual([]);
+    const none = await machineWith({}, { admitted: true });
+    await none.boot();
+    expect(none.registry.sets).toEqual([]);
+  });
+
+  it("serves a new quote over the same REPORTDATA on POST /attestation/renew, at most once a minute", async () => {
+    let now = 1_796_900_000_000;
+    const t = await machineWith({}, { now: () => now });
+    type Doc = { quote: string; address: string; hpkePublicKey: string; reportData: string };
+    const before = (await (await t.machine.app.request("/attestation")).json()) as Doc;
+    const renewed = await t.machine.app.request("/attestation/renew", { method: "POST" });
+    expect(renewed.status).toBe(200);
+    const after = (await renewed.json()) as Doc;
+    expect(after.quote).not.toBe(before.quote);
+    expect(after).toMatchObject({ address: before.address, hpkePublicKey: before.hpkePublicKey, reportData: before.reportData, role: "inference" });
+    expect(((await (await t.machine.app.request("/attestation")).json()) as Doc).quote).toBe(after.quote);
+    const tooSoon = await t.machine.app.request("/attestation/renew", { method: "POST" });
+    expect(tooSoon.status).toBe(429);
+    expect(tooSoon.headers.get("retry-after")).toBe("60");
+    now += 60_000;
+    expect((await t.machine.app.request("/attestation/renew", { method: "POST" })).status).toBe(200);
+  });
+
+  it("answers its ERC-8004 verdict again when it is admitted again after a lapse", async () => {
+    const t = await machineWith({}, { admitted: true });
+    await t.boot();
+    expect(t.erc8004.answers).toHaveLength(1);
+    t.admission.admitted = false;
+    await t.machine.admission.refresh();
+    t.admission.admitted = true;
+    await t.machine.admission.refresh();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(t.erc8004.answers).toHaveLength(2);
+    expect(t.erc8004.answers[1]).toEqual(t.erc8004.answers[0]);
+  });
+});
+
+describe("the fleet host's kit", () => {
+  it("gives the admitted key's digest signer, the admitted HPKE pair and the /attestation document", async () => {
+    const t = await machineWith({}, { role: "fleet-host" });
+    const kit = hostKitOf(t.machine);
+    const hash = keccak256(new TextEncoder().encode("a birth certificate digest"));
+    const signature = await kit.identity.sign({ hash });
+    expect((await recoverAddress({ hash, signature })).toLowerCase()).toBe(t.machine.keys.address);
+    expect(kit.identity.address).toBe(t.machine.keys.address);
+    expect(kit.hpke).toBe(t.machine.keys.hpke);
+    const doc = await kit.attestation.document();
+    expect(doc).toEqual(await (await t.machine.app.request("/attestation")).json());
+    expect(doc).toMatchObject({ role: "fleet-host", hpkePublicKey: t.machine.keys.hpkePublicKey });
+    expect(JSON.stringify(kit)).not.toContain(Buffer.from(t.machine.keys.privateKeyBytesForHederaSdk()).toString("hex"));
   });
 });

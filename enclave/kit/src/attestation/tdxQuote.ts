@@ -109,6 +109,8 @@ export type FakeQuoteInput = {
   mrConfigId?: Hex;
   reportData: Uint8Array;
   debug?: boolean;
+  /** The header's 20 bytes of user data (a counter makes each fake quote unique, as real ones are). */
+  userData?: Uint8Array;
 };
 
 const filled = (byte: number, length: number): Uint8Array => new Uint8Array(length).fill(byte);
@@ -126,6 +128,7 @@ export function buildFakeTdxQuote(input: FakeQuoteInput): Uint8Array {
     const bytes = value === undefined ? fallback : typeof value === "string" ? hexToBytes(value) : value;
     out.set(bytes, HEADER_LENGTH + offset);
   };
+  if (input.userData) out.set(input.userData.subarray(0, 20), 28);
   if (input.debug) out[HEADER_LENGTH + 120] = 1;
   put(136, input.mrTd, filled(0xa1, 48));
   put(184, input.mrConfigId, new Uint8Array(48));

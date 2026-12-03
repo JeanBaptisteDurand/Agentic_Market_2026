@@ -7,7 +7,7 @@ import { decodePaymentRequiredHeader, encodePaymentSignatureHeader } from "@x402
 import type { FacilitatorClient } from "@x402/core/server";
 import type { PaymentPayload, PaymentRequirements, SettleResponse, SupportedResponse, VerifyResponse } from "@x402/core/types";
 import { BRAND } from "@am/sdk";
-import type { AdmissionReader } from "./admission.ts";
+import type { AdmissionReader, RegistryOperatorOps } from "./admission.ts";
 import type { TeeAttester } from "./attestation/evidence.ts";
 import { createMockAttester } from "./attestation/mock.ts";
 import type { Erc8004Ops } from "./erc8004.ts";
@@ -134,6 +134,23 @@ export function createMockAdmission(admitted = false): AdmissionReader & { admit
   return self;
 }
 
+/** `EnclaveRegistry.operatorOf` / `setOperator` in memory. */
+export function createMockRegistryOperator(): RegistryOperatorOps & { operator: string | null; sets: string[] } {
+  const self = {
+    operator: null as string | null,
+    sets: [] as string[],
+    async operatorOf() {
+      return self.operator;
+    },
+    async setOperator(operator: string) {
+      self.sets.push(operator);
+      self.operator = operator.toLowerCase();
+      return { txHash: `0x${"0".repeat(63)}4` as `0x${string}` };
+    },
+  };
+  return self;
+}
+
 /** The ERC-8004 registries in memory: the registering key owns the identity and is its agent wallet. */
 export function createMockErc8004(options: { firstAgentId?: bigint; owner?: string } = {}): Erc8004Ops & {
   registered: string[];
@@ -201,6 +218,7 @@ export type TestMachine = {
   hedera: MockHedera;
   admission: ReturnType<typeof createMockAdmission>;
   erc8004: ReturnType<typeof createMockErc8004>;
+  registry: ReturnType<typeof createMockRegistryOperator>;
   payers: PayerDirectory;
   /** Runs the boot (funding, ledger topic, admission, identity) to its end. */
   boot(): Promise<void>;
@@ -213,6 +231,7 @@ export async function createTestMachine(options: TestMachineOptions = {}): Promi
   const hedera = createMockHedera({ funded: options.funded ?? true });
   const admission = createMockAdmission(options.admitted ?? true);
   const erc8004 = createMockErc8004({ owner: keys.address });
+  const registry = createMockRegistryOperator();
   const payers = createMockPayers();
   const log = createLogger({ sink: options.logSink ?? (() => {}) });
   const machine = await Machine.create(
@@ -231,6 +250,7 @@ export async function createTestMachine(options: TestMachineOptions = {}): Promi
       hedera,
       admission,
       erc8004,
+      registry,
       payments: new PaymentGate({ facilitators, payTo: () => machine.payTo, log }),
       payers,
       log,
@@ -244,6 +264,7 @@ export async function createTestMachine(options: TestMachineOptions = {}): Promi
     hedera,
     admission,
     erc8004,
+    registry,
     payers,
     async boot() {
       await machine.start();

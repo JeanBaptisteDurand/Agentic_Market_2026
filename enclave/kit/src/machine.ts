@@ -9,18 +9,25 @@
  * 4. first transaction: create `ledger-<agent>` with the machine key as submit key (completes
  *    the account), then write the 25 HBAR as the machine's HBAR cost;
  * 5. wait for `EnclaveRegistry.isAdmitted(address, role)`: no paid call before (503);
- * 6. register the ERC-8004 identity (P0), then ask for the "tee-attestation" verdict (P1).
+ * 6. name its operator on `EnclaveRegistry` (`setOperator`, signed by the machine key) when
+ *    `operator` is set: sending an admission gives no right, the key or the platform names who
+ *    may revoke it;
+ * 7. register the ERC-8004 identity (P0), then ask for the "tee-attestation" verdict (P1); after a
+ *    lapse (a verdict withdrawn by `withdrawValidation`), a new admission answers it again.
  *
- * Routes of the kit: `GET /health`, `GET /attestation`, `GET /.well-known/agent-registration.json`,
- * `POST /sealed/v1`. A role adds its sealed routes (`sealedRoute`) and its clear routes (`app`).
+ * A quote admits once (either route): a renewal needs a new one. `POST /attestation/renew` asks
+ * dstack for a new quote over the same REPORTDATA (same keys, same role), at most once a minute.
+ *
+ * Routes of the kit: `GET /health`, `GET /attestation`, `POST /attestation/renew`,
+ * `GET /.well-known/agent-registration.json`, `POST /sealed/v1`. A role adds its sealed routes (`sealedRoute`) and its clear routes (`app`).
  * Every paid call: payment (credit or x402) → work → settlement → signed receipt → one ledger
  * line (I9). Logs hold sizes, durations and codes, never content.
  */
 import { BRAND, ledgerLineFromReceipt, type SignedReceipt } from "@am/sdk";
 import { Hono, type Context } from "hono";
 import { keccak256, type Hex } from "viem";
-import { AdmissionWatch, type AdmissionReader } from "./admission.ts";
-import { attestationDocument, proveMachine, type MachineProof } from "./attestation/document.ts";
+import { AdmissionWatch, type AdmissionReader, type RegistryOperatorOps } from "./admission.ts";
+import { attestationDocument, ProofError, proveMachine, type MachineProof } from "./attestation/document.ts";
 import type { TeeAttester } from "./attestation/evidence.ts";
 import { registrationFile, validationRequestHash, type Erc8004Ops } from "./erc8004.ts";
 import type { HederaOps } from "./hedera.ts";
@@ -88,6 +95,10 @@ export type MachineConfig = {
   pollMs?: { funding?: number; admission?: number; retry?: number };
   /** Run the ERC-8004 steps (P0 identity, P1 verdict); default true when `publicUrl` is set. */
   registerIdentity?: boolean;
+  /** The operator to name on `EnclaveRegistry` (`setOperator`) once admitted; none: nobody but the platform and the key may revoke it. */
+  operator?: string | null;
+  /** Least time between two new quotes asked by `POST /attestation/renew` (ms); default 60 s. */
+  renewProofMinIntervalMs?: number;
 };
 
 export type MachineDeps = {
@@ -96,6 +107,8 @@ export type MachineDeps = {
   hedera: HederaOps;
   admission: AdmissionReader;
   erc8004: Erc8004Ops | null;
+  /** `operatorOf` / `setOperator` on `EnclaveRegistry`, signed by the machine key (null: not named). */
+  registry?: RegistryOperatorOps | null;
   payments: PaymentGate;
   payers: PayerDirectory;
   log: Logger;
@@ -108,6 +121,8 @@ export type MachineState = {
   erc8004AgentId: bigint | null;
   validationRequestHash: Hex | null;
   fundingRecorded: boolean;
+  /** The operator named on `EnclaveRegistry` by this machine (null until done). */
+  operatorNamed: string | null;
 };
 
 const json = (status: number, body: unknown, headers: Record<string, string> = {}): Response =>
@@ -118,11 +133,12 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 export class Machine {
   readonly config: MachineConfig;
   readonly keys: MachineKeys;
-  readonly proof: MachineProof;
+  #proof: MachineProof;
+  #lastRenewAt = 0;
   readonly ledger: Ledger;
   readonly admission: AdmissionWatch;
   readonly app: Hono;
-  readonly state: MachineState = { account: null, ledgerTopic: null, erc8004AgentId: null, validationRequestHash: null, fundingRecorded: false };
+  readonly state: MachineState = { account: null, ledgerTopic: null, erc8004AgentId: null, validationRequestHash: null, fundingRecorded: false, operatorNamed: null };
   readonly #deps: MachineDeps;
   readonly #routes = new Map<string, SealedRoute>();
   readonly #inFlight = new Map<string, number>();
@@ -133,7 +149,7 @@ export class Machine {
   private constructor(config: MachineConfig, deps: MachineDeps, proof: MachineProof) {
     this.config = config;
     this.keys = deps.keys;
-    this.proof = proof;
+    this.#proof = proof;
     this.#deps = deps;
     this.#now = deps.now ?? Date.now;
     this.#replays = new ReplayGuard({ now: this.#now });
@@ -152,7 +168,25 @@ export class Machine {
       now: this.#now,
       log: deps.log,
     });
+    this.admission.onAdmitted(() => void this.#answerAgain());
     this.app = this.#buildApp();
+  }
+
+  /** The proof served now (REPORTDATA bound to the keys and role, the quote). */
+  get proof(): MachineProof {
+    return this.#proof;
+  }
+
+  /**
+   * Asks the TEE for a new quote over the same REPORTDATA (a quote admits once: a renewal needs a
+   * new one). Same keys, same role; the new quote is checked like the first before it is served.
+   */
+  async renewProof(): Promise<MachineProof> {
+    const proof = await proveMachine(this.keys, this.config.role, this.#deps.attester);
+    if (keccak256(proof.evidence.quote) === keccak256(this.#proof.evidence.quote)) throw new ProofError("the TEE gave the same quote again");
+    this.#proof = proof;
+    this.#deps.log.info("machine.proof.renewed", { role: this.config.role });
+    return proof;
   }
 
   /** Steps 1 and 2: the proof is asked and checked before anything is served. */
@@ -225,8 +259,41 @@ export class Machine {
     this.admission.start();
     await this.admission.untilAdmitted();
     if (this.#stopped) return;
-    // 6. the ERC-8004 identity (P0), then the verdict (P1)
+    // 6. the operator, named by the key itself
+    await this.#nameOperator(retry);
+    // 7. the ERC-8004 identity (P0), then the verdict (P1)
     await this.#registerIdentity(retry);
+  }
+
+  async #nameOperator(retry: number): Promise<void> {
+    const { registry, log } = this.#deps;
+    const operator = this.config.operator?.toLowerCase() ?? null;
+    if (!registry || operator === null) return;
+    for (let attempt = 0; !this.#stopped && attempt < 10; attempt++) {
+      try {
+        if ((await registry.operatorOf(this.keys.address)) !== operator) await registry.setOperator(operator);
+        this.state.operatorNamed = operator;
+        log.info("machine.operator.named", { operator });
+        return;
+      } catch {
+        log.warn("machine.operator.failed");
+        await sleep(retry);
+      }
+    }
+  }
+
+  /** A new admission after a lapse: the ERC-8004 verdict (withdrawn meanwhile, maybe) is answered again. */
+  async #answerAgain(): Promise<void> {
+    const { erc8004, log } = this.#deps;
+    const requestHash = this.state.validationRequestHash;
+    const registry = this.config.enclaveRegistry;
+    if (!erc8004 || !registry || requestHash === null || this.#stopped) return;
+    try {
+      await erc8004.answerValidation({ enclaveRegistry: registry, requestHash, role: this.config.role });
+      log.info("machine.erc8004.verdict", { requestHash, again: true });
+    } catch {
+      log.warn("machine.erc8004.verdict.failed");
+    }
   }
 
   async #registerIdentity(retry: number): Promise<void> {
@@ -295,6 +362,19 @@ export class Machine {
       }),
     );
     app.get("/attestation", (c) => c.json(this.attestation()));
+    app.post("/attestation/renew", async (c) => {
+      const minInterval = this.config.renewProofMinIntervalMs ?? 60_000;
+      const wait = this.#lastRenewAt + minInterval - this.#now();
+      if (wait > 0) return json(429, { error: "a new quote was asked less than a minute ago" }, { "retry-after": String(Math.ceil(wait / 1000)) });
+      this.#lastRenewAt = this.#now();
+      try {
+        await this.renewProof();
+      } catch {
+        this.#deps.log.warn("machine.proof.renew.failed");
+        return json(503, { error: "the TEE gave no new quote; try again later" });
+      }
+      return c.json(this.attestation());
+    });
     app.get("/.well-known/agent-registration.json", (c) => c.json(this.registration()));
     app.post(SEALED_PATH, (c) => this.#sealed(c));
     return app;

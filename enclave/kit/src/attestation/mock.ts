@@ -39,6 +39,8 @@ export function createMockAttester(options: MockAttesterOptions = {}): TeeAttest
         ...options.measurements,
         mrConfigId: options.bindComposeInMrConfigId === false ? undefined : mrConfigIdFor(composeHash),
         reportData: padded,
+        // each quote differs, as real ones do (their ECDSA signature is randomized): a quote admits once
+        userData: new Uint8Array(new Uint32Array([state.calls]).buffer),
       });
       const raw = encode({
         version: 1,

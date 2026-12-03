@@ -9,6 +9,7 @@
  * | `PUBLIC_URL` | none | the machine's public URL (agentURI, 402 resources); without it, no ERC-8004 step |
  * | `IMAGE_VERSION` | `dev` | shown in `/attestation` |
  * | `ENCLAVE_REGISTRY` | none | `EnclaveRegistry`'s address; without it the machine is never admitted (fail closed) |
+ * | `MACHINE_OPERATOR` | none | the operator the machine names on `EnclaveRegistry` once admitted (`setOperator`, may revoke it) |
  * | `HEDERA_JSON_RPC_URL` | Hashio | the first JSON-RPC relay |
  * | `HEDERA_JSON_RPC_BACKUP_URL` | none | a keyed backup relay (secret: encrypted env only) |
  * | `MIRROR_NODE_URL` | testnet mirror | reads |
@@ -21,7 +22,7 @@ import { createServer } from "node:http";
 import { createJsonRpcClient, createMirrorNodeClient, HEDERA_TESTNET, serverRelays } from "@am/sdk";
 import { serve } from "@hono/node-server";
 import { z } from "zod";
-import { createAdmissionReader, type AdmissionReader } from "./admission.ts";
+import { createAdmissionReader, createRegistryOperatorOps, type AdmissionReader } from "./admission.ts";
 import { createDstackAttester } from "./attestation/dstack.ts";
 import { createMockAttester } from "./attestation/mock.ts";
 import { createErc8004Ops } from "./erc8004.ts";
@@ -39,6 +40,7 @@ export const MachineEnvSchema = z.object({
   PUBLIC_URL: z.url({ protocol: /^https?$/ }).optional(),
   IMAGE_VERSION: z.string().min(1).max(64).default("dev"),
   ENCLAVE_REGISTRY: Address.optional(),
+  MACHINE_OPERATOR: Address.optional(),
   HEDERA_JSON_RPC_URL: z.url().default(HEDERA_TESTNET.hashioUrl),
   HEDERA_JSON_RPC_BACKUP_URL: z.url().optional(),
   MIRROR_NODE_URL: z.url().default(HEDERA_TESTNET.mirrorNodeUrl),
@@ -61,7 +63,7 @@ export function readMachineEnv(env: Record<string, string | undefined> = process
 
 /** A machine with its real edges: dstack, Hedera (hiero SDK and mirror node), the relays, the facilitators. */
 export async function createMachineFromEnv(
-  config: Omit<MachineConfig, "publicUrl" | "imageVersion" | "enclaveRegistry">,
+  config: Omit<MachineConfig, "publicUrl" | "imageVersion" | "enclaveRegistry" | "operator">,
   env: MachineEnv,
   log: Logger,
 ): Promise<Machine> {
@@ -78,14 +80,16 @@ export async function createMachineFromEnv(
   const mirror = createMirrorNodeClient({ baseUrl: env.MIRROR_NODE_URL });
   let machine: Machine | null = null;
   const payments = new PaymentGate({ facilitators: facilitatorsFromUrls(env.FACILITATOR_URLS), payTo: () => machine?.payTo ?? null, log });
+  const rpcUrls = relays.map((r) => (typeof r === "string" ? r : r.url));
   machine = await Machine.create(
-    { ...config, publicUrl: env.PUBLIC_URL ?? null, imageVersion: env.IMAGE_VERSION, enclaveRegistry: env.ENCLAVE_REGISTRY ?? null },
+    { ...config, publicUrl: env.PUBLIC_URL ?? null, imageVersion: env.IMAGE_VERSION, enclaveRegistry: env.ENCLAVE_REGISTRY ?? null, operator: env.MACHINE_OPERATOR ?? null },
     {
       keys,
       attester,
       hedera: createHederaOps({ keys, mirrorBaseUrl: env.MIRROR_NODE_URL }),
       admission,
-      erc8004: createErc8004Ops({ keys, rpcUrls: relays.map((r) => (typeof r === "string" ? r : r.url)) }),
+      erc8004: createErc8004Ops({ keys, rpcUrls }),
+      registry: env.ENCLAVE_REGISTRY ? createRegistryOperatorOps({ keys, rpcUrls, enclaveRegistry: env.ENCLAVE_REGISTRY }) : null,
       payments,
       payers: createPayerDirectory({ mirror }),
       log,

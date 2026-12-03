@@ -5,7 +5,9 @@
  * admitted" (an expired or revoked admission must stop the selling too).
  */
 import { ENCLAVE_REGISTRY_READ_ABI, type JsonRpcClient } from "@am/sdk";
-import { decodeFunctionResult, encodeFunctionData, type Hex } from "viem";
+import { createPublicClient, createWalletClient, decodeFunctionResult, encodeFunctionData, fallback, http, parseAbi, type Hex } from "viem";
+import { hederaTestnet } from "viem/chains";
+import type { MachineKeys } from "./keys.ts";
 import type { Logger } from "./log.ts";
 import { silentLogger } from "./log.ts";
 
@@ -20,6 +22,45 @@ export function createAdmissionReader(options: { rpc: JsonRpcClient; enclaveRegi
       const data = encodeFunctionData({ abi: ENCLAVE_REGISTRY_READ_ABI, functionName: "isAdmitted", args: [address as Hex, role] });
       const result = await options.rpc.ethCall({ to: options.enclaveRegistry, data });
       return decodeFunctionResult({ abi: ENCLAVE_REGISTRY_READ_ABI, functionName: "isAdmitted", data: result });
+    },
+  };
+}
+
+/**
+ * The key's operator on `EnclaveRegistry` (contracts README, "Machine operators"): sending an
+ * admission gives no right; the operator that may revoke the key is named by the platform or by
+ * the key itself with `setOperator(key, operator)`. The machine names the one of its
+ * `MACHINE_OPERATOR` setting, signed by its own key, once admitted.
+ */
+export interface RegistryOperatorOps {
+  /** `operatorOf(key)` (null when none). */
+  operatorOf(key: string): Promise<string | null>;
+  /** `setOperator(this machine's key, operator)`, sent by the machine key. */
+  setOperator(operator: string): Promise<{ txHash: Hex }>;
+}
+
+export const ENCLAVE_REGISTRY_OPERATOR_ABI = parseAbi([
+  "function operatorOf(address key) view returns (address)",
+  "function setOperator(address key, address operator)",
+]);
+
+/** The real one: viem through the JSON-RPC relays, the transaction signed by the machine key. */
+export function createRegistryOperatorOps(options: { keys: MachineKeys; rpcUrls: readonly string[]; enclaveRegistry: string }): RegistryOperatorOps {
+  if (options.rpcUrls.length === 0) throw new Error("at least one JSON-RPC relay is needed");
+  const transport = fallback(options.rpcUrls.map((url) => http(url, { timeout: 60_000 })));
+  const publicClient = createPublicClient({ chain: hederaTestnet, transport });
+  const walletClient = createWalletClient({ account: options.keys.account, chain: hederaTestnet, transport });
+  const registry = options.enclaveRegistry as Hex;
+  return {
+    async operatorOf(key) {
+      const operator = await publicClient.readContract({ address: registry, abi: ENCLAVE_REGISTRY_OPERATOR_ABI, functionName: "operatorOf", args: [key as Hex] });
+      return /^0x0{40}$/i.test(operator) ? null : operator.toLowerCase();
+    },
+    async setOperator(operator) {
+      const txHash = await walletClient.writeContract({ address: registry, abi: ENCLAVE_REGISTRY_OPERATOR_ABI, functionName: "setOperator", args: [options.keys.address, operator as Hex] });
+      const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash, timeout: 120_000 });
+      if (receipt.status !== "success") throw new Error("setOperator reverted");
+      return { txHash };
     },
   };
 }
@@ -42,6 +83,7 @@ export class AdmissionWatch {
   #readAt = 0;
   #timer: ReturnType<typeof setTimeout> | null = null;
   #waiters: Array<() => void> = [];
+  #listeners: Array<() => void> = [];
 
   constructor(options: AdmissionWatchOptions) {
     this.#options = {
@@ -63,9 +105,11 @@ export class AdmissionWatch {
     try {
       const admitted = await this.#options.reader.isAdmitted(this.#options.address, this.#options.role);
       if (admitted !== this.#admitted) this.#options.log.info(admitted ? "admission.admitted" : "admission.not-admitted", { role: this.#options.role });
+      const becameAdmitted = admitted && !this.#admitted;
       this.#admitted = admitted;
       this.#readAt = this.#options.now();
       if (admitted) for (const resolve of this.#waiters.splice(0)) resolve();
+      if (becameAdmitted) for (const listener of this.#listeners) listener();
     } catch {
       this.#options.log.warn("admission.read.failed", { role: this.#options.role });
     }
@@ -86,6 +130,11 @@ export class AdmissionWatch {
   stop(): void {
     if (this.#timer) clearTimeout(this.#timer);
     this.#timer = null;
+  }
+
+  /** Called each time a reading turns "not admitted" into "admitted" (the first admission, a renewal after a lapse). */
+  onAdmitted(listener: () => void): void {
+    this.#listeners.push(listener);
   }
 
   /** Resolves once the machine is admitted. */
