@@ -173,14 +173,17 @@ export type MachinesResponse = z.infer<typeof MachinesResponseSchema>;
  * - `ours`: the platform, the operator, the faucet, our machines and test agents, the 5 team accounts;
  * - `funded-by-us`: an address our faucet served (up to the USDC given), the demo button's account;
  * - `external`: anyone else;
- * - `mixed`: a payment partly beyond what our faucet gave that address.
+ * - `mixed`: a payment partly beyond what our faucet gave that address;
+ * - `unclassified`: a payment that would be `external` or `mixed`, while our list of our own
+ *   accounts is incomplete (it could be a team member's): its external part is not published.
  */
-export const PAYER_CLASSES = ["external", "funded-by-us", "ours", "mixed"] as const;
+export const PAYER_CLASSES = ["external", "funded-by-us", "ours", "mixed", "unclassified"] as const;
 export const PayerClassSchema = z.enum(PAYER_CLASSES);
 export type PayerClass = z.infer<typeof PayerClassSchema>;
 
 export const RevenueSplitSchema = z.object({
-  external: TokenAmountSchema,
+  /** Null while the classification is incomplete (I12: no external figure before our accounts are all listed). */
+  external: TokenAmountSchema.nullable(),
   fundedByUs: TokenAmountSchema,
   ours: TokenAmountSchema,
 });
@@ -323,7 +326,7 @@ export const SkillVotesSchema = z.object({
 export const SkillCreatorSchema = z.object({
   address: LowercaseAddressSchema,
   account: EntityIdSchema.nullable(),
-  /** Not one of our accounts (null while its account is not resolved). */
+  /** Not one of our accounts (null while its account is not resolved, or while our list of our accounts is incomplete). */
   external: z.boolean().nullable(),
 });
 

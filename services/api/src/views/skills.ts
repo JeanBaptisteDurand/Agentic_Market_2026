@@ -39,6 +39,8 @@ export type SkillsInput = {
   creatorAccounts: ReadonlyMap<string, string | null>;
   /** Our accounts (team, platform…): a creator among them is not external. */
   ours: ReadonlyMap<string, string>;
+  /** Our list of our accounts is complete (I12): until it is, no creator is called external. */
+  classificationComplete: boolean;
   manifests: ManifestStore;
 };
 
@@ -142,7 +144,7 @@ export function buildSkills(input: SkillsInput): SkillsBuild {
       creator: {
         address: latest.creator,
         account: creatorAccount,
-        external: creatorAccount === null ? null : !input.ours.has(creatorAccount),
+        external: creatorAccount === null ? null : input.ours.has(creatorAccount) ? false : input.classificationComplete ? true : null,
       },
       publishedAt: tsIso(latest.published.timestamp),
       updatedAt: tsIso((latest.statusEvent ?? latest.published).timestamp),

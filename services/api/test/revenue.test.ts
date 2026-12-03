@@ -42,8 +42,20 @@ describe("GET /api/revenue (I12: external, funded by us, ours)", () => {
     const revenue = RevenueResponseSchema.parse((await s.get("/api/revenue")).json);
     expect(revenue.classification.complete).toBe(false);
     expect(revenue.classification.missing).toEqual(["team accounts (1 of 5)", "platform account", "operator account", "demo button account"]);
-    // Without the demo button's account, its payment would look external: the site shows the warning.
-    expect(Number(revenue.totals.external)).toBeGreaterThan(0.1);
+    // Without the demo button's account, its payment would look external: no external figure is served.
+    expect(revenue.totals.external).toBeNull();
+    expect(revenue.totals.total).toBe("0.53");
+    expect(revenue.agents.every((a) => a.revenue.external === null)).toBe(true);
+    const ledger = LedgerResponseSchema.parse((await s.get("/api/ledger?kind=revenue&limit=500")).json);
+    expect(ledger.agents.every((a) => a.revenue.external === null)).toBe(true);
+    expect(ledger.lines.every((l) => l.split === null || l.split.external === null)).toBe(true);
+    const classes = new Set(ledger.lines.map((l) => l.payerClass));
+    expect(classes.has("external")).toBe(false);
+    expect(classes.has("mixed")).toBe(false);
+    expect(ledger.lines.find((l) => l.counterparty === ID.demoRunner)?.payerClass).toBe("unclassified");
+    // A team member not yet listed is not called an outside creator either.
+    const skills = (await s.get("/api/skills")).json as { skills: Array<{ creator: { external: boolean | null } }> };
+    expect(skills.skills.some((x) => x.creator.external === true)).toBe(false);
   });
 });
 

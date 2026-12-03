@@ -300,7 +300,7 @@ export class Indexer implements IndexerView {
         if (!m.ledgerTopic || !(m.role === "inference" || m.role.startsWith("skill:"))) return [];
         return [{ machine: m, ledgerTopic: m.ledgerTopic, messages: this.topicStreams.get(m.ledgerTopic)?.messages ?? [] }];
       });
-      const build = buildLedgers(sealed, rules);
+      const build = buildLedgers(sealed, rules, missing.length === 0);
       build.rows = keepValid(build.rows, LedgerRowSchema, issues, "ledger line");
       build.agents = keepValid(build.agents, LedgerAgentSchema, issues, "ledger");
       const classification = ClassificationSchema.parse(
@@ -357,6 +357,7 @@ export class Indexer implements IndexerView {
         rowsByTopic,
         creatorAccounts: creators,
         ours,
+        classificationComplete: missing.length === 0,
         manifests: this.manifests,
       });
       skills.list.skills = keepValid(skills.list.skills, SkillListItemSchema, issues, "skill");

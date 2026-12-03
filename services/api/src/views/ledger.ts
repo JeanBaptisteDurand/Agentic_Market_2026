@@ -7,7 +7,7 @@ import { LedgerLineMessageSchema, hashscanTopicUrl, hashscanTransactionUrl, isDa
 import type { TopicMessage } from "../chain.ts";
 import { classifyRevenue, totals, type ClassifiedRevenue, type PayerRules } from "../classify.ts";
 import { HBAR_DECIMALS, USDC_DECIMALS, fmtAmount, fmtSignedAmount, unixToIso } from "../format.ts";
-import type { Classification, LedgerAgent, LedgerRow, Machine, RevenueResponse } from "../schemas.ts";
+import type { Classification, LedgerAgent, LedgerRow, Machine, PayerClass, RevenueResponse } from "../schemas.ts";
 
 export type SealedAgentInput = {
   machine: Machine;
@@ -35,7 +35,12 @@ export function sealedAgentName(role: string): string {
 
 const decimalsOf = (asset: LedgerLine["asset"]): number => (asset === "HBAR" ? HBAR_DECIMALS : USDC_DECIMALS);
 
-export function buildLedgers(sealed: readonly SealedAgentInput[], rules: PayerRules): LedgerBuild {
+/**
+ * `complete`: our list of our own accounts is complete (I12). While it is not, a payment that
+ * looks external could be a team member's: no external figure is published (null), and such a
+ * line's class is `unclassified`.
+ */
+export function buildLedgers(sealed: readonly SealedAgentInput[], rules: PayerRules, complete: boolean): LedgerBuild {
   const parsed: ParsedLine[] = [];
   const invalid = new Map<string, number>();
   for (const s of sealed) {
@@ -64,6 +69,10 @@ export function buildLedgers(sealed: readonly SealedAgentInput[], rules: PayerRu
     rules,
   );
 
+  const external = (amount: bigint): string | null => (complete ? fmtAmount(amount, USDC_DECIMALS) : null);
+  const classOf = (c: ClassifiedRevenue): PayerClass =>
+    !complete && (c.payerClass === "external" || c.payerClass === "mixed") ? "unclassified" : c.payerClass;
+
   const rows: LedgerRow[] = parsed.map((p) => {
     const c = classified.get(`${p.ledgerTopic}/${p.sequence}`);
     const line = p.line;
@@ -74,9 +83,9 @@ export function buildLedgers(sealed: readonly SealedAgentInput[], rules: PayerRu
       amount: fmtAmount(BigInt(line.amount), decimalsOf(line.asset)),
       asset: line.asset,
       counterparty: line.counterparty,
-      payerClass: c ? c.payerClass : null,
+      payerClass: c ? classOf(c) : null,
       split: c
-        ? { external: fmtAmount(c.external, USDC_DECIMALS), fundedByUs: fmtAmount(c.fundedByUs, USDC_DECIMALS), ours: fmtAmount(c.ours, USDC_DECIMALS) }
+        ? { external: external(c.external), fundedByUs: fmtAmount(c.fundedByUs, USDC_DECIMALS), ours: fmtAmount(c.ours, USDC_DECIMALS) }
         : null,
       vendor: line.vendor ?? null,
       txId: line.txId,
@@ -103,7 +112,7 @@ export function buildLedgers(sealed: readonly SealedAgentInput[], rules: PayerRu
       account: s.machine.account,
       machineVerified: s.machine.verified,
       revenue: {
-        external: fmtAmount(revenue.external, USDC_DECIMALS),
+        external: external(revenue.external),
         fundedByUs: fmtAmount(revenue.fundedByUs, USDC_DECIMALS),
         ours: fmtAmount(revenue.ours, USDC_DECIMALS),
         total: fmtAmount(revenue.total, USDC_DECIMALS),
@@ -121,7 +130,7 @@ export function buildLedgers(sealed: readonly SealedAgentInput[], rules: PayerRu
   // The agents that earn from others first (video-cut, the hero of "Most Profitable Agent", leads when it does).
   agents.sort(
     (a, b) =>
-      Number(b.revenue.external) - Number(a.revenue.external) ||
+      Number(b.revenue.external ?? 0) - Number(a.revenue.external ?? 0) ||
       Number(b.revenue.total) - Number(a.revenue.total) ||
       a.name.localeCompare(b.name),
   );
@@ -133,7 +142,7 @@ export function buildLedgers(sealed: readonly SealedAgentInput[], rules: PayerRu
     classified,
     revenue: {
       totals: {
-        external: fmtAmount(all.external, USDC_DECIMALS),
+        external: external(all.external),
         fundedByUs: fmtAmount(all.fundedByUs, USDC_DECIMALS),
         ours: fmtAmount(all.ours, USDC_DECIMALS),
         total: fmtAmount(all.total, USDC_DECIMALS),
