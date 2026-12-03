@@ -200,6 +200,34 @@ describe("the 7 states, from public data (spec S7 § 5)", () => {
   });
 });
 
+describe("the host (only a verified host is shown as the agent's)", () => {
+  it("drops a revoked host and says so in an alert, never as verified", async () => {
+    const s = await start();
+    const registry = { id: ID.registry, address: toLongZeroAddress(ID.registry) };
+    s.world.mirror.addEvent(registry, ABIS.EnclaveRegistry, "EnclaveRevoked", { key: KEYS.host.address, by: KEYS.platform.address }, ts(NOW - 120));
+    await s.indexer.refresh();
+    const agent = FleetResponseSchema.parse((await s.get(`/api/fleet?owner=${ID.owner}`)).json).agents[0]!;
+    expect(agent.host).toBeNull();
+    expect(agent.state).toBe("error");
+    expect(agent.alerts[0]).toMatchObject({ kind: "other", text: "Its host's admission is revoked" });
+    expect(agentGroup(agent.state, agent.alerts)).toBe("to-check");
+    const detail = AgentDetailSchema.parse((await s.get(`/api/agents/dca-1?owner=${ID.owner}`)).json);
+    expect(detail.host).toBeNull();
+    expect(detail.links.hostAdmission).toBeNull();
+  });
+
+  it("drops an expired host", async () => {
+    const s = await start();
+    s.setNow(1797066200 + 60); // after the host's admission ends (and the vault's end: the agent is stopped)
+    await s.indexer.refresh();
+    const agent = FleetResponseSchema.parse((await s.get(`/api/fleet?owner=${ID.owner}`)).json).agents[0]!;
+    expect(agent.state).toBe("stopped");
+    expect(agent.host).toBeNull();
+    expect(agent.alerts.some((a) => a.kind === "other" && a.text === "Its host's admission is expired")).toBe(true);
+    expect(agent.alerts.some((a) => a.kind === "host-expiring")).toBe(false);
+  });
+});
+
 describe("incremental reads", () => {
   it("adds a new journal message on the next refresh, once", async () => {
     const s = await start();

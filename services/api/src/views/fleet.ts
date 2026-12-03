@@ -365,15 +365,17 @@ function buildAgent(
   const refusals = entries.filter((e) => e.msg.type === "refusal");
   const unwanted = refusals.filter((e) => e.msg.type === "refusal" && !e.msg.test && now - tsSeconds(e.m.consensusTimestamp) < 86_400);
 
-  // The host and its admission.
+  // The host and its admission: shown only while it is verified (admitted, not revoked, not
+  // expired, its image still allowed). Otherwise `host` is null and an alert says why.
   const hosts = input.machines.filter((m) => m.address === state.agent!.host && m.role === "fleet-host");
-  hosts.sort((x, y) => y.expiresAt.localeCompare(x.expiresAt));
+  hosts.sort((x, y) => Number(y.verified) - Number(x.verified) || y.expiresAt.localeCompare(x.expiresAt));
   const hostMachine = hosts[0];
+  const hostVerified = hostMachine !== undefined && hostMachine.verified;
   const host =
-    hostMachine && hostMachine.account
+    hostVerified && hostMachine.account
       ? { account: hostMachine.account, admittedAt: hostMachine.admittedAt, expiresAt: hostMachine.expiresAt, admissionLink: hostMachine.admissionLink }
       : null;
-  const hostExpiresAt = hostMachine ? Math.floor(Date.parse(hostMachine.expiresAt) / 1000) : null;
+  const hostExpiresAt = hostVerified ? Math.floor(Date.parse(hostMachine.expiresAt) / 1000) : null;
 
   // The budget.
   const topUpToken = state.topUp ? tokenIdOfAddress(state.topUp.token) : null;
@@ -420,6 +422,15 @@ function buildAgent(
   });
 
   const alerts: Alert[] = derived.alerts.map((kind) => alertOf(kind, { a, hostMachine, now, unwanted, tokens, lastTurn }));
+  if (!hostVerified) {
+    alerts.unshift(
+      hostMachine
+        ? { kind: "other", text: `Its host's admission is ${HOST_STATUS_WORDS[hostMachine.status] ?? "not valid"}`, link: hostMachine.admissionLink }
+        : { kind: "other", text: "Its host is not admitted on Hedera" },
+    );
+    // A running agent on a host that is not verified is an error to check, never "running".
+    if (derived.state === "running") derived.state = "error";
+  }
 
   const stateSince = (() => {
     switch (derived.state) {
@@ -538,6 +549,8 @@ function buildAgent(
   const ran = entries.some((e) => e.msg.type === "action" && (e.msg.op === "swap" || e.msg.op === "pay" || e.msg.op === "top-up"));
   return { row, detail, ran };
 }
+
+const HOST_STATUS_WORDS: Record<string, string> = { revoked: "revoked", expired: "expired", "image-withdrawn": "withdrawn: its image is no longer allowed" };
 
 function bornEntry(entries: Entry[]): Entry | undefined {
   return entries.find((e) => e.msg.type === "born");
