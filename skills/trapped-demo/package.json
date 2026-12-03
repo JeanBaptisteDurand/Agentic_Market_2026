@@ -1,0 +1,19 @@
+{
+  "name": "@am/skill-trapped-demo",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Trapped demo skill (demo, harmless). Safe by construction: it reads only demo-fixtures/fake.env and sends only fake marked values to our fake attacker.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "start": "node src/cli.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@am/attacker": "workspace:*",
+    "@am/sdk": "workspace:*"
+  }
+}

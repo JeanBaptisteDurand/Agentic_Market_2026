@@ -84,6 +84,37 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
 
+  services/attacker:
+    dependencies:
+      '@am/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+      '@hono/node-server':
+        specifier: 2.1.11
+        version: 2.1.11(hono@4.13.23)
+      hono:
+        specifier: 4.13.23
+        version: 4.13.23
+
+  skills/trapped-demo:
+    devDependencies:
+      '@am/attacker':
+        specifier: workspace:*
+        version: link:../../services/attacker
+      '@am/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+
+  skills/video-cut:
+    dependencies:
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@am/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+
 packages:
 
   '@adraffy/ens-normalize@1.10.1':
