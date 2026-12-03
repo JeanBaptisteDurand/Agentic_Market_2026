@@ -1,0 +1,6 @@
+packages:
+  - packages/*
+  - services/*
+  - enclave/*
+  - skills/*
+  - web
