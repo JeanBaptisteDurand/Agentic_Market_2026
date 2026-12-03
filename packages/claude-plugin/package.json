@@ -1,0 +1,14 @@
+{
+  "name": "@am/claude-plugin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The Claude Code module: the Online agents pane (mod), the MCP server declaration and the skills (spec S7).",
+  "scripts": {
+    "typecheck": "tsc -p unit/tsconfig.json",
+    "typecheck:mod": "node scripts/typecheck-mod.mjs",
+    "test": "vitest run --dir unit",
+    "test:mod": "${CLAUDE_BIN:-claude} plugin test .",
+    "validate": "${CLAUDE_BIN:-claude} plugin validate ."
+  }
+}

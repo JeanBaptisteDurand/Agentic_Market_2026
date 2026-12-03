@@ -1,0 +1,429 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.28;
+
+import {EnclaveRegistry} from "../src/EnclaveRegistry.sol";
+import {IEnclaveRegistry} from "../src/interfaces/IEnclaveRegistry.sol";
+import {SkillRegistry} from "../src/SkillRegistry.sol";
+import {TdxOutputBuilder} from "./utils/TdxOutputBuilder.sol";
+import {RegistryFixture} from "./utils/RegistryFixture.sol";
+
+contract EnclaveRegistryTest is RegistryFixture {
+    address internal gateway = makeAddr("gateway machine key");
+    string internal constant INFERENCE = "inference";
+
+    // ---------------------------------------------------------------- platform settings
+
+    function test_allowOs_onlyPlatform() public {
+        vm.expectRevert();
+        registry.allowOs(devMrTd, devRtMr1, devRtMr2);
+        assertTrue(registry.osAllowed(osId));
+    }
+
+    function test_allowOs_refusesWrongMeasurementLength() public {
+        vm.prank(platform);
+        vm.expectRevert(bytes("EnclaveRegistry: measurements are 48 bytes"));
+        registry.allowOs(new bytes(32), rtMr1, rtMr2);
+    }
+
+    function test_allowImage_onlyPlatform() public {
+        vm.prank(operator);
+        vm.expectRevert();
+        registry.allowImage(INFERENCE, mrTd, rtMr0, rtMr1, rtMr2, composeHash);
+    }
+
+    function test_allowImage_emitsAndRecordsSystemImage() public {
+        bytes32 expected = registry.computeImageId(mrTd, rtMr0, rtMr1, rtMr2, composeHash);
+        vm.expectEmit(address(registry));
+        emit EnclaveRegistry.ImageAllowed(keccak256(bytes(INFERENCE)), expected, INFERENCE, osId, composeHash);
+        bytes32 imageId = allowRole(INFERENCE, composeHash);
+        assertEq(imageId, expected);
+        assertTrue(registry.imageAllowed(keccak256(bytes(INFERENCE)), imageId));
+        assertEq(registry.osOfImage(imageId), osId);
+    }
+
+    /// I14: the system measurements of a "dev" image are not in osAllowed, so allowImage refuses them.
+    function test_I14_allowImage_refusesDevSystemImage() public {
+        vm.prank(platform);
+        vm.expectRevert(bytes("EnclaveRegistry: system image not allowed"));
+        registry.allowImage(INFERENCE, devMrTd, rtMr0, devRtMr1, devRtMr2, composeHash);
+    }
+
+    /// I14: a machine booted on a "dev" system image is refused by admit, even with an allowed compose.
+    function test_I14_admit_refusesDevSystemImage() public {
+        allowRole(INFERENCE, composeHash);
+        TdxOutputBuilder.Fields memory f = tdFields(gateway, INFERENCE, composeHash);
+        f.mrTd = devMrTd;
+        f.rtMr1 = devRtMr1;
+        f.rtMr2 = devRtMr2;
+        bytes memory quote = quoteFor(f);
+        vm.expectRevert(bytes("EnclaveRegistry: system image not allowed"));
+        registry.admit(quote, INFERENCE, gateway, hpkeOf(gateway));
+    }
+
+    /// I14 on dstack 0.6: a `dev-box` (SSH) changes the compose hash, which is not an allowed image: refused.
+    function test_I14_admit_refusesDevBoxCompose() public {
+        allowRole(INFERENCE, composeHash);
+        bytes memory quote = quoteFor(tdFields(gateway, INFERENCE, devBoxComposeHash));
+        vm.expectRevert(bytes("EnclaveRegistry: image not allowed for this role"));
+        registry.admit(quote, INFERENCE, gateway, hpkeOf(gateway));
+    }
+
+    function test_disallowOs_endsAdmissionsOnThatImage() public {
+        allowRole(INFERENCE, composeHash);
+        admitA(gateway, INFERENCE, composeHash);
+        assertTrue(registry.isAdmitted(gateway, INFERENCE));
+        vm.prank(platform);
+        registry.disallowOs(osId);
+        assertFalse(registry.isAdmitted(gateway, INFERENCE));
+        assertTrue(registry.wasAdmitted(gateway, INFERENCE));
+    }
+
+    function test_disallowImage_endsAdmissionsWithThatImage() public {
+        bytes32 imageId = allowRole(INFERENCE, composeHash);
+        admitA(gateway, INFERENCE, composeHash);
+        vm.prank(platform);
+        registry.disallowImage(INFERENCE, imageId);
+        assertFalse(registry.isAdmitted(gateway, INFERENCE));
+    }
+
+    function test_setAcceptedTcbStatuses_neverRevokedOrUnrecognized() public {
+        vm.startPrank(platform);
+        vm.expectRevert(bytes("EnclaveRegistry: revoked or unrecognized TCB status"));
+        registry.setAcceptedTcbStatuses(uint16(1 << 6));
+        vm.expectRevert(bytes("EnclaveRegistry: revoked or unrecognized TCB status"));
+        registry.setAcceptedTcbStatuses(uint16((1 << 0) | (1 << 7)));
+        registry.setAcceptedTcbStatuses(uint16((1 << 0) | (1 << 3)));
+        vm.stopPrank();
+        assertEq(registry.acceptedTcbStatuses(), (1 << 0) | (1 << 3));
+    }
+
+    function test_setValidity_bounds() public {
+        vm.startPrank(platform);
+        vm.expectRevert(bytes("EnclaveRegistry: validity out of range"));
+        registry.setValidity(10 minutes);
+        vm.expectRevert(bytes("EnclaveRegistry: validity out of range"));
+        registry.setValidity(31 days);
+        registry.setValidity(2 days);
+        vm.stopPrank();
+        assertEq(registry.validity(), 2 days);
+    }
+
+    // ---------------------------------------------------------------- route A
+
+    function test_routeA_admit_admitsForTheRole() public {
+        bytes32 imageId = allowRole(INFERENCE, composeHash);
+        bytes memory quote = quoteFor(tdFields(gateway, INFERENCE, composeHash));
+        uint64 expected = uint64(block.timestamp + 8 days);
+        vm.expectEmit(address(registry));
+        emit EnclaveRegistry.EnclaveAdmitted(
+            gateway, keccak256(bytes(INFERENCE)), imageId, INFERENCE, expected, registry.ROUTE_DCAP(), operator
+        );
+        vm.prank(operator);
+        uint64 expiresAt = registry.admit(quote, INFERENCE, gateway, hpkeOf(gateway));
+
+        assertEq(expiresAt, expected);
+        assertTrue(registry.isAdmitted(gateway, INFERENCE));
+        assertTrue(registry.wasAdmitted(gateway, INFERENCE));
+        assertFalse(registry.isAdmitted(gateway, "fleet-host"), "admitted for its role only");
+        IEnclaveRegistry.Admission memory a = registry.admissionOf(gateway, INFERENCE);
+        assertEq(a.imageId, imageId);
+        assertEq(a.hpkeKey, hpkeOf(gateway));
+        assertEq(a.quoteHash, keccak256(quote));
+        assertEq(a.route, registry.ROUTE_DCAP());
+        assertEq(registry.operatorOf(gateway), operator);
+    }
+
+    function test_routeA_admit_acceptsTd15Report() public {
+        allowRole(INFERENCE, composeHash);
+        TdxOutputBuilder.Fields memory f = tdFields(gateway, INFERENCE, composeHash);
+        f.quoteVersion = 5;
+        f.bodyType = 3;
+        registry.admit(quoteFor(f), INFERENCE, gateway, hpkeOf(gateway));
+        assertTrue(registry.isAdmitted(gateway, INFERENCE));
+    }
+
+    function test_routeA_admit_refusesReportDataMismatch() public {
+        allowRole(INFERENCE, composeHash);
+        TdxOutputBuilder.Fields memory f = tdFields(gateway, INFERENCE, composeHash);
+        bytes memory quote = quoteFor(f);
+        vm.expectRevert(bytes("EnclaveRegistry: REPORTDATA does not bind this key"));
+        registry.admit(quote, INFERENCE, makeAddr("someone else"), hpkeOf(gateway));
+        vm.expectRevert(bytes("EnclaveRegistry: REPORTDATA does not bind this key"));
+        registry.admit(quote, INFERENCE, gateway, keccak256("another hpke key"));
+    }
+
+    function test_routeA_admit_refusesAnotherRoleThanTheQuoteBinds() public {
+        allowRole(INFERENCE, composeHash);
+        allowRole("fleet-host", composeHash);
+        bytes memory quote = quoteFor(tdFields(gateway, INFERENCE, composeHash));
+        vm.expectRevert(bytes("EnclaveRegistry: REPORTDATA does not bind this key"));
+        registry.admit(quote, "fleet-host", gateway, hpkeOf(gateway));
+    }
+
+    function test_routeA_admit_refusesImageNotAllowedForRole() public {
+        allowRole("fleet-host", composeHash);
+        bytes memory quote = quoteFor(tdFields(gateway, INFERENCE, composeHash));
+        vm.expectRevert(bytes("EnclaveRegistry: image not allowed for this role"));
+        registry.admit(quote, INFERENCE, gateway, hpkeOf(gateway));
+    }
+
+    function test_routeA_admit_refusesQuoteRejectedByVerifier() public {
+        allowRole(INFERENCE, composeHash);
+        bytes memory quote = hex"040002008100";
+        dcap.setResult(quote, false, bytes("Invalid quote signature"));
+        vm.expectRevert(bytes("EnclaveRegistry: quote rejected: Invalid quote signature"));
+        registry.admit(quote, INFERENCE, gateway, hpkeOf(gateway));
+    }
+
+    function test_routeA_admit_refusesTcbStatusNotAccepted() public {
+        allowRole(INFERENCE, composeHash);
+        TdxOutputBuilder.Fields memory f = tdFields(gateway, INFERENCE, composeHash);
+        f.tcbStatus = 4; // out of date
+        bytes memory quote = quoteFor(f);
+        vm.expectRevert(bytes("EnclaveRegistry: TCB status not accepted"));
+        registry.admit(quote, INFERENCE, gateway, hpkeOf(gateway));
+    }
+
+    function test_routeA_admit_refusesDebugTd() public {
+        allowRole(INFERENCE, composeHash);
+        TdxOutputBuilder.Fields memory f = tdFields(gateway, INFERENCE, composeHash);
+        f.tdAttributes = bytes8(hex"0100001000000000");
+        bytes memory quote = quoteFor(f);
+        vm.expectRevert(bytes("EnclaveRegistry: TD in debug mode"));
+        registry.admit(quote, INFERENCE, gateway, hpkeOf(gateway));
+    }
+
+    function test_routeA_admit_refusesConfigIdWithoutComposeHash() public {
+        allowRole(INFERENCE, composeHash);
+        TdxOutputBuilder.Fields memory f = tdFields(gateway, INFERENCE, composeHash);
+        f.mrConfigId = new bytes(48);
+        bytes memory quote = quoteFor(f);
+        vm.expectRevert(bytes("EnclaveRegistry: no compose hash in MRCONFIGID"));
+        registry.admit(quote, INFERENCE, gateway, hpkeOf(gateway));
+    }
+
+    function test_routeA_admit_refusedWhenRouteIsOff() public {
+        vm.prank(platform);
+        registry.setDcapVerifier(address(0));
+        vm.expectRevert(bytes("EnclaveRegistry: route A is off"));
+        registry.admit(hex"00", INFERENCE, gateway, hpkeOf(gateway));
+    }
+
+    // ---------------------------------------------------------------- route C
+
+    function test_routeC_admitAttested_admitsForTheRole() public {
+        bytes32 imageId = allowRole(INFERENCE, composeHash);
+        EnclaveRegistry.AttestedAdmission memory a = attested(gateway, INFERENCE, imageId);
+        bytes memory sig = signAdmission(a, verifierPk);
+        vm.prank(operator);
+        uint64 expiresAt = registry.admitAttested(a, sig);
+        assertEq(expiresAt, a.expiresAt);
+        assertTrue(registry.isAdmitted(gateway, INFERENCE));
+        IEnclaveRegistry.Admission memory stored = registry.admissionOf(gateway, INFERENCE);
+        assertEq(stored.route, registry.ROUTE_VERIFIER());
+        assertEq(stored.hcsTopic, a.hcsTopic);
+        assertEq(stored.hcsSequence, a.hcsSequence);
+        assertEq(stored.quoteHash, a.quoteHash);
+    }
+
+    function test_routeC_admitAttested_refusesBadSignature() public {
+        bytes32 imageId = allowRole(INFERENCE, composeHash);
+        EnclaveRegistry.AttestedAdmission memory a = attested(gateway, INFERENCE, imageId);
+        (, uint256 strangerPk) = makeAddrAndKey("not a verifier");
+        bytes memory forged = signAdmission(a, strangerPk);
+        vm.expectRevert(bytes("EnclaveRegistry: not signed by an allowed verifier"));
+        registry.admitAttested(a, forged);
+        vm.expectRevert(bytes("EnclaveRegistry: not signed by an allowed verifier"));
+        registry.admitAttested(a, hex"1234");
+    }
+
+    function test_routeC_admitAttested_refusesTamperedAdmission() public {
+        bytes32 imageId = allowRole(INFERENCE, composeHash);
+        EnclaveRegistry.AttestedAdmission memory a = attested(gateway, INFERENCE, imageId);
+        bytes memory sig = signAdmission(a, verifierPk);
+        a.key = makeAddr("attacker key");
+        vm.expectRevert(bytes("EnclaveRegistry: not signed by an allowed verifier"));
+        registry.admitAttested(a, sig);
+    }
+
+    function test_routeC_admitAttested_refusesRemovedVerifier() public {
+        bytes32 imageId = allowRole(INFERENCE, composeHash);
+        EnclaveRegistry.AttestedAdmission memory a = attested(gateway, INFERENCE, imageId);
+        bytes memory sig = signAdmission(a, verifierPk);
+        vm.prank(platform);
+        registry.setVerifier(verifierSigner, false);
+        vm.expectRevert(bytes("EnclaveRegistry: not signed by an allowed verifier"));
+        registry.admitAttested(a, sig);
+    }
+
+    function test_routeC_admitAttested_refusesReplay() public {
+        bytes32 imageId = allowRole(INFERENCE, composeHash);
+        EnclaveRegistry.AttestedAdmission memory a = attested(gateway, INFERENCE, imageId);
+        bytes memory sig = signAdmission(a, verifierPk);
+        vm.startPrank(operator);
+        registry.admitAttested(a, sig);
+        vm.expectRevert(bytes("EnclaveRegistry: admission already used"));
+        registry.admitAttested(a, sig);
+        vm.stopPrank();
+    }
+
+    function test_routeC_admitAttested_refusesBadExpiry() public {
+        bytes32 imageId = allowRole(INFERENCE, composeHash);
+        EnclaveRegistry.AttestedAdmission memory a = attested(gateway, INFERENCE, imageId);
+        a.expiresAt = uint64(block.timestamp + 8 days + 1);
+        bytes memory sig = signAdmission(a, verifierPk);
+        vm.expectRevert(bytes("EnclaveRegistry: bad expiry"));
+        registry.admitAttested(a, sig);
+        a.expiresAt = uint64(block.timestamp);
+        sig = signAdmission(a, verifierPk);
+        vm.expectRevert(bytes("EnclaveRegistry: bad expiry"));
+        registry.admitAttested(a, sig);
+    }
+
+    /// I14 in route C too: an image whose system image was disallowed is refused.
+    function test_I14_admitAttested_refusesImageOnDisallowedSystemImage() public {
+        bytes32 imageId = allowRole(INFERENCE, composeHash);
+        vm.prank(platform);
+        registry.disallowOs(osId);
+        EnclaveRegistry.AttestedAdmission memory a = attested(gateway, INFERENCE, imageId);
+        bytes memory sig = signAdmission(a, verifierPk);
+        vm.expectRevert(bytes("EnclaveRegistry: image not allowed for this role"));
+        registry.admitAttested(a, sig);
+    }
+
+    function test_routeC_admitAttested_refusesUnknownImage() public {
+        allowRole(INFERENCE, composeHash);
+        EnclaveRegistry.AttestedAdmission memory a = attested(gateway, INFERENCE, keccak256("unknown image"));
+        bytes memory sig = signAdmission(a, verifierPk);
+        vm.expectRevert(bytes("EnclaveRegistry: image not allowed for this role"));
+        registry.admitAttested(a, sig);
+    }
+
+    // ---------------------------------------------------------------- expiry, renewal, revocation
+
+    function test_expiry_after8Days() public {
+        allowRole(INFERENCE, composeHash);
+        uint64 expiresAt = admitA(gateway, INFERENCE, composeHash);
+        assertEq(expiresAt, block.timestamp + 8 days);
+        vm.warp(expiresAt - 1);
+        assertTrue(registry.isAdmitted(gateway, INFERENCE));
+        vm.warp(expiresAt);
+        assertFalse(registry.isAdmitted(gateway, INFERENCE));
+        assertTrue(registry.wasAdmitted(gateway, INFERENCE), "the history stays");
+    }
+
+    function test_renew_byTheOperatorExtendsTheAdmission() public {
+        allowRole(INFERENCE, composeHash);
+        admitA(gateway, INFERENCE, composeHash);
+        vm.warp(block.timestamp + 7 days);
+        uint64 renewed = admitA(gateway, INFERENCE, composeHash);
+        assertEq(renewed, block.timestamp + 8 days);
+        vm.warp(block.timestamp + 5 days);
+        assertTrue(registry.isAdmitted(gateway, INFERENCE));
+    }
+
+    function test_renew_refusedFromAnotherOperator() public {
+        bytes32 imageId = allowRole(INFERENCE, composeHash);
+        admitA(gateway, INFERENCE, composeHash);
+        EnclaveRegistry.AttestedAdmission memory a = attested(gateway, INFERENCE, imageId);
+        bytes memory sig = signAdmission(a, verifierPk);
+        vm.prank(makeAddr("another operator"));
+        vm.expectRevert(bytes("EnclaveRegistry: only the key's operator can renew it"));
+        registry.admitAttested(a, sig);
+    }
+
+    function test_revoke_byPlatformEndsAdmissionForGood() public {
+        allowRole(INFERENCE, composeHash);
+        admitA(gateway, INFERENCE, composeHash);
+        vm.expectEmit(address(registry));
+        emit EnclaveRegistry.EnclaveRevoked(gateway, platform);
+        vm.prank(platform);
+        registry.revoke(gateway);
+        assertFalse(registry.isAdmitted(gateway, INFERENCE));
+        assertTrue(registry.isRevoked(gateway));
+
+        bytes memory quote = quoteFor(tdFields(gateway, INFERENCE, composeHash));
+        vm.prank(operator);
+        vm.expectRevert(bytes("EnclaveRegistry: key revoked"));
+        registry.admit(quote, INFERENCE, gateway, hpkeOf(gateway));
+    }
+
+    function test_revoke_byOperatorAndByTheKey() public {
+        allowRole(INFERENCE, composeHash);
+        admitA(gateway, INFERENCE, composeHash);
+        vm.prank(operator);
+        registry.revoke(gateway);
+        assertTrue(registry.isRevoked(gateway));
+
+        address other = makeAddr("other machine");
+        admitA(other, INFERENCE, composeHash);
+        vm.prank(other);
+        registry.revoke(other);
+        assertFalse(registry.isAdmitted(other, INFERENCE));
+    }
+
+    function test_revoke_refusedForAStranger() public {
+        allowRole(INFERENCE, composeHash);
+        admitA(gateway, INFERENCE, composeHash);
+        vm.prank(makeAddr("stranger"));
+        vm.expectRevert(bytes("EnclaveRegistry: only the platform, the operator or the key can revoke"));
+        registry.revoke(gateway);
+    }
+
+    function test_oneKeyCanHoldTwoRoles() public {
+        allowRole(INFERENCE, composeHash);
+        allowRole("fleet-host", composeHash);
+        admitA(gateway, INFERENCE, composeHash);
+        admitA(gateway, "fleet-host", composeHash);
+        assertTrue(registry.isAdmitted(gateway, INFERENCE));
+        assertTrue(registry.isAdmitted(gateway, "fleet-host"));
+    }
+
+    // ---------------------------------------------------------------- I13 at the gate: skill images
+
+    /// I13: the platform can only allow, for `skill:<id>`, the image the verifier built and approved.
+    function test_I13_allowImage_skillRoleNeedsTheVerifierBuiltImage() public {
+        SkillRegistry skills = new SkillRegistry(platform);
+        address skillVerifier = makeAddr("skill verifier");
+        vm.startPrank(platform);
+        skills.setVerifier(skillVerifier);
+        registry.setSkillRegistry(address(skills));
+        vm.stopPrank();
+
+        bytes32 imageId = registry.computeImageId(mrTd, rtMr0, rtMr1, rtMr2, composeHash);
+        address creator = makeAddr("creator");
+        vm.prank(creator);
+        skills.publish(
+            SkillRegistry.Publication("video-cut", "1.0.0", keccak256("manifest"), keccak256("package"), imageId, 50_000, 8500, 1000, 500)
+        );
+
+        vm.prank(platform);
+        vm.expectRevert(bytes("EnclaveRegistry: skill image not built and approved by the verifier"));
+        registry.allowImage("skill:video-cut", mrTd, rtMr0, rtMr1, rtMr2, composeHash);
+
+        vm.prank(skillVerifier);
+        skills.setStatus("video-cut", "1.0.0", SkillRegistry.Status.Verified, keccak256("report"), imageId, keccak256("package"));
+        assertEq(allowRole("skill:video-cut", composeHash), imageId);
+
+        vm.prank(platform);
+        vm.expectRevert(bytes("EnclaveRegistry: skill image not built and approved by the verifier"));
+        registry.allowImage("skill:video-cut", mrTd, rtMr0, rtMr1, rtMr2, devBoxComposeHash);
+    }
+
+    function test_I13_allowImage_skillRoleRefusedWithoutSkillRegistry() public {
+        vm.prank(platform);
+        vm.expectRevert(bytes("EnclaveRegistry: skill image not built and approved by the verifier"));
+        registry.allowImage("skill:video-cut", mrTd, rtMr0, rtMr1, rtMr2, composeHash);
+    }
+
+    // ---------------------------------------------------------------- helpers exposed for the other lanes
+
+    function test_reportDataFor_isSha256OfKeyHpkeRole() public view {
+        bytes32 hpke = hpkeOf(gateway);
+        assertEq(registry.reportDataFor(gateway, hpke, INFERENCE), sha256(abi.encodePacked(gateway, hpke, INFERENCE)));
+    }
+
+    function test_roleIdOf_isKeccakOfTheRoleString() public view {
+        assertEq(registry.roleIdOf("fleet-host"), keccak256("fleet-host"));
+    }
+}

@@ -1,0 +1,62 @@
+{
+  "name": "sealcell",
+  "version": "0.1.0",
+  "description": "Online agents beside the chat: a pane with your agents on Hedera testnet, their budgets and last actions, a line above the prompt, and the MCP tools to plan, launch and manage them. The pane reads public data and signs nothing; every fleet spend asks you to confirm in a dialog.",
+  "author": { "name": "Sealcell team" },
+  "license": "MIT",
+  "keywords": ["hedera", "agents", "mcp", "testnet"],
+  "types": "./types/index.d.ts",
+  "network": {
+    "hosts": [
+      "domain-not-chosen.invalid",
+      "testnet.mirrornode.hedera.com",
+      "testnet.hashio.io",
+      "296.rpc.thirdweb.com"
+    ]
+  },
+  "mcpServers": {
+    "sealcell": {
+      "command": "npx",
+      "args": ["--yes", "sealcell", "mcp"]
+    }
+  },
+  "userConfig": {
+    "apiBaseUrl": {
+      "type": "string",
+      "title": "Indexer URL",
+      "description": "Base URL of our site and indexer (GET /api/fleet, /api/agents/:id, /api/templates). The domain is not chosen yet: the default is a placeholder that never resolves, so the pane reads the public mirror node until it is set.",
+      "default": "https://domain-not-chosen.invalid"
+    },
+    "owner": {
+      "type": "string",
+      "title": "Owner account",
+      "description": "Your public owner account (0.0.x). Leave empty: the module's MCP server gives it. Set it only to watch a fleet without the MCP server.",
+      "default": ""
+    },
+    "demoOwner": {
+      "type": "string",
+      "title": "Demo fleet owner",
+      "description": "The public account (0.0.x) whose fleet is shown read-only when you have no agent yet (spectator mode).",
+      "default": ""
+    },
+    "mirrorNodeUrl": {
+      "type": "string",
+      "title": "Mirror node URL",
+      "description": "Hedera testnet mirror node, read without a key when the indexer does not answer.",
+      "default": "https://testnet.mirrornode.hedera.com"
+    },
+    "turnMinutes": {
+      "type": "number",
+      "title": "Agent turn (minutes)",
+      "description": "Minutes between two runs of an agent. Without news for two turns, the mirror-node fallback marks it Offline.",
+      "default": 60
+    },
+    "spendVia": {
+      "type": "string",
+      "title": "Spend buttons",
+      "description": "mcp: a spend button calls the MCP, which asks you to confirm in a dialog. chat: it fills the prompt, and the assistant's call opens the same dialog.",
+      "default": "mcp",
+      "options": ["mcp", "chat"]
+    }
+  }
+}

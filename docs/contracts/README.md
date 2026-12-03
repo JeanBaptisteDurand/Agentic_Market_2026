@@ -1,0 +1,45 @@
+# Data contracts between lanes
+
+The formats that two lanes exchange, in prose, with an example for each. The code is the
+reference: every format is a zod schema exported by `@am/sdk` (`packages/sdk`), with its
+TypeScript type of the same name without `Schema` (`FleetResponseSchema` → `FleetResponse`).
+Every JSON example in these pages is parsed by its schema in the sdk tests
+(`packages/sdk/test/docsExamples.test.ts`), so the pages and the code cannot drift apart.
+
+| Page | What | Between |
+|---|---|---|
+| [`deployments.md`](deployments.md) | `deployments/hedera-testnet.json`, `deployments/vault-<owner>.json` | A → everyone (C for vaults) |
+| [`fleet-api.md`](fleet-api.md) | `GET /api/fleet`, `GET /api/agents/<name>`, `GET /api/templates` | B → D (panel), B (agent page) |
+| [`fleet-tools.md`](fleet-tools.md) | the `fleet_*` MCP tools: inputs, outputs, errors, the confirmation rule I15; `agents.json`; the bridge status JSON | C → D |
+| [`hcs-messages.md`](hcs-messages.md) | the messages of the six HCS topics, the rules JSON and `rulesHash` | A, C, E → B, D |
+| [`receipts.md`](receipts.md) | receipts and birth certificates: the exact bytes hashed and signed (EIP-712) | A, E (machines) → D (bridge), E (`ReceiptVotes`), C (`AgentVault`) |
+
+## Conventions (all pages)
+
+- **Amounts**, never floats; their form depends on the format:
+  - on HCS, in receipts and ledger lines: strings of **base units** (`"150000"` is 0.15 USDC);
+  - in the rules JSON (read by Foundry): JSON **integers** in base units (`400000`);
+  - in display APIs (`/api/*`, `fleet_*` inputs and outputs, the bridge status): exact
+    **decimal strings in token units** (`"0.15"`), as the panel reads them;
+  - Circle USDC (`0.0.429274`) and SaucerSwap test USDC (`0.0.5449`): 6 decimals; HBAR:
+    8 decimals (tinybars). Helpers: `parseUsdc`, `formatUsdc`, `parseHbar`, `formatHbar` (bigint).
+- **Times:** ISO 8601 UTC with `Z` in display APIs (`"2026-12-05T08:00:12Z"`); unix seconds
+  (integers) inside anything that is hashed or signed (rules, receipts, certificates).
+- **Names:** in display APIs, `template` and `aiModel` are display names (`Smart DCA+`,
+  `DeepSeek V4.1 Flash`); on HCS and in hashed structures, ids (`smart-dca-plus`,
+  `deepseek/deepseek-v4.1-flash-1017`). Convert with `templateLabel`, `aiModelLabel`.
+- **Who is the reference:** the contracts on `main` for what is signed or hashed (EIP-712 types,
+  the rules JSON, `policyOf`); the panel on `main` for what it reads (API sub-fields, tool
+  arguments and results). These pages follow both.
+- **Hedera ids:** `0.0.x`, no checksum. **Transaction ids:** the dash form
+  `0.0.x-seconds-nanos` (nanos on 9 digits). **Consensus timestamps:** `seconds.nanos`.
+- **EVM addresses:** lowercase in receipts, certificates and the rules we write; elsewhere any
+  case, with a valid EIP-55 checksum when mixed case.
+- **Links:** HashScan testnet only, never with `@`:
+  `https://hashscan.io/testnet/transaction/<0.0.x-seconds-nanos or seconds.nanos>`,
+  `/account/0.0.x`, `/topic/0.0.x`, `/contract/0.0.x`, `/token/0.0.x` (`hashscan*Url` helpers).
+- **No key, ever,** in any of these formats: only public data.
+- **Readers** of API responses and tool outputs ignore unknown fields (a newer writer can add
+  one); hashed and signed structures refuse unknown fields.
+- **Text written by an AI** (an agent's reason) is filtered before it is stored (200
+  characters, no link, no code, no instruction words: `filterReason`) and shown for display only.
