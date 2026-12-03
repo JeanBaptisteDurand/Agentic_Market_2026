@@ -1,0 +1,33 @@
+# dependencies and builds
+node_modules/
+dist/
+build/
+out/
+.turbo/
+coverage/
+*.tsbuildinfo
+*.log
+.DS_Store
+
+# secrets: never committed (fill .env locally from .env.example)
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+.secrets/
+wallets/
+
+# Foundry
+contracts/out/
+contracts/cache/
+contracts/broadcast/**/31337/
+
+# local worktrees for parallel branches
+.worktrees/
+
+# demo media (large, downloaded, credited in docs)
+demo/media/
+*.mp4
+*.mov
+*.webm
