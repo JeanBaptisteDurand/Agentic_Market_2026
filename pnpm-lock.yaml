@@ -29,6 +29,12 @@ importers:
         specifier: 4.13.23
         version: 4.13.23
 
+  skills/trapped-demo:
+    devDependencies:
+      '@am/attacker':
+        specifier: workspace:*
+        version: link:../../services/attacker
+
 packages:
 
   '@hono/node-server@2.1.11':
