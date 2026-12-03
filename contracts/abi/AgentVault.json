@@ -755,6 +755,40 @@
   },
   {
     "type": "function",
+    "name": "requestLargeSwap",
+    "inputs": [
+      {
+        "name": "amountIn",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "amountOutMin",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "path",
+        "type": "bytes",
+        "internalType": "bytes"
+      },
+      {
+        "name": "venue",
+        "type": "uint8",
+        "internalType": "enum AgentVault.Venue"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "id",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "requestOf",
     "inputs": [
       {
@@ -803,6 +837,11 @@
             "name": "executed",
             "type": "bool",
             "internalType": "bool"
+          },
+          {
+            "name": "terms",
+            "type": "bytes32",
+            "internalType": "bytes32"
           }
         ]
       }
@@ -1444,6 +1483,37 @@
       },
       {
         "name": "amount",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "LargeSwapRequested",
+    "inputs": [
+      {
+        "name": "id",
+        "type": "uint256",
+        "indexed": true,
+        "internalType": "uint256"
+      },
+      {
+        "name": "venue",
+        "type": "uint8",
+        "indexed": false,
+        "internalType": "enum AgentVault.Venue"
+      },
+      {
+        "name": "path",
+        "type": "bytes",
+        "indexed": false,
+        "internalType": "bytes"
+      },
+      {
+        "name": "amountOutMin",
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"

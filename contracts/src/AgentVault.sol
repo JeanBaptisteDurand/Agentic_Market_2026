@@ -124,6 +124,8 @@ contract AgentVault {
         uint64 requestedAt;
         uint64 approvedUntil;
         bool executed;
+        /// @dev for `Swap`: keccak256(abi.encode(venue, path, amountOutMin)); zero otherwise
+        bytes32 terms;
     }
 
     bytes32 public constant BIRTH_CERTIFICATE_TYPEHASH = keccak256(
@@ -202,6 +204,7 @@ contract AgentVault {
     );
     event SoftLimitSet(address indexed token, uint120 softLimit);
     event LargeRequested(uint256 indexed id, Action action, address indexed token, address indexed to, uint256 amount);
+    event LargeSwapRequested(uint256 indexed id, Venue venue, bytes path, uint256 amountOutMin);
     event LargeApproved(uint256 indexed id, uint64 validUntil);
     event LargeExecuted(uint256 indexed id);
     event PausedBy(address indexed by);
@@ -263,7 +266,7 @@ contract AgentVault {
             isAllowedRecipient[to] && to != routerV2 && to != routerV1, "AgentVault: recipient not allowed"
         );
         _spend(token, amount);
-        _useApprovalIfLarge(Action.Pay, token, to, amount);
+        _useApprovalIfLarge(Action.Pay, token, to, amount, bytes32(0));
         token.transferFromStrict(owner, to, amount);
         emit Paid(msg.sender, token, to, amount, memoHash);
     }
@@ -281,7 +284,7 @@ contract AgentVault {
         );
         _spend(token, amount);
         _record(_topUpSpent, hour, amount);
-        _useApprovalIfLarge(Action.TopUp, token, msg.sender, amount);
+        _useApprovalIfLarge(Action.TopUp, token, msg.sender, amount, bytes32(0));
         token.transferFromStrict(owner, msg.sender, amount);
         emit ToppedUp(msg.sender, token, amount);
     }
@@ -300,7 +303,7 @@ contract AgentVault {
         (address tokenIn, address tokenOut) = _pathEnds(path, venue);
         address router = _checkSwap(amountIn, amountOutMin, path, venue);
         _spend(tokenIn, amountIn);
-        _useApprovalIfLarge(Action.Swap, tokenIn, router, amountIn);
+        _useApprovalIfLarge(Action.Swap, tokenIn, router, amountIn, _swapTerms(venue, path, amountOutMin));
 
         uint256 balanceBefore = IERC20(tokenIn).balanceOf(address(this));
         tokenIn.transferFromStrict(owner, address(this), amountIn);
@@ -343,29 +346,30 @@ contract AgentVault {
         return amounts[amounts.length - 1];
     }
 
-    /// @notice (P2, I18) Asks the owner to approve one spend above the token's soft limit. `to` is the recipient
-    /// for `Pay`, the agent itself for `TopUp`, and the router of the chosen venue for `Swap`.
+    /// @notice (P2, I18) Asks the owner to approve one `Pay` or `TopUp` above the token's soft limit. `to` is the
+    /// recipient for `Pay` and the agent itself for `TopUp`. A large swap uses `requestLargeSwap`.
     function requestLarge(Action action, address token, address to, uint256 amount) external returns (uint256 id) {
         _onlyActiveAgent();
-        require(_limits[token].listed && amount != 0, "AgentVault: bad large request");
         if (action == Action.Pay) {
             require(isAllowedRecipient[to] && to != routerV2 && to != routerV1, "AgentVault: recipient not allowed");
-        } else if (action == Action.TopUp) {
-            require(to == msg.sender && token == topUpToken, "AgentVault: a top-up goes to the agent");
         } else {
-            require(to != address(0) && (to == routerV2 || to == routerV1) && isAllowedRecipient[to], "AgentVault: router not allowed");
+            require(action == Action.TopUp, "AgentVault: a large swap uses requestLargeSwap");
+            require(to == msg.sender && token == topUpToken, "AgentVault: a top-up goes to the agent");
         }
-        id = ++requestCount;
-        _requests[id] = LargeRequest({
-            action: action,
-            token: token,
-            to: to,
-            amount: amount,
-            requestedAt: uint64(block.timestamp),
-            approvedUntil: 0,
-            executed: false
-        });
-        emit LargeRequested(id, action, token, to, amount);
+        id = _newRequest(action, token, to, amount, bytes32(0));
+    }
+
+    /// @notice (P2, I18) Asks the owner to approve one large swap. The request binds the venue, the exact path
+    /// and the minimum output (shown to the owner in `LargeSwapRequested`): the approval is for that swap only.
+    function requestLargeSwap(uint256 amountIn, uint256 amountOutMin, bytes calldata path, Venue venue)
+        external
+        returns (uint256 id)
+    {
+        _onlyActiveAgent();
+        (address tokenIn,) = _pathEnds(path, venue);
+        address router = _checkSwap(amountIn, amountOutMin, path, venue);
+        id = _newRequest(Action.Swap, tokenIn, router, amountIn, _swapTerms(venue, path, amountOutMin));
+        emit LargeSwapRequested(id, venue, path, amountOutMin);
     }
 
     // ------------------------------------------------------------------ the owner (and the guardian)
@@ -378,7 +382,7 @@ contract AgentVault {
         require(r.requestedAt != 0 && !r.executed, "AgentVault: unknown or used request");
         uint64 validUntil = uint64(block.timestamp) + APPROVAL_WINDOW;
         r.approvedUntil = validUntil;
-        _approvedRequestOf[_largeKey(r.action, r.token, r.to, r.amount)] = id;
+        _approvedRequestOf[_largeKey(r.action, r.token, r.to, r.amount, r.terms)] = id;
         emit LargeApproved(id, validUntil);
     }
 
@@ -693,10 +697,10 @@ contract AgentVault {
 
     /// @dev Above the soft limit, the spend must match a request the owner approved less than 30 minutes ago;
     /// the approval is used once.
-    function _useApprovalIfLarge(Action action, address token, address to, uint256 amount) private {
+    function _useApprovalIfLarge(Action action, address token, address to, uint256 amount, bytes32 terms) private {
         uint120 softLimit = softLimitOf[token];
         if (softLimit == 0 || amount <= softLimit) return;
-        bytes32 key = _largeKey(action, token, to, amount);
+        bytes32 key = _largeKey(action, token, to, amount, terms);
         uint256 id = _approvedRequestOf[key];
         LargeRequest storage r = _requests[id];
         require(
@@ -708,8 +712,35 @@ contract AgentVault {
         emit LargeExecuted(id);
     }
 
-    function _largeKey(Action action, address token, address to, uint256 amount) private pure returns (bytes32) {
-        return keccak256(abi.encode(action, token, to, amount));
+    function _largeKey(Action action, address token, address to, uint256 amount, bytes32 terms)
+        private
+        pure
+        returns (bytes32)
+    {
+        return keccak256(abi.encode(action, token, to, amount, terms));
+    }
+
+    function _swapTerms(Venue venue, bytes calldata path, uint256 amountOutMin) private pure returns (bytes32) {
+        return keccak256(abi.encode(venue, path, amountOutMin));
+    }
+
+    function _newRequest(Action action, address token, address to, uint256 amount, bytes32 terms)
+        private
+        returns (uint256 id)
+    {
+        require(_limits[token].listed && amount != 0, "AgentVault: bad large request");
+        id = ++requestCount;
+        _requests[id] = LargeRequest({
+            action: action,
+            token: token,
+            to: to,
+            amount: amount,
+            requestedAt: uint64(block.timestamp),
+            approvedUntil: 0,
+            executed: false,
+            terms: terms
+        });
+        emit LargeRequested(id, action, token, to, amount);
     }
 
     /// @dev A bucket holds `hour << 128 | amount`. It counts while its hour is within the last 24 hours.

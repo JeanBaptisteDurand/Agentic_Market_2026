@@ -34,12 +34,20 @@ contract AgentVaultApprovalTest is VaultFixture {
         vault.approve(id);
     }
 
-    function _swap(uint256 amount, AgentVault.Venue venue) internal {
-        bytes memory path = venue == AgentVault.Venue.V2
+    function _path(AgentVault.Venue venue) internal view returns (bytes memory) {
+        return venue == AgentVault.Venue.V2
             ? pathV2(address(saucerUsdc), address(whbar))
             : pathV1(address(saucerUsdc), address(whbar));
+    }
+
+    function _swap(uint256 amount, AgentVault.Venue venue) internal {
         vm.prank(agent);
-        vault.swap(amount, 1, path, venue);
+        vault.swap(amount, 1, _path(venue), venue);
+    }
+
+    function _requestSwap(uint256 amount, AgentVault.Venue venue) internal returns (uint256 id) {
+        vm.prank(agent);
+        id = vault.requestLargeSwap(amount, 1, _path(venue), venue);
     }
 
     function test_I18_aboveTheSoftLimitWithoutApprovalRefused() public {
@@ -53,7 +61,7 @@ contract AgentVaultApprovalTest is VaultFixture {
     }
 
     function test_I18_approvedSpendRunsOnceWithinTheWindow() public {
-        uint256 id = _request(AgentVault.Action.Swap, address(saucerUsdc), address(routerV2), 400_000);
+        uint256 id = _requestSwap(400_000, AgentVault.Venue.V2);
         vm.expectEmit(address(vault));
         emit AgentVault.LargeApproved(id, uint64(block.timestamp + 30 minutes));
         _approve(id);
@@ -66,7 +74,7 @@ contract AgentVaultApprovalTest is VaultFixture {
     }
 
     function test_I18_expiredApprovalRefused() public {
-        uint256 id = _request(AgentVault.Action.Swap, address(saucerUsdc), address(routerV2), 400_000);
+        uint256 id = _requestSwap(400_000, AgentVault.Venue.V2);
         _approve(id);
         vm.warp(block.timestamp + 30 minutes + 1);
         vm.expectRevert(bytes("AgentVault: above the soft limit without the owner's approval"));
@@ -74,16 +82,55 @@ contract AgentVaultApprovalTest is VaultFixture {
     }
 
     function test_I18_approvalForAnotherRequestRefused() public {
-        uint256 id = _request(AgentVault.Action.Swap, address(saucerUsdc), address(routerV2), 400_000);
+        uint256 id = _requestSwap(400_000, AgentVault.Venue.V2);
         _approve(id);
         vm.expectRevert(bytes("AgentVault: above the soft limit without the owner's approval"));
         _swap(450_000, AgentVault.Venue.V2); // another amount
         vm.expectRevert(bytes("AgentVault: above the soft limit without the owner's approval"));
         _swap(400_000, AgentVault.Venue.V1); // another router
+        vm.prank(agent);
+        vm.expectRevert(bytes("AgentVault: above the soft limit without the owner's approval"));
+        vault.swap(400_000, 1, multiHopPath(), AgentVault.Venue.V2); // another path, same router
+        vm.prank(agent);
+        vm.expectRevert(bytes("AgentVault: above the soft limit without the owner's approval"));
+        vault.swap(400_000, 2, _path(AgentVault.Venue.V2), AgentVault.Venue.V2); // another minimum output
+    }
+
+    /// VAULT-2: the owner approves "0.40 USDC -> WHBAR on V2, at least 0.95 WHBAR": the approval is for that
+    /// path and that minimum only. The request shows them to the owner.
+    function test_VAULT2_largeSwapApprovalBindsThePathAndTheMinimumOutput() public {
+        bytes memory path = _path(AgentVault.Venue.V2);
+        vm.expectEmit(address(vault));
+        emit AgentVault.LargeSwapRequested(1, AgentVault.Venue.V2, path, 950_000);
+        vm.prank(agent);
+        uint256 id = vault.requestLargeSwap(400_000, 950_000, path, AgentVault.Venue.V2);
+        assertEq(vault.requestOf(id).terms, keccak256(abi.encode(AgentVault.Venue.V2, path, uint256(950_000))));
+        _approve(id);
+
+        vm.startPrank(agent);
+        vm.expectRevert(bytes("AgentVault: above the soft limit without the owner's approval"));
+        vault.swap(400_000, 1, path, AgentVault.Venue.V2);
+        vm.expectRevert(bytes("AgentVault: above the soft limit without the owner's approval"));
+        vault.swap(400_000, 950_000, multiHopPath(), AgentVault.Venue.V2);
+        vault.swap(400_000, 950_000, path, AgentVault.Venue.V2);
+        vm.stopPrank();
+        assertTrue(vault.requestOf(id).executed);
+        assertEq(whbar.balanceOf(owner), 960_000);
+    }
+
+    function test_VAULT2_aLargeSwapRequestNeedsAnAllowedRoute() public {
+        vm.startPrank(agent);
+        vm.expectRevert(bytes("AgentVault: swap route not allowed"));
+        vault.requestLargeSwap(400_000, 1, pathV1(address(saucerUsdc), makeAddr("junk")), AgentVault.Venue.V1);
+        vm.expectRevert(bytes("AgentVault: minimum output too low"));
+        vault.requestLargeSwap(400_000, 0, _path(AgentVault.Venue.V2), AgentVault.Venue.V2);
+        vm.expectRevert(bytes("AgentVault: a large swap uses requestLargeSwap"));
+        vault.requestLarge(AgentVault.Action.Swap, address(saucerUsdc), address(routerV2), 400_000);
+        vm.stopPrank();
     }
 
     function test_I18_unapprovedRequestDoesNothing() public {
-        _request(AgentVault.Action.Swap, address(saucerUsdc), address(routerV2), 400_000);
+        _requestSwap(400_000, AgentVault.Venue.V2);
         vm.expectRevert(bytes("AgentVault: above the soft limit without the owner's approval"));
         _swap(400_000, AgentVault.Venue.V2);
     }
@@ -107,7 +154,7 @@ contract AgentVaultApprovalTest is VaultFixture {
     }
 
     function test_I18_onlyTheOwnerApproves() public {
-        uint256 id = _request(AgentVault.Action.Swap, address(saucerUsdc), address(routerV2), 400_000);
+        uint256 id = _requestSwap(400_000, AgentVault.Venue.V2);
         vm.prank(agent);
         vm.expectRevert(bytes("AgentVault: only the owner"));
         vault.approve(id);
@@ -120,7 +167,7 @@ contract AgentVaultApprovalTest is VaultFixture {
         vm.prank(owner);
         vm.expectRevert(bytes("AgentVault: unknown or used request"));
         vault.approve(42);
-        uint256 id = _request(AgentVault.Action.Swap, address(saucerUsdc), address(routerV2), 400_000);
+        uint256 id = _requestSwap(400_000, AgentVault.Venue.V2);
         _approve(id);
         _swap(400_000, AgentVault.Venue.V2);
         vm.prank(owner);
@@ -134,14 +181,12 @@ contract AgentVaultApprovalTest is VaultFixture {
         vault.requestLarge(AgentVault.Action.Pay, address(usdc), makeAddr("attacker"), 150_000);
         vm.expectRevert(bytes("AgentVault: a top-up goes to the agent"));
         vault.requestLarge(AgentVault.Action.TopUp, address(usdc), makeAddr("attacker"), 150_000);
-        vm.expectRevert(bytes("AgentVault: router not allowed"));
-        vault.requestLarge(AgentVault.Action.Swap, address(saucerUsdc), makeAddr("third router"), 400_000);
         vm.expectRevert(bytes("AgentVault: bad large request"));
-        vault.requestLarge(AgentVault.Action.Swap, address(whbar), address(routerV2), 400_000);
+        vault.requestLarge(AgentVault.Action.Pay, address(whbar), gateway, 400_000);
         vm.stopPrank();
         vm.prank(sentinel);
         vm.expectRevert(bytes("AgentVault: only the registered agent"));
-        vault.requestLarge(AgentVault.Action.Swap, address(saucerUsdc), address(routerV2), 400_000);
+        vault.requestLargeSwap(400_000, 1, _path(AgentVault.Venue.V2), AgentVault.Venue.V2);
     }
 
     function test_I18_softLimitOnlyStricterWhileAnAgentIsRegistered() public {
@@ -158,7 +203,7 @@ contract AgentVaultApprovalTest is VaultFixture {
     }
 
     function test_I18_capsStillApplyToAnApprovedSpend() public {
-        uint256 id = _request(AgentVault.Action.Swap, address(saucerUsdc), address(routerV2), 600_000);
+        uint256 id = _requestSwap(600_000, AgentVault.Venue.V2);
         _approve(id);
         vm.expectRevert(bytes("AgentVault: over per-operation max"));
         _swap(600_000, AgentVault.Venue.V2);
