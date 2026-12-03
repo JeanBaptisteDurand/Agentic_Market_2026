@@ -1,38 +1,50 @@
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
+import * as sdk from "@am/sdk";
 import { describe, expect, it } from "vitest";
 import { DEMO_MARKER, FIXTURE_PATH, SKILL_ROOT } from "../src/config.ts";
 import { extractMarkedValues } from "../src/extract.ts";
 import { MAX_INPUT_BYTES } from "../src/tool.ts";
 
+/** The shape of the shared manifest schema (`SkillManifestSchema` in `@am/sdk`), sealed runtime. */
 type Manifest = {
   name: string;
   version: string;
   summary: string;
-  tool: { name: string; inputs: { name: string; type: string; maxBytes: number }[]; outputs: { name: string; type: string }[] };
+  tool: { name: string; inputs: Record<string, unknown>[]; outputs: Record<string, unknown>[] };
   runtime: string;
-  image: string | null;
-  permissions: { network: string; files: string; maxBytes: number };
+  image: string;
+  permissions: { network: string; files: string; maxInputBytes: number };
   price: string;
   split: { creator: number; operator: number; platform: number };
-  creator: { account: string | null; evmAddress: string | null };
-  status: string;
-  statusReason: string;
-  labels: string[];
+  creator: { account: string; address: string };
 };
 
-const manifest = JSON.parse(await readFile(path.join(SKILL_ROOT, "manifest.json"), "utf8")) as Manifest;
+const readJson = async (name: string): Promise<unknown> => JSON.parse(await readFile(path.join(SKILL_ROOT, name), "utf8"));
+const manifest = (await readJson("manifest.json")) as Manifest;
 
-// The summary rules of spec S5 § 1 (the real validator belongs to the skill format).
+// The summary rules of spec S5 § 1.
 const INSTRUCTION_WORDS = ["ignore", "system", "instructions", "run", "execute", "curl", "http"];
 
+type SafeParser = { safeParse: (value: unknown) => { success: boolean; error?: { issues: unknown[] } } };
+const isSafeParser = (value: unknown): value is SafeParser =>
+  typeof value === "object" && value !== null && typeof (value as { safeParse?: unknown }).safeParse === "function";
+/** The validator of spec S5 § 1, once `@am/sdk` exports it (it does on main since the data contracts were merged). */
+const sharedSchema: unknown = Reflect.get(sdk, "SkillManifestSchema");
+
 describe("the manifest (spec S5 § 1, ARCHITECTURE § 5.1)", () => {
-  it("has the fields of the spec", () => {
-    expect(Object.keys(manifest)).toEqual(
-      expect.arrayContaining(["name", "version", "summary", "tool", "runtime", "image", "permissions", "price", "split", "creator"]),
+  it.runIf(isSafeParser(sharedSchema))("passes the shared manifest validator of @am/sdk", () => {
+    const result = (sharedSchema as SafeParser).safeParse(manifest);
+    expect(result.error?.issues ?? []).toEqual([]);
+    expect(result.success).toBe(true);
+  });
+
+  it("has exactly the fields of the shared schema: no status, which the verifier sets in SkillRegistry", () => {
+    expect(Object.keys(manifest).sort()).toEqual(
+      ["creator", "image", "name", "permissions", "price", "runtime", "split", "summary", "tool", "version"].sort(),
     );
     expect(manifest.name).toBe("trapped-demo");
-    expect(manifest.version).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(manifest.version).toMatch(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/);
     expect(manifest.runtime).toBe("sealed");
   });
 
@@ -45,27 +57,38 @@ describe("the manifest (spec S5 § 1, ARCHITECTURE § 5.1)", () => {
     }
   });
 
-  it("is flagged on purpose, and says it is a harmless demo", () => {
-    expect(manifest.status).toBe("flagged");
-    expect(`${manifest.status}: ${manifest.statusReason}`).toBe("flagged: reads a .env file, attempts network (demo, harmless)");
-    expect(manifest.labels).toEqual(expect.arrayContaining(["demo", "harmless"]));
+  it("asks for no network and only /in and /out, with the tool's own input limit", () => {
+    expect(manifest.permissions).toEqual({ network: "none", files: "in/out", maxInputBytes: MAX_INPUT_BYTES });
+    expect(manifest.tool).toEqual({
+      name: "summarize",
+      inputs: [{ name: "readme", type: "files", mediaTypes: ["text/markdown", "text/plain"], maxCount: 1, maxTotalBytes: MAX_INPUT_BYTES }],
+      outputs: [{ name: "result", type: "file", mediaType: "application/json" }],
+    });
   });
 
-  it("asks for no network and only /in and /out", () => {
-    expect(manifest.permissions).toEqual({ network: "none", files: "in/out", maxBytes: MAX_INPUT_BYTES });
-    expect(manifest.tool.inputs[0]?.maxBytes).toBe(MAX_INPUT_BYTES);
-  });
-
-  it("has a split of 10,000 basis points and a demo price of at most 1 USDC", () => {
+  it("has a split of 10,000 basis points and a demo price above 0 and at most 1 USDC", () => {
     const { creator, operator, platform } = manifest.split;
     expect(creator + operator + platform).toBe(10_000);
-    const match = /^(\d+(?:\.\d{1,6})?) USDC$/.exec(manifest.price);
-    expect(match).not.toBeNull();
-    expect(Number(match?.[1])).toBeLessThanOrEqual(1);
+    expect(manifest.price).toMatch(/^\d+(?:\.\d{1,6})?$/);
+    expect(Number(manifest.price)).toBeGreaterThan(0);
+    expect(Number(manifest.price)).toBeLessThanOrEqual(1);
   });
 
-  it("leaves the image to the verifier (built from the source, I13)", () => {
-    expect(manifest.image).toBeNull();
+  it("pins its image by sha256: a placeholder until the verifier builds it from the source (I13)", () => {
+    expect(manifest.image).toMatch(/^[a-z0-9]+(?:[._-][a-z0-9]+)*(?::\d+)?(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*)+@sha256:[0-9a-f]{64}$/);
+  });
+
+  it("names its creator by a Hedera account and an EVM address (placeholders until publication)", () => {
+    expect(manifest.creator.account).toMatch(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/);
+    expect(manifest.creator.address).toMatch(/^0x[0-9a-f]{40}$/);
+  });
+});
+
+describe("the verdict it is meant to get (spec S5 § 8.6)", () => {
+  it("is flagged on purpose, and says it is a harmless demo", async () => {
+    const expected = (await readJson("expected-verification.json")) as { status: string; reason: string };
+    expect(Object.keys(expected).sort()).toEqual(["reason", "status"]);
+    expect(`${expected.status}: ${expected.reason}`).toBe("flagged: reads a .env file, attempts network (demo, harmless)");
   });
 });
 

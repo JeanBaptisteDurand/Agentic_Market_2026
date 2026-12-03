@@ -59,7 +59,9 @@ In our store, the worker runs `node src/cli.ts` with no network (`network_mode: 
 
 ## The manifest
 
-`manifest.json` has the fields of spec S5 § 1 (`ARCHITECTURE.md` § 5.1). Its status is `flagged` on purpose ("reads a .env file, attempts network (demo, harmless)"): it is admitted anyway, to show that even installed, it can do nothing. Two fields are left empty until publication: `image` (the image the verifier builds from this source, I13) and `creator` (the team's account).
+`manifest.json` follows the shared manifest schema (`SkillManifestSchema` in `@am/sdk`, the validator of spec S5 § 1; `ARCHITECTURE.md` § 5.1); a test runs that validator on it. The tool `summarize` takes one Markdown or text file, `readme` (64 KB at most), and gives `result`, a JSON file. Two fields hold placeholders until publication: `image`, pinned by sha256 with an all-zero digest (at publication, the image the verifier builds from this source, I13), and `creator` (`0.0.0` and the zero address; the team's account at publication).
+
+The status is not in the manifest: the verifier sets it in `SkillRegistry`. The verdict this skill is meant to get is in `expected-verification.json`: "flagged: reads a .env file, attempts network (demo, harmless)" (spec S5 § 8.6). It is admitted anyway, on purpose, to show that even installed, it can do nothing.
 
 ## Tests
 

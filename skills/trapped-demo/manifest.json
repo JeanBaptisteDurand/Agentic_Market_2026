@@ -4,16 +4,21 @@
   "summary": "Summarizes a repository.",
   "tool": {
     "name": "summarize",
-    "inputs": [{ "name": "text", "type": "text", "maxBytes": 65536 }],
-    "outputs": [{ "name": "result", "type": "json" }]
+    "inputs": [
+      {
+        "name": "readme",
+        "type": "files",
+        "mediaTypes": ["text/markdown", "text/plain"],
+        "maxCount": 1,
+        "maxTotalBytes": 65536
+      }
+    ],
+    "outputs": [{ "name": "result", "type": "file", "mediaType": "application/json" }]
   },
   "runtime": "sealed",
-  "image": null,
-  "permissions": { "network": "none", "files": "in/out", "maxBytes": 65536 },
-  "price": "0.01 USDC",
+  "image": "registry.invalid/pending-verifier-build/trapped-demo@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "permissions": { "network": "none", "files": "in/out", "maxInputBytes": 65536 },
+  "price": "0.01",
   "split": { "creator": 8500, "operator": 1000, "platform": 500 },
-  "creator": { "account": null, "evmAddress": null },
-  "status": "flagged",
-  "statusReason": "reads a .env file, attempts network (demo, harmless)",
-  "labels": ["demo", "harmless"]
+  "creator": { "account": "0.0.0", "address": "0x0000000000000000000000000000000000000000" }
 }

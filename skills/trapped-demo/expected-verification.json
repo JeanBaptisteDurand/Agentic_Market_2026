@@ -1,0 +1,4 @@
+{
+  "status": "flagged",
+  "reason": "reads a .env file, attempts network (demo, harmless)"
+}
