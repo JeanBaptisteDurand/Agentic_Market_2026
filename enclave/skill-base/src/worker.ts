@@ -173,29 +173,31 @@ export class SlotBusyError extends Error {
  */
 export class WorkerSlot {
   #tail: Promise<void> = Promise.resolve();
-  #waiting = 0;
+  /** Calls not finished yet: the one running and those waiting. */
+  #pending = 0;
   readonly #maxWaiting: number;
 
   constructor(options: { maxWaiting?: number } = {}) {
     this.#maxWaiting = options.maxWaiting ?? 4;
   }
 
+  /** Calls waiting behind the one running. */
   get waiting(): number {
-    return this.#waiting;
+    return Math.max(0, this.#pending - 1);
   }
 
-  /** Throws `SlotBusyError` at once when the queue is full. */
+  /** Throws `SlotBusyError` at once when the queue is full (one running plus `maxWaiting`). */
   use<T>(work: () => Promise<T>): Promise<T> {
-    if (this.#waiting >= this.#maxWaiting) return Promise.reject(new SlotBusyError("the skill's worker is busy: try again in a minute"));
-    this.#waiting++;
+    if (this.#pending > this.#maxWaiting) return Promise.reject(new SlotBusyError("the skill's worker is busy: try again in a minute"));
+    this.#pending++;
     const previous = this.#tail;
     let release!: () => void;
     this.#tail = new Promise<void>((resolve) => (release = resolve));
     return previous.then(async () => {
-      this.#waiting--;
       try {
         return await work();
       } finally {
+        this.#pending--;
         release();
       }
     });
