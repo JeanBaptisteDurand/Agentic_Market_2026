@@ -13,12 +13,15 @@
  * (hash only). The model's cost is counted and declared off chain each day.
  */
 import { formatUsdc, HEDERA_TESTNET_EXTERNAL } from "@am/sdk";
-import { signDocument, type CostMeter, type InnerRequest, type InnerResult, type Logger, type Machine, type Price, type SealedRoute } from "@am/enclave-kit";
+import { readBodyLimited, signDocument, type CostMeter, type InnerRequest, type InnerResult, type Logger, type Machine, type Price, type SealedRoute } from "@am/enclave-kit";
 import { CREDIT_PROOF_HEADER, CREDIT_TOKEN_HEADER, type CreditBook } from "./credits.ts";
 import { gpuCheckHash, modelAttestationFields, signedModelAttestation } from "./modelAttestation.ts";
 import { DEFAULT_MODEL_ID, findModel, GATEWAY_MODELS, upstreamCostMicroUsd, type GatewayModel } from "./models.ts";
 import { ACI_VERIFIER, type ProviderGuard } from "./provider.ts";
 import { callUpstream, type UpstreamKind } from "./upstream.ts";
+
+/** `POST /v1/credits` carries `{ "model": "…" }`: 4 KB is plenty. */
+export const CREDITS_MAX_BYTES = 4096;
 
 export type GatewayOptions = {
   machine: Machine;
@@ -92,8 +95,9 @@ export function installGateway(options: GatewayOptions): void {
   });
 
   machine.app.post("/v1/credits", async (c) => {
-    const text = await c.req.text();
-    if (text.length > 4096) return json(413, { error: "request too large" });
+    const raw = await readBodyLimited(c.req.raw, CREDITS_MAX_BYTES);
+    if (raw === null) return json(413, { error: "request too large" });
+    const text = new TextDecoder().decode(raw);
     let body: unknown = {};
     try {
       body = text.trim() === "" ? {} : JSON.parse(text);

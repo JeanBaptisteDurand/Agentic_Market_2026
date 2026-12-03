@@ -29,6 +29,7 @@ import { keccak256, type Hex } from "viem";
 import { AdmissionWatch, type AdmissionReader, type RegistryOperatorOps } from "./admission.ts";
 import { attestationDocument, ProofError, proveMachine, type MachineProof } from "./attestation/document.ts";
 import type { TeeAttester } from "./attestation/evidence.ts";
+import { readBodyLimited } from "./body.ts";
 import { registrationFile, validationRequestHash, type Erc8004Ops } from "./erc8004.ts";
 import type { HederaOps } from "./hedera.ts";
 import { normalizeTransactionId } from "./ids.ts";
@@ -400,10 +401,9 @@ export class Machine {
   }
 
   async #readBody(c: Context): Promise<Uint8Array | Response> {
-    const declared = Number(c.req.header("content-length") ?? "0");
-    if (declared > MAX_SEALED_BYTES) return json(413, { error: "request too large (1 MB at most)" });
-    const body = new Uint8Array(await c.req.arrayBuffer());
-    if (body.length > MAX_SEALED_BYTES) return json(413, { error: "request too large (1 MB at most)" });
+    // read as a stream under the limit: a chunked body without content-length stops at 1 MB too
+    const body = await readBodyLimited(c.req.raw, MAX_SEALED_BYTES);
+    if (body === null) return json(413, { error: "request too large (1 MB at most)" });
     return body;
   }
 

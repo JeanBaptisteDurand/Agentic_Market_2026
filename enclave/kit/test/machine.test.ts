@@ -102,6 +102,24 @@ describe("the sealed endpoint", () => {
     expect(calls.free).toBe(1);
   });
 
+  it("stops reading a chunked body without content-length near the 1 MB limit", async () => {
+    const { calls, routes } = echoRoutes();
+    const { machine } = await machineWith(routes);
+    let pulled = 0;
+    const chunk = new Uint8Array(64 * 1024);
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulled >= 50 * 1024 * 1024) return controller.close();
+        pulled += chunk.length;
+        controller.enqueue(chunk);
+      },
+    });
+    const response = await machine.app.request("/sealed/v1", { method: "POST", body, headers: { "content-type": "application/octet-stream" }, duplex: "half" } as RequestInit);
+    expect(response.status).toBe(413);
+    expect(pulled).toBeLessThan(1024 * 1024 + 4 * chunk.length);
+    expect(calls.free + calls.paid).toBe(0);
+  });
+
   it("accepts no paid call before the admission", async () => {
     const { calls, routes } = echoRoutes();
     const t = await machineWith(routes, { admitted: false });

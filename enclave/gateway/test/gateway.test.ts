@@ -215,6 +215,22 @@ describe("/v1/messages (Anthropic format)", () => {
     const huge = await g.sealed("/v1/chat/completions", chat("x".repeat(1_100_000)), { headers: { "x-credit-token": third.token } });
     expect(huge.outer.status).toBe(413);
   });
+
+  it("stops reading a chunked POST /v1/credits without content-length at 4 KB", async () => {
+    const g = await bootedGateway();
+    let pulled = 0;
+    const chunk = new Uint8Array(1024).fill(0x20);
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulled >= 10 * 1024 * 1024) return controller.close();
+        pulled += chunk.length;
+        controller.enqueue(chunk);
+      },
+    });
+    const response = await g.machine.app.request("/v1/credits", { method: "POST", body, duplex: "half" } as RequestInit);
+    expect(response.status).toBe(413);
+    expect(pulled).toBeLessThan(4096 + 4 * chunk.length);
+  });
 });
 
 describe("in the clear", () => {
