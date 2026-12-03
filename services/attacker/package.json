@@ -1,0 +1,20 @@
+{
+  "name": "@am/attacker",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Fake attacker server for the trapped-skill demo (demo, harmless): keeps only values that carry the demo marker.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@am/sdk": "workspace:*",
+    "@hono/node-server": "2.1.11",
+    "hono": "4.13.23"
+  }
+}
