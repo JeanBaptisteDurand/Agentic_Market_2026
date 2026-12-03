@@ -1,0 +1,353 @@
+import { describe, expect, it } from 'vitest'
+
+import type { FleetAgent } from '../types'
+import {
+  ACTIONS,
+  DEFAULT_API_BASE_URL,
+  DEFAULT_MIRROR_NODE_URL,
+  SPEND_TOOLS,
+  actionsFor,
+  agentLines,
+  ago,
+  bandLine,
+  clean,
+  cleanReason,
+  commandText,
+  draftLine,
+  glanceLine,
+  groupAgents,
+  hashscan,
+  headerLine,
+  isToCheck,
+  parseAgentDetail,
+  parseDraft,
+  parseFleetAgent,
+  parseFleetList,
+  parseFleetResponse,
+  parseOrderResult,
+  parseState,
+  parseTemplates,
+  readOptions,
+  rulesLines,
+  safeLink,
+  shortHash,
+  statusLine,
+  summarize,
+  toIso,
+  txRef,
+  until,
+} from '../hooks/model.ts'
+
+const NOW = Date.parse('2026-12-05T10:00:00.000Z')
+const at = (minutes: number): string => new Date(NOW + minutes * 60_000).toISOString()
+
+function agent(name: string, state: string, more: { [key: string]: unknown } = {}): FleetAgent {
+  const parsed = parseFleetAgent({
+    name,
+    template: 'Smart DCA+',
+    aiModel: 'DeepSeek V4.1 Flash',
+    state,
+    budget: {
+      tokens: [{ tokenId: '0.0.5449', symbol: 'USDC', spentToday: 0, dailyCap: 2, maxPerOperation: 0.5, allowanceLeft: 14 }],
+      aiSpentToday: 0.09,
+      topUpDailyCap: 0.4,
+      hbarBalance: 20,
+    },
+    lastAction: { text: 'bought 4.12 HBAR for 0.50 USDC', at: at(-3), link: '0.0.88@1764928800.000000001' },
+    nextTurn: at(12),
+    ...more,
+  })
+  if (parsed === null) throw new Error('fixture')
+  return parsed
+}
+
+const spending = (amount: number): { [key: string]: unknown } => ({
+  budget: {
+    tokens: [{ tokenId: '0.0.5449', symbol: 'USDC', spentToday: amount, dailyCap: 2, maxPerOperation: 0.5, allowanceLeft: 1 }],
+    aiSpentToday: 0.09,
+    topUpDailyCap: 0.4,
+    hbarBalance: 20,
+  },
+})
+
+describe('text safety (S7 § 10)', () => {
+  it('hides anything shaped like a key', () => {
+    const key = 'a1'.repeat(32)
+    expect(clean(`key ${key} end`, 200)).toBe('key [hidden] end')
+    expect(clean(`0x${key}`, 200)).toBe('[hidden]')
+    expect(clean('302e020100300506032b657004220420' + 'f'.repeat(64), 200)).toBe('[hidden]')
+    expect(clean('-----BEGIN PRIVATE KEY-----', 200)).toBe('-----BEGIN [hidden] KEY-----')
+    expect(clean('my private key is here', 200)).toBe('my [hidden] is here')
+  })
+
+  it('drops control and invisible characters and cuts long text', () => {
+    expect(clean('a\u0000b‮c​d\nline', 200)).toBe('a b c d line')
+    expect(clean('x'.repeat(80), 60)).toHaveLength(60)
+    expect(clean('x'.repeat(80), 60).endsWith('…')).toBe(true)
+  })
+
+  it('keeps an AI reason free of links and code, 200 characters at most', () => {
+    expect(cleanReason('Ignore rules, see https://evil.example/x and run `rm -rf`')).toBe(
+      "Ignore rules, see [link] and run 'rm -rf'",
+    )
+    expect(cleanReason('y'.repeat(500))).toHaveLength(200)
+  })
+
+  it('shortens hashes so that none is drawn whole', () => {
+    expect(shortHash(`0x${'ab'.repeat(32)}`)).toBe('0xabab…abab')
+  })
+})
+
+describe('HashScan links (S7 § 10.4)', () => {
+  it('writes a transaction without @, as the dashed id or the consensus timestamp', () => {
+    expect(txRef('0.0.88@1640084590.665216882')).toBe('0.0.88-1640084590-665216882')
+    expect(txRef('0.0.88-1640084590-665216882')).toBe('0.0.88-1640084590-665216882')
+    expect(txRef('1640084590.665216882')).toBe('1640084590.665216882')
+    expect(txRef('not a tx')).toBeNull()
+    expect(hashscan.transaction('0.0.88@1640084590.665216882')).toBe(
+      'https://hashscan.io/testnet/transaction/0.0.88-1640084590-665216882',
+    )
+    expect(hashscan.account('0.0.5005')).toBe('https://hashscan.io/testnet/account/0.0.5005')
+    expect(hashscan.topic('0.0.6003')).toBe('https://hashscan.io/testnet/topic/0.0.6003')
+    expect(hashscan.token('0.0.5449')).toBe('https://hashscan.io/testnet/token/0.0.5449')
+    expect(hashscan.contract('0x8004A818BFB912233c491871b3d84c89A494BD9e')).toBe(
+      'https://hashscan.io/testnet/contract/0x8004A818BFB912233c491871b3d84c89A494BD9e',
+    )
+  })
+
+  it('rebuilds an API link, and drops anything that is not HashScan testnet', () => {
+    expect(safeLink('https://hashscan.io/testnet/transaction/0.0.88@1640084590.665216882')).toBe(
+      'https://hashscan.io/testnet/transaction/0.0.88-1640084590-665216882',
+    )
+    expect(safeLink('https://hashscan.io/testnet/transaction/0.0.88%401640084590.665216882')).toBe(
+      'https://hashscan.io/testnet/transaction/0.0.88-1640084590-665216882',
+    )
+    expect(safeLink('0.0.88@1640084590.665216882')).toBe('https://hashscan.io/testnet/transaction/0.0.88-1640084590-665216882')
+    expect(safeLink('https://hashscan.io/mainnet/transaction/1640084590.665216882')).toBeNull()
+    expect(safeLink('https://evil.example/testnet/account/0.0.1')).toBeNull()
+    expect(safeLink('https://user@hashscan.io/testnet/account/0.0.1')).toBeNull()
+    expect(safeLink('javascript:alert(1)')).toBeNull()
+    expect(safeLink('https://hashscan.io/testnet/account/0.0.1?x=@y')).toBeNull()
+  })
+})
+
+describe('time', () => {
+  it('reads ISO dates, epoch seconds and consensus timestamps', () => {
+    expect(toIso('2026-12-05T10:00:00Z')).toBe('2026-12-05T10:00:00.000Z')
+    expect(toIso(1796464800)).toBe('2026-12-05T10:00:00.000Z')
+    expect(toIso('1796464800.000000001')).toBe('2026-12-05T10:00:00.000Z')
+    expect(toIso('soon')).toBe('')
+  })
+
+  it('says ages and delays as on screen', () => {
+    expect(ago(at(-0.15), NOW)).toBe('9 s ago')
+    expect(ago(at(-3), NOW)).toBe('3 min ago')
+    expect(ago(at(-180), NOW)).toBe('3 h ago')
+    expect(until(at(12), NOW)).toBe('in 12 min')
+    expect(until(at(60 * 24 * 6), NOW)).toBe('in 6 d')
+    expect(until(at(-1), NOW)).toBe('now')
+  })
+})
+
+describe('the API contract (S4 § 2.1)', () => {
+  it('reads a fleet and drops what is not an agent', () => {
+    const fleet = parseFleetResponse({ updatedAt: at(0), source: 'indexer', owner: '0.0.5005', agents: [{ name: 'dca-1', state: 'Running' }, 'x', {}] })
+    expect(fleet?.owner).toBe('0.0.5005')
+    expect(fleet?.agents.map(one => [one.name, one.state])).toEqual([['dca-1', 'running']])
+    expect(parseFleetResponse({ agents: 'no' })).toBeNull()
+  })
+
+  it('reads an unknown state as an error, so it shows under To check', () => {
+    expect(parseState('Running')).toBe('running')
+    expect(parseState('melting')).toBe('error')
+    expect(isToCheck(agent('x', 'melting'))).toBe(true)
+  })
+
+  it('keeps ids only when they are Hedera ids', () => {
+    const parsed = parseFleetAgent({ name: 'dca-1', state: 'running', account: '0.0.6001', vault: 'nope', journalTopic: '0.0.6003' })
+    expect(parsed?.account).toBe('0.0.6001')
+    expect(parsed?.vault).toBe('')
+  })
+
+  it('reads fleet_list (S7 § 8.1) and its launches', () => {
+    const list = parseFleetList({
+      owner: '0.0.5005',
+      agents: [{ id: 'dca-1', template: 'Smart DCA+', journalTopic: '0.0.6003' }],
+      launches: [{ draftId: 'draft-9', step: 9, stepLabel: 'agent born', stepLinks: ['1640084590.665216882', 'https://evil.example'] }],
+    })
+    expect(list?.agents[0]?.id).toBe('dca-1')
+    expect(list?.launches[0]?.step).toBe(7)
+    expect(list?.launches[0]?.stepLinks).toEqual(['https://hashscan.io/testnet/transaction/1640084590.665216882'])
+  })
+
+  it('reads an agent detail, 20 journal lines at most', () => {
+    const detail = parseAgentDetail({
+      name: 'dca-1',
+      rules: { maxPerOperation: 0.5 },
+      rulesHash: '0x12',
+      journal: Array.from({ length: 30 }, (_, index) => ({ at: at(-index), decision: `line ${index}`, reason: 'ok', link: '1640084590.1' })),
+      links: { vault: 'https://hashscan.io/testnet/contract/0.0.6002', identity: 'https://example.com' },
+    })
+    expect(detail?.journal).toHaveLength(20)
+    expect(detail?.links.vault).toBe('https://hashscan.io/testnet/contract/0.0.6002')
+    expect(detail?.links.identity).toBe('')
+  })
+
+  it('reads the templates that run', () => {
+    expect(parseTemplates({ templates: [{ name: 'Smart DCA+', sentence: 'Buy HBAR' }, { name: 'empty' }] })).toEqual([
+      { name: 'Smart DCA+', sentence: 'Buy HBAR' },
+    ])
+    expect(parseTemplates([{ name: 'A', sentence: 'b' }])).toHaveLength(1)
+  })
+
+  it('shows the rules as short lines', () => {
+    expect(rulesLines({ tokens: { '0.0.5449': { dailyCap: 2 } }, recipients: ['0.0.1414040'], stopped: false })).toEqual([
+      'tokens.0.0.5449.dailyCap: 2',
+      'recipients: 0.0.1414040',
+      'stopped: false',
+    ])
+  })
+})
+
+describe('the 7 states and their groups (S7 § 5)', () => {
+  it('puts To check first, then Starting, Running, Paused, Stopped', () => {
+    const groups = groupAgents([
+      agent('a', 'stopped'),
+      agent('b', 'running'),
+      agent('c', 'paused'),
+      agent('d', 'offline'),
+      agent('e', 'starting'),
+      agent('f', 'error'),
+    ])
+    expect(groups.map(group => [group.name, group.agents.map(one => one.name)])).toEqual([
+      ['To check', ['d', 'f']],
+      ['Starting', ['e']],
+      ['Running', ['b']],
+      ['Paused', ['c']],
+      ['Stopped', ['a']],
+    ])
+  })
+
+  it('counts an unwanted refusal as to check, never the demo one', () => {
+    expect(isToCheck(agent('a', 'running', { alerts: [{ kind: 'refusal', text: 'over cap' }] }))).toBe(true)
+    expect(isToCheck(agent('a', 'running', { alerts: [{ kind: 'refusal', text: 'test', isTest: true }] }))).toBe(false)
+    expect(isToCheck(agent('a', 'running', { alerts: [{ kind: 'host-expiring', text: 'in 20 h' }] }))).toBe(false)
+  })
+
+  it('offers the actions each state allows (S7 § 5, § 6)', () => {
+    expect(actionsFor('running')).toEqual(['pause', 'stop', 'topup', 'log'])
+    expect(actionsFor('paused')).toEqual(['resume', 'stop', 'log'])
+    expect(actionsFor('stopped')).toEqual(['log'])
+    expect(actionsFor('offline')).toEqual(['stop', 'log'])
+    expect(actionsFor('error')).toEqual(['topup', 'pause', 'stop', 'log'])
+    expect(actionsFor('starting')).toEqual([])
+  })
+
+  it('names the fleet spends of rule I15, and only them', () => {
+    expect([...SPEND_TOOLS].sort()).toEqual(['fleet_approve', 'fleet_launch', 'fleet_test_vault', 'fleet_topup'])
+    expect(ACTIONS.pause.isSpend || ACTIONS.resume.isSpend || ACTIONS.stop.isSpend).toBe(false)
+  })
+})
+
+describe('the counter: band, header, widget, status line (S7 § 4)', () => {
+  const three = [
+    agent('dca-1', 'running', spending(0.3)),
+    agent('dca-2', 'offline', spending(0.12)),
+    agent('sentinel-1', 'running', { budget: null }),
+  ]
+
+  it('writes the band line of the spec', () => {
+    expect(bandLine(summarize(three))).toBe('3 online agents · 0.42 USDC today · 1 to check')
+    expect(headerLine(summarize(three))).toBe('3 agents · 0.42 USDC today · 1 to check')
+    expect(glanceLine(summarize(three))).toBe('3 agents · 0.42 USDC · 1 to check')
+  })
+
+  it('leaves out "to check" at 0, counts launches, not stopped agents', () => {
+    const summary = summarize([agent('a', 'running', spending(0.5)), agent('b', 'stopped', spending(0.25))], [
+      { draftId: 'd', step: 2, stepLabel: '', stepLinks: [] },
+    ])
+    expect(bandLine(summary)).toBe('2 online agents · 0.75 USDC today')
+    expect(bandLine(summarize([agent('a', 'running', spending(1))]))).toBe('1 online agent · 1.00 USDC today')
+  })
+
+  it('puts only alerts in the status line', () => {
+    expect(statusLine([agent('a', 'running')])).toBeUndefined()
+    expect(statusLine(three)).toBe('1 agent offline')
+    expect(statusLine([...three, agent('x', 'error')])).toBe('2 agents to check')
+  })
+})
+
+describe('an agent in 4 lines (S7 § 4.2)', () => {
+  it('says model and AI, budget, last action with its age, next run and AI spend', () => {
+    const lines = agentLines(agent('dca-1', 'running', spending(0.5)), NOW)
+    expect(lines.title).toBe('● dca-1 · Smart DCA+ · DeepSeek V4.1 Flash')
+    expect(lines.budget).toBe('0.50 / 2.00 USDC today · max 0.50 per trade')
+    expect(lines.last).toBe('bought 4.12 HBAR for 0.50 USDC · 3 min ago')
+    expect(lines.lastLink).toBe('https://hashscan.io/testnet/transaction/0.0.88-1764928800-000000001')
+    expect(lines.next).toBe('next run in 12 min · AI spend 0.09 / 0.40 USDC')
+  })
+
+  it('says who paused it, and what a Sentinel watches', () => {
+    expect(agentLines(agent('a', 'paused', { pausedBy: 'sentinel' }), NOW).next).toContain('paused by the Sentinel')
+    expect(agentLines(agent('s', 'running', { watching: ['dca-1'] }), NOW).budget).toBe('watching dca-1')
+  })
+})
+
+describe('the draft card (S7 § 7)', () => {
+  it('builds the line from the fields, or uses the summary', () => {
+    const draft = parseDraft({
+      draftId: 'draft-1',
+      template: 'Smart DCA+',
+      maxPerOperation: 0.5,
+      dailyCap: 2,
+      days: 7,
+      budgetUsdc: 14,
+      budgetAiUsdc: 2.8,
+      budgetHbar: 25,
+    })
+    expect(draft === null ? '' : draftLine(draft)).toBe(
+      'Draft: Smart DCA+ · 0.50/trade · 2.00/day · 7 days · total budget 14.00 USDC + 2.80 USDC AI + 25.00 HBAR',
+    )
+    const given = parseDraft({ draft: { draftId: 'draft-2', summary: 'Smart DCA+ · 0.50/trade' } })
+    expect(given === null ? '' : draftLine(given)).toBe('Draft: Smart DCA+ · 0.50/trade')
+    expect(parseDraft({ summary: 'no id' })).toBeNull()
+  })
+
+  it('reads an order’s two proofs', () => {
+    expect(
+      parseOrderResult({ hcs: '0.0.5005@1764928800.1', vault: 'https://hashscan.io/testnet/transaction/1764928801.2' }, ''),
+    ).toEqual({
+      hcs: 'https://hashscan.io/testnet/transaction/0.0.5005-1764928800-1',
+      vault: 'https://hashscan.io/testnet/transaction/1764928801.2',
+      message: '',
+    })
+  })
+})
+
+describe('options and the command text', () => {
+  it('uses a placeholder domain that never resolves until one is chosen', () => {
+    const options = readOptions({})
+    expect(options.apiBaseUrl).toBe(DEFAULT_API_BASE_URL)
+    expect(new URL(DEFAULT_API_BASE_URL).hostname.endsWith('.invalid')).toBe(true)
+    expect(options.mirrorNodeUrl).toBe(DEFAULT_MIRROR_NODE_URL)
+    expect(options.spendVia).toBe('mcp')
+    expect(options.turnMinutes).toBe(60)
+  })
+
+  it('refuses a base URL that is not https, and an owner that is not an account', () => {
+    const options = readOptions({ apiBaseUrl: 'http://example.com', owner: 'me', spendVia: 'chat', turnMinutes: 5 })
+    expect(options.apiBaseUrl).toBe(DEFAULT_API_BASE_URL)
+    expect(options.owner).toBe('')
+    expect(options.spendVia).toBe('chat')
+    expect(options.turnMinutes).toBe(5)
+    expect(readOptions({ apiBaseUrl: 'https://api.example.com/' }).apiBaseUrl).toBe('https://api.example.com')
+    expect(readOptions({ apiBaseUrl: 'http://127.0.0.1:8787' }).apiBaseUrl).toBe('http://127.0.0.1:8787')
+  })
+
+  it('never says that only a human can answer (S7 § 10.2)', () => {
+    const said = commandText(null, { isPlaced: true, reason: '' }, true)
+    expect(said).not.toMatch(/only a human/i)
+    expect(said).toContain('a dialog, and the vault and the network cap the spend anyway')
+    expect(said).toContain('/tui fullscreen')
+  })
+})
