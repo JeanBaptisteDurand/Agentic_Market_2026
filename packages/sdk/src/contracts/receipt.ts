@@ -5,6 +5,9 @@
  * (domain, type string and the exact bytes: docs/contracts/receipts.md). Its hash (the
  * EIP-712 digest) is what goes on HCS, as one line of `ledger-<agent>` (I9), and what
  * `ReceiptVotes` records so that a receipt votes once (I10).
+ *
+ * Field names and order are those of `ReceiptVotes.Receipt` (contracts/src/ReceiptVotes.sol):
+ * in EIP-712 the names are part of the type hash, so they must match exactly.
  */
 import { z } from "zod";
 import { isDashTransactionId } from "../ids.ts";
@@ -17,44 +20,52 @@ import {
   UnixSecondsSchema,
 } from "./primitives.ts";
 
+const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+
 /** The receipt format version (`version` field). */
 export const RECEIPT_VERSION = 1;
 
 /**
- * How the call was paid: the Hedera transaction id of the x402 settlement (dash form),
- * or `credit:<id>` for a call served from a credit pack (the id is the gateway's).
+ * How the call was paid (`payment`): the Hedera transaction id of the x402 settlement
+ * (dash form), or `credit:<id>` / `session:<id>` for a call served from a credit pack.
  */
-export const PaymentRefSchema = z
+export const PaymentSchema = z
   .string()
   .max(96)
   .refine(
-    (v) => isDashTransactionId(v) || /^credit:[0-9A-Za-z_-]{8,64}$/.test(v),
-    "expected a transaction id 0.0.x-seconds-nanos or credit:<id>",
+    (v) => isDashTransactionId(v) || /^(?:credit|session):[0-9A-Za-z_-]{8,64}$/.test(v),
+    "expected a transaction id 0.0.x-seconds-nanos, credit:<id> or session:<id>",
   );
 
-export const ReceiptSchema = z.strictObject({
-  /** Receipt format version: 1. */
-  version: z.literal(RECEIPT_VERSION),
-  /** The `EnclaveRegistry` role of the signing machine: `inference` or `skill:<id>` (the skill id follows `skill:`). */
-  role: PaidRoleSchema,
-  /** The skill version (`1.0.0`), or for `inference` the model id that served the call. */
-  serviceVersion: z.string().min(1).max(80).regex(/^[a-z0-9][a-z0-9._/-]*$/, "lowercase letters, digits, . _ / - only"),
-  /** The payer's EVM address (lowercase); `ReceiptVotes` requires it to be the voter. */
-  payer: LowercaseAddressSchema,
-  /** What the call cost, in Circle USDC base units (6 decimals). */
-  amount: BaseUnitsSchema,
-  paymentRef: PaymentRefSchema,
-  /** sha256 of the request body, in clear (before HPKE). */
-  requestHash: Bytes32Schema,
-  /** sha256 of the response body, in clear. */
-  responseHash: Bytes32Schema,
-  /** Gateway: hash of the GPU verification it relied on; skills: 32 zero bytes. */
-  gpuAttestationHash: Bytes32Schema,
-  /** When the machine signed, unix seconds. */
-  timestamp: UnixSecondsSchema,
-  /** 32 random bytes. */
-  nonce: Bytes32Schema,
-});
+export const ReceiptSchema = z
+  .strictObject({
+    /** Receipt format version: 1. */
+    version: z.literal(RECEIPT_VERSION),
+    /** The `EnclaveRegistry` role of the signing machine: `inference` or `skill:<id>` (the skill id follows `skill:`). */
+    role: PaidRoleSchema,
+    /** The version of the skill that served the call (`1.0.0`); `""` for `inference`. */
+    skillVersion: z.string().max(40),
+    /** The payer's EVM address (lowercase); `ReceiptVotes` requires it to be the voter. */
+    payer: LowercaseAddressSchema,
+    /** What the call cost, in Circle USDC base units (6 decimals); above 0. */
+    amount: BaseUnitsSchema.refine((a) => a !== "0", "a receipt is for a paid call"),
+    payment: PaymentSchema,
+    /** sha256 of the request body, in clear (before HPKE). */
+    requestHash: Bytes32Schema,
+    /** sha256 of the response body, in clear. */
+    responseHash: Bytes32Schema,
+    /** Gateway: hash of the GPU verification it relied on; skills: 32 zero bytes. */
+    gpuCheckHash: Bytes32Schema,
+    /** When the machine signed, unix seconds. */
+    timestamp: UnixSecondsSchema,
+    /** 32 random bytes. */
+    nonce: Bytes32Schema,
+  })
+  .superRefine((r, ctx) => {
+    if (r.role === "inference" ? r.skillVersion !== "" : !SEMVER_RE.test(r.skillVersion)) {
+      ctx.addIssue({ code: "custom", path: ["skillVersion"], message: 'skillVersion is the skill\'s version (1.0.0), or "" for inference' });
+    }
+  });
 export type Receipt = z.infer<typeof ReceiptSchema>;
 
 /** A receipt with its signer (the admitted machine key) and its 65-byte signature. */

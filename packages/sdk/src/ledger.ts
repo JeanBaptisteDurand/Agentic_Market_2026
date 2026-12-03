@@ -18,7 +18,7 @@ export class LedgerError extends Error {
  * - `usdc-cost`: written by a machine that bought something and kept the seller's receipt
  *   (the seller is the counterparty).
  *
- * `txId` is the receipt's `paymentRef` when that is a transaction id. For a call served
+ * `txId` is the receipt's `payment` when that is a transaction id. For a call served
  * from a credit pack (`credit:<id>`), pass the transaction that bought the pack.
  */
 export function ledgerLineFromReceipt(
@@ -27,11 +27,11 @@ export function ledgerLineFromReceipt(
 ): LedgerLine {
   const { receipt } = SignedReceiptSchema.parse(signed);
   let txId: string;
-  if (isDashTransactionId(receipt.paymentRef)) {
-    if (options.txId !== undefined && options.txId !== receipt.paymentRef) {
-      throw new LedgerError("txId differs from the receipt's paymentRef");
+  if (isDashTransactionId(receipt.payment)) {
+    if (options.txId !== undefined && options.txId !== receipt.payment) {
+      throw new LedgerError("txId differs from the receipt's payment");
     }
-    txId = receipt.paymentRef;
+    txId = receipt.payment;
   } else {
     if (options.txId === undefined) {
       throw new LedgerError("a credit-pack receipt needs the transaction that bought the pack (txId)");

@@ -24,10 +24,10 @@ const otherMachine = privateKeyToAccount(keccak256(toBytes("sdk test: another ma
 function exampleReceipt(): Receipt {
   return buildReceipt({
     role: "skill:video-cut",
-    serviceVersion: "1.0.0",
+    skillVersion: "1.0.0",
     payer: "0x5B38Da6a701c568545dCfcB03FcB875f56beddC4",
     amount: 50_000n,
-    paymentRef: "0.0.6514537-1796900000-123456789",
+    payment: "0.0.6514537-1796900000-123456789",
     requestHash: hashBody("example request body"),
     responseHash: hashBody("example response body"),
     timestamp: 1796900000,
@@ -35,7 +35,7 @@ function exampleReceipt(): Receipt {
   });
 }
 
-/** The digest computed by hand, with the formula of docs/contracts/receipts.md (what Solidity does). */
+/** The digest computed by hand, as `ReceiptVotes.receiptStructHash` and `Eip712.hashTypedData` do in Solidity. */
 function digestByHand(r: Receipt): Hex {
   const typeHash = keccak256(toBytes(RECEIPT_TYPE_STRING));
   const structHash = keccak256(
@@ -58,13 +58,13 @@ function digestByHand(r: Receipt): Hex {
         typeHash,
         r.version,
         keccak256(toBytes(r.role)),
-        keccak256(toBytes(r.serviceVersion)),
+        keccak256(toBytes(r.skillVersion)),
         r.payer as Hex,
         BigInt(r.amount),
-        keccak256(toBytes(r.paymentRef)),
+        keccak256(toBytes(r.payment)),
         r.requestHash as Hex,
         r.responseHash as Hex,
-        r.gpuAttestationHash as Hex,
+        r.gpuCheckHash as Hex,
         BigInt(r.timestamp),
         r.nonce as Hex,
       ],
@@ -80,32 +80,41 @@ function digestByHand(r: Receipt): Hex {
 }
 
 describe("building a receipt", () => {
-  it("normalizes case and fills defaults", () => {
+  it("normalizes case and fills defaults (an inference receipt has an empty skill version)", () => {
     const r = buildReceipt(
       {
         role: "inference",
-        serviceVersion: "deepseek/deepseek-v4.1-flash-1017",
         payer: "0x5B38Da6a701c568545dCfcB03FcB875f56beddC4",
         amount: "15000",
-        paymentRef: "credit:9f2c1d7e",
+        payment: "credit:9f2c1d7e",
         requestHash: hashBody("a"),
         responseHash: hashBody("b"),
+        gpuCheckHash: `0x${"12".repeat(32)}`,
       },
       { now: () => 1_796_900_000_123, randomBytes: (n) => new Uint8Array(n).fill(7) },
     );
     expect(r.payer).toBe("0x5b38da6a701c568545dcfcb03fcb875f56beddc4");
+    expect(r.skillVersion).toBe("");
     expect(r.timestamp).toBe(1796900000);
     expect(r.nonce).toBe(toHex(new Uint8Array(32).fill(7)));
-    expect(r.gpuAttestationHash).toBe(ZERO_BYTES32);
     expect(r.version).toBe(1);
+    expect(buildReceipt({ ...exampleReceipt(), gpuCheckHash: undefined }).gpuCheckHash).toBe(ZERO_BYTES32);
   });
 
-  it("refuses a bad role, amount or payment reference", () => {
+  it("writes the payment transaction in the dash form", () => {
+    expect(buildReceipt({ ...exampleReceipt(), payment: "0.0.6514537@1796900000.123456789" }).payment).toBe(
+      "0.0.6514537-1796900000-123456789",
+    );
+  });
+
+  it("refuses a bad role, amount, payment or skill version", () => {
     const base = exampleReceipt();
     expect(() => buildReceipt({ ...base, role: "fleet-host" })).toThrow();
     expect(() => buildReceipt({ ...base, amount: "0.05" })).toThrow();
-    expect(() => buildReceipt({ ...base, paymentRef: "0.0.5@1796900000.123456789" })).toThrow();
-    expect(() => buildReceipt({ ...base, paymentRef: "credit:short" })).toThrow();
+    expect(() => buildReceipt({ ...base, amount: "0" })).toThrow();
+    expect(() => buildReceipt({ ...base, payment: "credit:short" })).toThrow();
+    expect(() => buildReceipt({ ...base, skillVersion: "" })).toThrow();
+    expect(() => buildReceipt({ ...base, role: "inference" })).toThrow();
   });
 
   it("hashes bodies with sha256", () => {
@@ -120,9 +129,15 @@ describe("receipt hash (EIP-712 digest)", () => {
     expect(receiptHash(r)).toBe(digestByHand(r));
   });
 
+  it("uses the type string of ReceiptVotes", () => {
+    expect(RECEIPT_TYPE_STRING).toBe(
+      "Receipt(uint16 version,string role,string skillVersion,address payer,uint256 amount,string payment,bytes32 requestHash,bytes32 responseHash,bytes32 gpuCheckHash,uint64 timestamp,bytes32 nonce)",
+    );
+  });
+
   it("matches the value printed in docs/contracts/receipts.md (it changes with BRAND.name)", () => {
     expect(BRAND.name).toBe("sealcell");
-    expect(receiptHash(exampleReceipt())).toBe("0x14ff190488c6c70e8d5f4650e36ba7bbc015d77df953149216f219c9e4862d17");
+    expect(receiptHash(exampleReceipt())).toBe("0xe5fe4076fb77bbaff17a12824dd54f64a73659e3801d457506fa2f1c6313bf67");
   });
 
   it("changes when any field changes", () => {
@@ -130,6 +145,7 @@ describe("receipt hash (EIP-712 digest)", () => {
     const h = receiptHash(r);
     expect(receiptHash({ ...r, amount: "50001" })).not.toBe(h);
     expect(receiptHash({ ...r, role: "skill:video-cuts" })).not.toBe(h);
+    expect(receiptHash({ ...r, skillVersion: "1.0.1" })).not.toBe(h);
     expect(receiptHash({ ...r, timestamp: r.timestamp + 1 })).not.toBe(h);
   });
 });
@@ -184,7 +200,7 @@ describe("canonical JSON (receipts.jsonl)", () => {
   it("round-trips and sorts keys", async () => {
     const signed = await signReceipt(exampleReceipt(), machine);
     const line = signedReceiptToJson(signed);
-    expect(line.startsWith('{"receipt":{"amount":"50000",')).toBe(true);
+    expect(line.startsWith('{"receipt":{"amount":"50000","gpuCheckHash":')).toBe(true);
     expect(line).not.toContain(" ");
     expect(signedReceiptFromJson(line)).toEqual(signed);
   });

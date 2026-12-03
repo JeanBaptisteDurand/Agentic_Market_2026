@@ -22,17 +22,17 @@ const example = (): BirthCertificate =>
     agent: "0x1f9840a85d5af5bf1d1762f925bdaddc4201f984",
     owner: "0x5B38Da6a701c568545dCfcB03FcB875f56beddC4",
     templateId: "smart-dca-plus",
-    rulesHash: "0x4de051f63ebb1a75e6e22233cf3dc59861be8d5ecf5d4d9fff59dbd78ba0192a",
+    rulesHash: "0x84dbe720533a2bbeb14259414747f32023ed52fa10201837d07c0e7729ad809c",
     vault: "0x9a3e0f7c41d2b8e6a5c4b3d2e1f0a9b8c7d6e5f4",
-    issuedAt: 1796950800,
+    bornAt: 1796950800,
   });
 
+/** As `AgentVault.certificateStructHash` and `Eip712.hashTypedData` do in Solidity. */
 function digestByHand(c: BirthCertificate): Hex {
   const structHash = keccak256(
     encodeAbiParameters(
       [
         { type: "bytes32" },
-        { type: "uint16" },
         { type: "address" },
         { type: "address" },
         { type: "bytes32" },
@@ -42,13 +42,12 @@ function digestByHand(c: BirthCertificate): Hex {
       ],
       [
         keccak256(toBytes(BIRTH_CERTIFICATE_TYPE_STRING)),
-        c.version,
         c.agent as Hex,
         c.owner as Hex,
         c.templateHash as Hex,
         c.rulesHash as Hex,
         c.vault as Hex,
-        BigInt(c.issuedAt),
+        BigInt(c.bornAt),
       ],
     ),
   );
@@ -67,10 +66,16 @@ describe("birth certificate", () => {
     expect(() => templateHash("Smart DCA+")).toThrow();
   });
 
+  it("uses the type string of AgentVault", () => {
+    expect(BIRTH_CERTIFICATE_TYPE_STRING).toBe(
+      "BirthCertificate(address agent,address owner,bytes32 templateHash,bytes32 rulesHash,address vault,uint64 bornAt)",
+    );
+  });
+
   it("has the documented EIP-712 digest (it changes with BRAND.name)", () => {
     const c = example();
     expect(birthCertificateHash(c)).toBe(digestByHand(c));
-    expect(birthCertificateHash(c)).toBe("0x877207b04118fa770fafcc20ea22565cc054452b8c0b4fb2e1e2569cba35ce91");
+    expect(birthCertificateHash(c)).toBe("0x5e3f489620e060711ebbbbb0dd8e35ce266dac1fd7cf8b8bfc05e8e6dc59787b");
   });
 
   it("is signed by the host and verified with the expected host, vault and rules (I6)", async () => {
@@ -79,7 +84,7 @@ describe("birth certificate", () => {
       await verifyBirthCertificate(signed, {
         expectedHost: host.address,
         expectedVault: "0x9A3E0F7C41D2B8E6A5C4B3D2E1F0A9B8C7D6E5F4".replace("0X", "0x"),
-        expectedRulesHash: "0x4de051f63ebb1a75e6e22233cf3dc59861be8d5ecf5d4d9fff59dbd78ba0192a",
+        expectedRulesHash: "0x84dbe720533a2bbeb14259414747f32023ed52fa10201837d07c0e7729ad809c",
       }),
     ).toMatchObject({ ok: true, host: host.address.toLowerCase() });
   });

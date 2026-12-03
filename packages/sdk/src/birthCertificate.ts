@@ -5,7 +5,6 @@
  */
 import { hashTypedData, keccak256, toBytes, type Hex } from "viem";
 import {
-  BIRTH_CERTIFICATE_VERSION,
   BirthCertificateSchema,
   SignedBirthCertificateSchema,
   type BirthCertificate,
@@ -16,18 +15,18 @@ import { EIP712_DOMAIN, recoverDigestSigner, type DigestSigner } from "./eip712.
 
 export const BIRTH_CERTIFICATE_TYPES = {
   BirthCertificate: [
-    { name: "version", type: "uint16" },
     { name: "agent", type: "address" },
     { name: "owner", type: "address" },
     { name: "templateHash", type: "bytes32" },
     { name: "rulesHash", type: "bytes32" },
     { name: "vault", type: "address" },
-    { name: "issuedAt", type: "uint64" },
+    { name: "bornAt", type: "uint64" },
   ],
 } as const;
 
+/** The type string of `AgentVault.BIRTH_CERTIFICATE_TYPEHASH` (contracts/src/AgentVault.sol), character for character. */
 export const BIRTH_CERTIFICATE_TYPE_STRING =
-  "BirthCertificate(uint16 version,address agent,address owner,bytes32 templateHash,bytes32 rulesHash,address vault,uint64 issuedAt)";
+  "BirthCertificate(address agent,address owner,bytes32 templateHash,bytes32 rulesHash,address vault,uint64 bornAt)";
 
 /** keccak256 of the UTF-8 template id: the certificate's `templateHash`. */
 export function templateHash(templateId: string): Hex {
@@ -35,18 +34,17 @@ export function templateHash(templateId: string): Hex {
 }
 
 export function buildBirthCertificate(
-  input: { agent: string; owner: string; templateId: string; rulesHash: string; vault: string; issuedAt?: number },
+  input: { agent: string; owner: string; templateId: string; rulesHash: string; vault: string; bornAt?: number },
   options: { now?: () => number } = {},
 ): BirthCertificate {
   const now = options.now ?? (() => Date.now());
   return BirthCertificateSchema.parse({
-    version: BIRTH_CERTIFICATE_VERSION,
     agent: input.agent.toLowerCase(),
     owner: input.owner.toLowerCase(),
     templateHash: templateHash(input.templateId),
     rulesHash: input.rulesHash.toLowerCase(),
     vault: input.vault.toLowerCase(),
-    issuedAt: input.issuedAt ?? Math.floor(now() / 1000),
+    bornAt: input.bornAt ?? Math.floor(now() / 1000),
   });
 }
 
@@ -58,13 +56,12 @@ export function birthCertificateHash(certificate: BirthCertificate): Hex {
     types: BIRTH_CERTIFICATE_TYPES,
     primaryType: "BirthCertificate",
     message: {
-      version: c.version,
       agent: c.agent as Hex,
       owner: c.owner as Hex,
       templateHash: c.templateHash as Hex,
       rulesHash: c.rulesHash as Hex,
       vault: c.vault as Hex,
-      issuedAt: BigInt(c.issuedAt),
+      bornAt: BigInt(c.bornAt),
     },
   });
 }
@@ -81,8 +78,8 @@ export type BirthCertificateVerification =
 
 /**
  * Checks a certificate off chain, as the vault does on chain: the signature recovers the
- * stated host key; and, when given, the expected host (the admitted `fleet-host` key) and
- * the expected vault. Reading the host's admission is the caller's job.
+ * stated host key; and, when given, the expected host (the admitted `fleet-host` key), the
+ * vault and the rules hash (`policyOf()`). Reading the host's admission is the caller's job.
  */
 export async function verifyBirthCertificate(
   signed: unknown,

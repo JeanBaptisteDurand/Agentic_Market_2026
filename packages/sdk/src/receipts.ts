@@ -18,27 +18,28 @@ import {
   type SignedReceipt,
 } from "./contracts/receipt.ts";
 import { EIP712_DOMAIN, recoverDigestSigner, type DigestSigner } from "./eip712.ts";
+import { isTransactionId, toDashTransactionId } from "./ids.ts";
 
 /** The EIP-712 types of a receipt (field order is part of the format). */
 export const RECEIPT_TYPES = {
   Receipt: [
     { name: "version", type: "uint16" },
     { name: "role", type: "string" },
-    { name: "serviceVersion", type: "string" },
+    { name: "skillVersion", type: "string" },
     { name: "payer", type: "address" },
     { name: "amount", type: "uint256" },
-    { name: "paymentRef", type: "string" },
+    { name: "payment", type: "string" },
     { name: "requestHash", type: "bytes32" },
     { name: "responseHash", type: "bytes32" },
-    { name: "gpuAttestationHash", type: "bytes32" },
+    { name: "gpuCheckHash", type: "bytes32" },
     { name: "timestamp", type: "uint64" },
     { name: "nonce", type: "bytes32" },
   ],
 } as const;
 
-/** The type string hashed into `RECEIPT_TYPEHASH` (for Solidity: `keccak256(bytes(RECEIPT_TYPE_STRING))`). */
+/** The type string of `ReceiptVotes.RECEIPT_TYPEHASH` (contracts/src/ReceiptVotes.sol), character for character. */
 export const RECEIPT_TYPE_STRING =
-  "Receipt(uint16 version,string role,string serviceVersion,address payer,uint256 amount,string paymentRef,bytes32 requestHash,bytes32 responseHash,bytes32 gpuAttestationHash,uint64 timestamp,bytes32 nonce)";
+  "Receipt(uint16 version,string role,string skillVersion,address payer,uint256 amount,string payment,bytes32 requestHash,bytes32 responseHash,bytes32 gpuCheckHash,uint64 timestamp,bytes32 nonce)";
 
 export const ZERO_BYTES32: Hex = `0x${"00".repeat(32)}`;
 
@@ -49,16 +50,18 @@ export function hashBody(body: Uint8Array | string): Hex {
 
 export type ReceiptInput = {
   role: string;
-  serviceVersion: string;
+  /** The skill's version; leave it out (or "") for `inference`. */
+  skillVersion?: string;
   /** The payer's EVM address, any case. */
   payer: string;
   /** Circle USDC base units. */
   amount: bigint | string;
-  paymentRef: string;
+  /** The settlement transaction id (either form), or `credit:<id>`. */
+  payment: string;
   requestHash: string;
   responseHash: string;
   /** Defaults to 32 zero bytes (skills). */
-  gpuAttestationHash?: string;
+  gpuCheckHash?: string;
   /** Unix seconds; defaults to now. */
   timestamp?: number;
   /** Defaults to 32 random bytes. */
@@ -79,13 +82,13 @@ export function buildReceipt(input: ReceiptInput, options: ReceiptOptions = {}):
   return ReceiptSchema.parse({
     version: RECEIPT_VERSION,
     role: input.role,
-    serviceVersion: input.serviceVersion,
+    skillVersion: input.skillVersion ?? "",
     payer: input.payer.toLowerCase(),
     amount: typeof input.amount === "bigint" ? input.amount.toString() : input.amount,
-    paymentRef: input.paymentRef,
+    payment: isTransactionId(input.payment) ? toDashTransactionId(input.payment) : input.payment,
     requestHash: input.requestHash.toLowerCase(),
     responseHash: input.responseHash.toLowerCase(),
-    gpuAttestationHash: (input.gpuAttestationHash ?? ZERO_BYTES32).toLowerCase(),
+    gpuCheckHash: (input.gpuCheckHash ?? ZERO_BYTES32).toLowerCase(),
     timestamp: input.timestamp ?? Math.floor(now() / 1000),
     nonce: (input.nonce ?? toHex(randomBytes(32))).toLowerCase(),
   });
@@ -101,13 +104,13 @@ export function receiptHash(receipt: Receipt): Hex {
     message: {
       version: r.version,
       role: r.role,
-      serviceVersion: r.serviceVersion,
+      skillVersion: r.skillVersion,
       payer: r.payer as Hex,
       amount: BigInt(r.amount),
-      paymentRef: r.paymentRef,
+      payment: r.payment,
       requestHash: r.requestHash as Hex,
       responseHash: r.responseHash as Hex,
-      gpuAttestationHash: r.gpuAttestationHash as Hex,
+      gpuCheckHash: r.gpuCheckHash as Hex,
       timestamp: BigInt(r.timestamp),
       nonce: r.nonce as Hex,
     },

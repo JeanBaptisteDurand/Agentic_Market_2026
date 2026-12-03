@@ -6,14 +6,13 @@ import { buildReceipt, hashBody, receiptHash, signReceipt } from "../src/receipt
 
 const gateway = privateKeyToAccount(keccak256(toBytes("sdk test: gateway key")));
 
-async function signedReceipt(paymentRef: string) {
+async function signedReceipt(payment: string) {
   return signReceipt(
     buildReceipt({
       role: "inference",
-      serviceVersion: "deepseek/deepseek-v4.1-flash-1017",
       payer: "0x5b38da6a701c568545dcfcb03fcb875f56beddc4",
       amount: 15_000n,
-      paymentRef,
+      payment,
       requestHash: hashBody("q"),
       responseHash: hashBody("a"),
       timestamp: 1796900000,
