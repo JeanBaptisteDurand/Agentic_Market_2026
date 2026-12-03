@@ -53,7 +53,7 @@ spec S6 § 4, spec S7 § 6 and § 8.1. Schemas: `FLEET_TOOLS[name].input` and `.
 | `fleet_topup` | **yes** | yes | P0 | `agent`, and optionally `saucerUsdc`, `circleUsdc`, `hbar` (the dialog asks for what is missing) | `agent`, `allowances` (`tokenId`, `previous`, `current`, `link`), `hbarSent`, `hbarLink`, `message` |
 | `fleet_test_vault` | **yes** | yes | P0 | `agent`, `amount?` (SaucerSwap USDC, default `"200"`) | `agent`, `hcs`, `vault` (the refused transaction), `outcome` (`refused`, `pending`, `unexpected-success`), `refusedBy` (`vault`, `allowance`, null), `reason`, `message` |
 | `fleet_test_sentinel` | no | no | P1 | `agent` (the Sentinel) | `agent`, `hcs`, `outcome` (`paused`, `pending`, `no-pause`), `pausedVaults` (`agentAccount`, `link`), `message` |
-| `fleet_approve` | **yes** | yes | P2 | `agent`, `id` (the request id of `approvals[]`) | `agent`, `id`, `vault` (link of `approve(id)`), `message` |
+| `fleet_approve` | **yes** | yes | P2 | `agent`, `id` (the request id of `approvals[]`) | `agent`, `id`, `vault` (link of `approve(id)`), `message`. Refused before any signature when the request is not the latest of its action, is older than 1 h (`REQUEST_TTL`) or comes from a former agent (the vault would revert) |
 
 - **`hcs` and `vault`** are the order's two proofs, HashScan links ("HCS ✓ ↗ · vault ✓ ↗");
   `message` is one English line for the person.
@@ -108,7 +108,7 @@ Unknown parameters are refused (strict inputs).
       "vaultAddress": "0x9a3e0f7c41d2b8e6a5c4b3d2e1f0a9b8c7d6e5f4",
       "journalTopic": "0.0.7019503",
       "ordersTopic": "0.0.7019504",
-      "rulesHash": "0x84dbe720533a2bbeb14259414747f32023ed52fa10201837d07c0e7729ad809c",
+      "rulesHash": "0x2b396c994e0b2a1f954cfc1938ae73a51425db73bb8c3964477d550743abd882",
       "bornAt": "2026-12-04T23:10:00Z"
     }
   ],
@@ -155,11 +155,15 @@ the dialog shows the final values.
       ],
       "topUpToken": "0x0000000000000000000000000000000000068cda",
       "topUpDailyCap": 400000,
-      "recipients": ["0x0000000000000000000000000000000000004b40", "0x0000000000000000000000000000000000159398"],
+      "recipients": [],
       "routerV2": "0x0000000000000000000000000000000000159398",
       "routerV1": "0x0000000000000000000000000000000000004b40",
       "endsAt": 1796947200,
-      "guardian": "0x0000000000000000000000000000000000000000"
+      "guardian": "0x0000000000000000000000000000000000000000",
+      "swapRoutes": [
+        { "venue": "V2", "path": "0x0000000000000000000000000000000000001549000bb80000000000000000000000000000000000003ad2", "minRate": 0 },
+        { "venue": "V1", "path": "0x00000000000000000000000000000000000015490000000000000000000000000000000000003ad2", "minRate": 0 }
+      ]
     },
     "expiresAt": "2026-12-05T09:00:00Z"
   }
@@ -249,7 +253,7 @@ panel's mod). Public data only. Schema: `AgentsJsonSchema`.
       "vaultAddress": "0x9a3e0f7c41d2b8e6a5c4b3d2e1f0a9b8c7d6e5f4",
       "journalTopic": "0.0.7019503",
       "ordersTopic": "0.0.7019504",
-      "rulesHash": "0x84dbe720533a2bbeb14259414747f32023ed52fa10201837d07c0e7729ad809c",
+      "rulesHash": "0x2b396c994e0b2a1f954cfc1938ae73a51425db73bb8c3964477d550743abd882",
       "bornAt": "2026-12-04T23:10:00Z"
     }
   ]

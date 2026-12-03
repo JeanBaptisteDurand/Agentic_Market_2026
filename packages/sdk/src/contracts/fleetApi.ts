@@ -159,7 +159,17 @@ export const RefusalRowSchema = z.object({
 });
 export type RefusalRow = z.infer<typeof RefusalRowSchema>;
 
-/** P2, the green light: a spend waiting for the owner's `approve(id)`. */
+/** `AgentVault.REQUEST_TTL`: the owner approves a request within 1 hour of it, or never. */
+export const VAULT_REQUEST_TTL_SECONDS = 3600;
+/** `AgentVault.APPROVAL_WINDOW`: once approved, the agent has 30 minutes to make the spend. */
+export const VAULT_APPROVAL_WINDOW_SECONDS = 1800;
+
+/**
+ * P2, the green light: a spend waiting for the owner's `approve(id)`. Only the latest request of
+ * each action (`pendingRequestOf(action)`), from the current agent, can be approved; `expiresAt`
+ * is `requestedAt + VAULT_REQUEST_TTL_SECONDS` while pending, then `approvedUntil` once approved;
+ * a request replaced by a newer one of the same action, or older than the TTL, is `expired`.
+ */
 export const ApprovalRowSchema = z.object({
   /** The vault's request id (what `fleet_approve` takes). */
   id: z.string().regex(/^[0-9]{1,20}$/),
