@@ -109,10 +109,13 @@ contract AgentVault {
         uint120 maxPerOp;
     }
 
+    /// @dev An allowed route is in `_routeKeys` at `slot - 1`; a removed one is not (slot 0).
     struct RouteRule {
-        bool known;
         bool allowed;
+        uint8 slot;
+        Venue venue;
         uint256 minRate;
+        bytes path;
     }
 
     /// @notice A large spend the agent asked for (I18).
@@ -185,7 +188,8 @@ contract AgentVault {
     /// @notice The one request per action that the owner can approve: a new request replaces the previous one.
     mapping(Action action => uint256 id) public pendingRequestOf;
 
-    SwapRoute[] private _routeList;
+    /// @notice The allowed routes only (at most `MAX_SWAP_ROUTES`): a removed route frees its place.
+    bytes32[] private _routeKeys;
     mapping(bytes32 routeKey => RouteRule) private _routes;
 
     event RulesHashSet(bytes32 rulesHash);
@@ -632,16 +636,10 @@ contract AgentVault {
 
     /// @notice The swap routes allowed now.
     function swapRoutes() external view returns (SwapRoute[] memory list) {
-        uint256 count;
-        for (uint256 i; i < _routeList.length; ++i) {
-            if (_routes[_keyOf(_routeList[i])].allowed) ++count;
-        }
-        list = new SwapRoute[](count);
-        uint256 j;
-        for (uint256 i; i < _routeList.length; ++i) {
-            SwapRoute storage s = _routeList[i];
-            RouteRule storage r = _routes[_keyOf(s)];
-            if (r.allowed) list[j++] = SwapRoute({venue: s.venue, path: s.path, minRate: r.minRate});
+        list = new SwapRoute[](_routeKeys.length);
+        for (uint256 i; i < list.length; ++i) {
+            RouteRule storage r = _routes[_routeKeys[i]];
+            list[i] = SwapRoute({venue: r.venue, path: r.path, minRate: r.minRate});
         }
     }
 
@@ -802,10 +800,18 @@ contract AgentVault {
         _pathShape(route.path.length, route.venue);
         bytes32 key = _keyOf(route);
         RouteRule storage r = _routes[key];
-        if (!r.known) {
-            require(_routeList.length < MAX_SWAP_ROUTES, "AgentVault: too many swap routes");
-            _routeList.push(route);
-            r.known = true;
+        if (allowed && r.slot == 0) {
+            require(_routeKeys.length < MAX_SWAP_ROUTES, "AgentVault: too many swap routes");
+            _routeKeys.push(key);
+            r.slot = uint8(_routeKeys.length);
+            r.venue = route.venue;
+            r.path = route.path;
+        } else if (!allowed && r.slot != 0) {
+            bytes32 moved = _routeKeys[_routeKeys.length - 1];
+            _routeKeys[r.slot - 1] = moved;
+            _routes[moved].slot = r.slot;
+            _routeKeys.pop();
+            r.slot = 0;
         }
         r.allowed = allowed;
         r.minRate = route.minRate;

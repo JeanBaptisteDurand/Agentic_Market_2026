@@ -236,6 +236,49 @@ contract AgentVaultSwapTest is VaultFixture {
         assertEq(vault.routeKey(list[0].venue, list[0].path), keccak256(abi.encode(list[0].venue, list[0].path)));
     }
 
+    /// A removed route frees its place: 8 routes allowed at once, for the vault's whole life.
+    function test_VAULT1_aRemovedRouteFreesItsPlace() public {
+        vm.prank(owner);
+        vault.removeAgent();
+        AgentVault.SwapRoute[] memory initial = vault.swapRoutes();
+        vm.startPrank(owner);
+        for (uint256 i; i < 5; ++i) {
+            vault.setSwapRoute(AgentVault.SwapRoute(AgentVault.Venue.V1, pathV1(address(saucerUsdc), address(uint160(i + 1))), 0), true, keccak256("r"));
+        }
+        assertEq(vault.swapRoutes().length, 8);
+        vm.expectRevert(bytes("AgentVault: too many swap routes"));
+        vault.setSwapRoute(AgentVault.SwapRoute(AgentVault.Venue.V1, pathV1(address(saucerUsdc), address(99)), 0), true, keccak256("r"));
+        // Remove a route in the middle: the others stay, with their rates.
+        vault.setSwapRoute(initial[1], false, keccak256("r"));
+        AgentVault.SwapRoute[] memory list = vault.swapRoutes();
+        assertEq(list.length, 7);
+        for (uint256 i; i < list.length; ++i) {
+            assertTrue(keccak256(list[i].path) != keccak256(initial[1].path) || list[i].venue != initial[1].venue);
+            (bool allowed,) = vault.swapRouteOf(list[i].venue, list[i].path);
+            assertTrue(allowed);
+        }
+        // Remove all, then a new route fits; removing a route never allowed uses no place.
+        for (uint256 i; i < list.length; ++i) vault.setSwapRoute(list[i], false, keccak256("r"));
+        assertEq(vault.swapRoutes().length, 0);
+        for (uint256 i; i < 10; ++i) {
+            vault.setSwapRoute(AgentVault.SwapRoute(AgentVault.Venue.V1, pathV1(address(saucerUsdc), address(uint160(i + 100))), 0), false, keccak256("r"));
+        }
+        for (uint256 i; i < 8; ++i) {
+            vault.setSwapRoute(AgentVault.SwapRoute(AgentVault.Venue.V1, pathV1(address(saucerUsdc), address(uint160(i + 200))), 0), true, keccak256("r"));
+        }
+        vm.stopPrank();
+        assertEq(vault.swapRoutes().length, 8);
+        // A route allowed again after its removal is listed once.
+        vm.startPrank(owner);
+        vault.setSwapRoute(AgentVault.SwapRoute(AgentVault.Venue.V1, pathV1(address(saucerUsdc), address(uint160(200))), 0), false, keccak256("r"));
+        vault.setSwapRoute(AgentVault.SwapRoute(AgentVault.Venue.V1, pathV1(address(saucerUsdc), address(uint160(200))), 7), true, keccak256("r"));
+        vm.stopPrank();
+        list = vault.swapRoutes();
+        assertEq(list.length, 8);
+        assertEq(list[7].path, pathV1(address(saucerUsdc), address(uint160(200))));
+        assertEq(list[7].minRate, 7);
+    }
+
     function multiHopPathV1() internal view returns (bytes memory) {
         return abi.encodePacked(address(saucerUsdc), midToken, address(whbar));
     }
