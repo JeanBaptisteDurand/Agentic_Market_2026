@@ -7,10 +7,13 @@ import { z } from "zod";
 import { HEDERA_TESTNET_CHAIN_ID } from "../brand.ts";
 import { AddressSchema, Bytes32Schema, EntityIdSchema, IsoDateTimeSchema } from "./primitives.ts";
 
-/** One deployed contract: its EVM address, its `0.0.x` id and the hash of its deploy transaction. */
+/**
+ * One deployed contract: its EVM address, its `0.0.x` id and the hash of its deploy transaction.
+ * `contractId` is `""` while the mirror node does not know it yet (the recorder's offline mode).
+ */
 export const ContractDeploymentSchema = z.object({
   address: AddressSchema,
-  contractId: EntityIdSchema,
+  contractId: z.union([EntityIdSchema, z.literal("")]),
   /** The EVM hash of the deploy transaction (`0x` + 64 hex digits), as the JSON-RPC relay returns it. */
   deployTx: z.string().regex(/^0x[0-9a-fA-F]{64}$/, "expected a 32-byte transaction hash (0x + 64 hex digits)"),
 });
@@ -65,11 +68,14 @@ export const DeploymentsSchema = z.object({
     }),
     daimoP256Verifier: AddressSchema,
   }),
-  /** Our HCS topics. Optional one by one, like the contracts; read one with `requireTopic`. */
+  /**
+   * Our HCS topics. Absent or `""` until created (contracts/script/record-deployment.mjs writes `""`);
+   * read one with `requireTopic`.
+   */
   topics: z.object({
-    machines: EntityIdSchema.optional(),
-    skills: EntityIdSchema.optional(),
-    verify: EntityIdSchema.optional(),
+    machines: z.union([EntityIdSchema, z.literal("")]).optional(),
+    skills: z.union([EntityIdSchema, z.literal("")]).optional(),
+    verify: z.union([EntityIdSchema, z.literal("")]).optional(),
   }),
 });
 export type Deployments = z.infer<typeof DeploymentsSchema>;
@@ -95,9 +101,16 @@ export function requireContract(deployments: Deployments, name: OurContractName 
   return entry;
 }
 
-/** A topic of the deployments file, or a clear error if it is not created yet. */
+/** A topic of the deployments file, or a clear error if it is not created yet (absent or `""`). */
 export function requireTopic(deployments: Deployments, name: keyof Deployments["topics"]): string {
   const topic = deployments.topics[name];
   if (!topic) throw new MissingDeploymentError(`the ${name} topic is not in deployments/hedera-testnet.json yet`);
   return topic;
+}
+
+/** The `0.0.x` id of a deployed contract, or a clear error while it is still `""`. */
+export function requireContractId(deployments: Deployments, name: OurContractName | (string & {})): string {
+  const { contractId } = requireContract(deployments, name);
+  if (!contractId) throw new MissingDeploymentError(`${name} has no 0.0.x id yet (the mirror node did not know it when recorded)`);
+  return contractId;
 }

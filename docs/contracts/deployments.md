@@ -22,9 +22,12 @@ Owner: lane A (JB). One file for the network.
 | `external.daimoP256Verifier` | address | the P-256 verifier already on testnet |
 | `topics.machines`, `topics.skills`, `topics.verify` | `0.0.x`, optional each | our three platform topics (hcs-messages.md) |
 
-Each contract and topic is optional so that a partly deployed file still parses. Read one
-with `requireContract(deployments, "EnclaveRegistry")` or `requireTopic(deployments, "machines")`:
-they throw a `MissingDeploymentError` that names what is missing.
+Each contract and topic is optional so that a partly deployed file still parses; a topic is
+`""` until it is created, and a `contractId` is `""` while the mirror node does not know it
+(as `contracts/script/record-deployment.mjs` writes them). Read one with
+`requireContract(deployments, "EnclaveRegistry")`, `requireContractId(…)` or
+`requireTopic(deployments, "machines")`: they throw a `MissingDeploymentError` that names what is
+missing.
 
 The `external` block is also exported as the constant `HEDERA_TESTNET_EXTERNAL`; a test checks
 that every token and SaucerSwap id matches its long-zero address

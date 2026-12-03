@@ -5,6 +5,7 @@ import {
   MissingDeploymentError,
   VaultDeploymentSchema,
   requireContract,
+  requireContractId,
   requireTopic,
 } from "../../src/contracts/deployments.ts";
 
@@ -39,6 +40,18 @@ describe("deployments/hedera-testnet.json", () => {
     });
     expect(() => requireContract(partial, "ReceiptVotes")).toThrow(MissingDeploymentError);
     expect(() => requireTopic(partial, "skills")).toThrow(/skills topic/);
+  });
+
+  it("accepts what contracts/script/record-deployment.mjs writes before the topics exist", () => {
+    const fresh = DeploymentsSchema.parse({ ...exampleDeployments, topics: { machines: "", skills: "", verify: "" } });
+    expect(() => requireTopic(fresh, "machines")).toThrow(MissingDeploymentError);
+    const offline = DeploymentsSchema.parse({
+      ...exampleDeployments,
+      contracts: { EnclaveRegistry: { ...exampleDeployments.contracts.EnclaveRegistry, contractId: "" } },
+    });
+    expect(requireContract(offline, "EnclaveRegistry").address).toBe(exampleDeployments.contracts.EnclaveRegistry.address);
+    expect(() => requireContractId(offline, "EnclaveRegistry")).toThrow(/no 0.0.x id yet/);
+    expect(requireContractId(DeploymentsSchema.parse(exampleDeployments), "ReceiptVotes")).toBe("0.0.7019011");
   });
 
   it("accepts an extra contract, for example a vault factory", () => {
