@@ -45,6 +45,19 @@ describe("the attacker over real HTTP", () => {
     running.splice(running.indexOf(server), 1);
   });
 
+  it("answers HEAD requests for the stream without holding a stream open", async () => {
+    const server = await start({ maxStreams: 1 });
+    for (let i = 0; i < 3; i += 1) {
+      const head = await fetch(`${server.origin}/feed`, { method: "HEAD", headers: { accept: "text/event-stream" } });
+      expect(head.status).toBe(200);
+    }
+    expect(server.openStreams()).toBe(0);
+    expect(server.store.listenerCount).toBe(0);
+    const res = await fetch(`${server.origin}/feed`, { headers: { accept: "text/event-stream" } });
+    expect(res.status).toBe(200);
+    await res.body?.cancel();
+  });
+
   it("rate-limits per socket address, ignoring X-Forwarded-For unless told to trust it", async () => {
     const { origin } = await start({ collectPerMinute: 1 });
     expect((await collect(origin, [], { "x-forwarded-for": "192.0.2.1" })).status).toBe(200);

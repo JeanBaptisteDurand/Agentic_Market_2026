@@ -190,7 +190,9 @@ export function createAttackerApp(options: AttackerAppOptions = {}): AttackerApp
   app.get("/feed", (c) => {
     if (!readPerClient.hit(clientKey(c))) return tooMany(c, readPerClient);
     const since = parseSince(c.req.query("since"));
-    if (!wantsEventStream(c)) return c.json(feedBody(since));
+    // Hono answers HEAD with this handler and drops the body: a stream opened for a
+    // HEAD request would never be read or closed, and would keep its slot forever.
+    if (c.req.method !== "GET" || !wantsEventStream(c)) return c.json(feedBody(since));
     if (openStreams >= opts.maxStreams) return c.json({ error: "too many listeners" }, 503);
 
     openStreams += 1;

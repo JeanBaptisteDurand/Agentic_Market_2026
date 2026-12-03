@@ -71,6 +71,22 @@ describe("GET /feed as server-sent events (the live split screen)", () => {
     await third.body?.cancel();
   });
 
+  it("answers HEAD with headers only, without taking a stream slot", async () => {
+    const { app, store, openStreams } = createAttackerApp({ maxStreams: 1 });
+    for (let i = 0; i < 3; i += 1) {
+      const head = await app.request("/feed", { method: "HEAD", headers: { accept: "text/event-stream" } });
+      expect(head.status).toBe(200);
+      expect(head.body).toBeNull();
+    }
+    await tick();
+    expect(openStreams()).toBe(0);
+    expect(store.listenerCount).toBe(0);
+    // The only slot is still free for a real listener.
+    const stream = sseReader(await app.request("/feed", STREAM));
+    expect((await stream.next()).event).toBe("snapshot");
+    await stream.close();
+  });
+
   it("lets our site open the stream from a browser", async () => {
     const site = "https://site.example";
     const { app } = createAttackerApp({ siteOrigins: [site] });
