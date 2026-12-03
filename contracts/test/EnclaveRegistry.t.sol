@@ -130,7 +130,7 @@ contract EnclaveRegistryTest is RegistryFixture {
         assertEq(a.hpkeKey, hpkeOf(gateway));
         assertEq(a.quoteHash, keccak256(quote));
         assertEq(a.route, registry.ROUTE_DCAP());
-        assertEq(registry.operatorOf(gateway), operator);
+        assertEq(registry.operatorOf(gateway), address(0), "sending the quote names no operator");
     }
 
     function test_routeA_admit_acceptsTd15Report() public {
@@ -322,14 +322,58 @@ contract EnclaveRegistryTest is RegistryFixture {
         assertTrue(registry.isAdmitted(gateway, INFERENCE));
     }
 
-    function test_renew_refusedFromAnotherOperator() public {
+    /// A renewal carries its own proof, so anyone can send it; it changes no right over the key.
+    function test_renew_anyoneCanSendAFreshProof() public {
         bytes32 imageId = allowRole(INFERENCE, composeHash);
         admitA(gateway, INFERENCE, composeHash);
+        vm.prank(platform);
+        registry.setOperator(gateway, operator);
+        vm.warp(block.timestamp + 1 days);
         EnclaveRegistry.AttestedAdmission memory a = attested(gateway, INFERENCE, imageId);
         bytes memory sig = signAdmission(a, verifierPk);
-        vm.prank(makeAddr("another operator"));
-        vm.expectRevert(bytes("EnclaveRegistry: only the key's operator can renew it"));
+        vm.prank(makeAddr("someone else"));
         registry.admitAttested(a, sig);
+        assertEq(registry.admissionOf(gateway, INFERENCE).expiresAt, a.expiresAt);
+        assertEq(registry.operatorOf(gateway), operator, "the operator is unchanged");
+    }
+
+    // ---------------------------------------------------------------- REGISTRY-1: no operator slot to squat
+
+    /// The quote is public (the machine serves it on /attestation). An attacker sends it first: the key is
+    /// admitted (the attacker did the operator's job), but the attacker gets no right over it and cannot revoke it.
+    function test_REGISTRY1_sendingAPublicQuoteFirstGivesNoRightOverTheKey() public {
+        allowRole("fleet-host", composeHash);
+        bytes memory quote = quoteFor(tdFields(gateway, "fleet-host", composeHash));
+        address attacker = makeAddr("attacker");
+        vm.prank(attacker);
+        registry.admit(quote, "fleet-host", gateway, hpkeOf(gateway));
+        assertTrue(registry.isAdmitted(gateway, "fleet-host"));
+        assertEq(registry.operatorOf(gateway), address(0));
+
+        vm.prank(attacker);
+        vm.expectRevert(bytes("EnclaveRegistry: only the platform, the operator or the key can revoke"));
+        registry.revoke(gateway);
+        vm.prank(attacker);
+        vm.expectRevert(bytes("EnclaveRegistry: only the platform or the key names its operator"));
+        registry.setOperator(gateway, attacker);
+
+        // The real operator, named by the platform, renews with a fresh quote and can revoke.
+        vm.prank(platform);
+        registry.setOperator(gateway, operator);
+        vm.warp(block.timestamp + 1 days);
+        admitA(gateway, "fleet-host", composeHash);
+        assertTrue(registry.isAdmitted(gateway, "fleet-host"));
+        assertFalse(registry.isRevoked(gateway));
+    }
+
+    function test_REGISTRY1_theKeyCanNameItsOperator() public {
+        allowRole(INFERENCE, composeHash);
+        admitA(gateway, INFERENCE, composeHash);
+        vm.expectEmit(address(registry));
+        emit EnclaveRegistry.OperatorSet(gateway, operator, gateway);
+        vm.prank(gateway);
+        registry.setOperator(gateway, operator);
+        assertEq(registry.operatorOf(gateway), operator);
     }
 
     function test_revoke_byPlatformEndsAdmissionForGood() public {
@@ -351,6 +395,8 @@ contract EnclaveRegistryTest is RegistryFixture {
     function test_revoke_byOperatorAndByTheKey() public {
         allowRole(INFERENCE, composeHash);
         admitA(gateway, INFERENCE, composeHash);
+        vm.prank(platform);
+        registry.setOperator(gateway, operator);
         vm.prank(operator);
         registry.revoke(gateway);
         assertTrue(registry.isRevoked(gateway));

@@ -22,7 +22,10 @@ import {Roles} from "./libraries/Roles.sol";
 ///   route A (`admit`) verifies the Intel quote on chain with Automata's DCAP verifier; route C (`admitAttested`)
 ///   accepts an admission signed by an allowed verifier key, which checked the quote off chain and published it
 ///   on the HCS `machines` topic.
-/// - Renewing is admitting again with a fresh quote (route A) or a fresh signed admission (route C).
+/// - Renewing is admitting again with a fresh quote (route A) or a fresh signed admission (route C). Anyone can
+///   send an admission or a renewal: the proof, not the sender, is what counts. Sending one gives no right.
+/// - A key's operator (who may revoke it, with the platform and the key itself) is named by the platform or by
+///   the key, never by being the first to send the key's quote (a public quote could be sent by anyone).
 /// - (P1) `answerValidation` writes the ERC-8004 verdict of an admitted machine, as the validator.
 contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
     /// @notice Route A: the quote was verified on chain by Automata's DCAP verifier.
@@ -69,6 +72,7 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
     mapping(bytes32 roleId => mapping(bytes32 imageId => bool)) public imageAllowed;
     mapping(bytes32 imageId => bytes32 osId) public osOfImage;
     mapping(address verifier => bool) public isVerifier;
+    /// @notice The operator of a key, named by the platform or the key (`setOperator`); it may revoke the key.
     mapping(address key => address) public operatorOf;
     mapping(address key => bool) public isRevoked;
     mapping(bytes32 digest => bool) public attestationUsed;
@@ -86,10 +90,12 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
     event OsDisallowed(bytes32 indexed osId);
     event ImageAllowed(bytes32 indexed roleId, bytes32 indexed imageId, string role, bytes32 osId, bytes32 composeHash);
     event ImageDisallowed(bytes32 indexed roleId, bytes32 indexed imageId, string role);
+    /// @param sender the account that sent the admission (it gets no right over the key)
     event EnclaveAdmitted(
-        address indexed key, bytes32 indexed roleId, bytes32 indexed imageId, string role, uint64 expiresAt, uint8 route, address operator
+        address indexed key, bytes32 indexed roleId, bytes32 indexed imageId, string role, uint64 expiresAt, uint8 route, address sender
     );
     event EnclaveRevoked(address indexed key, address indexed by);
+    event OperatorSet(address indexed key, address indexed operator, address indexed by);
     event ValidationAnswered(bytes32 indexed requestHash, address indexed key, uint256 indexed agentId, string role, string tag);
     event VerifierSet(address indexed verifier, bool allowed);
     event DcapVerifierSet(address indexed dcapVerifier);
@@ -263,6 +269,14 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
         _record(attested.key, attested.role, a);
     }
 
+    /// @notice Names the operator of `key` (zero = none): the account that may revoke it, besides the platform
+    /// and the key. By the platform or by the key itself.
+    function setOperator(address key, address operator) external {
+        require(msg.sender == owner() || msg.sender == key, "EnclaveRegistry: only the platform or the key names its operator");
+        operatorOf[key] = operator;
+        emit OperatorSet(key, operator, msg.sender);
+    }
+
     /// @notice Ends every admission of `key` now, for good. By the platform, the key's operator, or the key.
     function revoke(address key) external {
         require(
@@ -277,16 +291,6 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
     function _record(address key, string calldata role, Admission memory a) private {
         require(key != address(0), "EnclaveRegistry: zero key");
         require(!isRevoked[key], "EnclaveRegistry: key revoked");
-        address operator = operatorOf[key];
-        if (operator == address(0)) {
-            operatorOf[key] = msg.sender;
-            operator = msg.sender;
-        } else {
-            require(
-                msg.sender == operator || msg.sender == key || msg.sender == owner(),
-                "EnclaveRegistry: only the key's operator can renew it"
-            );
-        }
         bytes32 roleId = Roles.id(role);
         require(
             imageAllowed[roleId][a.imageId] && osAllowed[osOfImage[a.imageId]],
@@ -294,7 +298,7 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
         );
         a.admittedAt = uint64(block.timestamp);
         _admissions[key][roleId] = a;
-        emit EnclaveAdmitted(key, roleId, a.imageId, role, a.expiresAt, a.route, operator);
+        emit EnclaveAdmitted(key, roleId, a.imageId, role, a.expiresAt, a.route, msg.sender);
     }
 
     // ------------------------------------------------------------------ ERC-8004 verdict (P1)

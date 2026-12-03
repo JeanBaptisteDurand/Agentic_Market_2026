@@ -85,9 +85,14 @@ abstract contract RegistryFixture is Test {
         f.reportDataHead = registry.reportDataFor(key, hpkeOf(key), role);
     }
 
-    /// @notice Registers `f` as the verified output of a quote and returns that quote.
+    uint256 private _quoteCount;
+
+    /// @notice Registers `f` as the verified output of a new quote and returns that quote. Each call gives other
+    /// bytes, like a real quote (its signature is randomized).
     function quoteFor(TdxOutputBuilder.Fields memory f) internal returns (bytes memory quote) {
-        quote = abi.encodePacked("tdx quote #", keccak256(abi.encode(f.reportDataHead, f.mrConfigId, f.tcbStatus, f.mrTd)));
+        quote = abi.encodePacked(
+            "tdx quote #", keccak256(abi.encode(f.reportDataHead, f.mrConfigId, f.tcbStatus, f.mrTd, ++_quoteCount))
+        );
         dcap.setResult(quote, true, TdxOutputBuilder.output(f));
     }
 
@@ -108,7 +113,7 @@ abstract contract RegistryFixture is Test {
         a.role = role;
         a.hpkeKey = hpkeOf(key);
         a.imageId = imageId;
-        a.quoteHash = keccak256(abi.encodePacked("raw quote on HCS of", key));
+        a.quoteHash = keccak256(abi.encodePacked("raw quote on HCS of", key, role, block.timestamp));
         a.hcsTopic = 7_001_001;
         a.hcsSequence = 42;
         a.expiresAt = uint64(block.timestamp + 8 days);
