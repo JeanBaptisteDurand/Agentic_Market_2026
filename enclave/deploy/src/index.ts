@@ -2,4 +2,5 @@
  * `@am/enclave-deploy`: the operator side of our sealed machines (spec S2 § 3 and § 4):
  * compose templates and their I14 checks, the Phala deploy wrapper, the admission script.
  */
-export {};
+export * from "./composeCheck.ts";
+export * from "./compose.ts";

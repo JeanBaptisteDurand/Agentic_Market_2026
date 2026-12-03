@@ -12,7 +12,7 @@
     "deploy:phala": "node src/cli/deploy-phala.ts",
     "admit": "node src/cli/admit.ts",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run"
   },
   "dependencies": {
     "@am/enclave-kit": "workspace:*",
