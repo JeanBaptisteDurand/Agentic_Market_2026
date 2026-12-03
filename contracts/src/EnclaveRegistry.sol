@@ -71,6 +71,8 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
     mapping(bytes32 osId => bool) public osAllowed;
     mapping(bytes32 roleId => mapping(bytes32 imageId => bool)) public imageAllowed;
     mapping(bytes32 imageId => bytes32 osId) public osOfImage;
+    /// @notice For a `skill:<id>` role: keccak256 of `<id>` (I13 is checked live in `SkillRegistry`); zero otherwise.
+    mapping(bytes32 roleId => bytes32 skillIdKey) public skillKeyOfRole;
     mapping(address verifier => bool) public isVerifier;
     /// @notice The operator of a key, named by the platform or the key (`setOperator`); it may revoke the key.
     mapping(address key => address) public operatorOf;
@@ -140,14 +142,15 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
         bytes32 osId = computeOsId(mrTd, rtMr1, rtMr2);
         require(osAllowed[osId], "EnclaveRegistry: system image not allowed");
         imageId = computeImageId(mrTd, rtMr0, rtMr1, rtMr2, composeHash);
+        bytes32 roleId = Roles.id(role);
         if (Roles.isSkillRole(role)) {
             ISkillImageApprovals skills = skillRegistry;
             require(
                 address(skills) != address(0) && skills.isApprovedImage(Roles.skillIdOf(role), imageId),
                 "EnclaveRegistry: skill image not built and approved by the verifier"
             );
+            skillKeyOfRole[roleId] = keccak256(bytes(Roles.skillIdOf(role)));
         }
-        bytes32 roleId = Roles.id(role);
         imageAllowed[roleId][imageId] = true;
         osOfImage[imageId] = osId;
         emit ImageAllowed(roleId, imageId, role, osId, composeHash);
@@ -292,10 +295,7 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
         require(key != address(0), "EnclaveRegistry: zero key");
         require(!isRevoked[key], "EnclaveRegistry: key revoked");
         bytes32 roleId = Roles.id(role);
-        require(
-            imageAllowed[roleId][a.imageId] && osAllowed[osOfImage[a.imageId]],
-            "EnclaveRegistry: image not allowed for this role"
-        );
+        require(imageAllowedNow(roleId, a.imageId), "EnclaveRegistry: image not allowed for this role");
         a.admittedAt = uint64(block.timestamp);
         _admissions[key][roleId] = a;
         emit EnclaveAdmitted(key, roleId, a.imageId, role, a.expiresAt, a.route, msg.sender);
@@ -343,8 +343,17 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
 
     function isAdmittedRoleId(address key, bytes32 roleId) public view returns (bool) {
         Admission storage a = _admissions[key][roleId];
-        return a.expiresAt > block.timestamp && !isRevoked[key] && imageAllowed[roleId][a.imageId]
-            && osAllowed[osOfImage[a.imageId]];
+        return a.expiresAt > block.timestamp && !isRevoked[key] && imageAllowedNow(roleId, a.imageId);
+    }
+
+    /// @notice True when `imageId` is allowed for the role now: the image and its system image are allowed, and,
+    /// for `skill:<id>`, a version of the skill with this image is still `verified` or `flagged` (I13, live).
+    function imageAllowedNow(bytes32 roleId, bytes32 imageId) public view returns (bool) {
+        if (!imageAllowed[roleId][imageId] || !osAllowed[osOfImage[imageId]]) return false;
+        bytes32 skillKey = skillKeyOfRole[roleId];
+        if (skillKey == bytes32(0)) return true;
+        ISkillImageApprovals skills = skillRegistry;
+        return address(skills) != address(0) && skills.approvedImageCount(skillKey, imageId) != 0;
     }
 
     function wasAdmitted(address key, string calldata role) external view returns (bool) {
