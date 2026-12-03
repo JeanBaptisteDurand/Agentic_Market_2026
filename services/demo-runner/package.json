@@ -1,0 +1,26 @@
+{
+  "name": "@am/demo-runner",
+  "version": "0.0.1",
+  "private": true,
+  "description": "The site's \"Try the trapped skill\" button (spec S4 § 3): runs trapped-demo sealed in our store, paid in x402 by a dedicated demo account (2 USDC in total at most); and the split screen's left side, the same skill run locally against the fake attacker (demo, harmless).",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@am/sdk": "workspace:*",
+    "@am/skill-trapped-demo": "workspace:*",
+    "@hono/node-server": "2.1.11",
+    "hono": "4.13.23",
+    "viem": "2.58.8",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@am/attacker": "workspace:*"
+  }
+}
