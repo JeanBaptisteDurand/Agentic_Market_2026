@@ -24,7 +24,7 @@ describe("toDisplayText", () => {
   });
 
   it("marks letters it cannot draw and removes symbols and controls", () => {
-    expect(toDisplayText("Привет 🎉 ok\u0007​")).toBe("?????? ok");
+    expect(toDisplayText("Привет 🎉 ok\u0007\u{200B}")).toBe("?????? ok");
   });
 
   it("keeps line breaks and trims blank lines", () => {

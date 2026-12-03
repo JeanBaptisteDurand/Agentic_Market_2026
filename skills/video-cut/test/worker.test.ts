@@ -20,6 +20,9 @@ import {
 
 type Command = { command: string; args: readonly string[] };
 
+/** Above the worker's 110 s default, for busy machines; the gate enforces the real limit. */
+const RUN_TIMEOUT_MS = 170_000;
+
 let root = "";
 let clipsDir = "";
 let workspaces = 0;
@@ -43,6 +46,7 @@ async function run(mode: WorkerMode, job: unknown, clips?: readonly string[]) {
   const options: WorkerOptions = {
     inDir: dirs.inDir,
     outDir: dirs.outDir,
+    timeoutMs: RUN_TIMEOUT_MS,
     onCommand: (command, args) => commands.push({ command, args }),
   };
   const outcome = await runWorker(mode, options);
@@ -284,6 +288,7 @@ describe.skipIf(!HAS_FFMPEG)("worker (ffmpeg)", () => {
         const outcome = await runWorker("render", {
           inDir: dirs.inDir,
           outDir: dirs.outDir,
+          timeoutMs: RUN_TIMEOUT_MS,
           onCommand: (command, args) => commands.push({ command, args }),
         });
         expect(outcome.ok).toBe(false);

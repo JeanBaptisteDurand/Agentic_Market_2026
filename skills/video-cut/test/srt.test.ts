@@ -14,7 +14,7 @@ function code(run: () => unknown): string | undefined {
 
 describe("parseSrt", () => {
   it("reads numbered cues with commas or dots, CRLF, a BOM and tags", () => {
-    const srt = "﻿1\r\n00:00:01,000 --> 00:00:02,500\r\n<i>Hello</i> {\\an8}world\r\n\r\n2\r\n00:00:03.2 --> 00:00:04.75\r\nSecond\r\nline\r\n";
+    const srt = "\u{FEFF}1\r\n00:00:01,000 --> 00:00:02,500\r\n<i>Hello</i> {\\an8}world\r\n\r\n2\r\n00:00:03.2 --> 00:00:04.75\r\nSecond\r\nline\r\n";
     expect(parseSrt(srt)).toEqual([
       { start: 1, end: 2.5, text: "Hello world" },
       { start: 3.2, end: 4.75, text: "Second\nline" },

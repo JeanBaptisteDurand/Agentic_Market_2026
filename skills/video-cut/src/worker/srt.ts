@@ -21,7 +21,7 @@ export function parseSrt(input: string): Cue[] {
   if (Buffer.byteLength(input, "utf8") > LIMITS.maxSubtitlesBytes) {
     throw new WorkerError("BAD_SUBTITLES", `subtitles: more than ${LIMITS.maxSubtitlesBytes} bytes`);
   }
-  const text = input.replace(/^﻿/, "").replace(/\r\n?/g, "\n");
+  const text = input.replace(/^\u{FEFF}/u, "").replace(/\r\n?/g, "\n");
   const blocks = text.split(/\n[ \t]*\n/).map((block) => block.trim()).filter((block) => block.length > 0);
   const cues: Cue[] = [];
   blocks.forEach((block, index) => {
