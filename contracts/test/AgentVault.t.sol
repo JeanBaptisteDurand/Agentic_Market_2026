@@ -2,8 +2,6 @@
 pragma solidity ^0.8.28;
 
 import {AgentVault} from "../src/AgentVault.sol";
-import {IEnclaveRegistry} from "../src/interfaces/IEnclaveRegistry.sol";
-import {MockHtsToken} from "./mocks/MockHtsToken.sol";
 import {VaultFixture} from "./utils/VaultFixture.sol";
 
 contract AgentVaultTest is VaultFixture {

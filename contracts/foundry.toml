@@ -33,3 +33,6 @@ forge-std = "1.12.0"
 # Readable keccak256(abi.encode…) is kept on purpose; the gas saved by assembly is not worth it here.
 # Public immutables keep readable getter names (owner(), registry()) for the TypeScript side.
 exclude_lints = ["asm-keccak256", "screaming-snake-case-immutable"]
+# Lint runs on the contracts only (`forge lint src`, also in CI): tests and scripts cast literals and read files
+# on purpose, and this forge version does not apply `ignore` globs.
+lint_on_build = false
