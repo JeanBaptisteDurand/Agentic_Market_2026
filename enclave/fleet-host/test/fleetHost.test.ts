@@ -508,6 +508,48 @@ describe("fleet host", () => {
     });
   });
 
+  describe("the AI decision's money", () => {
+    it("writes the cost of a decision refused after payment, and trades nothing", async () => {
+      host = newHost({
+        ai: {
+          model: AI_MODEL,
+          async decide() {
+            return { ok: false, reason: "the gateway's receipt does not verify", purchase: { amount: 15_000n, txId: "0.0.7019501-1796319600-000000002", payee: "0.0.7019010" } };
+          },
+        },
+      });
+      const { active, address } = await activate();
+      await register(address);
+      await turn();
+      expect(world.sent.filter((s) => s.fn === "swap")).toEqual([]);
+      const ledger = world.topicMessages(active.agent.ledgerTopic).map((m) => decodeHcsMessage(LedgerLineMessageSchema, m.bytes));
+      expect(ledger.some((l) => l.ok && l.message.line.kind === "usdc-cost" && l.message.line.amount === "15000" && l.message.line.receiptHash === null)).toBe(true);
+    });
+
+    it("cuts the AI's top-up to what the vault allows now, and sends none under the minimum", async () => {
+      const asked: boolean[] = [];
+      host = newHost({
+        ai: {
+          model: AI_MODEL,
+          async decide(_request, agent) {
+            // 10 USDC is far above the 0.40 top-up cap: the host sends the cap, once.
+            asked.push(await agent.topUp(10_000_000n, 15_000n));
+            // Nothing is left of the cap: no transaction at all.
+            asked.push(await agent.topUp(10_000_000n, 15_000n));
+            return { ok: false, reason: "test" };
+          },
+        },
+      });
+      const { address } = await activate();
+      await register(address);
+      await turn();
+      expect(asked).toEqual([true, false]);
+      const topUps = world.sent.filter((s) => s.fn === "topUp");
+      expect(topUps).toHaveLength(1);
+      expect(topUps[0]!.args[0]).toBe(400_000n);
+    });
+  });
+
   describe("the Sentinel", () => {
     async function sentinel() {
       const ordersTopic = "0.0.8101";

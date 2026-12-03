@@ -46,13 +46,13 @@ import { lower, readContract, ZERO_ADDRESS, type Address } from "../chain/evm.ts
 import { readChainlinkLatest, readSupra, type OraclePrice } from "../chain/oracles.ts";
 import { createChainlinkHistory, type ChainlinkHistory } from "../chain/priceHistory.ts";
 import { encodeV2Path, quoteV1, quoteV2, swapPath, VENUE_JOURNAL_NAME, WHBAR_ADDRESS, type Venue } from "../chain/saucerswap.ts";
-import { readTokenWindow, readVaultGate, readVaultState } from "../chain/vault.ts";
+import { readTokenWindow, readTopUpRoom, readVaultGate, readVaultState } from "../chain/vault.ts";
 import type { AgentEvm, AgentHcs, HostKit, HostReads } from "../kit.ts";
 import { getRecipe, isAllowedVaultFunction, type Decision, type RecipeAction, type RecipeInfo, type SwapAction } from "../../recipes/index.ts";
 import { finishBuy, planBuy, poolSample, SMART_DCA_PLUS_ID, type PoolSample, type SmartDcaPlusParams, type VenueQuotes } from "../../recipes/smartDcaPlus.ts";
 import { decide as sentinelDecide, SENTINEL_ID, type SentinelParams, type WatchedVault } from "../../recipes/sentinel.ts";
 import { createAgentKey, type AgentKey } from "./agentKey.ts";
-import type { AiDecider } from "./ai.ts";
+import type { AiDecider, AiDecisionResult } from "./ai.ts";
 import { agentIdFromLogs, agentUri, buildAgentCard, encodeRegister, REGISTER_GAS } from "./erc8004.ts";
 import { executeAction, NotAllowedError, type ExecutionResult } from "./executor.ts";
 import { createAgentWriters, storedReason, storedText, type AgentWriters } from "./journal.ts";
@@ -810,18 +810,20 @@ export function createFleetHost(options: FleetHostOptions) {
         const result = await ai
           .decide(
             { templateId: record.templateId, proposal: decision.reason, facts: decision.data, bounds: { maxAmount: plan.amount, minAmount: BigInt(params.minAmount) } },
-            { key: record.key, account: record.account!, topUp: (amount) => topUpForAi(record, amount) },
+            { key: record.key, account: record.account!, topUp: (amount, minimum) => topUpForAi(record, amount, minimum ?? 1n) },
           )
-          .catch((e: unknown) => ({ ok: false as const, reason: ERROR_TEXT(e) }));
+          .catch((e: unknown): AiDecisionResult => ({ ok: false, reason: ERROR_TEXT(e) }));
+        // What was paid is written to the ledger even when the decision is refused afterwards.
+        const purchase = result.ok ? result.purchase : (result.purchase ?? null);
+        if (purchase !== null && record.writers !== null) {
+          await record.writers
+            .ledger({ kind: "usdc-cost", amount: purchase.amount.toString(), asset: "USDC", counterparty: purchase.payee, txId: purchase.txId, receiptHash: result.ok ? result.receiptHash : null, at: now })
+            .catch(() => undefined);
+        }
         if (!result.ok) {
           decision = { ...decision, verb: "skip", reason: `No AI decision this turn (${result.reason}); nothing done in doubt.`, actions: [], amount: null, tokenId: null, venue: null };
         } else {
           aiInfo = { model: result.model, receiptHash: result.receiptHash };
-          if (result.purchase !== null && record.writers !== null) {
-            await record.writers
-              .ledger({ kind: "usdc-cost", amount: result.purchase.amount.toString(), asset: "USDC", counterparty: result.purchase.payee, txId: result.purchase.txId, receiptHash: result.receiptHash, at: now })
-              .catch(() => undefined);
-          }
           if (!result.answer.buy) {
             decision = { ...decision, verb: "wait", reason: result.answer.reason, actions: [], amount: null, tokenId: null, venue: null };
           } else if (result.answer.amount < plan.amount) {
@@ -879,9 +881,13 @@ export function createFleetHost(options: FleetHostOptions) {
   }
 
   /** `topUp` for the agent's own x402 purchases, through the executor (Smart DCA+ may call it). */
-  async function topUpForAi(record: AgentRecord, amount: bigint): Promise<boolean> {
-    if (!isAllowedVaultFunction(record.recipe, "topUp")) return false;
-    const result = await runAction(record, { fn: "topUp", amount }, { test: false });
+  async function topUpForAi(record: AgentRecord, amount: bigint, minimum: bigint): Promise<boolean> {
+    if (!isAllowedVaultFunction(record.recipe, "topUp") || record.vault === null) return false;
+    // Cut to what the vault allows now, so a top-up is never sent only to be refused.
+    const room = await readTopUpRoom(reads.ethCall, record.vault).catch(() => 0n);
+    const send = amount < room ? amount : room;
+    if (send <= 0n || send < minimum) return false;
+    const result = await runAction(record, { fn: "topUp", amount: send }, { test: false });
     return result !== null && result.status === "done";
   }
 

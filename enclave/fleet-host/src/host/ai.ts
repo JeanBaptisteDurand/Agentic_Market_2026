@@ -6,8 +6,8 @@
  *
  * Here: the request the gateway gets, the strict reading of its answer (clamped to the bounds),
  * and the interface of the decider. The transport (x402 payment with the `payTo` check of I16,
- * the sealed call to the gateway, the receipt check) is wired with lane A's gateway and lane D's
- * x402 client: see docs/ai/journal/2026-12-03-fleet.md.
+ * the sealed call to the gateway, the receipt check) is `createGatewayAiDecider` in
+ * `gatewayAi.ts`, on the workstation's gateway client (`@am/cli/gateway-client`).
  */
 import { formatUsdc, parseUnits } from "@am/sdk";
 import type { Hex } from "viem";
@@ -43,13 +43,18 @@ export type AiPurchase = {
 
 export type AiDecisionResult =
   | { ok: true; answer: AiAnswer; model: string; receiptHash: Hex | null; purchase: AiPurchase | null }
-  | { ok: false; reason: string };
+  /** No decision this turn. `purchase`: what was paid anyway (a bad receipt or an unreadable answer after a settled payment), for the ledger. */
+  | { ok: false; reason: string; purchase?: AiPurchase | null };
 
 export type AiAgentContext = {
   key: AgentKey;
   account: string;
-  /** Asks the vault for `amount` of Circle USDC (`topUp`, under its sub-cap); true when it arrived. */
-  topUp(amount: bigint): Promise<boolean>;
+  /**
+   * Asks the vault for up to `amount` of Circle USDC (`topUp`), cut to what the vault allows now
+   * (its top-up cap and the token's window); nothing is sent when that is under `minimum`.
+   * True when a top-up of at least `minimum` arrived.
+   */
+  topUp(amount: bigint, minimum?: bigint): Promise<boolean>;
 };
 
 export type AiDecider = {

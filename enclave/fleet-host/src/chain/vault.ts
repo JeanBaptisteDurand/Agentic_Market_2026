@@ -76,3 +76,19 @@ export async function readTokenWindow(ethCall: EthCall, vault: Address, token: A
   const [listed, dailyCap, maxPerOp] = limit;
   return { listed, dailyCap, maxPerOp, spent, remaining };
 }
+
+/**
+ * How much `topUp` may send now: the least of what is left of the top-up cap in the window, the
+ * top-up token's per-operation maximum and what is left of its daily cap (the vault's own checks).
+ */
+export async function readTopUpRoom(ethCall: EthCall, vault: Address): Promise<bigint> {
+  const [token, cap, spent] = await Promise.all([
+    readContract(ethCall, { address: vault, abi: AGENT_VAULT_ABI, functionName: "topUpToken" }),
+    readContract(ethCall, { address: vault, abi: AGENT_VAULT_ABI, functionName: "topUpDailyCap" }),
+    readContract(ethCall, { address: vault, abi: AGENT_VAULT_ABI, functionName: "topUpSpentInWindow" }),
+  ]);
+  const window = await readTokenWindow(ethCall, vault, lower(token));
+  if (!window.listed) return 0n;
+  const left = cap > spent ? cap - spent : 0n;
+  return [left, window.maxPerOp, window.remaining].reduce((a, b) => (b < a ? b : a));
+}
