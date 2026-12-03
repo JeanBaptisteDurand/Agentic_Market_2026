@@ -24,6 +24,8 @@ export type World = {
   /** What each other MCP tool answers. */
   tools: { [tool: string]: { json: unknown; isError?: boolean } }
   isPaneShown: boolean
+  /** Whether an opened pane is placed (false: a narrow terminal, for a pane the mod opens by itself). */
+  isOpenPlaced: boolean
   notify: 'sent' | 'no-surface'
 }
 
@@ -50,6 +52,7 @@ export function install(
     http: {},
     tools: {},
     isPaneShown: true,
+    isOpenPlaced: true,
     notify: 'sent',
     ...partial,
   }
@@ -100,7 +103,9 @@ export function install(
   })
   on('ui.open', (_, e) => {
     calls.opens.push(e.id)
-    return { value: { isPlaced: true } }
+    return world.isOpenPlaced
+      ? { value: { isPlaced: true } }
+      : { value: { isPlaced: false, reason: 'an unasked pane needs 144 columns; the terminal has 100' } }
   })
   on('ui.panes', () => ({
     value: [
