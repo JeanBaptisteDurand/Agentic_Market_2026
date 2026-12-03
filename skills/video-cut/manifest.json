@@ -1,0 +1,71 @@
+{
+  "name": "video-cut",
+  "version": "1.0.0",
+  "summary": "Cuts a short promo from video clips.",
+  "tool": {
+    "name": "cut_promo",
+    "inputs": [
+      {
+        "name": "clips",
+        "type": "files",
+        "mediaTypes": [
+          "video/mp4",
+          "video/quicktime",
+          "video/x-m4v",
+          "video/x-matroska",
+          "video/webm"
+        ],
+        "maxCount": 5,
+        "maxTotalBytes": 31457280
+      },
+      {
+        "name": "instruction",
+        "type": "text",
+        "maxLength": 300
+      },
+      {
+        "name": "subtitles",
+        "type": "files",
+        "mediaTypes": [
+          "application/x-subrip"
+        ],
+        "maxCount": 1,
+        "maxTotalBytes": 16384
+      },
+      {
+        "name": "seconds",
+        "type": "text",
+        "maxLength": 2
+      }
+    ],
+    "outputs": [
+      {
+        "name": "promo",
+        "type": "file",
+        "mediaType": "video/mp4"
+      },
+      {
+        "name": "report",
+        "type": "file",
+        "mediaType": "application/json"
+      }
+    ]
+  },
+  "runtime": "sealed",
+  "image": "pending.invalid/video-cut@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "permissions": {
+    "network": "none",
+    "files": "in/out",
+    "maxInputBytes": 31522816
+  },
+  "price": "0.05",
+  "split": {
+    "creator": 8500,
+    "operator": 1000,
+    "platform": 500
+  },
+  "creator": {
+    "account": "0.0.0",
+    "address": "0x0000000000000000000000000000000000000000"
+  }
+}
