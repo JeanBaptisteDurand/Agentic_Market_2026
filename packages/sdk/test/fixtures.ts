@@ -5,68 +5,60 @@
 
 export const OWNER = "0.0.7019100";
 
+/** The demo rules (spec S6 § 2) in the shape of contracts/script/vault-rules.example.json. */
 export const ruleset = {
   version: 1,
-  tokens: {
-    "0.0.429274": { dailyCap: "400000", maxPerOp: "400000" },
-    "0.0.5449": { dailyCap: "2000000", maxPerOp: "500000" },
-  },
-  topUpDailyCap: "400000",
+  template: "smart-dca-plus",
+  tokens: [
+    { token: "0x0000000000000000000000000000000000001549", dailyCap: 2000000, maxPerOp: 500000 },
+    { token: "0x0000000000000000000000000000000000068cda", dailyCap: 400000, maxPerOp: 400000 },
+  ],
+  topUpToken: "0x0000000000000000000000000000000000068cda",
+  topUpDailyCap: 400000,
   recipients: ["0x0000000000000000000000000000000000004b40", "0x0000000000000000000000000000000000159398"],
-  guardian: null,
+  routerV2: "0x0000000000000000000000000000000000159398",
+  routerV1: "0x0000000000000000000000000000000000004b40",
   endsAt: 1796947200,
+  guardian: "0x0000000000000000000000000000000000000000",
 };
-export const RULES_HASH = "0x4de051f63ebb1a75e6e22233cf3dc59861be8d5ecf5d4d9fff59dbd78ba0192a";
+
+/** Its canonical text and keccak256: the bytes `policyOf()` hashes (docs/contracts/hcs-messages.md). */
+export const RULES_TEXT =
+  '{"endsAt":1796947200,"guardian":"0x0000000000000000000000000000000000000000","recipients":["0x0000000000000000000000000000000000004b40","0x0000000000000000000000000000000000159398"],"routerV1":"0x0000000000000000000000000000000000004b40","routerV2":"0x0000000000000000000000000000000000159398","template":"smart-dca-plus","tokens":[{"dailyCap":2000000,"maxPerOp":500000,"token":"0x0000000000000000000000000000000000001549"},{"dailyCap":400000,"maxPerOp":400000,"token":"0x0000000000000000000000000000000000068cda"}],"topUpDailyCap":400000,"topUpToken":"0x0000000000000000000000000000000000068cda","version":1}';
+export const RULES_HASH = "0x84dbe720533a2bbeb14259414747f32023ed52fa10201837d07c0e7729ad809c";
 
 export const fleetAgent = {
   name: "dca-1",
-  template: "smart-dca-plus",
-  aiModel: "deepseek/deepseek-v4.1-flash-1017",
+  template: "Smart DCA+",
+  aiModel: "DeepSeek V4.1 Flash",
   state: "running",
   stateSince: "2026-12-04T23:10:00Z",
-  pausedBy: null,
   account: "0.0.7019501",
-  vault: { address: "0x9a3e0f7c41d2b8e6a5c4b3d2e1f0a9b8c7d6e5f4", contractId: "0.0.7019502" },
+  vault: "0.0.7019502",
   journalTopic: "0.0.7019503",
   ordersTopic: "0.0.7019504",
   erc8004AgentId: "212",
   host: {
     account: "0.0.7019400",
-    admitted: true,
+    admittedAt: "2026-12-04T09:00:00Z",
     expiresAt: "2026-12-12T09:00:00Z",
-    admissionUrl: "https://hashscan.io/testnet/transaction/0.0.7019001-1796374800-000000001",
+    admissionLink: "https://hashscan.io/testnet/transaction/0.0.7019001-1796374800-000000001",
   },
   budget: {
     tokens: [
-      {
-        tokenId: "0.0.5449",
-        symbol: "USDC (SaucerSwap)",
-        decimals: 6,
-        spentToday: "500000",
-        dailyCap: "2000000",
-        maxPerOp: "500000",
-        allowanceLeft: "13500000",
-      },
-      {
-        tokenId: "0.0.429274",
-        symbol: "USDC",
-        decimals: 6,
-        spentToday: "90000",
-        dailyCap: "400000",
-        maxPerOp: "400000",
-        allowanceLeft: "2710000",
-      },
+      { tokenId: "0.0.5449", symbol: "USDC", spentToday: "0.50", dailyCap: "2.00", maxPerOperation: "0.50", allowanceLeft: "13.50" },
+      { tokenId: "0.0.429274", symbol: "USDC", spentToday: "0.09", dailyCap: "0.40", maxPerOperation: "0.40", allowanceLeft: "2.71" },
     ],
-    aiSpentToday: "90000",
-    topUpDailyCap: "400000",
-    hbarBalance: "2412000000",
+    aiSpentToday: "0.09",
+    topUpDailyCap: "0.40",
+    hbarBalance: "24.12",
   },
   policyHash: RULES_HASH,
   isStopped: false,
   lastAction: {
     text: "Bought 9.97 HBAR for 0.50 USDC on V2",
     at: "2026-12-05T08:00:12Z",
-    url: "https://hashscan.io/testnet/transaction/0.0.7019501-1796457605-000000000",
+    link: "https://hashscan.io/testnet/transaction/0.0.7019501-1796457605-000000000",
   },
   nextTurn: "2026-12-05T09:00:00Z",
   alerts: [],
@@ -81,24 +73,22 @@ export const fleetResponse = {
 
 export const journalRows = [
   {
-    sequence: 18,
     at: "2026-12-05T08:00:12Z",
-    kind: "action",
-    text: "Bought 9.97 HBAR for 0.50 USDC on V2",
+    decision: "Bought 9.97 HBAR for 0.50 USDC on V2",
     reason: null,
     aiModel: null,
-    url: "https://hashscan.io/testnet/transaction/0.0.7019501-1796457605-000000000",
-    test: false,
+    link: "https://hashscan.io/testnet/transaction/0.0.7019501-1796457605-000000000",
+    type: "action",
+    sequence: 18,
   },
   {
-    sequence: 17,
     at: "2026-12-05T08:00:05Z",
-    kind: "decision",
-    text: "Buy 0.50 USDC of HBAR on V2",
+    decision: "Buy 0.50 USDC of HBAR on V2",
     reason: "Price 3.1% below its 7-day average, oracles agree within 0.4%; V2 gives 7% more HBAR than V1.",
-    aiModel: "deepseek/deepseek-v4.1-flash-1017",
-    url: "https://hashscan.io/testnet/topic/0.0.7019503",
-    test: false,
+    aiModel: "DeepSeek V4.1 Flash",
+    link: "https://hashscan.io/testnet/topic/0.0.7019503",
+    type: "decision",
+    sequence: 17,
   },
 ];
 
@@ -107,21 +97,16 @@ export const agentDetail = {
   updatedAt: "2026-12-05T08:21:30Z",
   source: "indexer",
   owner: OWNER,
-  rules: {
-    json: ruleset,
-    hash: RULES_HASH,
-    onChainHash: RULES_HASH,
-    matches: true,
-    url: "https://hashscan.io/testnet/transaction/0.0.7019100-1796425800-000000003",
-  },
+  rules: ruleset,
+  rulesHash: RULES_HASH,
   journal: journalRows,
   refusals: [
     {
       at: "2026-12-05T08:20:00Z",
+      text: "Refused by vault: 200 > daily cap",
+      link: "https://hashscan.io/testnet/transaction/0.0.7019501-1796458800-000000000",
+      isTest: true,
       refusedBy: "vault",
-      reason: "refused by vault: over daily cap",
-      url: "https://hashscan.io/testnet/transaction/0.0.7019501-1796458800-000000000",
-      test: true,
     },
   ],
   approvals: [],
@@ -129,8 +114,8 @@ export const agentDetail = {
     vault: "https://hashscan.io/testnet/contract/0.0.7019502",
     identity: "https://hashscan.io/testnet/contract/0.0.6400000",
     hostAdmission: "https://hashscan.io/testnet/transaction/0.0.7019001-1796374800-000000001",
-    ordersTopic: "https://hashscan.io/testnet/topic/0.0.7019504",
-    journalTopic: "https://hashscan.io/testnet/topic/0.0.7019503",
+    orders: "https://hashscan.io/testnet/topic/0.0.7019504",
+    journal: "https://hashscan.io/testnet/topic/0.0.7019503",
   },
 };
 
@@ -140,36 +125,29 @@ export const templatesResponse = {
     {
       id: "smart-dca-plus",
       name: "Smart DCA+",
-      examplePrompt: "Launch an agent that buys HBAR every hour when it's cheap, max 2 USDC a day",
+      sentence: "Launch an agent that buys HBAR every hour when it's cheap, max 2 USDC a day",
       paysFor: "its AI decisions, 0.015 USDC each, via x402",
       protections: ["vault caps per token", "HIP-336 allowances", "stop at any time from Claude Code"],
-      pricePerAction: "15000",
-      aiModel: "deepseek/deepseek-v4.1-flash-1017",
-      liveAgentUrl: "https://example.org/agents/0.0.7019501",
+      pricePerAction: "0.015",
+      aiModel: "DeepSeek V4.1 Flash",
+      liveAgentUrl: "https://example.org/agents/dca-1",
     },
   ],
 };
 
 export const agentsJsonAgent = {
   id: "dca-1",
-  template: "smart-dca-plus",
-  aiModel: "deepseek/deepseek-v4.1-flash-1017",
+  template: "Smart DCA+",
+  templateId: "smart-dca-plus",
+  aiModel: "DeepSeek V4.1 Flash",
   account: "0.0.7019501",
-  vault: { address: "0x9a3e0f7c41d2b8e6a5c4b3d2e1f0a9b8c7d6e5f4", contractId: "0.0.7019502" },
+  vault: "0.0.7019502",
+  vaultAddress: "0x9a3e0f7c41d2b8e6a5c4b3d2e1f0a9b8c7d6e5f4",
   journalTopic: "0.0.7019503",
   ordersTopic: "0.0.7019504",
   rulesHash: RULES_HASH,
   bornAt: "2026-12-04T23:10:00Z",
 };
 
-export const hcsRef = {
-  topicId: "0.0.7019504",
-  sequence: 5,
-  txId: "0.0.7019100-1796458890-000000000",
-  url: "https://hashscan.io/testnet/transaction/0.0.7019100-1796458890-000000000",
-};
-
-export const txRef = {
-  txId: "0.0.7019100-1796458890-000000001",
-  url: "https://hashscan.io/testnet/transaction/0.0.7019100-1796458890-000000001",
-};
+export const HCS_LINK = "https://hashscan.io/testnet/transaction/0.0.7019100-1796458890-000000000";
+export const VAULT_LINK = "https://hashscan.io/testnet/transaction/0.0.7019100-1796458890-000000001";

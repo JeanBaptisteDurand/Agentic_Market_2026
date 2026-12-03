@@ -1,59 +1,49 @@
 import { describe, expect, it } from "vitest";
-import { VaultRulesSchema } from "../../src/contracts/vaultRules.ts";
-import { buildVaultRules } from "../../src/rules.ts";
+import { NO_ADDRESS, VaultRulesSchema } from "../../src/contracts/vaultRules.ts";
+import { ruleset } from "../fixtures.ts";
 
-const demoInput = {
-  tokens: {
-    "0.0.5449": { dailyCap: 2_000_000n, maxPerOp: 500_000n },
-    "0.0.429274": { dailyCap: 400_000n, maxPerOp: 400_000n },
-  },
-  topUpDailyCap: 400_000n,
-  recipients: ["0x0000000000000000000000000000000000159398", "0x0000000000000000000000000000000000004b40"],
-  guardian: null,
-  endsAt: 1796947200,
-};
+const ok = (value: unknown) => VaultRulesSchema.safeParse(value).success;
 
-describe("VaultRulesSchema", () => {
-  const valid = buildVaultRules(demoInput);
-
-  it("accepts the normalized rules only", () => {
-    expect(VaultRulesSchema.safeParse(valid).success).toBe(true);
-    const unsorted = { ...valid, recipients: [...valid.recipients].reverse() };
-    expect(VaultRulesSchema.safeParse(unsorted).success).toBe(false);
-    const upper = { ...valid, recipients: ["0x0000000000000000000000000000000000004B40"] };
-    expect(VaultRulesSchema.safeParse(upper).success).toBe(false);
-  });
-
-  it("refuses unknown fields, a per-op cap above the daily cap, and no token at all", () => {
-    expect(VaultRulesSchema.safeParse({ ...valid, paused: false }).success).toBe(false);
+describe("VaultRulesSchema (the shape CreateVault.s.sol reads)", () => {
+  it("accepts the demo rules and the contracts' example file", () => {
+    expect(ok(ruleset)).toBe(true);
+    // contracts/script/vault-rules.example.json, as committed by the contracts lane.
     expect(
-      VaultRulesSchema.safeParse({ ...valid, tokens: { "0.0.5449": { dailyCap: "1", maxPerOp: "2" } } }).success,
-    ).toBe(false);
-    expect(VaultRulesSchema.safeParse({ ...valid, tokens: {} }).success).toBe(false);
-    expect(VaultRulesSchema.safeParse({ ...valid, tokens: { "0.0.05449": valid.tokens["0.0.5449"] } }).success).toBe(false);
+      ok({
+        version: 1,
+        template: "smart-dca-plus",
+        tokens: [
+          { token: "0x0000000000000000000000000000000000068cda", dailyCap: 400000, maxPerOp: 400000 },
+          { token: "0x0000000000000000000000000000000000001549", dailyCap: 2000000, maxPerOp: 500000 },
+        ],
+        topUpToken: "0x0000000000000000000000000000000000068cda",
+        topUpDailyCap: 400000,
+        recipients: ["0x0000000000000000000000000000000000159398", "0x0000000000000000000000000000000000004b40"],
+        routerV2: "0x0000000000000000000000000000000000159398",
+        routerV1: "0x0000000000000000000000000000000000004b40",
+        endsAt: 1797033600,
+        guardian: "0x0000000000000000000000000000000000000000",
+      }),
+    ).toBe(true);
   });
 
-  it("refuses a soft threshold for a token without caps", () => {
-    expect(
-      VaultRulesSchema.safeParse({ ...valid, approval: { softThreshold: { "0.0.15058": "1" }, windowSeconds: 600 } }).success,
-    ).toBe(false);
+  it("refuses a per-operation cap above the daily cap, a top-up token not listed, a token listed twice", () => {
+    expect(ok({ ...ruleset, tokens: [{ ...ruleset.tokens[0]!, maxPerOp: 3_000_000 }, ruleset.tokens[1]!] })).toBe(false);
+    expect(ok({ ...ruleset, topUpToken: "0x0000000000000000000000000000000000003ad2" })).toBe(false);
+    expect(ok({ ...ruleset, tokens: [ruleset.tokens[1]!, ruleset.tokens[1]!] })).toBe(false);
+    expect(ok({ ...ruleset, tokens: [] })).toBe(false);
   });
 
-  it("returns a failure (never throws) on malformed amounts", () => {
-    for (const caps of [{ dailyCap: "abc", maxPerOp: "1" }, { dailyCap: "1", maxPerOp: "1.5" }, { dailyCap: 5, maxPerOp: 1 }]) {
-      expect(() => VaultRulesSchema.safeParse({ ...valid, tokens: { "0.0.5449": caps } })).not.toThrow();
-      expect(VaultRulesSchema.safeParse({ ...valid, tokens: { "0.0.5449": caps } }).success).toBe(false);
+  it("refuses amounts written as strings or floats (Foundry reads JSON integers)", () => {
+    expect(ok({ ...ruleset, topUpDailyCap: "400000" })).toBe(false);
+    expect(ok({ ...ruleset, topUpDailyCap: 0.4 })).toBe(false);
+  });
+
+  it("uses the zero address for none, and never throws on malformed input", () => {
+    expect(NO_ADDRESS).toBe("0x0000000000000000000000000000000000000000");
+    for (const bad of [{ ...ruleset, tokens: "x" }, { ...ruleset, topUpToken: 5 }, null, { ...ruleset, tokens: [null] }]) {
+      expect(() => VaultRulesSchema.safeParse(bad)).not.toThrow();
+      expect(ok(bad)).toBe(false);
     }
-  });
-
-  it("never throws on a malformed approval block", () => {
-    for (const approval of [{ softThreshold: null, windowSeconds: 600 }, "yes", { windowSeconds: 600 }]) {
-      expect(() => VaultRulesSchema.safeParse({ ...valid, approval })).not.toThrow();
-      expect(VaultRulesSchema.safeParse({ ...valid, approval }).success).toBe(false);
-    }
-  });
-
-  it("refuses amounts written as numbers", () => {
-    expect(VaultRulesSchema.safeParse({ ...valid, topUpDailyCap: 400000 }).success).toBe(false);
   });
 });
