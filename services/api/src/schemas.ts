@@ -1,0 +1,410 @@
+/**
+ * The response formats of the indexer's own routes (`/api/health`, `/api/machines`,
+ * `/api/skills`, `/api/skills/<id>`, `/api/ledger`, `/api/revenue`, `/api/owners`), and its
+ * error body. The fleet routes (`/api/fleet`, `/api/agents/<name>`, `/api/templates`) answer
+ * exactly the `@am/sdk` schemas of docs/contracts/fleet-api.md and are not redefined here.
+ *
+ * This file imports zod and `@am/sdk` only, so the site can import it (`@am/api/schemas`)
+ * without pulling the server.
+ *
+ * Conventions (docs/contracts/README.md): amounts are exact decimal strings in token units;
+ * times are ISO 8601 UTC; links are HashScan testnet links without `@`; no key, ever.
+ */
+import { z } from "zod";
+import {
+  AddressSchema,
+  BaseUnitsSchema,
+  Bytes32Schema,
+  EntityIdSchema,
+  HashscanUrlSchema,
+  HttpsUrlSchema,
+  IsoDateTimeSchema,
+  LedgerAssetSchema,
+  LedgerLineKindSchema,
+  LowercaseAddressSchema,
+  MachineRoleSchema,
+  SemverSchema,
+  SkillIdSchema,
+  SkillSplitSchema,
+  SkillStatusSchema,
+  TokenAmountSchema,
+  TransactionIdSchema,
+  VERIFY_FINDINGS,
+} from "@am/sdk";
+
+/** A signed decimal amount in token units (a net result can be negative): `"-0.015"`. */
+export const SignedAmountSchema = z.string().regex(/^-?\d+(?:\.\d{1,18})?$/, "expected a signed decimal amount");
+
+// ---------------------------------------------------------------- errors
+
+/**
+ * - `not-deployed`: `deployments/hedera-testnet.json` is absent, or the contract or topic a
+ *   route needs is not in it yet (`missing` names them);
+ * - `deployment-invalid`: the deployments file does not parse;
+ * - `warming-up`: the first read of the mirror node is not finished;
+ * - `unavailable`: the mirror node could not be read and nothing is cached yet;
+ * - `bad-request`: a query parameter or a path part is not valid;
+ * - `not-found`: no such skill or agent.
+ */
+export const API_ERROR_CODES = ["not-deployed", "deployment-invalid", "warming-up", "unavailable", "bad-request", "not-found"] as const;
+export const ApiErrorCodeSchema = z.enum(API_ERROR_CODES);
+export type ApiErrorCode = z.infer<typeof ApiErrorCodeSchema>;
+
+export const ApiErrorSchema = z.object({
+  error: ApiErrorCodeSchema,
+  /** English, our words; safe to show. */
+  message: z.string().min(1).max(300),
+  /** For `not-deployed`: what is missing (`deployments/hedera-testnet.json`, `EnclaveRegistry`, `topics.machines`…). */
+  missing: z.array(z.string().max(80)).max(16).optional(),
+  retryAfterSeconds: z.number().int().min(1).max(3600).optional(),
+});
+export type ApiError = z.infer<typeof ApiErrorSchema>;
+
+// ---------------------------------------------------------------- health
+
+export const COMPONENT_STATES = ["ok", "not-deployed", "warming-up", "error"] as const;
+export const ComponentStateSchema = z.enum(COMPONENT_STATES);
+export type ComponentState = z.infer<typeof ComponentStateSchema>;
+
+export const HealthSchema = z.object({
+  /**
+   * `ok`: deployed and read; `degraded`: serving the last good read, the newest one failed;
+   * `warming-up`: the first read is running; `not-deployed`: no deployments file;
+   * `deployment-invalid`: the file does not parse.
+   */
+  status: z.enum(["ok", "degraded", "warming-up", "not-deployed", "deployment-invalid"]),
+  service: z.literal("indexer"),
+  network: z.literal("hedera-testnet"),
+  now: IsoDateTimeSchema,
+  /** When the cached data was last built from a successful read; null before the first one. */
+  updatedAt: IsoDateTimeSchema.nullable(),
+  refreshMs: z.number().int().min(1000),
+  lastRefresh: z
+    .object({
+      at: IsoDateTimeSchema,
+      ok: z.boolean(),
+      durationMs: z.number().int().min(0),
+      /** Our words, never a URL with a key (there is none). */
+      error: z.string().max(300).nullable(),
+    })
+    .nullable(),
+  deployment: z.object({
+    file: z.enum(["present", "absent", "invalid"]),
+    updatedAt: IsoDateTimeSchema.nullable(),
+    contracts: z.record(z.string().max(64), z.object({ address: AddressSchema, contractId: EntityIdSchema.nullable() })),
+    topics: z.object({
+      machines: EntityIdSchema.nullable(),
+      skills: EntityIdSchema.nullable(),
+      verify: EntityIdSchema.nullable(),
+    }),
+  }),
+  components: z.object({
+    machines: ComponentStateSchema,
+    skills: ComponentStateSchema,
+    ledger: ComponentStateSchema,
+    fleet: ComponentStateSchema,
+  }),
+  /** The owner account of the demo fleet, opened by default on the agents page. */
+  demoOwner: EntityIdSchema.nullable(),
+  /** Whether the revenue classification has every account it needs (I12). */
+  classificationComplete: z.boolean(),
+  /** What the indexer skipped, in our words (an agent whose certificate does not verify…). */
+  issues: z.array(z.string().max(300)).max(50),
+});
+export type Health = z.infer<typeof HealthSchema>;
+
+// ---------------------------------------------------------------- machines and proofs
+
+export const MACHINE_STATUSES = ["verified", "expired", "revoked", "image-withdrawn"] as const;
+export const MachineStatusSchema = z.enum(MACHINE_STATUSES);
+export type MachineStatus = z.infer<typeof MachineStatusSchema>;
+
+export const MachineSchema = z.object({
+  /** The machine key's EVM address: its Hedera account, its receipt signer. */
+  address: LowercaseAddressSchema,
+  role: MachineRoleSchema,
+  account: EntityIdSchema.nullable(),
+  status: MachineStatusSchema,
+  /** `status === "verified"`: admitted now, not revoked, its image still allowed. */
+  verified: z.boolean(),
+  /** A: `EnclaveRegistry` verified Intel's quote on chain; C: our verifier did, the raw quote is on HCS. */
+  route: z.enum(["A", "C"]),
+  admittedAt: IsoDateTimeSchema,
+  expiresAt: IsoDateTimeSchema,
+  /** The `EnclaveAdmitted` transaction (consensus timestamp form). */
+  admissionLink: HashscanUrlSchema,
+  /** How many admissions this key has had for this role (renewals included). */
+  admissions: z.number().int().min(1),
+  imageId: Bytes32Schema,
+  /** From `ImageAllowed` of this image: sha256 of the docker compose measured in RTMR3. */
+  composeHash: Bytes32Schema.nullable(),
+  /** From `ImageAllowed`: the system image (`keccak256(MRTD ‖ RTMR1 ‖ RTMR2)`). */
+  osId: Bytes32Schema.nullable(),
+  /** As published with the proof on HCS (`dstack-0.6.6`); null when no proof message was found. */
+  systemImage: z.string().max(40).nullable(),
+  vmSize: z.string().max(40).nullable(),
+  operator: LowercaseAddressSchema.nullable(),
+  /** The raw Intel proof on the `machines` topic, when it was published there. */
+  proof: z.object({ topic: EntityIdSchema, sequence: z.number().int().min(1), link: HashscanUrlSchema }).nullable(),
+  /** The ERC-8004 `tee-attestation` verdict written by `EnclaveRegistry` (P1). */
+  erc8004: z.object({ agentId: z.string().regex(/^\d{1,78}$/), tag: z.string().max(40), link: HashscanUrlSchema }).nullable(),
+  /** Its `ledger-<agent>` topic (its first created topic), for a sealed agent. */
+  ledgerTopic: EntityIdSchema.nullable(),
+  hbarBalance: TokenAmountSchema.nullable(),
+});
+export type Machine = z.infer<typeof MachineSchema>;
+
+export const MachinesResponseSchema = z.object({
+  updatedAt: IsoDateTimeSchema,
+  source: z.literal("indexer"),
+  registry: z.object({ address: AddressSchema, contractId: EntityIdSchema, link: HashscanUrlSchema }),
+  machinesTopic: EntityIdSchema.nullable(),
+  /** Machines verified now (the number shown as "Machines verified on Hedera: N"). */
+  verifiedCount: z.number().int().min(0),
+  routes: z.object({ A: z.number().int().min(0), C: z.number().int().min(0) }),
+  machines: z.array(MachineSchema).max(500),
+});
+export type MachinesResponse = z.infer<typeof MachinesResponseSchema>;
+
+// ---------------------------------------------------------------- ledgers and revenue
+
+/**
+ * The class of a payer (I12, spec S4 § 2):
+ * - `ours`: the platform, the operator, the faucet, our machines and test agents, the 5 team accounts;
+ * - `funded-by-us`: an address our faucet served (up to the USDC given), the demo button's account;
+ * - `external`: anyone else;
+ * - `mixed`: a payment partly beyond what our faucet gave that address.
+ */
+export const PAYER_CLASSES = ["external", "funded-by-us", "ours", "mixed"] as const;
+export const PayerClassSchema = z.enum(PAYER_CLASSES);
+export type PayerClass = z.infer<typeof PayerClassSchema>;
+
+export const RevenueSplitSchema = z.object({
+  external: TokenAmountSchema,
+  fundedByUs: TokenAmountSchema,
+  ours: TokenAmountSchema,
+});
+export type RevenueSplit = z.infer<typeof RevenueSplitSchema>;
+
+export const LedgerRowSchema = z.object({
+  /** The ledger topic of the sealed agent that wrote the line. */
+  ledgerTopic: EntityIdSchema,
+  sequence: z.number().int().min(1),
+  kind: LedgerLineKindSchema,
+  /** In units of `asset` (USDC, HBAR, or declared USD). */
+  amount: TokenAmountSchema,
+  asset: LedgerAssetSchema,
+  counterparty: EntityIdSchema.nullable(),
+  /** For a revenue line: the class of its payer, and how the amount splits between the classes. */
+  payerClass: PayerClassSchema.nullable(),
+  split: RevenueSplitSchema.nullable(),
+  vendor: z.string().max(32).nullable(),
+  txId: z.union([TransactionIdSchema, z.literal("offchain")]).nullable(),
+  /** The transaction, or null for an off-chain cost or an aggregate of fees. */
+  link: HashscanUrlSchema.nullable(),
+  receiptHash: Bytes32Schema.nullable(),
+  at: IsoDateTimeSchema,
+  period: z.object({ from: IsoDateTimeSchema, to: IsoDateTimeSchema }).nullable(),
+  /** The HCS message itself (its submit transaction, by consensus timestamp). */
+  messageLink: HashscanUrlSchema,
+});
+export type LedgerRow = z.infer<typeof LedgerRowSchema>;
+
+export const LedgerAgentSchema = z.object({
+  ledgerTopic: EntityIdSchema,
+  ledgerLink: HashscanUrlSchema,
+  /** `gateway` for the inference role, the skill id for `skill:<id>`, else the role. */
+  name: z.string().min(1).max(46),
+  role: MachineRoleSchema,
+  address: LowercaseAddressSchema,
+  account: EntityIdSchema.nullable(),
+  machineVerified: z.boolean(),
+  revenue: RevenueSplitSchema.extend({ total: TokenAmountSchema }),
+  costs: z.object({
+    /** USDC paid on Hedera (x402 purchases, the split). */
+    usdc: TokenAmountSchema,
+    /** HBAR network fees. */
+    hbar: TokenAmountSchema,
+    /** Declared off-chain costs (the VM, the model), USD. */
+    offchainUsd: TokenAmountSchema,
+  }),
+  /** Revenue minus USDC costs, in USDC (HBAR fees and off-chain costs are shown apart, never converted). */
+  netUsdc: SignedAmountSchema,
+  lines: z.number().int().min(0),
+  /** Messages on the topic that are not valid ledger lines (skipped). */
+  invalidMessages: z.number().int().min(0),
+});
+export type LedgerAgent = z.infer<typeof LedgerAgentSchema>;
+
+export const LedgerResponseSchema = z.object({
+  updatedAt: IsoDateTimeSchema,
+  source: z.literal("indexer"),
+  agents: z.array(LedgerAgentSchema).max(200),
+  /** Newest first, after the filters of the query. */
+  lines: z.array(LedgerRowSchema).max(500),
+  /** Lines matching the filters before the limit. */
+  total: z.number().int().min(0),
+});
+export type LedgerResponse = z.infer<typeof LedgerResponseSchema>;
+
+export const ClassificationSchema = z.object({
+  /** True when every account set of the rule is configured (5 team accounts, platform, operator, faucet, demo button). */
+  complete: z.boolean(),
+  missing: z.array(z.string().max(80)).max(16),
+  teamAccounts: z.number().int().min(0),
+  ourAccounts: z.number().int().min(0),
+  faucetAccounts: z.number().int().min(0),
+  demoRunnerAccounts: z.number().int().min(0),
+  /** The addresses our faucet served (read from its public USDC transfers). */
+  faucetServed: z.number().int().min(0),
+});
+export type Classification = z.infer<typeof ClassificationSchema>;
+
+export const RevenueResponseSchema = z.object({
+  updatedAt: IsoDateTimeSchema,
+  source: z.literal("indexer"),
+  /** All revenue lines are Circle USDC. */
+  tokenId: EntityIdSchema,
+  totals: RevenueSplitSchema.extend({ total: TokenAmountSchema }),
+  classification: ClassificationSchema,
+  agents: z.array(
+    z.object({
+      ledgerTopic: EntityIdSchema,
+      name: z.string().min(1).max(46),
+      role: MachineRoleSchema,
+      revenue: RevenueSplitSchema.extend({ total: TokenAmountSchema }),
+    }),
+  ),
+  /** What our faucet gave each address it served, and how much of it was spent with our agents. */
+  faucetGrants: z
+    .array(
+      z.object({
+        account: EntityIdSchema,
+        granted: TokenAmountSchema,
+        spentWithUs: TokenAmountSchema,
+        link: HashscanUrlSchema.nullable(),
+      }),
+    )
+    .max(2000),
+});
+export type RevenueResponse = z.infer<typeof RevenueResponseSchema>;
+
+// ---------------------------------------------------------------- skills
+
+export const SkillMachineSchema = z.object({
+  address: LowercaseAddressSchema,
+  account: EntityIdSchema.nullable(),
+  verified: z.boolean(),
+  expiresAt: IsoDateTimeSchema,
+  admissionLink: HashscanUrlSchema,
+});
+
+export const SkillReportSchema = z.object({
+  status: z.enum(["verified", "flagged", "rejected"]),
+  findings: z.array(z.enum(VERIFY_FINDINGS)),
+  reportHash: Bytes32Schema,
+  reportUrl: HttpsUrlSchema.nullable(),
+  /** The `verify` message. */
+  link: HashscanUrlSchema,
+  setStatusLink: HashscanUrlSchema.nullable(),
+});
+
+export const SkillVotesSchema = z.object({
+  count: z.number().int().min(0),
+  distinctPayers: z.number().int().min(0),
+  /** The total weight: USDC paid by the voters. */
+  totalWeight: TokenAmountSchema,
+  /** The weighted average rating, `"4.50"`; null without votes. */
+  averageRating: z.string().regex(/^\d+\.\d{2}$/).nullable(),
+  /** What a creator loses per fake review of its own skill: the shares that are not its own. */
+  costOfFakeReview: TokenAmountSchema,
+});
+
+export const SkillCreatorSchema = z.object({
+  address: LowercaseAddressSchema,
+  account: EntityIdSchema.nullable(),
+  /** Not one of our accounts (null while its account is not resolved). */
+  external: z.boolean().nullable(),
+});
+
+export const SkillListItemSchema = z.object({
+  id: SkillIdSchema,
+  version: SemverSchema,
+  status: SkillStatusSchema,
+  /** The manifest's filtered summary (one line, 120 characters at most); null without the manifest bytes. */
+  summary: z.string().max(120).nullable(),
+  /** Circle USDC per call. */
+  price: TokenAmountSchema,
+  priceBaseUnits: BaseUnitsSchema,
+  split: SkillSplitSchema,
+  creator: SkillCreatorSchema,
+  publishedAt: IsoDateTimeSchema,
+  updatedAt: IsoDateTimeSchema,
+  publishLink: HashscanUrlSchema,
+  statusLink: HashscanUrlSchema.nullable(),
+  machine: SkillMachineSchema.nullable(),
+  report: SkillReportSchema.nullable(),
+  receipts: z.object({ count: z.number().int().min(0), revenue: TokenAmountSchema }),
+  /** USDC the skill's machine paid to its creator (the creator's share, from its ledger). */
+  creatorEarnings: TokenAmountSchema,
+  votes: SkillVotesSchema,
+  /** True when we hold the exact manifest bytes whose keccak256 is on chain. */
+  manifestAvailable: z.boolean(),
+  /** This version is listed in our HCS-2 directory of skills (the `skills` topic), where other agents find it. */
+  listedOnHcs2: z.boolean(),
+});
+export type SkillListItem = z.infer<typeof SkillListItemSchema>;
+
+export const SkillsResponseSchema = z.object({
+  updatedAt: IsoDateTimeSchema,
+  source: z.literal("indexer"),
+  registry: z.object({ address: AddressSchema, contractId: EntityIdSchema, link: HashscanUrlSchema }),
+  skills: z.array(SkillListItemSchema).max(500),
+});
+export type SkillsResponse = z.infer<typeof SkillsResponseSchema>;
+
+export const SkillDetailSchema = SkillListItemSchema.extend({
+  updatedAt: IsoDateTimeSchema,
+  source: z.literal("indexer"),
+  /** keccak256 of the exact manifest bytes (I5). */
+  manifestHash: Bytes32Schema,
+  packageHash: Bytes32Schema,
+  imageId: Bytes32Schema.nullable(),
+  /** The image and package the verifier built from source (I13); null before its verdict. */
+  measuredImageId: Bytes32Schema.nullable(),
+  measuredPackageHash: Bytes32Schema.nullable(),
+  reportHash: Bytes32Schema.nullable(),
+  fingerprints: z.object({ imageMatches: z.boolean().nullable(), packageMatches: z.boolean().nullable() }),
+  /** The manifest, parsed from the exact bytes (creator text: show it as text only). */
+  manifest: z.record(z.string(), z.unknown()).nullable(),
+  ledgerTopic: EntityIdSchema.nullable(),
+  /** The newest revenue lines of its ledger: one per receipt. */
+  recentReceipts: z.array(LedgerRowSchema).max(50),
+  versions: z
+    .array(
+      z.object({
+        version: SemverSchema,
+        status: SkillStatusSchema,
+        publishedAt: IsoDateTimeSchema,
+        publishLink: HashscanUrlSchema,
+      }),
+    )
+    .max(100),
+});
+export type SkillDetail = z.infer<typeof SkillDetailSchema>;
+
+// ---------------------------------------------------------------- owners
+
+export const OwnersResponseSchema = z.object({
+  updatedAt: IsoDateTimeSchema,
+  source: z.literal("indexer"),
+  owners: z
+    .array(
+      z.object({
+        owner: EntityIdSchema,
+        agents: z.array(z.string().max(32)).max(64),
+      }),
+    )
+    .max(1000),
+});
+export type OwnersResponse = z.infer<typeof OwnersResponseSchema>;

@@ -65,6 +65,24 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
 
+  services/api:
+    dependencies:
+      '@am/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+      '@hono/node-server':
+        specifier: 2.1.11
+        version: 2.1.11(hono@4.13.23)
+      hono:
+        specifier: 4.13.23
+        version: 4.13.23
+      viem:
+        specifier: 2.58.8
+        version: 2.58.8(typescript@7.0.2)(zod@4.6.7)
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+
 packages:
 
   '@adraffy/ens-normalize@1.10.1':

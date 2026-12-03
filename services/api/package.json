@@ -1,0 +1,23 @@
+{
+  "name": "@am/api",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "The indexer: reads the Hedera mirror node and serves the site and the panel (spec S4 § 2).",
+  "exports": {
+    ".": "./src/index.ts",
+    "./schemas": "./src/schemas.ts"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@am/sdk": "workspace:*",
+    "@hono/node-server": "2.1.11",
+    "hono": "4.13.23",
+    "viem": "2.58.8",
+    "zod": "4.6.7"
+  }
+}
