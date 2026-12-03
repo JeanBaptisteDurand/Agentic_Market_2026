@@ -8,6 +8,7 @@ import {IERC8004Identity, IERC8004Validation} from "./interfaces/IERC8004.sol";
 import {IEnclaveRegistry} from "./interfaces/IEnclaveRegistry.sol";
 import {ISkillImageApprovals} from "./interfaces/ISkillImageApprovals.sol";
 import {DcapOutput} from "./libraries/DcapOutput.sol";
+import {TdxQuote} from "./libraries/TdxQuote.sol";
 import {Eip712} from "./libraries/Eip712.sol";
 import {Roles} from "./libraries/Roles.sol";
 
@@ -60,7 +61,7 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
     );
 
     /// @notice A route C admission, as signed by the verifier (EIP-712, domain in `Eip712`).
-    /// @param quoteHash keccak256 of the raw quote, which is on the HCS `machines` topic
+    /// @param quoteHash `quoteKey` of the raw quote, which is on the HCS `machines` topic
     /// @param hcsTopic entity number of the `machines` topic (the `x` of `0.0.x`)
     /// @param hcsSequence sequence number of the first message of the raw quote on that topic
     /// @param registry the EnclaveRegistry it is for: a signed admission never works on another deployment
@@ -86,8 +87,8 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
     mapping(address key => address) public operatorOf;
     mapping(address key => bool) public isRevoked;
     mapping(bytes32 digest => bool) public attestationUsed;
-    /// @notice Quotes (keccak256 of the raw quote) already used for an admission, by either route: a renewal
-    /// needs a new quote, so an old one cannot keep a dead machine admitted.
+    /// @notice Quotes (their `quoteKey`) already used for an admission, by either route: a renewal needs a new
+    /// quote, so an old one cannot keep a dead machine admitted, even with bytes appended or `s` flipped.
     mapping(bytes32 quoteHash => bool) public quoteUsed;
     /// @notice How many times an image (per role) or a system image was disallowed. An admission keeps the two
     /// numbers it was made with, and counts only while they are unchanged.
@@ -263,7 +264,7 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
         Admission memory a;
         a.imageId = computeImageId(report.mrTd, report.rtMr0, report.rtMr1, report.rtMr2, composeHash);
         a.hpkeKey = hpkeKey;
-        a.quoteHash = keccak256(quote);
+        a.quoteHash = TdxQuote.key(quote);
         a.expiresAt = expiresAt;
         a.route = ROUTE_DCAP;
         _record(key, role, a);
@@ -440,6 +441,12 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
     function admissionHash(address key, bytes32 roleId) public view returns (bytes32) {
         Admission storage a = _admissions[key][roleId];
         return keccak256(abi.encode(key, roleId, a.imageId, a.hpkeKey, a.quoteHash, a.admittedAt, a.expiresAt, a.route));
+    }
+
+    /// @notice The key a quote is used under (`quoteUsed`, `quoteHash`): keccak256 of the signed part (header and
+    /// TD report) and the `r` of its signature, so no one can vary it (`TdxQuote`).
+    function quoteKey(bytes calldata quote) external pure returns (bytes32) {
+        return TdxQuote.key(quote);
     }
 
     function roleIdOf(string calldata role) external pure returns (bytes32) {

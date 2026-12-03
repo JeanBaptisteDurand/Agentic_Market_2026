@@ -129,7 +129,7 @@ contract EnclaveRegistryTest is RegistryFixture {
         IEnclaveRegistry.Admission memory a = registry.admissionOf(gateway, INFERENCE);
         assertEq(a.imageId, imageId);
         assertEq(a.hpkeKey, hpkeOf(gateway));
-        assertEq(a.quoteHash, keccak256(quote));
+        assertEq(a.quoteHash, registry.quoteKey(quote));
         assertEq(a.route, registry.ROUTE_DCAP());
         assertEq(registry.operatorOf(gateway), address(0), "sending the quote names no operator");
     }
@@ -345,11 +345,100 @@ contract EnclaveRegistryTest is RegistryFixture {
         bytes memory quote = quoteFor(tdFields(gateway, INFERENCE, composeHash));
         vm.prank(operator);
         registry.admit(quote, INFERENCE, gateway, hpkeOf(gateway));
-        assertTrue(registry.quoteUsed(keccak256(quote)));
+        assertTrue(registry.quoteUsed(registry.quoteKey(quote)));
         vm.warp(block.timestamp + 7 days);
         vm.prank(operator);
         vm.expectRevert(bytes("EnclaveRegistry: quote already used"));
         registry.admit(quote, INFERENCE, gateway, hpkeOf(gateway));
+    }
+
+    /// Automata's verifier ignores bytes after the auth data and accepts (r, n - s): the mock answers those
+    /// variants as it would. None of them is a new quote.
+    function test_REGISTRY2_aPaddedOrMalleatedQuoteDoesNotReadmit() public {
+        TdxOutputBuilder.Fields memory f = tdFields(gateway, INFERENCE, composeHash);
+        allowRole(INFERENCE, composeHash);
+        bytes memory quote = quoteFor(f);
+        vm.prank(operator);
+        registry.admit(quote, INFERENCE, gateway, hpkeOf(gateway));
+        vm.warp(block.timestamp + 9 days);
+        assertFalse(registry.isAdmitted(gateway, INFERENCE));
+
+        bytes memory padded = abi.encodePacked(quote, hex"00");
+        dcap.setResult(padded, true, TdxOutputBuilder.output(f));
+        vm.prank(makeAddr("anyone"));
+        vm.expectRevert(bytes("EnclaveRegistry: quote already used"));
+        registry.admit(padded, INFERENCE, gateway, hpkeOf(gateway));
+
+        bytes memory flipped = withHighS(quote);
+        dcap.setResult(flipped, true, TdxOutputBuilder.output(f));
+        vm.prank(makeAddr("anyone"));
+        vm.expectRevert(bytes("EnclaveRegistry: quote already used"));
+        registry.admit(flipped, INFERENCE, gateway, hpkeOf(gateway));
+
+        // A new quote of the same TD (same report, new signature r) renews.
+        vm.prank(operator);
+        registry.admit(quoteFor(f), INFERENCE, gateway, hpkeOf(gateway));
+        assertTrue(registry.isAdmitted(gateway, INFERENCE));
+    }
+
+    function test_REGISTRY2_quoteKeyCoversTheSignedPartAndROnly() public view {
+        bytes memory q4 = vectorQuote(4);
+        // The vector shared with the sdk's quoteKey test (packages/sdk/test/contracts/quoteKey.test.ts).
+        assertEq(registry.quoteKey(q4), VECTOR_V4_DIGEST);
+        assertEq(registry.quoteKey(q4), keccak256(abi.encodePacked(slice(q4, 0, 632), slice(q4, 636, 668))));
+        bytes memory q5 = vectorQuote(5);
+        assertEq(registry.quoteKey(q5), keccak256(abi.encodePacked(slice(q5, 0, 638), slice(q5, 642, 674))));
+        assertEq(registry.quoteKey(q5), VECTOR_V5_DIGEST);
+        // The auth data size, s and everything after r do not count.
+        assertEq(registry.quoteKey(abi.encodePacked(withHighS(q4), hex"deadbeef")), registry.quoteKey(q4));
+    }
+
+    function test_REGISTRY2_quoteKeyRefusesAShortOrUnknownQuote() public {
+        vm.expectRevert(bytes("TdxQuote: quote too short"));
+        registry.quoteKey(slice(rawQuote(4, keccak256("v")), 0, 699));
+        bytes memory q3 = rawQuote(4, keccak256("v"));
+        q3[0] = 0x03;
+        vm.expectRevert(bytes("TdxQuote: unsupported quote version"));
+        registry.quoteKey(q3);
+    }
+
+    /// @notice The shared vector: 800 bytes, byte i = (7i + 3) mod 256, then the version (LE) in bytes 0..1
+    /// and, for v5, body type 3 and body size 584 (LE) in bytes 48..53.
+    function vectorQuote(uint16 version) internal pure returns (bytes memory q) {
+        q = new bytes(800);
+        for (uint256 i; i < 800; ++i) q[i] = bytes1(uint8((7 * i + 3) % 256));
+        q[0] = bytes1(uint8(version));
+        q[1] = 0x00;
+        if (version == 5) {
+            q[48] = 0x03;
+            q[49] = 0x00;
+            q[50] = 0x48;
+            q[51] = 0x02;
+            q[52] = 0x00;
+            q[53] = 0x00;
+        }
+    }
+
+    bytes32 internal constant VECTOR_V4_DIGEST = 0x0dc8c5effd230604ec5c9b1646ff0894b900ac2434d2e86a5990848f3e757d3b;
+    bytes32 internal constant VECTOR_V5_DIGEST = 0x4e6f54568dfa2fc4931d7cb844632b93715ac7248be146cd710f82e9d45f7043;
+
+    /// @notice `quote` with its signature's s replaced by n - s (a v4 quote: s at 668..700).
+    function withHighS(bytes memory quote) internal pure returns (bytes memory out) {
+        uint256 n = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551;
+        out = bytes.concat(quote);
+        uint256 sValue;
+        assembly {
+            sValue := mload(add(add(out, 32), 668))
+        }
+        uint256 flipped = n - (sValue % n);
+        assembly {
+            mstore(add(add(out, 32), 668), flipped)
+        }
+    }
+
+    function slice(bytes memory b, uint256 from, uint256 to) internal pure returns (bytes memory out) {
+        out = new bytes(to - from);
+        for (uint256 i; i < out.length; ++i) out[i] = b[from + i];
     }
 
     function test_REGISTRY2_aRouteCAdmissionOfAnUsedQuoteIsRefused() public {
