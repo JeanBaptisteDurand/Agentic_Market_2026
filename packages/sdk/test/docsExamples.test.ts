@@ -40,10 +40,16 @@ describe("docs/contracts examples", () => {
 describe("docs/contracts test vectors", () => {
   it("hcs-messages.md prints the canonical rules bytes and their hash", () => {
     const rules = sdk.buildVaultRules({
-      tokens: { "0.0.5449": { dailyCap: 2_000_000n, maxPerOp: 500_000n }, "0.0.429274": { dailyCap: 400_000n, maxPerOp: 400_000n } },
+      template: "smart-dca-plus",
+      tokens: [
+        { token: sdk.HEDERA_TESTNET_EXTERNAL.saucerUsdc.tokenId, dailyCap: 2_000_000n, maxPerOp: 500_000n },
+        { token: sdk.HEDERA_TESTNET_EXTERNAL.usdc.tokenId, dailyCap: 400_000n, maxPerOp: 400_000n },
+      ],
+      topUpToken: sdk.HEDERA_TESTNET_EXTERNAL.usdc.tokenId,
       topUpDailyCap: 400_000n,
       recipients: [sdk.HEDERA_TESTNET_EXTERNAL.saucerswap.swapRouterV2.address, sdk.HEDERA_TESTNET_EXTERNAL.saucerswap.routerV1.address],
-      guardian: null,
+      routerV2: sdk.HEDERA_TESTNET_EXTERNAL.saucerswap.swapRouterV2.address,
+      routerV1: sdk.HEDERA_TESTNET_EXTERNAL.saucerswap.routerV1.address,
       endsAt: new Date("2026-12-11T00:00:00Z"),
     });
     const page = read("hcs-messages.md");
@@ -55,10 +61,10 @@ describe("docs/contracts test vectors", () => {
     const page = read("receipts.md");
     const receipt = sdk.buildReceipt({
       role: "skill:video-cut",
-      serviceVersion: "1.0.0",
+      skillVersion: "1.0.0",
       payer: "0x5b38da6a701c568545dcfcb03fcb875f56beddc4",
       amount: 50_000n,
-      paymentRef: "0.0.6514537-1796900000-123456789",
+      payment: "0.0.6514537-1796900000-123456789",
       requestHash: sdk.hashBody("example request body"),
       responseHash: sdk.hashBody("example response body"),
       timestamp: 1796900000,
@@ -71,9 +77,9 @@ describe("docs/contracts test vectors", () => {
       agent: "0x1f9840a85d5af5bf1d1762f925bdaddc4201f984",
       owner: "0x5b38da6a701c568545dcfcb03fcb875f56beddc4",
       templateId: "smart-dca-plus",
-      rulesHash: "0x4de051f63ebb1a75e6e22233cf3dc59861be8d5ecf5d4d9fff59dbd78ba0192a",
+      rulesHash: "0x84dbe720533a2bbeb14259414747f32023ed52fa10201837d07c0e7729ad809c",
       vault: "0x9a3e0f7c41d2b8e6a5c4b3d2e1f0a9b8c7d6e5f4",
-      issuedAt: 1796950800,
+      bornAt: 1796950800,
     });
     expect(page).toContain(sdk.birthCertificateHash(certificate));
     expect(page).toContain(sdk.BIRTH_CERTIFICATE_TYPE_STRING);

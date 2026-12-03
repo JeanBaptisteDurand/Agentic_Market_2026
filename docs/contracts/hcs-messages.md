@@ -11,14 +11,16 @@ for all our typed messages.
 | `skills` (HCS-2 directory) | platform | platform | HCS-2 `register`, `update`, `delete`, with our `skill` record |
 | `verify` | platform | verifier | `verify-report` |
 | `ledger-<agent>` (one per sealed agent) | the machine itself (its first transaction) | the machine key | `ledger-line` |
-| `journal-<agent>` (one per night agent) | the host, with the agent key (its first transaction) | the agent key | `journal` (first entry: `born`) |
-| `orders-<agent>` | `fleet_launch`, owner wallet | the owner | `order` (first order: `set-rules`) |
+| `journal-<agent>` (one per night agent) | the host, with the agent key (its first transaction) | the agent key | `born` (always first), `decision`, `action`, `refusal`, `alert`, `order-ack`, `approval-request`, `error` |
+| `orders-<agent>` | `fleet_launch`, owner wallet | the owner | `set-rules` (always first), `pause`, `resume`, `stop`, `test-vault`, `test-sentinel` |
 
 ## Writing and reading
 
 - **Writing:** validate, then write the canonical JSON bytes (sorted keys, no spaces, UTF-8):
   `encodeHcsMessage(schema, message, { singleChunk })`. Our typed messages carry `v: 1`
-  (format version) and `type`.
+  (format version) and `type`, which says what the message is (`pause`, `decision`,
+  `ledger-line`…), with its fields beside it. The panel's mirror-node fallback reads the
+  `orders` and `journal` messages by that top-level `type` (and `decision`, `reason`, `text`).
 - **Size:** one HCS chunk holds 1024 bytes. A `ledger-line` must fit in one chunk
   (`singleChunk: true`; a line is about 300 bytes). Larger messages (a machine proof, a long
   `set-rules`) are split by the Hedera SDK into chunks (20 by default; raise `setMaxChunks`).
@@ -165,7 +167,7 @@ a vendor. Helpers: `ledgerLineFromReceipt`, `offchainCostLine`, `hbarFeeLine`.
     "asset": "USDC",
     "counterparty": "0.0.7019300",
     "txId": "0.0.6514537-1796900000-123456789",
-    "receiptHash": "0x14ff190488c6c70e8d5f4650e36ba7bbc015d77df953149216f219c9e4862d17",
+    "receiptHash": "0xe5fe4076fb77bbaff17a12824dd54f64a73659e3801d457506fa2f1c6313bf67",
     "at": 1796900000
   }
 }
@@ -192,38 +194,37 @@ a vendor. Helpers: `ledgerLineFromReceipt`, `offchainCostLine`, `hbarFeeLine`.
 
 ## `journal-<agent>`
 
-Each decision and action of a night agent (spec S6). `entry.kind`:
+Each decision and action of a night agent (spec S6), one message each, typed by `type`. Every
+journal message may carry `text`: a one-line summary written by the host's code from structured
+data (80 characters at most, filtered), which the panel shows when the indexer is down.
 
-| Kind | Fields | Meaning |
+| `type` | Fields | Meaning |
 |---|---|---|
-| `born` | `name`, `template`, `aiModel`, `turnSeconds`, `certificate` (signed birth certificate, receipts.md), `erc8004AgentId` | first entry; it completes the agent's account |
+| `born` | `name`, `template` (id), `aiModel` (model id or null), `turnSeconds`, `certificate` (signed birth certificate, receipts.md), `erc8004AgentId` | always first; it completes the agent's account |
 | `decision` | `turn`, `decision` (a short verb: `buy`, `skip`), `amount`, `tokenId`, `venue` (`saucerswap-v1`, `saucerswap-v2`), `reason` (filtered), `aiModel` (shown as "AI decision (…)"), `aiReceiptHash` (the gateway receipt), `data` (numbers as short tokens: prices, quotes, gaps; no prose) | a turn's decision |
 | `action` | `op` (`swap`, `pay`, `top-up`, `pause`, `unpause`, `kill`, `request-large`), `txId`, `amountIn`, `tokenIn`, `amountOut`, `tokenOut`, `venue`, `target` (the Sentinel's paused agent) | a transaction made |
 | `refusal` | `op`, `txId` (the reverted transaction, or null), `refusedBy` (`vault`, `allowance`, `host`), `reason`, `test`, `amount`, `tokenId` | a refused spend; the demo's is `test: true` |
 | `alert` | `cause` (`oracle-gap`, `stale-price`, `fast-spend`, `low-hbar`), `target`, `reason`, `test` | the Sentinel saw something |
-| `order-ack` | `op`, `orderSequence` | the host read an order and obeyed |
-| `approval-request` | `requestId`, `amount`, `tokenId`, `expiresAt` | P2, the green light (I18) |
+| `order-ack` | `orderType`, `orderSequence` | the host read an order and obeyed |
+| `approval-request` | `id` (the vault's request id), `amount`, `tokenId`, `expiresAt` | P2, the green light (I18) |
 | `error` | `turn`, `reason` | a failed turn (the agent shows in Error) |
 
-Times come from the consensus timestamp: entries carry none.
+Amounts are base units (strings); times come from the consensus timestamp, not from the message.
 
 <!-- schema: JournalMessageSchema -->
 ```json
 {
   "v": 1,
-  "type": "journal",
-  "entry": {
-    "kind": "decision",
-    "turn": 7,
-    "decision": "buy",
-    "amount": "500000",
-    "tokenId": "0.0.5449",
-    "venue": "saucerswap-v2",
-    "reason": "Price 3.1% below its 7-day average, oracles agree within 0.4%; V2 gives 7% more HBAR than V1.",
-    "aiModel": "deepseek/deepseek-v4.1-flash-1017",
-    "aiReceiptHash": "0x14ff190488c6c70e8d5f4650e36ba7bbc015d77df953149216f219c9e4862d17",
-    "data": { "chainlinkPrice": "0.05021", "supraPrice": "0.05009", "avg7d": "0.05183", "quoteV1": "9.31", "quoteV2": "9.97" }
-  }
+  "type": "decision",
+  "turn": 7,
+  "decision": "buy",
+  "amount": "500000",
+  "tokenId": "0.0.5449",
+  "venue": "saucerswap-v2",
+  "reason": "Price 3.1% below its 7-day average, oracles agree within 0.4%; V2 gives 7% more HBAR than V1.",
+  "aiModel": "deepseek/deepseek-v4.1-flash-1017",
+  "aiReceiptHash": "0xe5fe4076fb77bbaff17a12824dd54f64a73659e3801d457506fa2f1c6313bf67",
+  "data": { "chainlinkPrice": "0.05021", "supraPrice": "0.05009", "avg7d": "0.05183", "quoteV1": "9.31", "quoteV2": "9.97" }
 }
 ```
 
@@ -231,89 +232,84 @@ Times come from the consensus timestamp: entries carry none.
 ```json
 {
   "v": 1,
-  "type": "journal",
-  "entry": {
-    "kind": "refusal",
-    "op": "swap",
-    "txId": "0.0.7019501-1796458800-000000000",
-    "refusedBy": "vault",
-    "reason": "refused by vault: over daily cap",
-    "test": true,
-    "amount": "200000000",
-    "tokenId": "0.0.5449"
-  }
+  "type": "refusal",
+  "text": "Refused by vault: 200 > daily cap",
+  "op": "swap",
+  "txId": "0.0.7019501-1796458800-000000000",
+  "refusedBy": "vault",
+  "reason": "refused by vault: over daily cap",
+  "test": true,
+  "amount": "200000000",
+  "tokenId": "0.0.5449"
 }
 ```
 
 ## `orders-<agent>`
 
-Written by the owner only; read by the host within seconds. `order.op`: `set-rules` (always
-the first order), `pause`, `resume`, `stop` (`zeroAllowances`), `test-vault` (`tokenId`,
-`amount`), `test-sentinel` (`test: true`, a fake `reading` marked TEST, `target`).
+Written by the owner only; read by the host within seconds. One message per order, typed by
+`type`: `set-rules` (always first), `pause`, `resume`, `stop` (`zeroAllowances`), `test-vault`
+(`tokenId`, `amount` in base units), `test-sentinel` (`test: true`, a fake `reading` marked TEST,
+`target`).
 
 <!-- schema: OrderMessageSchema -->
 ```json
-{
-  "v": 1,
-  "type": "order",
-  "order": { "op": "test-vault", "tokenId": "0.0.5449", "amount": "200000000" }
-}
+{ "v": 1, "type": "test-vault", "tokenId": "0.0.5449", "amount": "200000000" }
+```
+
+<!-- schema: OrderMessageSchema -->
+```json
+{ "v": 1, "type": "stop", "zeroAllowances": true }
 ```
 
 ### `set-rules`, the rules JSON and `rulesHash`
 
-The rules of a vault (ARCHITECTURE § 5.4 and § 5.9, spec S1 § 4.1). Only the rules are
-hashed, never the vault's state (paused, killed).
+The rules of a vault (ARCHITECTURE § 5.4 and § 5.9), in the shape
+`contracts/script/CreateVault.s.sol` reads (the fields of `AgentVault.Config`, plus `version` and
+`template`). Only the rules are hashed, never the vault's state (paused, killed).
 
 | Field | Type | Meaning |
 |---|---|---|
 | `version` | `1` | |
-| `tokens` | object: token id → `{ dailyCap, maxPerOp }` | caps per token, base units; `0.0.5449` (SaucerSwap USDC, `swap`), `0.0.429274` (Circle USDC, `pay` and `topUp`) |
-| `topUpDailyCap` | base units | the `topUp` sub-cap per 24 h (Circle USDC) |
-| `recipients` | lowercase addresses, sorted, unique | allowed recipients: the SaucerSwap routers V2 `0x…159398` and V1 `0x…4b40`, the gateway |
-| `guardian` | lowercase address or null | the Sentinel, which can only pause (I17, proposed) |
+| `template` | template id | `smart-dca-plus` (informative; the contract does not read it) |
+| `tokens` | array, 1 to 8 | `{ token, dailyCap, maxPerOp, softLimit? }`: the token's EVM address, its cap per rolling 24 h, its maximum per operation, and (P2, I18) the soft limit above which a spend needs the owner's approval |
+| `topUpToken` | address | the `topUp` token (Circle USDC); it must be one of `tokens` |
+| `topUpDailyCap` | integer | the `topUp` sub-cap per 24 h (400000 = 0.40 USDC) |
+| `recipients` | addresses, 16 at most | allowed recipients: the gateway for `pay`, the routers for `swap` |
+| `routerV2`, `routerV1` | address | SaucerSwap V2 `0x…159398` and V1 `0x…4b40`; the zero address = none |
 | `endsAt` | unix seconds | end of the rules |
-| `approval` | optional `{ softThreshold: { tokenId: amount }, windowSeconds }` | P2, the green light (I18) |
+| `guardian` | address | the Sentinel, which can only pause (I17); the zero address = none |
 
-**`rulesHash` = keccak256 of the UTF-8 bytes of the canonical JSON of the rules**, where the
-canonical JSON is RFC 8785 (JCS) restricted to our values: keys sorted by UTF-16 code units at
-every depth, no whitespace, strings escaped as `JSON.stringify` does, integers only (amounts are
-strings). The schema accepts only the normalized form (lowercase, sorted, unique recipients), so
-one set of rules has one text and one hash. Build with `buildVaultRules`, hash with `rulesHash`.
-The vault stores this hash and returns it from `policyOf()`; anyone can read `set-rules`,
-recompute and compare (`rulesMatchHash`). The `set-rules` schema refuses a `rulesHash` that is
-not the hash of its `rules`.
+Amounts are **JSON integers** in base units here (Foundry's `parseJsonUint` reads them), not
+strings. Build the rules with `buildVaultRules` (it takes `0.0.x` ids or addresses, writes
+lowercase addresses, sorts the recipients, and writes absent routers and guardian as the zero
+address).
+
+**`rulesHash` = `policyOf()` = keccak256 of the exact UTF-8 bytes of the rules JSON text** given
+to the vault at creation and published as `rulesJson` in the `set-rules` message
+(contracts/README.md, "Vault rules hash"). We always write that text as the **canonical JSON** of
+the rules (`canonicalRulesJson`: RFC 8785 restricted to our values: keys sorted by UTF-16 code
+units at every depth, no whitespace, strings escaped as `JSON.stringify` does, integers only), so
+the hash can also be recomputed from the parsed rules (`rulesHash(rules)`). A reader verifies
+with `rulesHashOfText(rulesJson)` and compares with `policyOf()`; the `set-rules` schema refuses
+a `rulesHash` that is not keccak256 of its `rulesJson`. Give `CreateVault.s.sol` a file holding
+these same bytes (no trailing newline), or its hash differs.
 
 **Test vector** (the demo rules of spec S6 § 2: 0.50 per trade, 2.00 a day, 0.40 of top-up a
 day, both routers, until 2026-12-11 00:00 UTC). The exact bytes hashed:
 
 ```text
-{"endsAt":1796947200,"guardian":null,"recipients":["0x0000000000000000000000000000000000004b40","0x0000000000000000000000000000000000159398"],"tokens":{"0.0.429274":{"dailyCap":"400000","maxPerOp":"400000"},"0.0.5449":{"dailyCap":"2000000","maxPerOp":"500000"}},"topUpDailyCap":"400000","version":1}
+{"endsAt":1796947200,"guardian":"0x0000000000000000000000000000000000000000","recipients":["0x0000000000000000000000000000000000004b40","0x0000000000000000000000000000000000159398"],"routerV1":"0x0000000000000000000000000000000000004b40","routerV2":"0x0000000000000000000000000000000000159398","template":"smart-dca-plus","tokens":[{"dailyCap":2000000,"maxPerOp":500000,"token":"0x0000000000000000000000000000000000001549"},{"dailyCap":400000,"maxPerOp":400000,"token":"0x0000000000000000000000000000000000068cda"}],"topUpDailyCap":400000,"topUpToken":"0x0000000000000000000000000000000000068cda","version":1}
 ```
 
-`rulesHash` = `0x4de051f63ebb1a75e6e22233cf3dc59861be8d5ecf5d4d9fff59dbd78ba0192a`
-(checked by `packages/sdk/test/rules.test.ts`). In Solidity, the vault can store this value as
-given, or compute `keccak256(bytes(rulesJson))` if it receives the JSON text.
+`rulesHash` = `0x84dbe720533a2bbeb14259414747f32023ed52fa10201837d07c0e7729ad809c`
+(checked by `packages/sdk/test/rules.test.ts`).
 
 <!-- schema: OrderMessageSchema -->
 ```json
 {
   "v": 1,
-  "type": "order",
-  "order": {
-    "op": "set-rules",
-    "rules": {
-      "version": 1,
-      "tokens": {
-        "0.0.429274": { "dailyCap": "400000", "maxPerOp": "400000" },
-        "0.0.5449": { "dailyCap": "2000000", "maxPerOp": "500000" }
-      },
-      "topUpDailyCap": "400000",
-      "recipients": ["0x0000000000000000000000000000000000004b40", "0x0000000000000000000000000000000000159398"],
-      "guardian": null,
-      "endsAt": 1796947200
-    },
-    "rulesHash": "0x4de051f63ebb1a75e6e22233cf3dc59861be8d5ecf5d4d9fff59dbd78ba0192a"
-  }
+  "type": "set-rules",
+  "rulesJson": "{\"endsAt\":1796947200,\"guardian\":\"0x0000000000000000000000000000000000000000\",\"recipients\":[\"0x0000000000000000000000000000000000004b40\",\"0x0000000000000000000000000000000000159398\"],\"routerV1\":\"0x0000000000000000000000000000000000004b40\",\"routerV2\":\"0x0000000000000000000000000000000000159398\",\"template\":\"smart-dca-plus\",\"tokens\":[{\"dailyCap\":2000000,\"maxPerOp\":500000,\"token\":\"0x0000000000000000000000000000000000001549\"},{\"dailyCap\":400000,\"maxPerOp\":400000,\"token\":\"0x0000000000000000000000000000000000068cda\"}],\"topUpDailyCap\":400000,\"topUpToken\":\"0x0000000000000000000000000000000000068cda\",\"version\":1}",
+  "rulesHash": "0x84dbe720533a2bbeb14259414747f32023ed52fa10201837d07c0e7729ad809c"
 }
 ```

@@ -13,7 +13,7 @@ Owner: lane A (JB). One file for the network.
 | `chainId` | `296` | Hedera testnet EVM chain id |
 | `updatedAt` | ISO date-time | last write |
 | `contracts.<Name>` | object | one deployed contract: `address` (EVM), `contractId` (`0.0.x`), `deployTx` (EVM hash of the deploy transaction, 32 bytes) |
-| `contracts.EnclaveRegistry`, `SkillRegistry`, `ReceiptVotes` | object, optional each | our three contracts; other names are allowed (for example `AgentVaultFactory`) |
+| `contracts.EnclaveRegistry`, `SkillRegistry`, `ReceiptVotes` | object, optional each | our three contracts; other names are allowed: the contracts lane adds `AgentVaultFactory` |
 | `external.usdc` | object | Circle USDC: `tokenId` `0.0.429274`, its long-zero `address`, `decimals` 6. All payments. |
 | `external.saucerUsdc` | object | SaucerSwap test USDC `0.0.5449`: only for the night agent's swaps |
 | `external.erc8004` | object | the three ERC-8004 registries (identity, reputation, validation) |
@@ -86,7 +86,7 @@ Owner: lane C (and the night agent N2-A). One file per owner.
 |---|---|---|
 | `owner` | `0.0.x` | the owner account (the vault's owner) |
 | `vault` | object | `address`, `contractId`, `deployTx`, as for a contract above |
-| `rulesHash` | `0x` + 64 lowercase hex | keccak256 of the canonical rules JSON; equals the vault's `policyOf()` (hcs-messages.md § rules) |
+| `rulesHash` | `0x` + 64 lowercase hex | keccak256 of the exact bytes of the rules JSON text (canonical when we write it); equals the vault's `policyOf()` (hcs-messages.md § rules) |
 | `updatedAt` | ISO date-time | last write |
 
 <!-- schema: VaultDeploymentSchema -->
@@ -98,7 +98,7 @@ Owner: lane C (and the night agent N2-A). One file per owner.
     "contractId": "0.0.7019502",
     "deployTx": "0x0000000000000000000000000000000000000000000000000000000000000009"
   },
-  "rulesHash": "0x4de051f63ebb1a75e6e22233cf3dc59861be8d5ecf5d4d9fff59dbd78ba0192a",
+  "rulesHash": "0x84dbe720533a2bbeb14259414747f32023ed52fa10201837d07c0e7729ad809c",
   "updatedAt": "2026-12-04T23:10:00Z"
 }
 ```

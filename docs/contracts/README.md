@@ -9,24 +9,32 @@ Every JSON example in these pages is parsed by its schema in the sdk tests
 | Page | What | Between |
 |---|---|---|
 | [`deployments.md`](deployments.md) | `deployments/hedera-testnet.json`, `deployments/vault-<owner>.json` | A → everyone (C for vaults) |
-| [`fleet-api.md`](fleet-api.md) | `GET /api/fleet`, `GET /api/agents/:id`, `GET /api/templates` | B → D (panel), B (agent page) |
+| [`fleet-api.md`](fleet-api.md) | `GET /api/fleet`, `GET /api/agents/<name>`, `GET /api/templates` | B → D (panel), B (agent page) |
 | [`fleet-tools.md`](fleet-tools.md) | the `fleet_*` MCP tools: inputs, outputs, errors, the confirmation rule I15; `agents.json`; the bridge status JSON | C → D |
 | [`hcs-messages.md`](hcs-messages.md) | the messages of the six HCS topics, the rules JSON and `rulesHash` | A, C, E → B, D |
 | [`receipts.md`](receipts.md) | receipts and birth certificates: the exact bytes hashed and signed (EIP-712) | A, E (machines) → D (bridge), E (`ReceiptVotes`), C (`AgentVault`) |
 
 ## Conventions (all pages)
 
-- **Amounts** are strings of base units, never JSON numbers: `"150000"` is 0.15 USDC.
-  - Circle USDC (`0.0.429274`) and SaucerSwap test USDC (`0.0.5449`): 6 decimals.
-  - HBAR: tinybars, 8 decimals (`"2500000000"` is 25 HBAR).
-  - Exception: tool inputs typed by a person or a model use decimal strings (`"2.00"`).
-  - Helpers: `parseUsdc`, `formatUsdc`, `parseHbar`, `formatHbar` (bigint, no float).
+- **Amounts**, never floats; their form depends on the format:
+  - on HCS, in receipts and ledger lines: strings of **base units** (`"150000"` is 0.15 USDC);
+  - in the rules JSON (read by Foundry): JSON **integers** in base units (`400000`);
+  - in display APIs (`/api/*`, `fleet_*` inputs and outputs, the bridge status): exact
+    **decimal strings in token units** (`"0.15"`), as the panel reads them;
+  - Circle USDC (`0.0.429274`) and SaucerSwap test USDC (`0.0.5449`): 6 decimals; HBAR:
+    8 decimals (tinybars). Helpers: `parseUsdc`, `formatUsdc`, `parseHbar`, `formatHbar` (bigint).
 - **Times:** ISO 8601 UTC with `Z` in display APIs (`"2026-12-05T08:00:12Z"`); unix seconds
   (integers) inside anything that is hashed or signed (rules, receipts, certificates).
+- **Names:** in display APIs, `template` and `aiModel` are display names (`Smart DCA+`,
+  `DeepSeek V4.1 Flash`); on HCS and in hashed structures, ids (`smart-dca-plus`,
+  `deepseek/deepseek-v4.1-flash-1017`). Convert with `templateLabel`, `aiModelLabel`.
+- **Who is the reference:** the contracts on `main` for what is signed or hashed (EIP-712 types,
+  the rules JSON, `policyOf`); the panel on `main` for what it reads (API sub-fields, tool
+  arguments and results). These pages follow both.
 - **Hedera ids:** `0.0.x`, no checksum. **Transaction ids:** the dash form
   `0.0.x-seconds-nanos` (nanos on 9 digits). **Consensus timestamps:** `seconds.nanos`.
-- **EVM addresses:** lowercase inside hashed or signed JSON; elsewhere any case, with a valid
-  EIP-55 checksum when mixed case.
+- **EVM addresses:** lowercase in receipts, certificates and the rules we write; elsewhere any
+  case, with a valid EIP-55 checksum when mixed case.
 - **Links:** HashScan testnet only, never with `@`:
   `https://hashscan.io/testnet/transaction/<0.0.x-seconds-nanos or seconds.nanos>`,
   `/account/0.0.x`, `/topic/0.0.x`, `/contract/0.0.x`, `/token/0.0.x` (`hashscan*Url` helpers).

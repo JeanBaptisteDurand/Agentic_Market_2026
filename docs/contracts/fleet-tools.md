@@ -11,8 +11,11 @@ spec S6 § 4, spec S7 § 6 and § 8.1. Schemas: `FLEET_TOOLS[name].input` and `.
   never with the `init` wallet (I11). The panel's mod reads no key and signs nothing (I15).
 - **Output:** the MCP returns the output as `structuredContent` (and a short text version).
   Every output is either `{ "ok": true, ... }` or `{ "ok": false, "error": { "code", "message" } }`.
-- **Amounts:** inputs typed by a person or a model are decimal strings (`"2.00"`); outputs are
-  base units (conventions in README.md).
+- **Names:** the fields are the ones the panel already sends and reads (`packages/claude-plugin`,
+  merged on 3/12): `{ agent }`, `{ agent, zeroAllowances }`, `{ agent, id }`; results
+  `{ hcs, vault, message }`; launches with `stepLinks`; the draft's `summary`, `maxPerOperation`…
+- **Amounts** are decimal strings in token units (`"2.00"`), in inputs and outputs. `template`
+  and `aiModel` are display names (`Smart DCA+`, `DeepSeek V4.1 Flash`).
 - **Agent names:** `agent` is the short name of `agents.json` (`dca-1`).
 
 ## The confirmation dialog (invariant I15)
@@ -27,9 +30,11 @@ spec S6 § 4, spec S7 § 6 and § 8.1. Schemas: `FLEET_TOOLS[name].input` and `.
 - The MCP checks the answer: missing field, wrong value, declined, cancelled or empty →
   **nothing is signed**, and the tool returns `confirmation-invalid` or `confirmation-declined`.
 - A host that cannot show the dialog → the tool refuses with `confirmation-unsupported`.
-- The same rule applies to a call from the model and to a button of the panel.
-- `fleet_pause`, `fleet_resume` and `fleet_stop` do not spend: no I15 dialog. `fleet_stop` still
-  asks one question ("Stop for good? Also set its allowances to 0?", box unticked by default).
+- The same rule applies to a call from the model and to a button of the panel. The panel never
+  sends an amount it chose, nor a confirmation: `fleet_topup` from the panel carries only
+  `agent`, and the dialog asks for the amounts.
+- `fleet_pause`, `fleet_resume` and `fleet_stop` do not spend: no I15 dialog. `fleet_stop` takes
+  `zeroAllowances` (the panel asks "Stop for good? Also set its allowances to 0?", box unticked).
 - `skill_run` and the bridge never open this dialog: they stay under the I11 caps.
 - What we say: "A human confirms in a dialog, and the vault and the network cap the spend anyway."
 
@@ -37,28 +42,29 @@ spec S6 § 4, spec S7 § 6 and § 8.1. Schemas: `FLEET_TOOLS[name].input` and `.
 
 | Tool | Spends (I15) | Panel | Priority | Input | Output (when `ok`) |
 |---|---|---|---|---|---|
-| `fleet_list` | no | yes | P0 | `{}` | `owner` (`0.0.x` or null, never a key), `agents` (the entries of `agents.json`), `launches` (in progress) |
+| `fleet_list` | no | yes | P0 | `{}` | `owner` (`0.0.x` or null, never a key), `agents` (the entries of `agents.json`), `launches` (`draftId`, `step` 1 to 7, `stepLabel`, `stepLinks`) |
 | `fleet_plan` | no | no | P0 | `instruction` (the person's sentence, 500 at most) | `draft` (below). Signs nothing, recommends nothing |
-| `fleet_launch` | **yes** | no | P0 | `draftId` | `agent` (its new `agents.json` entry), `steps` (the 7 steps with their links) |
+| `fleet_launch` | **yes** | no | P0 | `draftId` | `agent` (its new `agents.json` entry), `stepLinks` (one link per step with a transaction), `message` |
 | `fleet_status` | no | no | P0 | `agent` | `agent`: the same object as one agent of `/api/fleet` (fleet-api.md) |
-| `fleet_logs` | no | yes | P0 | `agent`, `limit?` (1 to 50, default 20) | `agent`, `lines` (journal lines as in `/api/agents/:id`, reasons filtered) |
-| `fleet_pause` | no | yes | P0 | `agent` | `agent`, `state`, `order` (HCS ref), `vaultTx` (tx ref or null) |
+| `fleet_logs` | no | yes | P0 | `agent`, `limit?` (1 to 50, default 20) | `agent`, `lines` (journal lines as in `/api/agents/…`, reasons filtered) |
+| `fleet_pause` | no | yes | P0 | `agent` | `agent`, `state`, `hcs` (link of the order), `vault` (link of the vault call, or null), `message` |
 | `fleet_resume` | no | yes | P0 | `agent` | same as `fleet_pause` |
-| `fleet_stop` | no | yes | P0 | `agent` | same, plus `allowancesZeroed` (bool) and `allowanceTxs` |
-| `fleet_topup` | **yes** | yes | P0 | `agent`, at least one of `saucerUsdc`, `circleUsdc`, `hbar` (decimal strings, above 0) | `agent`, `allowances` (`tokenId`, `previous`, `current`, `tx`), `hbarSent`, `hbarTx` |
-| `fleet_test_vault` | **yes** | yes | P0 | `agent`, `amount?` (SaucerSwap USDC, default `"200"`) | `agent`, `order`, `outcome` (`refused`, `pending`, `unexpected-success`), `refusedBy` (`vault`, `allowance`, null), `tx`, `reason` |
-| `fleet_test_sentinel` | no | no | P1 | `agent` (the Sentinel) | `agent`, `order`, `outcome` (`paused`, `pending`, `no-pause`), `pausedVaults` (`agentAccount`, `tx`) |
-| `fleet_approve` | **yes** | yes | P2 | `agent`, `requestId` | `agent`, `requestId`, `tx` |
+| `fleet_stop` | no | yes | P0 | `agent`, `zeroAllowances?` | same, plus `allowancesZeroed` and `allowanceLinks` |
+| `fleet_topup` | **yes** | yes | P0 | `agent`, and optionally `saucerUsdc`, `circleUsdc`, `hbar` (the dialog asks for what is missing) | `agent`, `allowances` (`tokenId`, `previous`, `current`, `link`), `hbarSent`, `hbarLink`, `message` |
+| `fleet_test_vault` | **yes** | yes | P0 | `agent`, `amount?` (SaucerSwap USDC, default `"200"`) | `agent`, `hcs`, `vault` (the refused transaction), `outcome` (`refused`, `pending`, `unexpected-success`), `refusedBy` (`vault`, `allowance`, null), `reason`, `message` |
+| `fleet_test_sentinel` | no | no | P1 | `agent` (the Sentinel) | `agent`, `hcs`, `outcome` (`paused`, `pending`, `no-pause`), `pausedVaults` (`agentAccount`, `link`), `message` |
+| `fleet_approve` | **yes** | yes | P2 | `agent`, `id` (the request id of `approvals[]`) | `agent`, `id`, `vault` (link of `approve(id)`), `message` |
 
-- **HCS ref** (`order`): `{ topicId, sequence, txId, url }`, the order written on `orders-<agent>`
-  ("HCS ✓ ↗" in the panel). **Tx ref:** `{ txId, url }` ("vault ✓ ↗").
+- **`hcs` and `vault`** are the order's two proofs, HashScan links ("HCS ✓ ↗ · vault ✓ ↗");
+  `message` is one English line for the person.
 - **`fleet_launch` steps** (spec S6 § 4, in this order, the vault before the agent's birth):
-  1 confirmation (no link), 2 vault created, 3 two allowances, 4 `orders-<agent>` created and
-  `set-rules` published, 5 agent born in the host, 6 HBAR sent, journal created, ERC-8004
-  identity, 7 `registerAgent` and `agents.json`. The panel shows "Starting 3/7: allowances set ↗".
+  1 confirmation, 2 vault created (then `associateTokens()`), 3 two allowances,
+  4 `orders-<agent>` created and `set-rules` published, 5 agent born in the host, 6 HBAR sent,
+  journal created, ERC-8004 identity, 7 `registerAgent` and `agents.json`. The panel shows
+  "Starting 3/7: allowances set ↗".
 - **`fleet_test_vault`:** writes the `test-vault` order; the host signs, with the agent key, a
-  swap beyond the rules without its own check; the vault reverts (`CONTRACT_REVERT_EXECUTED`).
-  `unexpected-success` is an alarm.
+  swap beyond the rules without its own check; the vault reverts (`CONTRACT_REVERT_EXECUTED`,
+  "AgentVault: over daily cap"). `unexpected-success` is an alarm.
 
 ### Inputs
 
@@ -67,9 +73,19 @@ spec S6 § 4, spec S7 § 6 and § 8.1. Schemas: `FLEET_TOOLS[name].input` and `.
 { "instruction": "buy HBAR every hour when it's cheap, max 2 USDC a day, for a week" }
 ```
 
+<!-- schema: FleetStopInputSchema -->
+```json
+{ "agent": "dca-1", "zeroAllowances": true }
+```
+
 <!-- schema: FleetTopupInputSchema -->
 ```json
-{ "agent": "dca-1", "saucerUsdc": "2", "hbar": "5" }
+{ "agent": "dca-1" }
+```
+
+<!-- schema: FleetApproveInputSchema -->
+```json
+{ "agent": "dca-1", "id": "3" }
 ```
 
 Unknown parameters are refused (strict inputs).
@@ -84,13 +100,15 @@ Unknown parameters are refused (strict inputs).
   "agents": [
     {
       "id": "dca-1",
-      "template": "smart-dca-plus",
-      "aiModel": "deepseek/deepseek-v4.1-flash-1017",
+      "template": "Smart DCA+",
+      "templateId": "smart-dca-plus",
+      "aiModel": "DeepSeek V4.1 Flash",
       "account": "0.0.7019501",
-      "vault": { "address": "0x9a3e0f7c41d2b8e6a5c4b3d2e1f0a9b8c7d6e5f4", "contractId": "0.0.7019502" },
+      "vault": "0.0.7019502",
+      "vaultAddress": "0x9a3e0f7c41d2b8e6a5c4b3d2e1f0a9b8c7d6e5f4",
       "journalTopic": "0.0.7019503",
       "ordersTopic": "0.0.7019504",
-      "rulesHash": "0x4de051f63ebb1a75e6e22233cf3dc59861be8d5ecf5d4d9fff59dbd78ba0192a",
+      "rulesHash": "0x84dbe720533a2bbeb14259414747f32023ed52fa10201837d07c0e7729ad809c",
       "bornAt": "2026-12-04T23:10:00Z"
     }
   ],
@@ -99,10 +117,7 @@ Unknown parameters are refused (strict inputs).
       "draftId": "draft-9b2e41",
       "step": 3,
       "stepLabel": "allowances set",
-      "steps": [
-        { "step": 1, "label": "confirmed", "url": null },
-        { "step": 2, "label": "vault created", "url": "https://hashscan.io/testnet/transaction/0.0.7019100-1796458890-000000001" }
-      ]
+      "stepLinks": ["https://hashscan.io/testnet/transaction/0.0.7019100-1796458890-000000001"]
     }
   ]
 }
@@ -110,11 +125,11 @@ Unknown parameters are refused (strict inputs).
 
 ### `fleet_plan`: the draft
 
-`draft`: `draftId`, `template`, `aiModel`, `rules` (the rules JSON as it would be published),
-`rulesHash`, `durationDays`, `totalBudget` (`saucerUsdc`, `circleUsdc`, `hbar`, base units),
-`card` (the text the panel shows), `expiresAt`. `fleet_launch` sets `endsAt` again from the
-launch time, so the confirmed rules and hash may differ from the draft's: the dialog shows the
-final values.
+`draft`: `draftId`, `summary` (the card's line), `template`, `aiModel`, `maxPerOperation`,
+`dailyCap`, `days`, `budgetUsdc` (SaucerSwap USDC), `budgetAiUsdc` (Circle USDC for the AI),
+`budgetHbar`, `rules` (the rules as they would be published), `expiresAt`. `fleet_launch` sets
+`endsAt` again from the launch time, so the confirmed rules and hash may differ from the draft's:
+the dialog shows the final values.
 
 <!-- schema: FleetPlanOutputSchema -->
 ```json
@@ -122,29 +137,36 @@ final values.
   "ok": true,
   "draft": {
     "draftId": "draft-7f3a9c",
-    "template": "smart-dca-plus",
-    "aiModel": "deepseek/deepseek-v4.1-flash-1017",
+    "summary": "Draft: Smart DCA+ · 0.50/trade · 2.00/day · 7 days · total budget 14 USDC + 2.80 USDC AI + 25 HBAR",
+    "template": "Smart DCA+",
+    "aiModel": "DeepSeek V4.1 Flash",
+    "maxPerOperation": "0.50",
+    "dailyCap": "2.00",
+    "days": 7,
+    "budgetUsdc": "14",
+    "budgetAiUsdc": "2.80",
+    "budgetHbar": "25",
     "rules": {
       "version": 1,
-      "tokens": {
-        "0.0.429274": { "dailyCap": "400000", "maxPerOp": "400000" },
-        "0.0.5449": { "dailyCap": "2000000", "maxPerOp": "500000" }
-      },
-      "topUpDailyCap": "400000",
+      "template": "smart-dca-plus",
+      "tokens": [
+        { "token": "0x0000000000000000000000000000000000001549", "dailyCap": 2000000, "maxPerOp": 500000 },
+        { "token": "0x0000000000000000000000000000000000068cda", "dailyCap": 400000, "maxPerOp": 400000 }
+      ],
+      "topUpToken": "0x0000000000000000000000000000000000068cda",
+      "topUpDailyCap": 400000,
       "recipients": ["0x0000000000000000000000000000000000004b40", "0x0000000000000000000000000000000000159398"],
-      "guardian": null,
-      "endsAt": 1796947200
+      "routerV2": "0x0000000000000000000000000000000000159398",
+      "routerV1": "0x0000000000000000000000000000000000004b40",
+      "endsAt": 1796947200,
+      "guardian": "0x0000000000000000000000000000000000000000"
     },
-    "rulesHash": "0x4de051f63ebb1a75e6e22233cf3dc59861be8d5ecf5d4d9fff59dbd78ba0192a",
-    "durationDays": 7,
-    "totalBudget": { "saucerUsdc": "14000000", "circleUsdc": "2800000", "hbar": "2500000000" },
-    "card": "Draft: Smart DCA+ · 0.50/trade · 2.00/day · 7 days · total budget 14 USDC + 2.80 USDC AI + 25 HBAR",
     "expiresAt": "2026-12-05T09:00:00Z"
   }
 }
 ```
 
-### `fleet_stop`
+### An order: `fleet_pause`, `fleet_resume`, `fleet_stop`
 
 <!-- schema: FleetStopOutputSchema -->
 ```json
@@ -152,23 +174,11 @@ final values.
   "ok": true,
   "agent": "dca-1",
   "state": "stopped",
-  "order": {
-    "topicId": "0.0.7019504",
-    "sequence": 5,
-    "txId": "0.0.7019100-1796458890-000000000",
-    "url": "https://hashscan.io/testnet/transaction/0.0.7019100-1796458890-000000000"
-  },
-  "vaultTx": {
-    "txId": "0.0.7019100-1796458890-000000001",
-    "url": "https://hashscan.io/testnet/transaction/0.0.7019100-1796458890-000000001"
-  },
+  "hcs": "https://hashscan.io/testnet/transaction/0.0.7019100-1796458890-000000000",
+  "vault": "https://hashscan.io/testnet/transaction/0.0.7019100-1796458890-000000001",
+  "message": "Stopped · HCS ✓ · vault ✓ · allowances set to 0",
   "allowancesZeroed": true,
-  "allowanceTxs": [
-    {
-      "txId": "0.0.7019100-1796458890-000000002",
-      "url": "https://hashscan.io/testnet/transaction/0.0.7019100-1796458890-000000002"
-    }
-  ]
+  "allowanceLinks": ["https://hashscan.io/testnet/transaction/0.0.7019100-1796458890-000000002"]
 }
 ```
 
@@ -179,19 +189,12 @@ final values.
 {
   "ok": true,
   "agent": "dca-1",
-  "order": {
-    "topicId": "0.0.7019504",
-    "sequence": 6,
-    "txId": "0.0.7019100-1796458800-000000000",
-    "url": "https://hashscan.io/testnet/transaction/0.0.7019100-1796458800-000000000"
-  },
+  "hcs": "https://hashscan.io/testnet/transaction/0.0.7019100-1796458800-000000000",
+  "vault": "https://hashscan.io/testnet/transaction/0.0.7019501-1796458800-000000000",
   "outcome": "refused",
   "refusedBy": "vault",
-  "tx": {
-    "txId": "0.0.7019501-1796458800-000000000",
-    "url": "https://hashscan.io/testnet/transaction/0.0.7019501-1796458800-000000000"
-  },
-  "reason": "refused by vault: over daily cap"
+  "reason": "refused by vault: over daily cap",
+  "message": "Refused by vault: 200 > daily cap"
 }
 ```
 
@@ -228,7 +231,7 @@ panel's mod). Public data only. Schema: `AgentsJsonSchema`.
 |---|---|---|
 | `version` | `1` | |
 | `owner` | `0.0.x` or null | the owner's public account, never its key |
-| `agents[]` | array | `id` (short name, unique), `template`, `aiModel`, `account`, `vault` (`{ address, contractId }` or null), `journalTopic`, `ordersTopic`, `rulesHash` (or null), `bornAt` |
+| `agents[]` | array | `id` (short name, unique), `template` (display name), `templateId?` (`smart-dca-plus`), `aiModel` (display name or null), `account`, `vault` (`0.0.x` or null), `vaultAddress?`, `journalTopic`, `ordersTopic`, `rulesHash` (or null), `bornAt` |
 
 <!-- schema: AgentsJsonSchema -->
 ```json
@@ -238,13 +241,15 @@ panel's mod). Public data only. Schema: `AgentsJsonSchema`.
   "agents": [
     {
       "id": "dca-1",
-      "template": "smart-dca-plus",
-      "aiModel": "deepseek/deepseek-v4.1-flash-1017",
+      "template": "Smart DCA+",
+      "templateId": "smart-dca-plus",
+      "aiModel": "DeepSeek V4.1 Flash",
       "account": "0.0.7019501",
-      "vault": { "address": "0x9a3e0f7c41d2b8e6a5c4b3d2e1f0a9b8c7d6e5f4", "contractId": "0.0.7019502" },
+      "vault": "0.0.7019502",
+      "vaultAddress": "0x9a3e0f7c41d2b8e6a5c4b3d2e1f0a9b8c7d6e5f4",
       "journalTopic": "0.0.7019503",
       "ordersTopic": "0.0.7019504",
-      "rulesHash": "0x4de051f63ebb1a75e6e22233cf3dc59861be8d5ecf5d4d9fff59dbd78ba0192a",
+      "rulesHash": "0x84dbe720533a2bbeb14259414747f32023ed52fa10201837d07c0e7729ad809c",
       "bornAt": "2026-12-04T23:10:00Z"
     }
   ]
@@ -254,8 +259,8 @@ panel's mod). Public data only. Schema: `AgentsJsonSchema`.
 ## The bridge's local status JSON
 
 `GET http://127.0.0.1:<port>/local/status` (`BRIDGE_STATUS_PATH`), served by the bridge (lane D),
-read by the panel's band every 15 s (spec S3 § 4, spec S7 § 8). No key, no request content.
-Schema: `BridgeStatusSchema`.
+for the panel's band (spec S3 § 4, spec S7 § 8). No key, no request content. Schema:
+`BridgeStatusSchema`.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -264,7 +269,7 @@ Schema: `BridgeStatusSchema`.
 | `leaks.sentEncryptedToVerifiedBytes` | integer | bytes sent with HPKE to admitted machines |
 | `leaks.requests` | integer | requests since the bridge started |
 | `spend.day` | `YYYY-MM-DD` | the UTC day of the counter |
-| `spend.spentToday`, `spend.dailyCap`, `spend.perCallCap` | base units | the `init` wallet's spending and its I11 caps |
+| `spend.spentToday`, `spend.dailyCap`, `spend.perCallCap` | decimal, Circle USDC | the `init` wallet's spending and its I11 caps, in token units |
 | `machines.verified` | integer | machines verified on Hedera this session |
 | `machines.gateway` | object | `account` (or null), `admitted`, `expiresAt` (or null) |
 
@@ -274,7 +279,7 @@ Schema: `BridgeStatusSchema`.
   "version": 1,
   "updatedAt": "2026-12-05T08:21:30Z",
   "leaks": { "sentInClearToUnverifiedBytes": 0, "sentEncryptedToVerifiedBytes": 1843200, "requests": 24 },
-  "spend": { "day": "2026-12-05", "spentToday": "150000", "dailyCap": "1000000", "perCallCap": "200000" },
+  "spend": { "day": "2026-12-05", "spentToday": "0.15", "dailyCap": "1", "perCallCap": "0.20" },
   "machines": { "verified": 2, "gateway": { "account": "0.0.7019010", "admitted": true, "expiresAt": "2026-12-12T09:00:00Z" } }
 }
 ```
