@@ -1,0 +1,11 @@
+{
+  "name": "sealcell-gateway",
+  "image": "TODO: <registry>/sealcell-gateway@sha256:<digest printed by docker buildx>",
+  "imageVersion": "0.1.0",
+  "enclaveRegistry": "TODO: EnclaveRegistry address from deployments/hedera-testnet.json",
+  "facilitatorUrls": ["https://api.testnet.blocky402.com", "https://x402.org/facilitator", "https://testnet.facilitator.launa.dev"],
+  "redpillBaseUrl": "https://api.redpill.ai/v1",
+  "redpillAcceptedComposeHashes": ["TODO: RedPill gateway compose hash from its release notes (64 hex digits)"],
+  "creditProof": "optional",
+  "receiptAudit": "sync"
+}

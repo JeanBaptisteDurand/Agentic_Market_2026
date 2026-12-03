@@ -4,3 +4,4 @@
  */
 export * from "./composeCheck.ts";
 export * from "./compose.ts";
+export * from "./phala.ts";
