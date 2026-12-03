@@ -1,0 +1,362 @@
+import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  AgentsJsonSchema,
+  type FleetLaunchOutput,
+  decodeHcsMessage,
+  FLEET_SPEND_TOOLS,
+  OrderMessageSchema,
+  rulesHashOfText,
+  type OrderMessage,
+} from "@am/sdk";
+import { keccak256 } from "viem";
+import { describe, expect, it } from "vitest";
+import { createFleetTools } from "../tools.ts";
+import { AGENT, AGENT_ACCOUNT, fakeFleet, HOST, OWNER_ACCOUNT, VAULT, VAULT_ID, type FakeFleet } from "./fakes.ts";
+
+const SENTENCE = "buy HBAR every hour when it's cheap, max 2 USDC a day, for a week";
+
+async function planned(f: FakeFleet, sentence = SENTENCE) {
+  const tools = createFleetTools(f.deps);
+  const plan = await tools.call("fleet_plan", { instruction: sentence });
+  if (!plan.ok || !("draft" in plan)) throw new Error(`plan failed: ${JSON.stringify(plan)}`);
+  return { tools, draft: plan.draft };
+}
+
+async function launched(f: FakeFleet) {
+  const { tools, draft } = await planned(f);
+  const out = await tools.call("fleet_launch", { draftId: draft.draftId });
+  if (!out.ok) throw new Error(`launch failed: ${JSON.stringify(out)}`);
+  return { tools, out: out as Extract<FleetLaunchOutput, { ok: true }> };
+}
+
+const orders = (f: FakeFleet, topicId: string): OrderMessage[] =>
+  (f.topics.get(topicId) ?? []).map((m) => {
+    const d = decodeHcsMessage(OrderMessageSchema, m.bytes);
+    if (!d.ok) throw new Error(d.reason);
+    return d.message;
+  });
+
+describe("fleet_plan", () => {
+  it("transcribes the sentence into the demo rules and total budget, and signs nothing", async () => {
+    const f = fakeFleet();
+    const { draft } = await planned(f);
+    expect(draft).toMatchObject({
+      draftId: "draft-7f3a9c",
+      template: "Smart DCA+",
+      aiModel: "DeepSeek V4.1 Flash",
+      maxPerOperation: "0.50",
+      dailyCap: "2.00",
+      days: 7,
+      budgetUsdc: "14",
+      budgetAiUsdc: "2.80",
+      budgetHbar: "25",
+    });
+    expect(draft.summary).toBe("Draft: Smart DCA+ · 0.50/trade · 2.00/day · 7 days · total budget 14 USDC + 2.80 USDC AI + 25 HBAR");
+    expect(draft.rules).toMatchObject({
+      template: "smart-dca-plus",
+      tokens: [
+        { token: "0x0000000000000000000000000000000000001549", dailyCap: 2_000_000, maxPerOp: 500_000 },
+        { token: "0x0000000000000000000000000000000000068cda", dailyCap: 400_000, maxPerOp: 400_000 },
+      ],
+      topUpDailyCap: 400_000,
+      recipients: ["0x0000000000000000000000000000000000004b40", "0x0000000000000000000000000000000000159398"],
+      routerV2: "0x0000000000000000000000000000000000159398",
+      routerV1: "0x0000000000000000000000000000000000004b40",
+      guardian: "0x0000000000000000000000000000000000000000",
+    });
+    expect(f.opened).toEqual([]);
+    expect(f.ops).toEqual([]);
+    expect(f.confirmRequests).toEqual([]);
+  });
+
+  it("never recommends: a question about what to buy is answered by our rule", async () => {
+    const f = fakeFleet();
+    const tools = createFleetTools(f.deps);
+    for (const q of ["What should I buy?", "which token should I invest in", "recommend me a coin", "Should I buy HBAR now?"]) {
+      const out = await tools.call("fleet_plan", { instruction: q });
+      expect(out).toMatchObject({ ok: false, error: { code: "no-recommendation" } });
+    }
+  });
+
+  it("reads the period, the duration and the per-trade cap, and refuses what is not delivered", async () => {
+    const f = fakeFleet();
+    const tools = createFleetTools(f.deps);
+    const fast = await tools.call("fleet_plan", { instruction: "buy HBAR every 10 minutes, 0.25 USDC per trade, max 5 USDC a day, for 3 days" });
+    expect(fast).toMatchObject({ ok: true, draft: { maxPerOperation: "0.25", dailyCap: "5.00", days: 3, budgetUsdc: "15", budgetAiUsdc: "7.14" } });
+    expect(await tools.call("fleet_plan", { instruction: "sell my HBAR if it drops 5%" })).toMatchObject({ ok: false, error: { code: "not-supported" } });
+    expect(await tools.call("fleet_plan", { instruction: "hello" })).toMatchObject({ ok: false, error: { code: "invalid-input" } });
+    expect(await tools.call("fleet_plan", { instruction: "x", extra: 1 })).toMatchObject({ ok: false, error: { code: "invalid-input" } });
+  });
+});
+
+describe("fleet_launch", () => {
+  it("asks for the total budget, then follows the launch order: vault, allowances, orders, birth, HBAR, registration", async () => {
+    const f = fakeFleet();
+    const { out } = await launched(f);
+    expect(f.confirmRequests).toHaveLength(1);
+    expect(f.confirmRequests[0]!.requiredField).toEqual({ kind: "type-exact", name: "totalBudget", title: "Type the total budget to confirm (14)", mustEqual: "14" });
+    expect(f.confirmRequests[0]!.message).toMatch(/Funds stay in your account; the vault can only pull what these rules allow\./);
+    const sequence = f.ops.map((o) => (o.fn ? `${o.op}:${o.fn}` : o.op));
+    expect(sequence).toEqual([
+      "createVault",
+      "callContract:associateTokens",
+      "approveAllowances",
+      "createTopic",
+      "submitMessage",
+      "host.launch",
+      "sendHbar",
+      "host.activate",
+      "callContract:registerAgent",
+    ]);
+    const allowances = f.ops.find((o) => o.op === "approveAllowances")!.args;
+    expect(allowances).toEqual([VAULT_ID, [{ tokenId: "0.0.5449", amount: 14_000_000n }, { tokenId: "0.0.429274", amount: 2_800_000n }]]);
+    expect(f.ops.find((o) => o.op === "sendHbar")!.args).toEqual([AGENT, 2_500_000_000n]);
+    expect(f.opened).toEqual([OWNER_ACCOUNT]);
+    expect(out.agent).toMatchObject({ id: "dca-1", template: "Smart DCA+", templateId: "smart-dca-plus", account: AGENT_ACCOUNT, vault: VAULT_ID, vaultAddress: VAULT, journalTopic: "0.0.9001" });
+    expect(out.stepLinks).toHaveLength(5);
+    expect(out.message).toMatch(/Launched dca-1: Smart DCA\+ · vault 0\.0\.7019502 · account 0\.0\.7019501 · ERC-8004 #212/);
+  });
+
+  it("publishes rulesJson whose keccak256 is the hash given to the vault, and registers the host's certificate", async () => {
+    const f = fakeFleet();
+    await launched(f);
+    const cfg = f.ops.find((o) => o.op === "createVault")!.args[1] as { rulesHash: string; endsAt: bigint };
+    const ordersTopic = f.ops.find((o) => o.op === "submitMessage")!.args[0] as string;
+    const [setRules] = orders(f, ordersTopic);
+    if (setRules?.type !== "set-rules") throw new Error("the first order must be set-rules");
+    expect(keccak256(new TextEncoder().encode(setRules.rulesJson))).toBe(cfg.rulesHash);
+    expect(rulesHashOfText(setRules.rulesJson)).toBe(setRules.rulesHash);
+    expect(JSON.parse(setRules.rulesJson).endsAt).toBe(Number(cfg.endsAt));
+    const launch = f.launches[0] as { rulesJson: string; vault: string; ordersTopic: string };
+    expect(launch.rulesJson).toBe(setRules.rulesJson);
+    expect(launch.vault).toBe(VAULT);
+    expect(launch.ordersTopic).toBe(ordersTopic);
+    const registered = f.ops.find((o) => o.fn === "registerAgent")!.args[1] as { agent: string; vault: string; rulesHash: string };
+    expect([registered.agent.toLowerCase(), registered.vault.toLowerCase(), registered.rulesHash]).toEqual([AGENT, VAULT, cfg.rulesHash]);
+  });
+
+  it("writes agents.json with mode 0600, public data only", async () => {
+    const f = fakeFleet();
+    await launched(f);
+    const path = join(f.configDir, "agents.json");
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    const file = AgentsJsonSchema.parse(JSON.parse(readFileSync(path, "utf8")));
+    expect(file.owner).toBe(OWNER_ACCOUNT);
+    expect(file.agents.map((a) => a.id)).toEqual(["dca-1"]);
+    expect(readFileSync(path, "utf8")).not.toContain("ab".repeat(32));
+  });
+
+  it("never signs with the init wallet, and refuses without an owner wallet", async () => {
+    const f = fakeFleet({ withOwner: false });
+    writeFileSync(join(f.configDir, "wallet.json"), JSON.stringify({ accountId: "0.0.1", privateKey: "cd".repeat(32) }), { mode: 0o600 });
+    const { tools, draft } = await planned(f);
+    expect(await tools.call("fleet_launch", { draftId: draft.draftId })).toMatchObject({ ok: false, error: { code: "owner-wallet-missing" } });
+    expect(f.opened).toEqual([]);
+    expect(f.confirmRequests).toEqual([]);
+  });
+
+  it("refuses an unknown or expired draft", async () => {
+    const f = fakeFleet();
+    const { tools, draft } = await planned(f);
+    expect(await tools.call("fleet_launch", { draftId: "draft-000000" })).toMatchObject({ ok: false, error: { code: "unknown-draft" } });
+    f.advance(25 * 3600 * 1000);
+    expect(await tools.call("fleet_launch", { draftId: draft.draftId })).toMatchObject({ ok: false, error: { code: "draft-expired" } });
+  });
+
+  it("refuses an owner group-readable owner.json", async () => {
+    const f = fakeFleet();
+    const { tools, draft } = await planned(f);
+    const path = join(f.configDir, "owner.json");
+    const { chmodSync } = await import("node:fs");
+    chmodSync(path, 0o644);
+    const out = await tools.call("fleet_launch", { draftId: draft.draftId });
+    expect(out).toMatchObject({ ok: false, error: { code: "owner-wallet-missing" } });
+    expect(JSON.stringify(out)).not.toContain("ab".repeat(32));
+  });
+});
+
+describe("I15: every spending tool refuses when the dialog does not confirm", () => {
+  const answers = [
+    { answer: false as const, code: "confirmation-declined" },
+    { answer: { confirmed: false as const, reason: "invalid" as const }, code: "confirmation-invalid" },
+    { answer: { confirmed: false as const, reason: "unsupported" as const }, code: "confirmation-unsupported" },
+    { answer: "throw" as const, code: "confirmation-unsupported" },
+  ];
+
+  for (const { answer, code } of answers) {
+    it(`${JSON.stringify(answer)} → ${code}, nothing signed`, async () => {
+      // An agent exists (launched with a confirming dialog), then the dialog stops confirming.
+      let confirming = true;
+      const f = fakeFleet({
+        confirm: async () => {
+          if (confirming) return true;
+          if (answer === "throw") throw new Error("this host has no elicitation");
+          return answer;
+        },
+      });
+      const { tools } = await launched(f);
+      const second = await tools.call("fleet_plan", { instruction: SENTENCE });
+      if (!second.ok || !("draft" in second)) throw new Error("plan failed");
+      confirming = false;
+      const before = f.ops.length;
+      const calls: Record<(typeof FLEET_SPEND_TOOLS)[number], unknown> = {
+        fleet_launch: { draftId: second.draft.draftId },
+        fleet_topup: { agent: "dca-1" },
+        fleet_test_vault: { agent: "dca-1" },
+        fleet_approve: { agent: "dca-1", id: "3" },
+      };
+      for (const name of FLEET_SPEND_TOOLS) {
+        const out = await tools.call(name, calls[name]);
+        expect(out, name).toMatchObject({ ok: false, error: { code } });
+      }
+      expect(f.ops.length).toBe(before);
+    });
+  }
+});
+
+describe("orders: pause, resume, stop", () => {
+  it("pause and resume call the vault and write the order, with no dialog", async () => {
+    const f = fakeFleet();
+    const { tools, out } = await launched(f);
+    const asked = f.confirmRequests.length;
+    const paused = await tools.call("fleet_pause", { agent: "dca-1" });
+    expect(paused).toMatchObject({ ok: true, agent: "dca-1", state: "paused", message: "Paused · HCS ✓ · vault ✓" });
+    expect(f.vaults.get(VAULT)!.paused).toBe(true);
+    const resumed = await tools.call("fleet_resume", { agent: "dca-1" });
+    expect(resumed).toMatchObject({ ok: true, state: "running" });
+    expect(f.confirmRequests.length).toBe(asked);
+    expect(orders(f, out.agent.ordersTopic).map((o) => o.type)).toEqual(["set-rules", "pause", "resume"]);
+  });
+
+  it("stop kills the vault and, when asked, sets both allowances to 0", async () => {
+    const f = fakeFleet();
+    const { tools, out } = await launched(f);
+    const stopped = await tools.call("fleet_stop", { agent: "dca-1", zeroAllowances: true });
+    expect(stopped).toMatchObject({ ok: true, state: "stopped", allowancesZeroed: true, message: "Stopped · HCS ✓ · vault ✓ · allowances set to 0" });
+    expect(f.vaults.get(VAULT)!.killed).toBe(true);
+    expect(f.allowances.get(`${VAULT_ID}|0.0.5449`)).toBe(0n);
+    expect(f.allowances.get(`${VAULT_ID}|0.0.429274`)).toBe(0n);
+    expect(orders(f, out.agent.ordersTopic).at(-1)).toEqual({ v: 1, type: "stop", zeroAllowances: true });
+    expect(await tools.call("fleet_resume", { agent: "dca-1" })).toMatchObject({ ok: false, error: { code: "agent-stopped" } });
+    expect(await tools.call("fleet_topup", { agent: "dca-1" })).toMatchObject({ ok: false, error: { code: "agent-stopped" } });
+  });
+
+  it("refuses an unknown agent", async () => {
+    const f = fakeFleet();
+    const tools = createFleetTools(f.deps);
+    expect(await tools.call("fleet_pause", { agent: "dca-9" })).toMatchObject({ ok: false, error: { code: "unknown-agent" } });
+  });
+});
+
+describe("fleet_topup", () => {
+  it("proposes one more day of each cap when the panel sends only the agent, then raises the allowances", async () => {
+    const f = fakeFleet();
+    const { tools } = await launched(f);
+    const out = await tools.call("fleet_topup", { agent: "dca-1" });
+    expect(f.confirmRequests.at(-1)!.requiredField.kind).toBe("checkbox");
+    expect(f.confirmRequests.at(-1)!.message).toMatch(/14\.00 → 16\.00/);
+    expect(out).toMatchObject({ ok: true, allowances: [{ tokenId: "0.0.5449", previous: "14.00", current: "16.00" }, { tokenId: "0.0.429274", previous: "2.80", current: "3.20" }], hbarSent: null });
+  });
+
+  it("sends HBAR when asked", async () => {
+    const f = fakeFleet();
+    const { tools } = await launched(f);
+    const out = await tools.call("fleet_topup", { agent: "dca-1", hbar: "5" });
+    expect(out).toMatchObject({ ok: true, allowances: [], hbarSent: "5" });
+    expect(f.ops.at(-1)).toEqual({ op: "sendHbar", args: [AGENT_ACCOUNT, 500_000_000n] });
+  });
+});
+
+describe("fleet_test_vault", () => {
+  it("writes the test-vault order and returns the vault's refusal with its HashScan link", async () => {
+    const f = fakeFleet();
+    const { tools, out } = await launched(f);
+    // The host answers a few seconds later in the agent's journal.
+    const originalSleep = f.deps.sleep;
+    let answered = false;
+    f.deps.sleep = async (ms) => {
+      await originalSleep(ms);
+      if (!answered) {
+        answered = true;
+        f.journal({ v: 1, type: "refusal", text: "Refused by vault: 200 > daily cap", op: "swap", txId: `${AGENT_ACCOUNT}-1796319700-000000000`, refusedBy: "vault", reason: "refused by vault: over daily cap", test: true, amount: "200000000", tokenId: "0.0.5449" });
+      }
+    };
+    const result = await createFleetTools(f.deps).call("fleet_test_vault", { agent: "dca-1" });
+    expect(f.confirmRequests.at(-1)!.message).toMatch(/This will try to spend 200 USDC from dca-1's vault; the vault should refuse/);
+    expect(orders(f, out.agent.ordersTopic).at(-1)).toEqual({ v: 1, type: "test-vault", tokenId: "0.0.5449", amount: "200000000" });
+    expect(result).toEqual({
+      ok: true,
+      agent: "dca-1",
+      hcs: expect.stringMatching(/^https:\/\/hashscan\.io\/testnet\/transaction\//),
+      vault: `https://hashscan.io/testnet/transaction/${AGENT_ACCOUNT}-1796319700-000000000`,
+      outcome: "refused",
+      refusedBy: "vault",
+      reason: "refused by vault: over daily cap",
+      message: "Refused by vault: 200 > daily cap",
+    });
+    void tools;
+  });
+
+  it("says pending when the host does not answer in time", async () => {
+    const f = fakeFleet();
+    const { tools } = await launched(f);
+    expect(await tools.call("fleet_test_vault", { agent: "dca-1", amount: "150" })).toMatchObject({ ok: true, outcome: "pending", vault: null });
+  });
+});
+
+describe("fleet_logs and fleet_list", () => {
+  it("returns the journal newest first, with reasons filtered and the AI model named", async () => {
+    const f = fakeFleet();
+    const { tools } = await launched(f);
+    f.journal({
+      v: 1,
+      type: "decision",
+      turn: 1,
+      decision: "buy",
+      amount: "500000",
+      tokenId: "0.0.5449",
+      venue: "saucerswap-v2",
+      reason: "Price 3.1% below its 7-day average.",
+      aiModel: "deepseek/deepseek-v4.1-flash-1017",
+      aiReceiptHash: null,
+      data: { chainlinkPrice: "0.05021" },
+      text: "Buy 0.50 USDC of HBAR on V2",
+    });
+    f.journal({ v: 1, type: "action", op: "swap", txId: `${AGENT_ACCOUNT}-1796319700-000000001`, amountIn: "500000", tokenIn: "0.0.5449", amountOut: "21190403", tokenOut: "0.0.15058", venue: "saucerswap-v2", target: null, text: "Bought 0.21 HBAR for 0.50 USDC on V2" });
+    const out = await tools.call("fleet_logs", { agent: "dca-1", limit: 5 });
+    if (!out.ok || !("lines" in out)) throw new Error("logs failed");
+    expect(out.lines.map((l) => l.decision)).toEqual(["Bought 0.21 HBAR for 0.50 USDC on V2", "Buy 0.50 USDC of HBAR on V2"]);
+    expect(out.lines[1]).toMatchObject({ aiModel: "DeepSeek V4.1 Flash", reason: "Price 3.1% below its 7-day average.", type: "decision" });
+    expect(out.lines[0]!.link).toBe(`https://hashscan.io/testnet/transaction/${AGENT_ACCOUNT}-1796319700-000000001`);
+  });
+
+  it("lists the owner's public account and agents, never a key", async () => {
+    const f = fakeFleet();
+    const { tools } = await launched(f);
+    const out = await tools.call("fleet_list", {});
+    expect(out).toMatchObject({ ok: true, owner: OWNER_ACCOUNT, agents: [{ id: "dca-1" }], launches: [] });
+    expect(JSON.stringify(out)).not.toMatch(/ab{0}(?:ab){32}|privateKey/);
+  });
+});
+
+describe("fleet_approve and fleet_status", () => {
+  it("asks for the amount of the request, then signs approve(id)", async () => {
+    const f = fakeFleet();
+    const { tools } = await launched(f);
+    const out = await tools.call("fleet_approve", { agent: "dca-1", id: "3" });
+    expect(f.confirmRequests.at(-1)!.requiredField).toMatchObject({ kind: "type-exact", mustEqual: "1.5" });
+    expect(out).toMatchObject({ ok: true, agent: "dca-1", id: "3", message: "Approved 1.5 USDC for 30 minutes" });
+    expect(f.ops.at(-1)).toMatchObject({ fn: "approve", args: [VAULT_ID, 3n] });
+    expect(await tools.call("fleet_approve", { agent: "dca-1", id: "4" })).toMatchObject({ ok: false, error: { code: "invalid-input" } });
+  });
+
+  it("builds the status from the chain when the indexer is not there", async () => {
+    const f = fakeFleet();
+    const { tools } = await launched(f);
+    f.journal({ v: 1, type: "born", name: "dca-1", template: "smart-dca-plus", aiModel: "deepseek/deepseek-v4.1-flash-1017", turnSeconds: 3600, certificate: (await f.deps.host!.launch({ name: "dca-1", template: "smart-dca-plus", vault: VAULT, rulesJson: "{}" })).agent.certificate, erc8004AgentId: "212" });
+    const out = await tools.call("fleet_status", { agent: "dca-1" });
+    expect(out).toMatchObject({ ok: true, agent: { name: "dca-1", state: "running", erc8004AgentId: "212", vault: VAULT_ID, budget: { tokens: [{ tokenId: "0.0.5449", spentToday: "0.50", dailyCap: "2.00", maxPerOperation: "0.50", allowanceLeft: "14.00" }], aiSpentToday: "0.09", topUpDailyCap: "0.40", hbarBalance: "24.00" } } });
+    void HOST;
+  });
+});
