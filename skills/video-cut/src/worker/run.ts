@@ -199,6 +199,10 @@ async function render(
   const promo = path.join(outDir, FILES.promo);
   await rename(partial, promo);
   const output = await hashFile(promo);
+  if (output.bytes > LIMITS.maxOutputBytes) {
+    await rm(promo, { force: true });
+    throw new WorkerError("OUTPUT_CHECK_FAILED", `promo.mp4: more than ${LIMITS.maxOutputBytes} bytes`);
+  }
 
   const segments: RenderedSegment[] = [];
   let start = 0;

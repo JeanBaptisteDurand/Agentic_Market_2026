@@ -37,6 +37,8 @@ export const LIMITS = {
   maxScenesPerClip: 30,
   /** Time budget of one worker run (the gate kills the worker at 120 s, spec S5 § 3). */
   runTimeoutMs: 110_000,
+  /** promo.mp4 at most (60 s at the capped bit rates below, with margin). */
+  maxOutputBytes: 36 * 1024 * 1024,
 } as const;
 
 /** Output settings (spec S5 § 4: 1280x720, 854x480 in the light version, H.264 and AAC, simple fades). */
@@ -50,6 +52,10 @@ export const OUTPUT = {
   /** Fade in and out of each segment, in frames (0.25 s at 30 fps), shortened for short segments. */
   fadeFrames: 8,
   audioSampleRate: 48_000,
+  /** Video bit rate cap (x264 VBV), so that the output size is bounded. */
+  videoMaxRate: "4M",
+  videoBufferSize: "8M",
+  audioBitRate: "128k",
   /** x264 and filter threads are fixed so that the output does not depend on the machine's CPU count. */
   threads: 2,
 } as const;

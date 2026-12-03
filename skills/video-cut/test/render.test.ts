@@ -70,6 +70,7 @@ describe("buildRenderArgs", () => {
   it("encodes H.264 and AAC with fixed threads and bit-exact flags", () => {
     const line = args.join(" ");
     expect(line).toContain("-c:v libx264");
+    expect(line).toContain("-maxrate 4M -bufsize 8M");
     expect(line).toContain("-c:a aac");
     expect(line).toContain("-threads 2");
     expect(line).toContain("-filter_complex_threads 2");
