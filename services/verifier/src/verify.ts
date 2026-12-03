@@ -1,0 +1,292 @@
+/**
+ * One verification (spec S5 § 8, ARCHITECTURE F5 step 3): the manifest, the Dockerfile, the
+ * build from source, the rules, the network-less run, the fingerprints (I13), the status.
+ *
+ * Status (spec S5 § 8.5, spec S1 § 2):
+ * - `rejected`: manifest refused (§ 1), Dockerfile outside our template, package refused
+ *   (links, limits), build or run failed, a published fingerprint different from the measured
+ *   one (I13), or a manifest `image` that is not the image built here;
+ * - `flagged`: a risky behaviour found (network, reads outside `/in`, obfuscated code,
+ *   secrets), but the image builds and the run passes;
+ * - `verified`: nothing found, and the run passes.
+ *
+ * The verifier's own failures (Docker unreachable, no test input can be made) are thrown as
+ * `VerifierError`: no status is given then, and nothing goes on chain.
+ */
+import { lstat, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { BRAND, SkillManifestSchema, canonicalJson, type SkillManifest } from "@am/sdk";
+import { ContextError, stageContext } from "./context.ts";
+import { DockerError, type ImageBuilder, type SandboxRunner } from "./docker.ts";
+import { isIgnored, parseDockerignore } from "./dockerignore.ts";
+import { PACKAGE_FORMAT, machineImageId, manifestHashOf, packageHashOf, reportHashOf, sha256Hex, type MachineTemplate } from "./hashes.ts";
+import { RULES_VERSION, analysePackageJson, analyseText } from "./rules.ts";
+import { isDemoFakeValue, scanSecrets, type SecretScanner } from "./secrets.ts";
+import { checkDockerfile, readTemplate } from "./template.ts";
+import { derivePlan, readPlan, runTestPlan, type TestInputMaker } from "./testRun.ts";
+import type { CheckResult, Finding, FindingKind, Published, SkillStatusVerdict, VerifyReport } from "./types.ts";
+
+export const VERIFIER_VERSION = "0.1.0";
+export const MAX_EVIDENCE = 50;
+const MANIFEST_MAX_BYTES = 64 * 1024;
+const TEXT_MAX_BYTES = 2 * 1024 * 1024;
+
+export class VerifierError extends Error {
+  override name = "VerifierError";
+}
+
+export type VerifyDeps = {
+  builder: ImageBuilder;
+  sandbox: SandboxRunner;
+  inputs: TestInputMaker;
+  /** gitleaks, or null when it is not installed (the built-in patterns always run). */
+  secretScanner: SecretScanner | null;
+  /** The skill machine to measure the imageId (null: the imageId is not computed). */
+  machineTemplate: MachineTemplate | null;
+  /** Where the built image is pushed (`ghcr.io/org/skills`); null keeps it local. */
+  pushRepository: string | null;
+  /** Skills of ours that are demos on purpose: their summary says "(demo, harmless)". */
+  demoSkills: ReadonlySet<string>;
+  plansDir?: string;
+  runTimeoutMs?: number;
+};
+
+export type VerifyInput = {
+  packageDir: string;
+  /** The fingerprints the creator published (SkillRegistry), or null when not known yet. */
+  published: Published | null;
+};
+
+export type VerifyOutcome = {
+  report: VerifyReport;
+  /** The canonical JSON of the report: the bytes behind `reportHash`. */
+  reportJson: string;
+  reportHash: `0x${string}`;
+  /** The worker image built here (to allow and to run), or null. */
+  workerImage: string | null;
+};
+
+const FINDING_ORDER: FindingKind[] = ["reads-outside-in", "network", "obfuscated-code", "secrets"];
+
+/** "reads a .env file, attempts network" from the findings. */
+export function describeFindings(findings: readonly Finding[]): string[] {
+  const phrases: string[] = [];
+  for (const kind of FINDING_ORDER) {
+    const of = findings.filter((f) => f.kind === kind);
+    if (of.length === 0) continue;
+    if (kind === "reads-outside-in") phrases.push(of.some((f) => f.rule === "dotenv-file") ? "reads a .env file" : "reads files outside /in");
+    if (kind === "network") phrases.push("attempts network");
+    if (kind === "obfuscated-code") phrases.push("contains obfuscated code");
+    if (kind === "secrets") phrases.push("contains a secret");
+  }
+  return phrases;
+}
+
+async function readManifest(dir: string): Promise<Uint8Array> {
+  const path = join(dir, "manifest.json");
+  const info = await lstat(path).catch(() => null);
+  if (info === null || !info.isFile()) throw new ContextError("the package has no manifest.json (a plain file)");
+  if (info.size > MANIFEST_MAX_BYTES) throw new ContextError("manifest.json is larger than 64 KB");
+  return new Uint8Array(await readFile(path));
+}
+
+function checkManifest(bytes: Uint8Array): { manifest: SkillManifest | null; check: CheckResult } {
+  let json: unknown;
+  try {
+    json = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    return { manifest: null, check: { ok: false, problems: ["manifest.json is not UTF-8 JSON"] } };
+  }
+  const parsed = SkillManifestSchema.safeParse(json);
+  if (!parsed.success) return { manifest: null, check: { ok: false, problems: parsed.error.issues.slice(0, 10).map((i) => `${i.path.join(".") || "manifest"}: ${i.message}`) } };
+  if (parsed.data.runtime !== "sealed") return { manifest: parsed.data, check: { ok: false, problems: ["only sealed skills are verified here (runtime: sealed)"] } };
+  return { manifest: parsed.data, check: { ok: true, problems: [] } };
+}
+
+const PLACEHOLDER_IMAGE = /\.invalid\/|@sha256:0{64}$/;
+
+function manifestImageCheck(manifest: SkillManifest | null, workerImage: string | null): VerifyReport["checks"]["fingerprints"]["manifestImage"] {
+  if (manifest === null || manifest.runtime !== "sealed") return "not-sealed";
+  if (PLACEHOLDER_IMAGE.test(manifest.image)) return "placeholder";
+  if (workerImage === null || !workerImage.includes("@sha256:")) return "not-built";
+  return manifest.image === workerImage ? "matches" : "differs";
+}
+
+function sortEvidence(findings: Finding[]): Finding[] {
+  return [...findings].sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line || (a.rule < b.rule ? -1 : a.rule > b.rule ? 1 : 0)));
+}
+
+export async function verifySkillPackage(input: VerifyInput, deps: VerifyDeps): Promise<VerifyOutcome> {
+  const manifestBytes = await readManifest(input.packageDir);
+  const manifestHash = manifestHashOf(manifestBytes);
+  const { manifest, check: manifestCheck } = checkManifest(manifestBytes);
+  let packageHash: `0x${string}`;
+  try {
+    packageHash = packageHashOf(manifestBytes);
+  } catch {
+    // A manifest the generator refuses has no package: hash the manifest alone, in the same format.
+    packageHash = sha256Hex(canonicalJson({ format: PACKAGE_FORMAT, manifest: new TextDecoder().decode(manifestBytes), skillMd: null }));
+  }
+
+  const work = await mkdtemp(join(tmpdir(), "verifier-"));
+  try {
+    // 1. Our copy of the package, and its Dockerfile (the package's, checked, or our template).
+    const contextDir = join(work, "context");
+    let contextCheck: VerifyReport["checks"]["context"];
+    try {
+      const staged = await stageContext(input.packageDir, contextDir);
+      contextCheck = { ok: staged.problems.length === 0, problems: staged.problems.slice(0, 10), files: staged.files.length, bytes: staged.totalBytes };
+    } catch (error) {
+      if (!(error instanceof ContextError)) throw error;
+      contextCheck = { ok: false, problems: [error.message], files: 0, bytes: 0 };
+    }
+
+    let templateCheck: VerifyReport["checks"]["template"] = { ok: false, problems: ["the package was not copied"], dockerfile: "none" };
+    let visible: string[] = [];
+    if (contextCheck.files > 0) {
+      const own = await readFile(join(contextDir, "Dockerfile"), "utf8").catch(() => null);
+      if (own === null) {
+        const template = await readTemplate();
+        await writeFile(join(contextDir, "Dockerfile"), template.dockerfile);
+        await writeFile(join(contextDir, ".dockerignore"), template.dockerignore);
+        templateCheck = { ...checkDockerfile(template.dockerfile), dockerfile: "verifier-template" };
+      } else {
+        templateCheck = { ...checkDockerfile(own), dockerfile: "package" };
+      }
+      const ignore = parseDockerignore(await readFile(join(contextDir, ".dockerignore"), "utf8").catch(() => ""));
+      const all = (await readdir(contextDir, { recursive: true, withFileTypes: true })).filter((e) => e.isFile());
+      visible = all
+        .map((e) => join(e.parentPath, e.name).slice(contextDir.length + 1).split("\\").join("/"))
+        .filter((p) => !isIgnored(ignore, p) && p !== "Dockerfile" && p !== ".dockerignore")
+        .sort();
+    }
+
+    // 2. The rules, on what the build can see (the Dockerfile is checked above).
+    const findings: Finding[] = [];
+    for (const path of visible) {
+      const bytes = await readFile(join(contextDir, path));
+      if (bytes.length > TEXT_MAX_BYTES || bytes.includes(0)) continue;
+      const text = bytes.toString("utf8");
+      findings.push(...analyseText(path, text), ...analysePackageJson(path, text), ...scanSecrets(path, text).findings);
+    }
+    if (deps.secretScanner !== null && visible.length > 0) {
+      const visibleSet = new Set(visible);
+      for (const leak of await deps.secretScanner.scan(contextDir)) {
+        if (!visibleSet.has(leak.file) || isDemoFakeValue(leak.secret)) continue;
+        if (findings.some((f) => f.kind === "secrets" && f.file === leak.file && f.line === leak.line)) continue;
+        findings.push({ kind: "secrets", source: "secrets", rule: `${deps.secretScanner.name}:${leak.rule}`.slice(0, 60), file: leak.file, line: leak.line, excerpt: `${leak.rule} (value not shown)`.slice(0, 120) });
+      }
+    }
+
+    // 3. The build from source (only for a package that passed the checks so far).
+    const buildProblems: string[] = [];
+    let workerImage: string | null = null;
+    let workerDigest: string | null = null;
+    let pushed = false;
+    const canBuild = manifestCheck.ok && templateCheck.ok && contextCheck.ok && manifest !== null;
+    if (canBuild) {
+      try {
+        const built = await deps.builder.build({
+          contextDir,
+          tag: `${BRAND.name}-verifier/${manifest.name}:${manifest.version}`,
+          pushRepository: deps.pushRepository,
+        });
+        workerImage = built.imageRef;
+        workerDigest = built.digest;
+        pushed = built.pushed;
+      } catch (error) {
+        if (!(error instanceof DockerError)) throw new VerifierError(`the build could not be started: ${error instanceof Error ? error.message : "docker error"}`);
+        buildProblems.push(error.message);
+      }
+    } else {
+      buildProblems.push("not built: the package was refused before the build");
+    }
+
+    // 4. The network-less run of the image built here.
+    let run: VerifyReport["checks"]["run"] = { ok: false, skipped: true, exitCode: null, timedOut: false, networkAttempts: 0, outputs: [], problems: ["not run: no image"] };
+    if (workerImage !== null && manifest !== null) {
+      const plan = (await readPlan(manifest.name, deps.plansDir)) ?? derivePlan(manifest);
+      if (plan === null) {
+        run = { ...run, problems: ["no test input can be made for this tool's inputs"] };
+      } else {
+        let outcome;
+        try {
+          outcome = await runTestPlan({ plan, imageRef: workerImage, sandbox: deps.sandbox, inputs: deps.inputs, ...(deps.runTimeoutMs ? { timeoutMs: deps.runTimeoutMs } : {}) });
+        } catch (error) {
+          if (error instanceof DockerError) {
+            outcome = { ok: false, exitCode: null, timedOut: false, outputs: [], networkAttempts: 0, problems: [error.message] };
+          } else {
+            throw new VerifierError(`the test run could not be prepared: ${error instanceof Error ? error.message : "error"}`);
+          }
+        }
+        run = { ...outcome, skipped: false };
+        if (outcome.networkAttempts > 0) {
+          findings.push({ kind: "network", source: "run", rule: "connection-attempt", file: "run", line: 0, excerpt: `${outcome.networkAttempts} connection attempt(s) seen in the worker's output; none could succeed (no network)` });
+        }
+      }
+    }
+
+    // 5. Fingerprints (I13).
+    let composeHash: `0x${string}` | null = null;
+    let imageId: `0x${string}` | null = null;
+    const fingerprintProblems: string[] = [];
+    if (workerImage !== null && deps.machineTemplate !== null) {
+      if (pushed) ({ composeHash, imageId } = machineImageId(deps.machineTemplate, workerImage));
+      else fingerprintProblems.push("imageId not computed: the image was not pushed to a registry");
+    } else if (workerImage !== null) {
+      fingerprintProblems.push("imageId not computed: no machine template configured");
+    }
+    const manifestImage = manifestImageCheck(manifest, pushed ? workerImage : null);
+    if (manifestImage === "differs") fingerprintProblems.push("the manifest's image is not the image built from source (I13)");
+    const published = input.published;
+    const imageIdMatches = published === null ? null : imageId !== null && imageId === published.imageId.toLowerCase();
+    const packageHashMatches = published === null ? null : packageHash === published.packageHash.toLowerCase();
+    if (imageIdMatches === false) fingerprintProblems.push("the published imageId differs from the one built from source (I13)");
+    if (packageHashMatches === false) fingerprintProblems.push("the published packageHash differs from the measured one (I13)");
+
+    // 6. The status.
+    const kinds = FINDING_ORDER.filter((k) => findings.some((f) => f.kind === k));
+    const rejections: string[] = [];
+    if (!manifestCheck.ok) rejections.push(`the manifest is refused (${manifestCheck.problems[0]})`);
+    else if (!contextCheck.ok) rejections.push(`the package is refused (${contextCheck.problems[0]})`);
+    else if (!templateCheck.ok) rejections.push(`the Dockerfile does not follow the template (${templateCheck.problems[0]})`);
+    else if (buildProblems.length > 0) rejections.push(`the build from source failed (${buildProblems[0]})`);
+    else if (!run.ok) rejections.push(`the network-less run failed (${run.problems[0]})`);
+    if (imageIdMatches === false || packageHashMatches === false || manifestImage === "differs") {
+      rejections.push(fingerprintProblems.find((p) => p.includes("I13")) ?? "fingerprints differ (I13)");
+    }
+    const status: SkillStatusVerdict = rejections.length > 0 ? "rejected" : kinds.length > 0 ? "flagged" : "verified";
+    const demo = manifest !== null && deps.demoSkills.has(manifest.name) ? " (demo, harmless)" : "";
+    const summary =
+      status === "verified" ? "verified" : status === "flagged" ? `flagged: ${describeFindings(findings).join(", ")}${demo}` : `rejected: ${rejections.join("; ")}`;
+
+    const evidence = sortEvidence(findings);
+    const report: VerifyReport = {
+      v: 1,
+      type: "skill-verification",
+      skill: manifest?.name ?? null,
+      version: manifest?.version ?? null,
+      manifestHash,
+      status,
+      summary,
+      findings: kinds,
+      checks: {
+        manifest: manifestCheck,
+        template: templateCheck,
+        context: contextCheck,
+        build: { ok: buildProblems.length === 0 && workerImage !== null, problems: buildProblems },
+        run,
+        fingerprints: { compared: published !== null, imageIdMatches, packageHashMatches, manifestImage, problems: fingerprintProblems },
+      },
+      measured: { workerImage, workerDigest, composeHash, imageId, packageHash },
+      published,
+      evidence: evidence.slice(0, MAX_EVIDENCE),
+      evidenceOmitted: Math.max(0, evidence.length - MAX_EVIDENCE),
+      verifier: { name: `${BRAND.name}-verifier`, version: VERIFIER_VERSION, rules: RULES_VERSION },
+    };
+    return { report, reportJson: canonicalJson(report), reportHash: reportHashOf(report), workerImage };
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+}

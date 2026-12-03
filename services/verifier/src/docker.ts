@@ -1,0 +1,159 @@
+/**
+ * Docker behind two interfaces: the build from source, and the run without network.
+ *
+ * Safety (spec S5 § 8, the lane's security focus):
+ * - `docker` is started with `execFile` and an argument array: no shell, and every argument is
+ *   ours (temporary folders we created, a tag we chose, a digest we read back and re-checked).
+ *   Nothing from the creator's package reaches the command line.
+ * - The build reads our copy of the package (`context.ts`), never the creator's folder, and
+ *   never pulls a creator's image: the result is the image built here.
+ * - The run: `--network none`, read-only root, every capability dropped, no new privileges,
+ *   limits on processes, memory, CPU and time; `/in` read-only and `/out` are the only mounts
+ *   (two temporary folders of ours). The Docker socket and host folders are never mounted.
+ */
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+export type BuildRequest = {
+  /** Our staged copy of the package. */
+  contextDir: string;
+  /** A tag of ours: `<prefix>/<skill>:<version>`. */
+  tag: string;
+  /** Push to this registry repository (`ghcr.io/org/skills`) after the build; null = local only. */
+  pushRepository: string | null;
+};
+
+export type BuiltImage = { imageRef: string; digest: string; pushed: boolean };
+
+export interface ImageBuilder {
+  build(request: BuildRequest): Promise<BuiltImage>;
+}
+
+export type SandboxRequest = {
+  /** The image built here (`sha256:<id>` or `repo@sha256:<digest>`). */
+  imageRef: string;
+  inDir: string;
+  outDir: string;
+  /** Arguments after the image (the worker's command); empty = the image's default. */
+  args: string[];
+  timeoutMs: number;
+};
+
+export type SandboxResult = { exitCode: number | null; timedOut: boolean; stdout: string; stderr: string };
+
+export interface SandboxRunner {
+  run(request: SandboxRequest): Promise<SandboxResult>;
+}
+
+export class DockerError extends Error {
+  override name = "DockerError";
+}
+
+const TAG = /^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*)*:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
+const REPOSITORY = /^[a-z0-9]+(?:[._-][a-z0-9]+)*(?::\d+)?(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*)+$/;
+const IMAGE_REF = /^(?:sha256:[0-9a-f]{64}|[a-z0-9]+(?:[._-][a-z0-9]+)*(?::\d+)?(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*)+@sha256:[0-9a-f]{64})$/;
+const ARG = /^[A-Za-z0-9_./=:-]{1,200}$/;
+const OUTPUT_CAP = 64 * 1024;
+
+type Exec = (file: string, args: string[], options: { timeoutMs: number; cwd?: string }) => Promise<SandboxResult>;
+
+/** `execFile` with a deadline and capped output; never throws for a non-zero exit. */
+export const execCapped: Exec = (file, args, options) =>
+  new Promise((resolve) => {
+    const child = execFile(file, args, { timeout: options.timeoutMs, maxBuffer: 8 * 1024 * 1024, killSignal: "SIGKILL", ...(options.cwd ? { cwd: options.cwd } : {}) }, (error, stdout, stderr) => {
+      const timedOut = Boolean(error && (error as { killed?: boolean }).killed);
+      const code = error ? (typeof (error as { code?: unknown }).code === "number" ? ((error as { code: number }).code) : null) : 0;
+      resolve({ exitCode: timedOut ? null : code, timedOut, stdout: String(stdout).slice(-OUTPUT_CAP), stderr: String(stderr).slice(-OUTPUT_CAP) });
+    });
+    child.stdin?.end();
+  });
+
+/** The Docker CLI. `docker` must be on PATH (or given), with a daemon the verifier owns. */
+export function dockerCli(options: { binary?: string; exec?: Exec; buildTimeoutMs?: number; buildNetwork?: "default" | "none" } = {}): ImageBuilder & SandboxRunner {
+  const docker = options.binary ?? "docker";
+  const exec = options.exec ?? execCapped;
+  return {
+    async build(request) {
+      if (!TAG.test(request.tag)) throw new DockerError("refused: bad image tag");
+      if (request.pushRepository !== null && !REPOSITORY.test(request.pushRepository)) throw new DockerError("refused: bad registry repository");
+      const work = await mkdtemp(join(tmpdir(), "verifier-build-"));
+      try {
+        const iidFile = join(work, "iid");
+        const args = [
+          "build",
+          "--pull",
+          "--no-cache",
+          "--network",
+          options.buildNetwork ?? "default",
+          "--iidfile",
+          iidFile,
+          "--label",
+          "org.opencontainers.image.source=skill-package",
+          "-t",
+          request.tag,
+          "-f",
+          join(request.contextDir, "Dockerfile"),
+          request.contextDir,
+        ];
+        const built = await exec(docker, args, { timeoutMs: options.buildTimeoutMs ?? 15 * 60_000 });
+        if (built.exitCode !== 0) throw new DockerError(built.timedOut ? "the build timed out" : "the build failed");
+        const imageId = (await readFile(iidFile, "utf8")).trim();
+        if (!/^sha256:[0-9a-f]{64}$/.test(imageId)) throw new DockerError("the build gave no image id");
+        if (request.pushRepository === null) return { imageRef: imageId, digest: imageId.slice(7), pushed: false };
+
+        const target = `${request.pushRepository}:${request.tag.split(":").at(-1)}`;
+        if ((await exec(docker, ["tag", imageId, target], { timeoutMs: 60_000 })).exitCode !== 0) throw new DockerError("could not tag the image");
+        if ((await exec(docker, ["push", target], { timeoutMs: 10 * 60_000 })).exitCode !== 0) throw new DockerError("could not push the image");
+        const inspected = await exec(docker, ["image", "inspect", "--format", "{{json .RepoDigests}}", imageId], { timeoutMs: 60_000 });
+        const digests = JSON.parse(inspected.stdout || "[]") as string[];
+        const pinned = digests.find((d) => d.startsWith(`${request.pushRepository}@sha256:`));
+        if (pinned === undefined || !IMAGE_REF.test(pinned)) throw new DockerError("the pushed image has no digest");
+        return { imageRef: pinned, digest: pinned.slice(pinned.indexOf("@sha256:") + 8), pushed: true };
+      } finally {
+        await rm(work, { recursive: true, force: true });
+      }
+    },
+
+    async run(request) {
+      if (!IMAGE_REF.test(request.imageRef)) throw new DockerError("refused: the image must be pinned by digest");
+      if (!request.args.every((a) => ARG.test(a))) throw new DockerError("refused: unexpected worker argument");
+      // `--mount` takes comma-separated fields: a folder name with a comma could add a field.
+      if ([request.inDir, request.outDir].some((d) => !/^\/[A-Za-z0-9_./-]+$/.test(d))) throw new DockerError("refused: unexpected mount folder");
+      const name = `verifier-run-${Math.random().toString(16).slice(2, 14)}`;
+      const args = [
+        "run",
+        "--rm",
+        "--name",
+        name,
+        "--network",
+        "none",
+        "--read-only",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges",
+        "--pids-limit",
+        "256",
+        "--memory",
+        "2g",
+        "--memory-swap",
+        "2g",
+        "--cpus",
+        "2",
+        "--tmpfs",
+        "/tmp:rw,nosuid,nodev,size=64m",
+        "--mount",
+        `type=bind,source=${request.inDir},target=/in,readonly`,
+        "--mount",
+        `type=bind,source=${request.outDir},target=/out`,
+        request.imageRef,
+        ...request.args,
+      ];
+      const result = await exec(docker, args, { timeoutMs: request.timeoutMs });
+      if (result.timedOut) await exec(docker, ["rm", "--force", name], { timeoutMs: 30_000 });
+      return result;
+    },
+  };
+}

@@ -96,6 +96,24 @@ importers:
         specifier: 4.13.23
         version: 4.13.23
 
+  services/verifier:
+    dependencies:
+      '@am/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+      '@hiero-ledger/sdk':
+        specifier: 2.91.0
+        version: 2.91.0
+      '@phala/dstack-sdk':
+        specifier: 0.6.0
+        version: 0.6.0(viem@2.58.8(typescript@7.0.2)(zod@4.6.7))
+      viem:
+        specifier: 2.58.8
+        version: 2.58.8(typescript@7.0.2)(zod@4.6.7)
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+
   skills/trapped-demo:
     devDependencies:
       '@am/attacker':
@@ -182,6 +200,10 @@ packages:
     resolution: {integrity: sha512-VZOk0rHC4vPsbW/fIRz7Q2IviSl0+9dRhP9yi/PmkKVKjj4vZDs1ufkN47twBFLZmiw37YFtTqBrxKAI7dlOrg==}
     engines: {node: '>=16.0.0'}
 
+  '@hpke/dhkem-x25519@1.8.1':
+    resolution: {integrity: sha512-bAshBoHmVKJY8MQdl09E8dRsfPUfWwniqCOCAOAN6IlUZzpZFI/QG6hAXqIQpu/XNDPSl0tXYBocq4423whXpg==}
+    engines: {node: '>=16.0.0'}
+
   '@jridgewell/resolve-uri@3.1.3':
     resolution: {integrity: sha512-lhTtjtoEArWBjismtfS761S9Hlyn+nIZqOZVYoZ1Xn82PMNMVnk+jj/NhC4fAXGTs7ydONcJiR5vyQBTMDu27g==}
     engines: {node: '>=6.0.0'}
@@ -242,6 +264,18 @@ packages:
   '@peculiar/utils@4.1.1':
     resolution: {integrity: sha512-Iw+pcp/fKEmKFhM3GCBXWBnfI/KvgZiAnquogvkQf+ExvrVSaj6H0Exa3nU0LgyNRpgnOFyFFpm4T2jAcvbJ0Q==}
     engines: {node: ^20.19.0 || >=22.12.0}
+
+  '@phala/dstack-sdk@0.6.0':
+    resolution: {integrity: sha512-7MOCUpeaSewT+nKolzLydNmgE+C0mnoxXEDpeJ5wCpLpxcBWcjjxf+Bui71xsx5LKOlatPLuSKo3m8uY2LW8/A==}
+    engines: {node: '>=18.0.0'}
+    peerDependencies:
+      '@solana/web3.js': ^1.98.4
+      viem: ^2.43.3
+    peerDependenciesMeta:
+      '@solana/web3.js':
+        optional: true
+      viem:
+        optional: true
 
   '@pinojs/redact@0.4.0':
     resolution: {integrity: sha512-k2ENnmBugE/rzQfEcdWHcCY+/FM3VLzH9cYEsbdsoqrvzAKRhUZeRNhAZvB8OitQJ1TBed3yqWtdjzS6wJKBwg==}
@@ -1524,6 +1558,10 @@ snapshots:
     dependencies:
       '@hpke/common': 1.13.0
 
+  '@hpke/dhkem-x25519@1.8.1':
+    dependencies:
+      '@hpke/common': 1.13.0
+
   '@jridgewell/resolve-uri@3.1.3': {}
 
   '@jridgewell/sourcemap-codec@1.6.0': {}
@@ -1582,6 +1620,15 @@ snapshots:
   '@oxc-project/types@0.160.0': {}
 
   '@peculiar/utils@4.1.1': {}
+
+  '@phala/dstack-sdk@0.6.0(viem@2.58.8(typescript@7.0.2)(zod@4.6.7))':
+    dependencies:
+      '@hpke/core': 1.10.1
+      '@hpke/dhkem-x25519': 1.8.1
+      '@noble/curves': 1.9.1
+      '@noble/hashes': 1.8.0
+    optionalDependencies:
+      viem: 2.58.8(typescript@7.0.2)(zod@4.6.7)
 
   '@pinojs/redact@0.4.0': {}
 
