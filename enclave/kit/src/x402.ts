@@ -15,13 +15,21 @@
  *
  * Flow: verify (facilitator `/verify`) → serve → settle (`/settle`). A failed settlement returns
  * a 402 and never the result.
+ *
+ * Replays: the machine never trusts the facilitator alone to refuse a payment used twice (its
+ * `/verify` is only a preflight). A payment (the scheme payload, the signed transfer) is reserved
+ * before `/verify`, so two requests carrying it at once cannot both pass; it is burnt as soon as a
+ * settlement is attempted, whatever the answer, and kept 15 minutes (longer than a Hedera
+ * transaction stays valid, 180 s); it is given back only when nothing was settled (the work
+ * failed). A settled transaction id seen before is refused too, before any pack or receipt.
  */
 import { decodePaymentSignatureHeader, encodePaymentRequiredHeader, encodePaymentResponseHeader } from "@x402/core/http";
 import { HTTPFacilitatorClient, x402ResourceServer, type FacilitatorClient } from "@x402/core/server";
 import type { Network, PaymentPayload, PaymentRequired, PaymentRequirements } from "@x402/core/types";
 import { bazaarResourceServerExtension, declareDiscoveryExtension } from "@x402/extensions/bazaar";
 import { ExactHederaScheme } from "@x402/hedera/exact/server";
-import { HEDERA_TESTNET_EXTERNAL } from "@am/sdk";
+import { canonicalJson, HEDERA_TESTNET_EXTERNAL } from "@am/sdk";
+import { createHash } from "node:crypto";
 import type { Logger } from "./log.ts";
 import { silentLogger } from "./log.ts";
 
@@ -56,6 +64,8 @@ export type VerifiedPayment = {
   extensions: Record<string, unknown>;
   /** The payer as the facilitator names it (a `0.0.x` account on Hedera). */
   payer: string;
+  /** The payment's replay key (reserved until settled or released). */
+  replayKey: string;
 };
 
 export type Settlement =
@@ -71,7 +81,21 @@ export type PaymentGateOptions = {
   /** How long the payer's signed transfer stays valid (seconds); default 180. */
   maxTimeoutSeconds?: number;
   log?: Logger;
+  /** How long a used payment and a settled transaction id are remembered (ms); default 15 minutes. */
+  replayMemoryMs?: number;
+  now?: () => number;
 };
+
+/** One payment's identity: the scheme payload (the signed transfer), whatever wraps it. */
+export function paymentReplayKey(payload: PaymentPayload, header: string): string {
+  let text: string;
+  try {
+    text = canonicalJson(payload.payload);
+  } catch {
+    text = header;
+  }
+  return createHash("sha256").update(text).digest("hex");
+}
 
 /** The facilitators of the environment, in order (`FACILITATOR_URLS`, comma separated). */
 export function facilitatorsFromUrls(urls: readonly string[], timeoutMs = 30_000): FacilitatorClient[] {
@@ -88,6 +112,12 @@ export class PaymentGate {
   readonly #maxTimeoutSeconds: number;
   readonly #log: Logger;
   #server: x402ResourceServer | null = null;
+  /** Payments reserved (in flight: expiry Infinity) or used (expiry set), by replay key. */
+  readonly #payments = new Map<string, number>();
+  /** Settled transaction ids, with their expiry. */
+  readonly #settledTx = new Map<string, number>();
+  readonly #replayMemoryMs: number;
+  readonly #now: () => number;
   #initializing: Promise<x402ResourceServer> | null = null;
 
   constructor(options: PaymentGateOptions) {
@@ -98,6 +128,24 @@ export class PaymentGate {
     this.#asset = options.asset ?? X402_ASSET;
     this.#maxTimeoutSeconds = options.maxTimeoutSeconds ?? 180;
     this.#log = options.log ?? silentLogger;
+    this.#replayMemoryMs = options.replayMemoryMs ?? 15 * 60_000;
+    this.#now = options.now ?? Date.now;
+  }
+
+  #prune(): void {
+    const now = this.#now();
+    for (const map of [this.#payments, this.#settledTx]) {
+      for (const [key, expiry] of map) if (expiry <= now) map.delete(key);
+    }
+  }
+
+  /** Gives a reserved payment back: nothing was settled (the work failed or was refused). */
+  release(payment: VerifiedPayment): void {
+    if (this.#payments.get(payment.replayKey) === Number.POSITIVE_INFINITY) this.#payments.delete(payment.replayKey);
+  }
+
+  #burn(key: string): void {
+    this.#payments.set(key, this.#now() + this.#replayMemoryMs);
   }
 
   /** Builds the resource server on the first facilitator that answers `/supported` for Hedera exact. */
@@ -191,27 +239,43 @@ export class PaymentGate {
     } catch {
       return { kind: "required", response: await this.paymentRequired(price, "invalid payment header") };
     }
-    const { server, requirements, extensions } = await this.#requirements(price);
-    const matched = server.findMatchingRequirements([requirements], payload);
-    if (!matched) return { kind: "required", response: await this.paymentRequired(price, "the payment does not match these requirements") };
-    let verified: Awaited<ReturnType<x402ResourceServer["verifyPayment"]>>;
+    const replayKey = paymentReplayKey(payload, header);
+    this.#prune();
+    if (this.#payments.has(replayKey)) {
+      this.#log.info("x402.replay.refused");
+      return { kind: "required", response: await this.paymentRequired(price, "this payment was already used: sign a new one") };
+    }
+    // reserved before any await: the same payment sent twice at once passes once
+    this.#payments.set(replayKey, Number.POSITIVE_INFINITY);
+    let reserved = true;
     try {
-      verified = await server.verifyPayment(payload, matched, extensions, this.#transport(price.resource));
-    } catch {
-      this.#log.warn("x402.verify.failed", { reason: "facilitator error" });
-      this.#rotate();
-      return { kind: "required", response: await this.paymentRequired(price, "the facilitator could not verify the payment, retry") };
+      const { server, requirements, extensions } = await this.#requirements(price);
+      const matched = server.findMatchingRequirements([requirements], payload);
+      if (!matched) return { kind: "required", response: await this.paymentRequired(price, "the payment does not match these requirements") };
+      let verified: Awaited<ReturnType<x402ResourceServer["verifyPayment"]>>;
+      try {
+        verified = await server.verifyPayment(payload, matched, extensions, this.#transport(price.resource));
+      } catch {
+        this.#log.warn("x402.verify.failed", { reason: "facilitator error" });
+        this.#rotate();
+        return { kind: "required", response: await this.paymentRequired(price, "the facilitator could not verify the payment, retry") };
+      }
+      if (!verified.isValid) {
+        this.#log.info("x402.verify.refused", { reason: verified.invalidReason ?? "invalid" });
+        return { kind: "required", response: await this.paymentRequired(price, verified.invalidReason ?? "invalid payment") };
+      }
+      const payer = verified.payer ?? "";
+      reserved = false; // kept: the caller settles or releases it
+      return { kind: "verified", payment: { payload, requirements: matched, extensions, payer, replayKey } };
+    } finally {
+      if (reserved) this.#payments.delete(replayKey);
     }
-    if (!verified.isValid) {
-      this.#log.info("x402.verify.refused", { reason: verified.invalidReason ?? "invalid" });
-      return { kind: "required", response: await this.paymentRequired(price, verified.invalidReason ?? "invalid payment") };
-    }
-    const payer = verified.payer ?? "";
-    return { kind: "verified", payment: { payload, requirements: matched, extensions, payer } };
   }
 
   /** Settles a verified payment, after the work is done. */
   async settle(payment: VerifiedPayment, price: Price): Promise<Settlement> {
+    // burnt from the first attempt on, whatever the answer: a payment never serves twice
+    this.#burn(payment.replayKey);
     const server = await this.#ready();
     try {
       const settled = await server.settlePayment(payment.payload, payment.requirements, payment.extensions, this.#transport(price.resource));
@@ -220,6 +284,12 @@ export class PaymentGate {
         this.#log.warn("x402.settle.refused", { reason });
         return { ok: false, reason, response: await this.paymentRequired(price, reason) };
       }
+      this.#prune();
+      if (this.#settledTx.has(settled.transaction)) {
+        this.#log.error("x402.settle.duplicate");
+        return { ok: false, reason: "this transaction was already settled", response: await this.paymentRequired(price, "this payment was already used: sign a new one") };
+      }
+      this.#settledTx.set(settled.transaction, this.#now() + this.#replayMemoryMs);
       return {
         ok: true,
         transaction: settled.transaction,

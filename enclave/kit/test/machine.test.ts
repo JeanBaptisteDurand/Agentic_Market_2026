@@ -197,6 +197,67 @@ describe("x402 on a sealed call", () => {
     expect(t.facilitator.settled).toHaveLength(1);
   });
 
+  it("never lets one payment serve two calls, even when the facilitator would settle it again", async () => {
+    const { calls, routes } = echoRoutes();
+    const t = await machineWith(routes);
+    await t.boot();
+    const first = await sealInnerRequest(t.machine.keys.hpke.publicKey, { path: "/paid-echo", body: { n: 1 } });
+    const { header } = payFor(await post(t.machine, first.message));
+    const a = await sealInnerRequest(t.machine.keys.hpke.publicKey, { path: "/paid-echo", body: { n: 1 } });
+    const b = await sealInnerRequest(t.machine.keys.hpke.publicKey, { path: "/paid-echo", body: { n: 2 } });
+    expect((await post(t.machine, a.message, { "payment-signature": header })).status).toBe(200);
+    const again = await post(t.machine, b.message, { "x-payment": header });
+    expect(again.status).toBe(402);
+    expect(((await again.json()) as { error?: string }).error).toMatch(/already used/);
+    expect(calls.paid).toBe(1); // the replay reached no work (no upstream call for a gateway)
+    expect(t.facilitator.verified).toHaveLength(1);
+    expect(t.facilitator.settled).toHaveLength(1);
+  });
+
+  it("lets two calls with the same payment at once pass only once", async () => {
+    const { calls, routes } = echoRoutes();
+    const t = await machineWith(routes);
+    await t.boot();
+    const first = await sealInnerRequest(t.machine.keys.hpke.publicKey, { path: "/paid-echo", body: {} });
+    const { header } = payFor(await post(t.machine, first.message));
+    const sealed = await Promise.all([1, 2].map((n) => sealInnerRequest(t.machine.keys.hpke.publicKey, { path: "/paid-echo", body: { n } })));
+    const statuses = (await Promise.all(sealed.map((s) => post(t.machine, s.message, { "payment-signature": header })))).map((r) => r.status).sort();
+    expect(statuses).toEqual([200, 402]);
+    expect(calls.paid).toBe(1);
+  });
+
+  it("gives a payment back when the work failed (nothing settled), and refuses a transaction id settled before", async () => {
+    let fail = true;
+    const t = await machineWith({
+      "/flaky": {
+        price: () => PRICE,
+        async handle() {
+          return fail ? { status: 500, body: { error: "down" } } : { status: 200, body: { ok: true } };
+        },
+      },
+    });
+    await t.boot();
+    const first = await sealInnerRequest(t.machine.keys.hpke.publicKey, { path: "/flaky", body: {} });
+    const { header } = payFor(await post(t.machine, first.message));
+    const a = await sealInnerRequest(t.machine.keys.hpke.publicKey, { path: "/flaky", body: {} });
+    const failed = await a.openResponse(new Uint8Array(await (await post(t.machine, a.message, { "payment-signature": header })).arrayBuffer()));
+    expect(failed).toMatchObject({ status: 500, receipt: null });
+    expect(t.facilitator.settled).toHaveLength(0);
+    fail = false;
+    const b = await sealInnerRequest(t.machine.keys.hpke.publicKey, { path: "/flaky", body: {} });
+    expect((await post(t.machine, b.message, { "payment-signature": header })).status).toBe(200);
+
+    // a facilitator that answers a transaction id it already gave: no second receipt
+    const settle = t.facilitator.settle.bind(t.facilitator);
+    let last: Awaited<ReturnType<typeof settle>> | null = null;
+    t.facilitator.settle = async (payload, requirements) => (last ??= await settle(payload, requirements));
+    const c1 = await sealInnerRequest(t.machine.keys.hpke.publicKey, { path: "/flaky", body: { n: 1 } });
+    const c2 = await sealInnerRequest(t.machine.keys.hpke.publicKey, { path: "/flaky", body: { n: 2 } });
+    expect((await post(t.machine, c1.message, { "payment-signature": payFor(await post(t.machine, first.message)).header })).status).toBe(200);
+    const dup = await post(t.machine, c2.message, { "payment-signature": payFor(await post(t.machine, first.message)).header });
+    expect(dup.status).toBe(402);
+  });
+
   it("accepts the X-PAYMENT header name too, and refuses an invalid payment", async () => {
     const { calls, routes } = echoRoutes();
     const t = await machineWith(routes);

@@ -497,11 +497,15 @@ export class Machine {
       }
       verified = decision.payment;
       payer = await resolvePayer(verified.payer, this.#deps.payers);
-      if (payer === null) return json(402, { error: "the payer's account could not be found" });
+      if (payer === null) {
+        this.#deps.payments.release(verified);
+        return json(402, { error: "the payer's account could not be found" });
+      }
     }
 
     if (!this.#acquire(payer)) {
       prepaid?.release();
+      if (verified) this.#deps.payments.release(verified);
       return answer({ v: 1, status: 429, headers: {}, body: { error: { message: "too many requests in flight for this payer" } }, receipt: null });
     }
     let result: InnerResult;
@@ -512,6 +516,7 @@ export class Machine {
     }
     if (result.status >= 400) {
       prepaid?.release();
+      if (verified) this.#deps.payments.release(verified);
       return answer({ v: 1, status: result.status, headers: result.headers ?? {}, body: result.body, receipt: null });
     }
 
@@ -612,9 +617,15 @@ export class Machine {
     }
     if (decision.kind === "required") return decision.response;
     const payer = await resolvePayer(decision.payment.payer, this.#deps.payers);
-    if (payer === null) return json(402, { error: "the payer's account could not be found" });
-    const ran = await work.run(payer);
-    if (!ran.ok) return ran.response;
+    if (payer === null) {
+      this.#deps.payments.release(decision.payment);
+      return json(402, { error: "the payer's account could not be found" });
+    }
+    const ran = await work.run(payer).catch(() => null);
+    if (ran === null || !ran.ok) {
+      this.#deps.payments.release(decision.payment);
+      return ran?.response ?? json(500, { error: "the machine could not serve this request" });
+    }
     const settled = await this.#deps.payments.settle(decision.payment, price);
     if (!settled.ok) return settled.response;
     const txId = normalizeTransactionId(settled.transaction);

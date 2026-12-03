@@ -176,6 +176,25 @@ describe("one call paid in x402, without credit", () => {
     expect(packPrice.accepts[0]!.amount).toBe("500000");
   });
 
+  it("one payment never buys two packs nor serves two calls, and a replay reaches no upstream", async () => {
+    const g = await bootedGateway();
+    const ask = () => g.machine.app.request("/v1/credits", { method: "POST", body: JSON.stringify({ model: FLASH }) });
+    const { header } = payFor(await ask());
+    const buy = () => g.machine.app.request("/v1/credits", { method: "POST", body: JSON.stringify({ model: FLASH }), headers: { "payment-signature": header } });
+    expect((await buy()).status).toBe(200);
+    const second = await buy();
+    expect(second.status).toBe(402);
+    expect(((await second.json()) as { error?: string }).error).toMatch(/already used/);
+
+    const { outer } = await g.sealed("/v1/chat/completions", chat("hi"));
+    const payment = payFor(outer).header;
+    expect((await g.sealed("/v1/chat/completions", chat("first"), { payment })).inner?.status).toBe(200);
+    const upstreamCalls = g.provider.calls.length;
+    const replay = await g.sealed("/v1/chat/completions", chat("second"), { payment });
+    expect(replay.outer.status).toBe(402);
+    expect(g.provider.calls.length).toBe(upstreamCalls);
+  });
+
   it("refuses an unknown model inside the seal, without asking for a payment", async () => {
     const g = await bootedGateway();
     const { outer, inner } = await g.sealed("/v1/chat/completions", chat("hi", "openai/gpt-9"));

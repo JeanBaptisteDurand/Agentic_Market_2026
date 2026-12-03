@@ -58,7 +58,9 @@ export function createMockFacilitator(options: { feePayer?: string; firstTxSecon
   return self;
 }
 
-/** What a client does with a 402: reads the requirements and signs a (mock) payment for the first one. */
+let paymentNonce = 0;
+
+/** What a client does with a 402: reads the requirements and signs a (mock) payment for the first one (a new one each call, as real signed transfers are). */
 export function payFor(paymentRequired: Response, options: { payer?: string; valid?: boolean } = {}): { header: string; requirements: PaymentRequirements } {
   const encoded = paymentRequired.headers.get("payment-required");
   if (!encoded) throw new Error("not a 402 with a PAYMENT-REQUIRED header");
@@ -69,7 +71,7 @@ export function payFor(paymentRequired: Response, options: { payer?: string; val
     x402Version: 2,
     resource: required.resource,
     accepted: requirements,
-    payload: { transaction: options.valid === false ? "mock-bad" : "mock-ok", payer: options.payer ?? "0.0.8001" },
+    payload: { transaction: options.valid === false ? "mock-bad" : "mock-ok", payer: options.payer ?? "0.0.8001", nonce: ++paymentNonce },
     ...(required.extensions ? { extensions: required.extensions } : {}),
   };
   return { header: encodePaymentSignatureHeader(payload), requirements };
