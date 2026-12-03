@@ -16,7 +16,7 @@ contract ReceiptVotesTest is RegistryFixture {
     function setUp() public override {
         super.setUp();
         (skillMachine, skillMachinePk) = makeAddrAndKey("video-cut machine key");
-        votes = new ReceiptVotes(registry);
+        votes = new ReceiptVotes(registry, ReceiptVotes(address(0)));
 
         // video-cut 1.0.0 is published, built from source and verified, then its machine is admitted.
         skills = new SkillRegistry(platform);
@@ -171,5 +171,31 @@ contract ReceiptVotesTest is RegistryFixture {
         assertEq(t.totalWeight, 100_000);
         // (10 000 × 5 + 30 000 × 1 + 60 000 × 4) / 100 000 = 3.2
         assertEq(votes.averageRatingX100("video-cut"), 320);
+    }
+
+    // ---------------------------------------------------------------- REST-4: one vote per receipt, across deployments
+
+    function test_REST4_aReceiptDoesNotVoteAgainInARedeployedContract() public {
+        ReceiptVotes.Receipt memory r = _receipt(50_000, keccak256("n1"));
+        bytes memory sig = _sign(r, skillMachinePk);
+        vm.prank(payer);
+        bytes32 receiptHash = votes.vote(r, sig, 5);
+
+        ReceiptVotes next = new ReceiptVotes(registry, votes);
+        ReceiptVotes third = new ReceiptVotes(registry, next);
+        assertTrue(third.isUsed(receiptHash), "used two deployments back");
+        vm.prank(payer);
+        vm.expectRevert(bytes("ReceiptVotes: receipt already used"));
+        next.vote(r, sig, 5);
+        vm.prank(payer);
+        vm.expectRevert(bytes("ReceiptVotes: receipt already used"));
+        third.vote(r, sig, 5);
+
+        // A new receipt votes in the new deployment.
+        ReceiptVotes.Receipt memory fresh = _receipt(50_000, keccak256("n2"));
+        bytes memory freshSig = _sign(fresh, skillMachinePk);
+        vm.prank(payer);
+        third.vote(fresh, freshSig, 4);
+        assertEq(third.tallyOf("video-cut").votes, 1);
     }
 }

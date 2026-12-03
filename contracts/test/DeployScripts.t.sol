@@ -70,6 +70,7 @@ contract DeployScriptsTest is Test {
         assertEq(enclaveRegistry.owner(), platform);
         assertEq(skillRegistry.owner(), platform);
         assertEq(address(receiptVotes.registry()), address(enclaveRegistry));
+        assertEq(address(receiptVotes.previous()), address(0), "first deployment: no previous ReceiptVotes");
         assertEq(address(enclaveRegistry.skillRegistry()), address(skillRegistry));
         assertEq(address(enclaveRegistry.identityRegistry()), HederaTestnet.ERC8004_IDENTITY);
         assertEq(address(enclaveRegistry.validationRegistry()), HederaTestnet.ERC8004_VALIDATION);

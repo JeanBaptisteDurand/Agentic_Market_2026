@@ -48,6 +48,9 @@ contract ReceiptVotes {
     uint8 public constant MAX_RATING = 5;
 
     IEnclaveRegistry public immutable registry;
+    /// @notice The deployment this one replaces (zero for the first): a receipt that voted there, or in any
+    /// earlier one, cannot vote again here.
+    ReceiptVotes public immutable previous;
 
     /// @notice Receipts that already voted, by their EIP-712 digest (the receipt hash also written on HCS).
     mapping(bytes32 receiptHash => bool) public used;
@@ -64,9 +67,15 @@ contract ReceiptVotes {
         uint256 weight
     );
 
-    constructor(IEnclaveRegistry registry_) {
+    constructor(IEnclaveRegistry registry_, ReceiptVotes previous_) {
         require(address(registry_) != address(0), "ReceiptVotes: zero registry");
         registry = registry_;
+        previous = previous_;
+    }
+
+    /// @notice True when the receipt already voted here or in an earlier deployment (`previous`, and so on).
+    function isUsed(bytes32 receiptHash) public view returns (bool) {
+        return used[receiptHash] || (address(previous) != address(0) && previous.isUsed(receiptHash));
     }
 
     /// @notice Votes `rating` (1 to 5) for the skill that signed `receipt`. The caller must be its payer; the
@@ -89,7 +98,7 @@ contract ReceiptVotes {
             signer != address(0) && registry.wasAdmitted(signer, receipt.role) && !registry.isRevoked(signer),
             "ReceiptVotes: receipt not signed by an admitted machine"
         );
-        require(!used[receiptHash], "ReceiptVotes: receipt already used");
+        require(!isUsed(receiptHash), "ReceiptVotes: receipt already used");
         used[receiptHash] = true;
     }
 
