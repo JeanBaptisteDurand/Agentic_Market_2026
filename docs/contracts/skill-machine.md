@@ -147,6 +147,18 @@ and per cost:
 | HBAR fees | the operator's 25 HBAR once (the kit); later fees come out of them and are not written again |
 | the VM | `offchain-cost`, `vendor: "phala"`, once a day (`VM_COST_MICRO_USD_PER_DAY`) |
 
+The plan's line (the gateway's receipt hash) and the split's line, as written on HCS:
+
+<!-- schema: LedgerLineSchema -->
+```json
+{ "kind": "usdc-cost", "amount": "15000", "asset": "USDC", "counterparty": "0.0.7019035", "txId": "0.0.7000-1796900002-000000043", "receiptHash": "0x5e1f0c2a9b8d7c6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e", "at": 1796900002 }
+```
+
+<!-- schema: LedgerLineSchema -->
+```json
+{ "kind": "usdc-cost", "amount": "35000", "asset": "USDC", "counterparty": "0.0.786401", "txId": "0.0.7019029-1796900500-000000001", "receiptHash": null, "at": 1796900505 }
+```
+
 Every transaction of a line opens on HashScan as `https://hashscan.io/testnet/transaction/<0.0.x-sss-nnn>`
 (no `@`; `hashscanTransactionUrl` of `@am/sdk`). The split's transaction shows every recipient.
 
