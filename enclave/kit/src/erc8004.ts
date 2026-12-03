@@ -14,7 +14,7 @@
  * `Erc8004Ops`, so tests stay offline.
  */
 import { canonicalJsonBytes, ERC8004_REGISTRATION_TYPE, Erc8004RegistrationSchema, HEDERA_TESTNET_EXTERNAL, testnetRegistration, type Erc8004Registration } from "@am/sdk";
-import { createPublicClient, createWalletClient, http, keccak256, parseAbi, parseEventLogs, type Hex } from "viem";
+import { createPublicClient, createWalletClient, fallback, http, keccak256, parseAbi, parseEventLogs, type Hex } from "viem";
 import { hederaTestnet } from "viem/chains";
 import type { MachineKeys } from "./keys.ts";
 
@@ -80,13 +80,15 @@ export function validationRequestHash(input: { address: string; role: string; qu
 /** The real one: viem through a Hedera JSON-RPC relay, transactions signed by the machine key. */
 export function createErc8004Ops(options: {
   keys: MachineKeys;
-  rpcUrl: string;
+  /** JSON-RPC relays in order (Hashio first; a keyed backup stays in the encrypted environment). */
+  rpcUrls: readonly string[];
   identity?: string;
   validation?: string;
 }): Erc8004Ops {
   const identity = (options.identity ?? HEDERA_TESTNET_EXTERNAL.erc8004.identity) as Hex;
   const validation = (options.validation ?? HEDERA_TESTNET_EXTERNAL.erc8004.validation) as Hex;
-  const transport = http(options.rpcUrl, { timeout: 60_000 });
+  if (options.rpcUrls.length === 0) throw new Error("at least one JSON-RPC relay is needed");
+  const transport = fallback(options.rpcUrls.map((url) => http(url, { timeout: 60_000 })));
   const publicClient = createPublicClient({ chain: hederaTestnet, transport });
   const walletClient = createWalletClient({ account: options.keys.account, chain: hederaTestnet, transport });
   const own = options.keys.address;
