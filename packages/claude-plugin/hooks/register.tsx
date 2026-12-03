@@ -106,7 +106,9 @@ export const register: Register = (on, options) => {
         if (draft !== null) {
           await update($, draftState, () => draft)
           await update($, uiState, (ui): PaneUi => ({ ...ui, view: 'list' }))
-          void openPane($)
+          $.clock.after(0, () => {
+            void openPane($)
+          })
         }
       } else if (tool !== 'fleet_list' && tool !== 'fleet_logs' && tool !== 'fleet_status') {
         if (tool === 'fleet_launch' && isAnswered) await update($, draftState, () => null)

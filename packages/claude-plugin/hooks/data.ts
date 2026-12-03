@@ -48,10 +48,19 @@ export type Context = {
   server: string | null
   /** The status line last set, so it is set again only when it changes. */
   status: string | undefined | null
+  /** A tick is running: the next one waits for its turn. */
   isBusy: boolean
+  /** The reads of the fleet, one after the other, so a change is told once. */
+  queue: Promise<void>
 }
 
-export const newContext = (options: Options): Context => ({ options, server: null, status: null, isBusy: false })
+export const newContext = (options: Options): Context => ({
+  options,
+  server: null,
+  status: null,
+  isBusy: false,
+  queue: Promise.resolve(),
+})
 
 const PANE_EVERY_MS = 15_000
 const MIRROR_EVERY_MS = 30_000
@@ -178,10 +187,20 @@ function withListedAgents(view: FleetView, list: FleetList | null): FleetView {
 
 /**
  * Reads the fleet and stores it for the pane, the band and the command; then
- * tells the person what changed since the last read, unless `isQuiet`.
- * Never rejects: what fails is said in the snapshot's `error`.
+ * tells the person what changed since the last read, unless `isQuiet`. Reads
+ * run one after the other. Never rejects: what fails is said in the
+ * snapshot's `error`.
  */
-export async function refresh($: EngineInterface, ctx: Context, isQuiet = false): Promise<FleetSnapshot | null> {
+export function refresh($: EngineInterface, ctx: Context, isQuiet = false): Promise<FleetSnapshot | null> {
+  const run = ctx.queue.then(() => readFleet($, ctx, isQuiet))
+  ctx.queue = run.then(
+    () => undefined,
+    () => undefined,
+  )
+  return run
+}
+
+async function readFleet($: EngineInterface, ctx: Context, isQuiet: boolean): Promise<FleetSnapshot | null> {
   try {
     const options = ctx.options
     const now = await $.clock.now()

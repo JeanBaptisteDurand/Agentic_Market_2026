@@ -385,9 +385,9 @@ function inlineView($: EngineInterface, d: Draw, snapshot: FleetSnapshot | null,
           {ui.confirmStop !== null && ui.confirmStop.agent === agent.name && stopQuestion($, d, ui.confirmStop)}
         </Box>
       ))}
-      {stopped > 0 && !ui.isStoppedOpen && (
+      {stopped > 0 && (
         <Button key="toggle-stopped" plain onPress={() => toggleStopped($)}>
-          ▸ Stopped ({stopped})
+          {ui.isStoppedOpen ? '▾ Fold' : '▸'} Stopped ({stopped})
         </Button>
       )}
     </Box>
