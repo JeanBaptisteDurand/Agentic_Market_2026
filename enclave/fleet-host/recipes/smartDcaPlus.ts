@@ -9,8 +9,10 @@
  * 3. a size bounded by price and volatility: a base, times (average / price) ^ k with a cap,
  *    reduced when the 24 h range is wide, nothing when it is too wide; never above the
  *    per-operation maximum nor what is left of the day's cap;
- * 4. the venue: quote SaucerSwap V2 (QuoterV2) and V1 (`getAmountsOut`), buy where the output is
- *    larger; a minimum output (slippage bound) on every swap;
+ * 4. the venue: quote SaucerSwap V2 (QuoterV2) and V1 (`getAmountsOut`), only on the exact routes
+ *    the owner's rules allow (`swapRoutes`: USDC 0.0.5449 → WHBAR 0.0.15058, V2 pool at 0.3 % and
+ *    the V1 pair), buy where the output is larger; a non-zero minimum output (quote × (1 −
+ *    slippage)) on every swap, which the vault also requires;
  * 5. the pool is compared only with itself (V1 against V2, and against its own recent quotes),
  *    never with an oracle: the test pools price HBAR about 47 times above the market (test S9).
  *

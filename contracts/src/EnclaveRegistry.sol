@@ -8,6 +8,7 @@ import {IERC8004Identity, IERC8004Validation} from "./interfaces/IERC8004.sol";
 import {IEnclaveRegistry} from "./interfaces/IEnclaveRegistry.sol";
 import {ISkillImageApprovals} from "./interfaces/ISkillImageApprovals.sol";
 import {DcapOutput} from "./libraries/DcapOutput.sol";
+import {TdxQuote} from "./libraries/TdxQuote.sol";
 import {Eip712} from "./libraries/Eip712.sol";
 import {Roles} from "./libraries/Roles.sol";
 
@@ -22,7 +23,11 @@ import {Roles} from "./libraries/Roles.sol";
 ///   route A (`admit`) verifies the Intel quote on chain with Automata's DCAP verifier; route C (`admitAttested`)
 ///   accepts an admission signed by an allowed verifier key, which checked the quote off chain and published it
 ///   on the HCS `machines` topic.
-/// - Renewing is admitting again with a fresh quote (route A) or a fresh signed admission (route C).
+/// - Renewing is admitting again with a new quote (route A) or a new signed admission of a new quote (route C): a
+///   quote is used once, and an admission never replaces one that ends later. Anyone can
+///   send an admission or a renewal: the proof, not the sender, is what counts. Sending one gives no right.
+/// - A key's operator (who may revoke it, with the platform and the key itself) is named by the platform or by
+///   the key, never by being the first to send the key's quote (a public quote could be sent by anyone).
 /// - (P1) `answerValidation` writes the ERC-8004 verdict of an admitted machine, as the validator.
 contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
     /// @notice Route A: the quote was verified on chain by Automata's DCAP verifier.
@@ -45,15 +50,21 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
     /// @notice ERC-8004 tag of a verdict for a machine admitted by route C: the proof was checked by our verifier.
     string public constant TAG_VERIFIER = "tdx-dcap-verifier";
 
+    struct Verdict {
+        address key;
+        bytes32 roleId;
+    }
+
     /// @notice EIP-712 type of a route C admission, signed by an allowed verifier key.
     bytes32 public constant ADMISSION_TYPEHASH = keccak256(
-        "Admission(address key,string role,bytes32 hpkeKey,bytes32 imageId,bytes32 quoteHash,uint64 hcsTopic,uint64 hcsSequence,uint64 expiresAt)"
+        "Admission(address key,string role,bytes32 hpkeKey,bytes32 imageId,bytes32 quoteHash,uint64 hcsTopic,uint64 hcsSequence,uint64 expiresAt,address registry)"
     );
 
     /// @notice A route C admission, as signed by the verifier (EIP-712, domain in `Eip712`).
-    /// @param quoteHash keccak256 of the raw quote, which is on the HCS `machines` topic
+    /// @param quoteHash `quoteKey` of the raw quote, which is on the HCS `machines` topic
     /// @param hcsTopic entity number of the `machines` topic (the `x` of `0.0.x`)
     /// @param hcsSequence sequence number of the first message of the raw quote on that topic
+    /// @param registry the EnclaveRegistry it is for: a signed admission never works on another deployment
     struct AttestedAdmission {
         address key;
         string role;
@@ -63,16 +74,31 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
         uint64 hcsTopic;
         uint64 hcsSequence;
         uint64 expiresAt;
+        address registry;
     }
 
     mapping(bytes32 osId => bool) public osAllowed;
     mapping(bytes32 roleId => mapping(bytes32 imageId => bool)) public imageAllowed;
     mapping(bytes32 imageId => bytes32 osId) public osOfImage;
+    /// @notice For a `skill:<id>` role: keccak256 of `<id>` (I13 is checked live in `SkillRegistry`); zero otherwise.
+    mapping(bytes32 roleId => bytes32 skillIdKey) public skillKeyOfRole;
     mapping(address verifier => bool) public isVerifier;
+    /// @notice The operator of a key, named by the platform or the key (`setOperator`); it may revoke the key.
     mapping(address key => address) public operatorOf;
     mapping(address key => bool) public isRevoked;
     mapping(bytes32 digest => bool) public attestationUsed;
+    /// @notice Quotes (their `quoteKey`) already used for an admission, by either route: a renewal needs a new
+    /// quote, so an old one cannot keep a dead machine admitted, even with bytes appended or `s` flipped.
+    mapping(bytes32 quoteHash => bool) public quoteUsed;
+    /// @notice How many times an image (per role) or a system image was disallowed. An admission keeps the two
+    /// numbers it was made with, and counts only while they are unchanged.
+    mapping(bytes32 roleId => mapping(bytes32 imageId => uint64)) public imageEpoch;
+    mapping(bytes32 osId => uint64) public osEpoch;
+    mapping(address key => mapping(bytes32 roleId => uint128)) private _epochsAt;
     mapping(address key => mapping(bytes32 roleId => Admission)) private _admissions;
+    /// @notice The key and role an ERC-8004 request was first answered for: later answers must be for the same,
+    /// and `withdrawValidation` reads them.
+    mapping(bytes32 requestHash => Verdict) public verdictOf;
 
     IAutomataDcapAttestation public dcapVerifier;
     ISkillImageApprovals public skillRegistry;
@@ -86,10 +112,13 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
     event OsDisallowed(bytes32 indexed osId);
     event ImageAllowed(bytes32 indexed roleId, bytes32 indexed imageId, string role, bytes32 osId, bytes32 composeHash);
     event ImageDisallowed(bytes32 indexed roleId, bytes32 indexed imageId, string role);
+    /// @param sender the account that sent the admission (it gets no right over the key)
     event EnclaveAdmitted(
-        address indexed key, bytes32 indexed roleId, bytes32 indexed imageId, string role, uint64 expiresAt, uint8 route, address operator
+        address indexed key, bytes32 indexed roleId, bytes32 indexed imageId, string role, uint64 expiresAt, uint8 route, address sender
     );
     event EnclaveRevoked(address indexed key, address indexed by);
+    event OperatorSet(address indexed key, address indexed operator, address indexed by);
+    event ValidationWithdrawn(bytes32 indexed requestHash, address indexed key, string tag);
     event ValidationAnswered(bytes32 indexed requestHash, address indexed key, uint256 indexed agentId, string role, string tag);
     event VerifierSet(address indexed verifier, bool allowed);
     event DcapVerifierSet(address indexed dcapVerifier);
@@ -111,9 +140,11 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
         emit OsAllowed(osId, mrTd, rtMr1, rtMr2);
     }
 
-    /// @notice Stops admitting machines on this system image, and makes the ones already admitted not admitted.
+    /// @notice Stops admitting machines on this system image, and makes the ones already admitted not admitted,
+    /// for good: allowing it again later does not bring them back (they must be admitted again).
     function disallowOs(bytes32 osId) external onlyOwner {
         osAllowed[osId] = false;
+        ++osEpoch[osId];
         emit OsDisallowed(osId);
     }
 
@@ -134,23 +165,26 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
         bytes32 osId = computeOsId(mrTd, rtMr1, rtMr2);
         require(osAllowed[osId], "EnclaveRegistry: system image not allowed");
         imageId = computeImageId(mrTd, rtMr0, rtMr1, rtMr2, composeHash);
+        bytes32 roleId = Roles.id(role);
         if (Roles.isSkillRole(role)) {
             ISkillImageApprovals skills = skillRegistry;
             require(
                 address(skills) != address(0) && skills.isApprovedImage(Roles.skillIdOf(role), imageId),
                 "EnclaveRegistry: skill image not built and approved by the verifier"
             );
+            skillKeyOfRole[roleId] = keccak256(bytes(Roles.skillIdOf(role)));
         }
-        bytes32 roleId = Roles.id(role);
         imageAllowed[roleId][imageId] = true;
         osOfImage[imageId] = osId;
         emit ImageAllowed(roleId, imageId, role, osId, composeHash);
     }
 
-    /// @notice Stops admitting this image for this role, and makes the keys admitted with it not admitted.
+    /// @notice Stops admitting this image for this role, and makes the keys admitted with it not admitted, for
+    /// good: allowing it again later does not bring them back (they must be admitted again).
     function disallowImage(string calldata role, bytes32 imageId) external onlyOwner {
         bytes32 roleId = Roles.id(role);
         imageAllowed[roleId][imageId] = false;
+        ++imageEpoch[roleId][imageId];
         emit ImageDisallowed(roleId, imageId, role);
     }
 
@@ -230,7 +264,7 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
         Admission memory a;
         a.imageId = computeImageId(report.mrTd, report.rtMr0, report.rtMr1, report.rtMr2, composeHash);
         a.hpkeKey = hpkeKey;
-        a.quoteHash = keccak256(quote);
+        a.quoteHash = TdxQuote.key(quote);
         a.expiresAt = expiresAt;
         a.route = ROUTE_DCAP;
         _record(key, role, a);
@@ -245,6 +279,7 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
     {
         (address signer, bytes32 digest) = Eip712.recover(admissionStructHash(attested), signature);
         require(signer != address(0) && isVerifier[signer], "EnclaveRegistry: not signed by an allowed verifier");
+        require(attested.registry == address(this), "EnclaveRegistry: admission signed for another registry");
         require(!attestationUsed[digest], "EnclaveRegistry: admission already used");
         expiresAt = attested.expiresAt;
         require(
@@ -263,6 +298,14 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
         _record(attested.key, attested.role, a);
     }
 
+    /// @notice Names the operator of `key` (zero = none): the account that may revoke it, besides the platform
+    /// and the key. By the platform or by the key itself.
+    function setOperator(address key, address operator) external {
+        require(msg.sender == owner() || msg.sender == key, "EnclaveRegistry: only the platform or the key names its operator");
+        operatorOf[key] = operator;
+        emit OperatorSet(key, operator, msg.sender);
+    }
+
     /// @notice Ends every admission of `key` now, for good. By the platform, the key's operator, or the key.
     function revoke(address key) external {
         require(
@@ -277,24 +320,18 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
     function _record(address key, string calldata role, Admission memory a) private {
         require(key != address(0), "EnclaveRegistry: zero key");
         require(!isRevoked[key], "EnclaveRegistry: key revoked");
-        address operator = operatorOf[key];
-        if (operator == address(0)) {
-            operatorOf[key] = msg.sender;
-            operator = msg.sender;
-        } else {
-            require(
-                msg.sender == operator || msg.sender == key || msg.sender == owner(),
-                "EnclaveRegistry: only the key's operator can renew it"
-            );
-        }
         bytes32 roleId = Roles.id(role);
+        require(imageAllowedNow(roleId, a.imageId), "EnclaveRegistry: image not allowed for this role");
+        require(!quoteUsed[a.quoteHash], "EnclaveRegistry: quote already used");
+        quoteUsed[a.quoteHash] = true;
         require(
-            imageAllowed[roleId][a.imageId] && osAllowed[osOfImage[a.imageId]],
-            "EnclaveRegistry: image not allowed for this role"
+            a.expiresAt >= _admissions[key][roleId].expiresAt,
+            "EnclaveRegistry: an older admission cannot replace a newer one"
         );
         a.admittedAt = uint64(block.timestamp);
         _admissions[key][roleId] = a;
-        emit EnclaveAdmitted(key, roleId, a.imageId, role, a.expiresAt, a.route, operator);
+        _epochsAt[key][roleId] = _epochs(roleId, a.imageId);
+        emit EnclaveAdmitted(key, roleId, a.imageId, role, a.expiresAt, a.route, msg.sender);
     }
 
     // ------------------------------------------------------------------ ERC-8004 verdict (P1)
@@ -302,7 +339,8 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
     /// @notice Answers an ERC-8004 validation request that names this contract as validator: response 100,
     /// tag `tdx-dcap` (route A) or `tdx-dcap-verifier` (route C), only if the agent's key is admitted now for
     /// `role`. The agent's key is the owner of its ERC-8004 identity, and must also be its `agentWallet`.
-    /// @dev Anyone can call it. The verdict is written by this contract, not by a person.
+    /// @dev Anyone can call it. The verdict is written by this contract, not by a person. The first answer fixes
+    /// the key and the role of the request; `withdrawValidation` writes 0 once that key is no longer admitted.
     function answerValidation(bytes32 requestHash, string calldata role) external {
         IERC8004Validation validation = validationRegistry;
         IERC8004Identity identity = identityRegistry;
@@ -319,10 +357,33 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
 
         bytes32 roleId = Roles.id(role);
         require(isAdmittedRoleId(key, roleId), "EnclaveRegistry: agent key not admitted now");
-        Admission storage a = _admissions[key][roleId];
-        string memory tag = a.route == ROUTE_DCAP ? TAG_DCAP : TAG_VERIFIER;
+        Verdict storage v = verdictOf[requestHash];
+        if (v.key == address(0)) {
+            v.key = key;
+            v.roleId = roleId;
+        } else {
+            require(v.key == key && v.roleId == roleId, "EnclaveRegistry: request answered for another key or role");
+        }
+        string memory tag = _tagOf(key, roleId);
         validation.validationResponse(requestHash, 100, _responseUri(key), admissionHash(key, roleId), tag);
         emit ValidationAnswered(requestHash, key, agentId, role, tag);
+    }
+
+    /// @notice Withdraws a verdict once its key is no longer admitted (revoked, expired, image or system image
+    /// disallowed, skill no longer approved): writes response 0 with the same tag. Anyone can call it.
+    function withdrawValidation(bytes32 requestHash) external {
+        IERC8004Validation validation = validationRegistry;
+        require(address(validation) != address(0), "EnclaveRegistry: ERC-8004 registries not set");
+        Verdict memory v = verdictOf[requestHash];
+        require(v.key != address(0), "EnclaveRegistry: request never answered");
+        require(!isAdmittedRoleId(v.key, v.roleId), "EnclaveRegistry: key still admitted");
+        string memory tag = _tagOf(v.key, v.roleId);
+        validation.validationResponse(requestHash, 0, _responseUri(v.key), admissionHash(v.key, v.roleId), tag);
+        emit ValidationWithdrawn(requestHash, v.key, tag);
+    }
+
+    function _tagOf(address key, bytes32 roleId) private view returns (string memory) {
+        return _admissions[key][roleId].route == ROUTE_DCAP ? TAG_DCAP : TAG_VERIFIER;
     }
 
     function _responseUri(address key) private view returns (string memory) {
@@ -338,9 +399,30 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
     }
 
     function isAdmittedRoleId(address key, bytes32 roleId) public view returns (bool) {
+        return _admissions[key][roleId].expiresAt > block.timestamp && isAdmittedIgnoringExpiry(key, roleId);
+    }
+
+    /// @notice Like `isAdmittedRoleId`, but an admission that ran out still counts: true when `key` was admitted
+    /// for the role, is not revoked, and its image and system image are still allowed. `AgentVault` reads it
+    /// for the fleet host that signed an agent's birth certificate.
+    function isAdmittedIgnoringExpiry(address key, bytes32 roleId) public view returns (bool) {
         Admission storage a = _admissions[key][roleId];
-        return a.expiresAt > block.timestamp && !isRevoked[key] && imageAllowed[roleId][a.imageId]
-            && osAllowed[osOfImage[a.imageId]];
+        return a.admittedAt != 0 && !isRevoked[key] && imageAllowedNow(roleId, a.imageId)
+            && _epochsAt[key][roleId] == _epochs(roleId, a.imageId);
+    }
+
+    function _epochs(bytes32 roleId, bytes32 imageId) private view returns (uint128) {
+        return (uint128(imageEpoch[roleId][imageId]) << 64) | osEpoch[osOfImage[imageId]];
+    }
+
+    /// @notice True when `imageId` is allowed for the role now: the image and its system image are allowed, and,
+    /// for `skill:<id>`, a version of the skill with this image is still `verified` or `flagged` (I13, live).
+    function imageAllowedNow(bytes32 roleId, bytes32 imageId) public view returns (bool) {
+        if (!imageAllowed[roleId][imageId] || !osAllowed[osOfImage[imageId]]) return false;
+        bytes32 skillKey = skillKeyOfRole[roleId];
+        if (skillKey == bytes32(0)) return true;
+        ISkillImageApprovals skills = skillRegistry;
+        return address(skills) != address(0) && skills.approvedImageCount(skillKey, imageId) != 0;
     }
 
     function wasAdmitted(address key, string calldata role) external view returns (bool) {
@@ -359,6 +441,12 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
     function admissionHash(address key, bytes32 roleId) public view returns (bytes32) {
         Admission storage a = _admissions[key][roleId];
         return keccak256(abi.encode(key, roleId, a.imageId, a.hpkeKey, a.quoteHash, a.admittedAt, a.expiresAt, a.route));
+    }
+
+    /// @notice The key a quote is used under (`quoteUsed`, `quoteHash`): keccak256 of the signed part (header and
+    /// TD report) and the `r` of its signature, so no one can vary it (`TdxQuote`).
+    function quoteKey(bytes calldata quote) external pure returns (bytes32) {
+        return TdxQuote.key(quote);
     }
 
     function roleIdOf(string calldata role) external pure returns (bytes32) {
@@ -402,7 +490,8 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
                 a.quoteHash,
                 a.hcsTopic,
                 a.hcsSequence,
-                a.expiresAt
+                a.expiresAt,
+                a.registry
             )
         );
     }

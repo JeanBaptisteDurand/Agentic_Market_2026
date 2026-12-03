@@ -10,7 +10,7 @@
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { keccak256, toBytes } from "viem";
+import { encodeAbiParameters, keccak256, toBytes } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { buildBirthCertificate, signBirthCertificate, templateHash, toLongZeroAddress } from "@am/sdk";
 import type { ApiConfig } from "../src/config.ts";
@@ -20,8 +20,8 @@ import { FakeMirror } from "./fakeMirror.ts";
 export const NOW = 1796458890; // 2026-12-05T08:21:30Z
 
 export const RULES_TEXT =
-  '{"endsAt":1796947200,"guardian":"0x0000000000000000000000000000000000000000","recipients":["0x0000000000000000000000000000000000004b40","0x0000000000000000000000000000000000159398"],"routerV1":"0x0000000000000000000000000000000000004b40","routerV2":"0x0000000000000000000000000000000000159398","template":"smart-dca-plus","tokens":[{"dailyCap":2000000,"maxPerOp":500000,"token":"0x0000000000000000000000000000000000001549"},{"dailyCap":400000,"maxPerOp":400000,"token":"0x0000000000000000000000000000000000068cda"}],"topUpDailyCap":400000,"topUpToken":"0x0000000000000000000000000000000000068cda","version":1}';
-export const RULES_HASH = "0x84dbe720533a2bbeb14259414747f32023ed52fa10201837d07c0e7729ad809c";
+  '{"endsAt":1796947200,"guardian":"0x0000000000000000000000000000000000000000","recipients":[],"routerV1":"0x0000000000000000000000000000000000004b40","routerV2":"0x0000000000000000000000000000000000159398","swapRoutes":[{"minRate":0,"path":"0x0000000000000000000000000000000000001549000bb80000000000000000000000000000000000003ad2","venue":"V2"},{"minRate":0,"path":"0x00000000000000000000000000000000000015490000000000000000000000000000000000003ad2","venue":"V1"}],"template":"smart-dca-plus","tokens":[{"dailyCap":2000000,"maxPerOp":500000,"token":"0x0000000000000000000000000000000000001549"},{"dailyCap":400000,"maxPerOp":400000,"token":"0x0000000000000000000000000000000000068cda"}],"topUpDailyCap":400000,"topUpToken":"0x0000000000000000000000000000000000068cda","version":1}';
+export const RULES_HASH = "0x2b396c994e0b2a1f954cfc1938ae73a51425db73bb8c3964477d550743abd882";
 
 export const ID = {
   owner: "0.0.7019100",
@@ -60,6 +60,11 @@ const USDC = "0x0000000000000000000000000000000000068cda";
 const WHBAR = "0x0000000000000000000000000000000000003ad2";
 const ROUTER_V1 = "0x0000000000000000000000000000000000004b40";
 const ROUTER_V2 = "0x0000000000000000000000000000000000159398";
+/** Smart DCA+'s two routes: SaucerSwap USDC → WHBAR on V2 (0.3 %) and on V1. */
+const PATH_V2 = `${SAUCER_USDC}000bb8${WHBAR.slice(2)}` as const;
+const PATH_V1 = `${SAUCER_USDC}${WHBAR.slice(2)}` as const;
+/** `AgentVault.routeKey`: keccak256(abi.encode(venue, path)). */
+const routeKey = (venue: number, path: `0x${string}`) => keccak256(encodeAbiParameters([{ type: "uint8" }, { type: "bytes" }], [venue, path]));
 
 const key = (label: string) => privateKeyToAccount(keccak256(toBytes(`sealcell indexer test: ${label}`)));
 export const KEYS = {
@@ -77,7 +82,7 @@ export const KEYS = {
 const h = (label: string) => keccak256(toBytes(label));
 export const IMAGE = { inference: h("image inference"), videoCut: h("image video-cut"), fleetHost: h("image fleet-host"), trapped: h("image trapped") };
 export const COMPOSE = { inference: h("compose inference"), videoCut: h("compose video-cut"), fleetHost: h("compose fleet-host") };
-const OS_ID = h("dstack 0.6.6 os");
+export const OS_ID = h("dstack 0.6.6 os");
 
 /** `seconds` → `seconds.nanos`. */
 export const ts = (seconds: number, nanos = 0): string => `${seconds}.${String(nanos).padStart(9, "0")}`;
@@ -184,17 +189,20 @@ function populate(m: FakeMirror): void {
   m.addAccount(ID.platform, KEYS.platform.address, ts(1795000000), 90_000_000_000n);
   m.addAccount(ID.faucet, toLongZeroAddress(ID.faucet), ts(1796000000), 10_000_000_000n);
 
-  // EnclaveRegistry: images, admissions, a verdict.
+  // EnclaveRegistry: the system image, the images, admissions, the operators, a verdict.
   const role = (r: string) => keccak256(toBytes(r));
+  const measurement = (label: string) => keccak256(toBytes(label)) + "0".repeat(32);
+  m.addEvent(registry, ABIS.EnclaveRegistry, "OsAllowed", { osId: OS_ID, mrTd: measurement("mrtd"), rtMr1: measurement("rtmr1"), rtMr2: measurement("rtmr2") }, ts(1796369000), 0);
   m.addEvent(registry, ABIS.EnclaveRegistry, "ImageAllowed", { roleId: role("inference"), imageId: IMAGE.inference, role: "inference", osId: OS_ID, composeHash: COMPOSE.inference }, ts(1796370000), 0);
   m.addEvent(registry, ABIS.EnclaveRegistry, "ImageAllowed", { roleId: role("skill:video-cut"), imageId: IMAGE.videoCut, role: "skill:video-cut", osId: OS_ID, composeHash: COMPOSE.videoCut }, ts(1796370000), 1);
   m.addEvent(registry, ABIS.EnclaveRegistry, "ImageAllowed", { roleId: role("fleet-host"), imageId: IMAGE.fleetHost, role: "fleet-host", osId: OS_ID, composeHash: COMPOSE.fleetHost }, ts(1796370000), 2);
   const admit = (k: { address: string }, r: string, image: string, at: number, expires: number, route = 1) =>
-    m.addEvent(registry, ABIS.EnclaveRegistry, "EnclaveAdmitted", { key: k.address, roleId: role(r), imageId: image, role: r, expiresAt: BigInt(expires), route, operator: KEYS.platform.address }, ts(at, 1));
+    m.addEvent(registry, ABIS.EnclaveRegistry, "EnclaveAdmitted", { key: k.address, roleId: role(r), imageId: image, role: r, expiresAt: BigInt(expires), route, sender: KEYS.platform.address }, ts(at, 1));
   admit(KEYS.oldGateway, "inference", IMAGE.inference, 1795165200, 1795856400);
   admit(KEYS.gateway, "inference", IMAGE.inference, 1796374800, 1797066000);
   admit(KEYS.videoCut, "skill:video-cut", IMAGE.videoCut, 1796374900, 1797066100);
   admit(KEYS.host, "fleet-host", IMAGE.fleetHost, 1796375000, 1797066200);
+  m.addEvent(registry, ABIS.EnclaveRegistry, "OperatorSet", { key: KEYS.gateway.address, operator: KEYS.platform.address, by: KEYS.platform.address }, ts(1796374850));
   m.addEvent(registry, ABIS.EnclaveRegistry, "ValidationAnswered", { requestHash: h("request"), key: KEYS.gateway.address, agentId: 101n, role: "inference", tag: "tdx-dcap" }, ts(1796375100));
 
   // The machines topic: the raw proof of the gateway.
@@ -306,9 +314,9 @@ async function populateFleet(m: FakeMirror): Promise<void> {
   v("TokenLimitSet", { token: SAUCER_USDC, dailyCap: 2000000n, maxPerOp: 500000n }, created, 0);
   v("TokenLimitSet", { token: USDC, dailyCap: 400000n, maxPerOp: 400000n }, created, 1);
   v("TopUpSet", { token: USDC, dailyCap: 400000n }, created, 2);
-  v("RecipientSet", { recipient: ROUTER_V1, allowed: true }, created, 3);
-  v("RecipientSet", { recipient: ROUTER_V2, allowed: true }, created, 4);
-  v("RoutersSet", { routerV2: ROUTER_V2, routerV1: ROUTER_V1 }, created, 5);
+  v("RoutersSet", { routerV2: ROUTER_V2, routerV1: ROUTER_V1 }, created, 3);
+  v("SwapRouteSet", { routeKey: routeKey(0, PATH_V2), venue: 0, path: PATH_V2, allowed: true, minRate: 0n }, created, 4);
+  v("SwapRouteSet", { routeKey: routeKey(1, PATH_V1), venue: 1, path: PATH_V1, allowed: true, minRate: 0n }, created, 5);
   v("EndsAtSet", { endsAt: 1796947200n }, created, 6);
   v("GuardianSet", { guardian: "0x0000000000000000000000000000000000000000" }, created, 7);
   v("RulesHashSet", { rulesHash: RULES_HASH }, created, 8);

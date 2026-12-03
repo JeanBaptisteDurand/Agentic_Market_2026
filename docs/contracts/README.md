@@ -20,7 +20,8 @@ Every JSON example in these pages is parsed by its schema in the sdk tests
 
 - **Amounts**, never floats; their form depends on the format:
   - on HCS, in receipts and ledger lines: strings of **base units** (`"150000"` is 0.15 USDC);
-  - in the rules JSON (read by Foundry): JSON **integers** in base units (`400000`);
+  - in the rules JSON (read by Foundry): JSON **integers** in base units (`400000`); the one
+    uint256 there, a swap route's `minRate`, is a decimal string once it is above 2^53 − 1;
   - in display APIs (`/api/*`, `fleet_*` inputs and outputs, the bridge status): exact
     **decimal strings in token units** (`"0.15"`), as the panel reads them;
   - Circle USDC (`0.0.429274`) and SaucerSwap test USDC (`0.0.5449`): 6 decimals; HBAR:

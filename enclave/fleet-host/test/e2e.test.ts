@@ -18,7 +18,7 @@ import { createFleetHost, type FleetHost } from "../src/host/fleetHost.ts";
 import type { HostKit } from "../src/kit.ts";
 import { createFleetHostServer } from "../src/server.ts";
 import { lower, type Address } from "../src/chain/evm.ts";
-import { DEPLOYMENTS, fakeHedera, OWNER, OWNER_ACCOUNT, type FakeHedera } from "./fakeHedera.ts";
+import { DEPLOYMENTS, fakeHedera, OWNER, OWNER_ACCOUNT, routeKeyOf, type FakeHedera } from "./fakeHedera.ts";
 
 const hostAccount = privateKeyToAccount(keccak256(toBytes("e2e: fleet host")));
 const HOST = hostAccount.address.toLowerCase();
@@ -28,7 +28,7 @@ const AGENT_ACCOUNT = "0.0.7019501";
 
 /** Minimal ABIs to read the owner's calls in the fake chain. */
 const FACTORY = parseAbi([
-  "function createVault(((address token, uint120 dailyCap, uint120 maxPerOp, uint120 softLimit)[] tokens, address topUpToken, uint120 topUpDailyCap, address[] recipients, address routerV2, address routerV1, uint64 endsAt, address guardian, bytes32 rulesHash) cfg) returns (address vault)",
+  "function createVault(((address token, uint120 dailyCap, uint120 maxPerOp, uint120 softLimit)[] tokens, address topUpToken, uint120 topUpDailyCap, address[] recipients, address routerV2, address routerV1, uint64 endsAt, address guardian, bytes32 rulesHash, (uint8 venue, bytes path, uint256 minRate)[] swapRoutes) cfg) returns (address vault)",
 ]);
 const VAULT_OWNER = parseAbi([
   "function associateTokens()",
@@ -53,7 +53,16 @@ function ownerChainOn(world: FakeHedera, ops: string[]): OwnerChain {
         endsAt: bigint;
         guardian: string;
         rulesHash: Hex;
+        recipients: readonly string[];
+        routerV2: string;
+        routerV1: string;
+        swapRoutes: ReadonlyArray<{ venue: number; path: Hex; minRate: bigint }>;
       };
+      // As AgentVault.initialize: a router is never a pay recipient.
+      const routers = [lower(cfg.routerV2), lower(cfg.routerV1)];
+      if (cfg.recipients.some((r) => routers.includes(lower(r)))) {
+        return { txId: txId(), status: "reverted", revertReason: "AgentVault: a router is never a pay recipient", vaultAddress: null, vaultId: null };
+      }
       world.vaults.set(NEW_VAULT, {
         owner: OWNER,
         agent: "0x0000000000000000000000000000000000000000",
@@ -67,6 +76,10 @@ function ownerChainOn(world: FakeHedera, ops: string[]): OwnerChain {
         topUpToken: lower(cfg.topUpToken),
         topUpDailyCap: cfg.topUpDailyCap,
         topUpSpent: 0n,
+        routes: new Map(cfg.swapRoutes.map((r) => [routeKeyOf(r.venue, r.path), r.minRate])),
+        softLimits: new Map(),
+        requests: [],
+        pendingSwap: 0n,
       });
       return { txId: txId(), status: "success", revertReason: null, vaultAddress: NEW_VAULT, vaultId: NEW_VAULT_ID };
     },
@@ -126,7 +139,9 @@ function mcpReads(world: FakeHedera, kit: HostKit): FleetReads {
     },
     tokenLimit: async () => ({ listed: true, dailyCap: 2_000_000n, maxPerOp: 500_000n, spent: 0n }),
     topUp: async () => ({ cap: 400_000n, spent: 0n }),
-    request: async () => ({ action: 2, token: "0x0000000000000000000000000000000000001549", amount: 0n, approvedUntil: 0, executed: false, requestedAt: 0 }),
+    request: async () => ({ action: 2, token: "0x0000000000000000000000000000000000001549", amount: 0n, approvedUntil: 0, executed: false, requestedAt: 0, agent: "0x0000000000000000000000000000000000000000", terms: `0x${"00".repeat(32)}` }),
+    swapRequest: async () => null,
+    pendingRequest: async () => 0n,
     allowance: async () => 0n,
     async account(id) {
       if (id === OWNER_ACCOUNT) return { accountId: OWNER_ACCOUNT, hbarTinybars: 1_000n * 100_000_000n, tokens: new Map([["0.0.5449", 100_000_000n]]) };

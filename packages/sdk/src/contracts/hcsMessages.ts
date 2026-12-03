@@ -294,7 +294,10 @@ export const ApprovalRequestMessageSchema = journal("approval-request", {
   id: z.string().regex(/^[0-9]{1,20}$/),
   amount: BaseUnitsSchema,
   tokenId: EntityIdSchema,
-  /** End of the approval window (30 min), unix seconds. */
+  /**
+   * Until when the owner can approve it, unix seconds: the request time + 1 hour (`REQUEST_TTL`).
+   * Once approved, the agent has 30 minutes (`APPROVAL_WINDOW`) to make exactly that spend.
+   */
   expiresAt: UnixSecondsSchema,
 });
 

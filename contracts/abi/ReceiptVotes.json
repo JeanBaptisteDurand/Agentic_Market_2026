@@ -6,6 +6,11 @@
         "name": "registry_",
         "type": "address",
         "internalType": "contract IEnclaveRegistry"
+      },
+      {
+        "name": "previous_",
+        "type": "address",
+        "internalType": "contract ReceiptVotes"
       }
     ],
     "stateMutability": "nonpayable"
@@ -101,6 +106,38 @@
         "name": "",
         "type": "bool",
         "internalType": "bool"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "isUsed",
+    "inputs": [
+      {
+        "name": "receiptHash",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bool",
+        "internalType": "bool"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "previous",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "contract ReceiptVotes"
       }
     ],
     "stateMutability": "view"

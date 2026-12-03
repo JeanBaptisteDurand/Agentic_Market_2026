@@ -8,6 +8,7 @@ import {EnclaveRegistry} from "../src/EnclaveRegistry.sol";
 import {ReceiptVotes} from "../src/ReceiptVotes.sol";
 import {SkillRegistry} from "../src/SkillRegistry.sol";
 import {AllowImage} from "../script/AllowImage.s.sol";
+import {AssociateVault} from "../script/AssociateVault.s.sol";
 import {CreateVault} from "../script/CreateVault.s.sol";
 import {DeployPlatform} from "../script/DeployPlatform.s.sol";
 import {DeployVaultFactory} from "../script/DeployVaultFactory.s.sol";
@@ -30,6 +31,37 @@ contract DeployScriptsTest is Test {
         vm.setEnv("MACHINE_VERIFIER_ADDRESS", vm.toString(makeAddr("machine verifier")));
         vm.setEnv("SKILL_VERIFIER_ADDRESS", vm.toString(makeAddr("skill verifier")));
         vm.warp(1_796_320_800); // 2026-12-03 18:00 UTC
+        vm.chainId(HederaTestnet.CHAIN_ID); // the scripts refuse any other chain
+    }
+
+    /// REST-3: on Hedera mainnet (295), or any chain but 296, every script refuses before broadcasting.
+    function test_REST3_everyScriptRefusesAnotherChain() public {
+        DeployPlatform platformScript = new DeployPlatform();
+        DeployVaultFactory factoryScript = new DeployVaultFactory();
+        CreateVault vaultScript = new CreateVault();
+        AllowImage imageScript = new AllowImage();
+        AssociateVault associateScript = new AssociateVault();
+        vm.chainId(295);
+        vm.expectRevert(bytes("not Hedera testnet (chain 296)"));
+        platformScript.run();
+        vm.expectRevert(bytes("not Hedera testnet (chain 296)"));
+        factoryScript.run();
+        vm.expectRevert(bytes("not Hedera testnet (chain 296)"));
+        vaultScript.run();
+        vm.expectRevert(bytes("not Hedera testnet (chain 296)"));
+        imageScript.run();
+        vm.expectRevert(bytes("not Hedera testnet (chain 296)"));
+        associateScript.run();
+    }
+
+    /// REST-3: the recorder only reads the chain 296 broadcast, and refuses one older than the deployment.
+    function test_REST3_recorderChecksTheChainAndTheAge() public view {
+        string memory recorder = vm.readFile("script/record-deployment.mjs");
+        assertGt(vm.indexOf(recorder, "not Hedera testnet"), 0);
+        assertGt(vm.indexOf(recorder, "RECORD_SINCE"), 0);
+        string memory deploy = vm.readFile("script/deploy.sh");
+        assertGt(vm.indexOf(deploy, "chain-id"), 0);
+        assertGt(vm.indexOf(deploy, "RECORD_SINCE"), 0);
     }
 
     function test_deployPlatform_deploysAndWiresTheRegistries() public {
@@ -38,6 +70,7 @@ contract DeployScriptsTest is Test {
         assertEq(enclaveRegistry.owner(), platform);
         assertEq(skillRegistry.owner(), platform);
         assertEq(address(receiptVotes.registry()), address(enclaveRegistry));
+        assertEq(address(receiptVotes.previous()), address(0), "first deployment: no previous ReceiptVotes");
         assertEq(address(enclaveRegistry.skillRegistry()), address(skillRegistry));
         assertEq(address(enclaveRegistry.identityRegistry()), HederaTestnet.ERC8004_IDENTITY);
         assertEq(address(enclaveRegistry.validationRegistry()), HederaTestnet.ERC8004_VALIDATION);
@@ -67,10 +100,43 @@ contract DeployScriptsTest is Test {
         assertEq(vault.topUpDailyCap(), 400_000);
         assertEq(vault.routerV2(), HederaTestnet.SAUCERSWAP_ROUTER_V2);
         assertEq(vault.routerV1(), HederaTestnet.SAUCERSWAP_ROUTER_V1);
-        assertTrue(vault.isAllowedRecipient(HederaTestnet.SAUCERSWAP_ROUTER_V2));
-        assertTrue(vault.isAllowedRecipient(HederaTestnet.SAUCERSWAP_ROUTER_V1));
+        // VAULT-5: the routers are not pay recipients.
+        assertFalse(vault.isAllowedRecipient(HederaTestnet.SAUCERSWAP_ROUTER_V2));
+        assertFalse(vault.isAllowedRecipient(HederaTestnet.SAUCERSWAP_ROUTER_V1));
+        assertTrue(vault.wasRouter(HederaTestnet.SAUCERSWAP_ROUTER_V1));
         assertEq(vault.endsAt(), 1_797_033_600); // 2026-12-12 00:00 UTC
         assertEq(vault.guardian(), address(0));
+        // VAULT-1: the two SaucerSwap USDC -> WHBAR routes (V2 pool at 0.3 %, V1 pair), no minimum rate yet.
+        AgentVault.SwapRoute[] memory routes = vault.swapRoutes();
+        assertEq(routes.length, 2);
+        assertEq(uint8(routes[0].venue), uint8(AgentVault.Venue.V2));
+        assertEq(routes[0].path, abi.encodePacked(HederaTestnet.SAUCER_USDC, uint24(3000), HederaTestnet.WHBAR));
+        assertEq(uint8(routes[1].venue), uint8(AgentVault.Venue.V1));
+        assertEq(routes[1].path, abi.encodePacked(HederaTestnet.SAUCER_USDC, HederaTestnet.WHBAR));
+    }
+
+    /// The canonical rules text the sdk writes (`canonicalRulesJson`, docs/contracts/hcs-messages.md): the
+    /// script reads it, and its hash is the sdk's `rulesHash`. A `minRate` above 2^53 is a decimal string there.
+    function test_createVault_readsTheSdkCanonicalRules() public {
+        string memory sdkText =
+            '{"endsAt":1796947200,"guardian":"0x0000000000000000000000000000000000000000","recipients":[],"routerV1":"0x0000000000000000000000000000000000004b40","routerV2":"0x0000000000000000000000000000000000159398","swapRoutes":[{"minRate":0,"path":"0x0000000000000000000000000000000000001549000bb80000000000000000000000000000000000003ad2","venue":"V2"},{"minRate":0,"path":"0x00000000000000000000000000000000000015490000000000000000000000000000000000003ad2","venue":"V1"}],"template":"smart-dca-plus","tokens":[{"dailyCap":2000000,"maxPerOp":500000,"token":"0x0000000000000000000000000000000000001549"},{"dailyCap":400000,"maxPerOp":400000,"token":"0x0000000000000000000000000000000000068cda"}],"topUpDailyCap":400000,"topUpToken":"0x0000000000000000000000000000000000068cda","version":1}';
+        CreateVault script = new CreateVault();
+        AgentVault.Config memory cfg = script.configFromJson(sdkText);
+        assertEq(
+            cfg.rulesHash, 0x2b396c994e0b2a1f954cfc1938ae73a51425db73bb8c3964477d550743abd882, "the sdk's rulesHash"
+        );
+        assertEq(cfg.tokens.length, 2);
+        assertEq(cfg.tokens[0].token, HederaTestnet.SAUCER_USDC);
+        assertEq(cfg.recipients.length, 0);
+        assertEq(cfg.swapRoutes.length, 2);
+        assertEq(uint8(cfg.swapRoutes[0].venue), uint8(AgentVault.Venue.V2));
+        assertEq(cfg.swapRoutes[0].path, abi.encodePacked(HederaTestnet.SAUCER_USDC, uint24(3000), HederaTestnet.WHBAR));
+        assertEq(cfg.swapRoutes[1].path, abi.encodePacked(HederaTestnet.SAUCER_USDC, HederaTestnet.WHBAR));
+
+        string memory bigRate =
+            '{"swapRoutes":[{"minRate":"4200000000000000000000","path":"0x0000000000000000000000000000000000001549000bb80000000000000000000000000000000000003ad2","venue":"V2"}]}';
+        AgentVault.SwapRoute[] memory routes = script.swapRoutesFromJson(bigRate);
+        assertEq(routes[0].minRate, 4200e18);
     }
 
     function test_allowImage_allowsTheSystemImageThenTheRoleImage() public {

@@ -14,7 +14,10 @@ import {
   formatUsdc,
   HEDERA_TESTNET_EXTERNAL,
   parseUsdc,
+  swapPathV1,
+  swapPathV2,
   templateLabel,
+  WHBAR_TOKEN_ID,
   type Draft,
   type VaultRules,
 } from "@am/sdk";
@@ -105,7 +108,28 @@ function noSpendRules(endsAt: number, template: string): VaultRules {
   });
 }
 
-/** Smart DCA+ rules: SaucerSwap USDC (trading) first, Circle USDC (the agent's AI) second, both routers. */
+/** The SaucerSwap V2 pool fee of SaucerSwap USDC / WHBAR (pool n° 91, test S9): 0.3 % = `0x000bb8`. */
+export const SMART_DCA_V2_FEE = 3000;
+
+/**
+ * The only swaps Smart DCA+ may make: SaucerSwap USDC `0.0.5449` → WHBAR `0.0.15058`, on the V2
+ * pool at 0.3 % and on the V1 pair. `minRate` 0 (only a non-zero minimum output): the test pools
+ * price HBAR about 47 times above the oracles (test S9), so a floor must come from the pools
+ * themselves, after test S9/S7 (contracts review, decision 2).
+ */
+export function smartDcaSwapRoutes() {
+  const { saucerUsdc } = HEDERA_TESTNET_EXTERNAL;
+  return [
+    { venue: "V2" as const, path: swapPathV2([saucerUsdc.tokenId, WHBAR_TOKEN_ID], [SMART_DCA_V2_FEE]), minRate: 0 },
+    { venue: "V1" as const, path: swapPathV1([saucerUsdc.tokenId, WHBAR_TOKEN_ID]), minRate: 0 },
+  ];
+}
+
+/**
+ * Smart DCA+ rules: SaucerSwap USDC (trading) first, Circle USDC (the agent's AI) second, both
+ * routers and their exact USDC → WHBAR routes. No pay recipient: a router there would make
+ * `createVault` revert, and the agent pays the gateway from its own account (`topUp`).
+ */
 export function smartDcaRules(input: { dailyCap: bigint; maxPerOp: bigint; topUpDailyCap: bigint; endsAt: number }): VaultRules {
   const { saucerUsdc, usdc, saucerswap } = HEDERA_TESTNET_EXTERNAL;
   return buildVaultRules({
@@ -116,10 +140,11 @@ export function smartDcaRules(input: { dailyCap: bigint; maxPerOp: bigint; topUp
     ],
     topUpToken: usdc.tokenId,
     topUpDailyCap: input.topUpDailyCap,
-    recipients: [saucerswap.swapRouterV2.contractId, saucerswap.routerV1.contractId],
+    recipients: [],
     routerV2: saucerswap.swapRouterV2.contractId,
     routerV1: saucerswap.routerV1.contractId,
     endsAt: input.endsAt,
+    swapRoutes: smartDcaSwapRoutes(),
   });
 }
 

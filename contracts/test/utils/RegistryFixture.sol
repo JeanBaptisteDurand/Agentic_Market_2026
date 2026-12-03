@@ -85,10 +85,36 @@ abstract contract RegistryFixture is Test {
         f.reportDataHead = registry.reportDataFor(key, hpkeOf(key), role);
     }
 
-    /// @notice Registers `f` as the verified output of a quote and returns that quote.
+    uint256 private _quoteCount;
+
+    /// @notice Registers `f` as the verified output of a new quote and returns that quote. Each call gives other
+    /// bytes, like a real quote (its signature is randomized).
+    /// @notice A quote with the layout of an Intel TDX quote (v4 or v5, as `f.quoteVersion`): header, TD report,
+    /// auth data size, signature r ‖ s, then auth data. Each call gets a new signature `r` (a new quote).
     function quoteFor(TdxOutputBuilder.Fields memory f) internal returns (bytes memory quote) {
-        quote = abi.encodePacked("tdx quote #", keccak256(abi.encode(f.reportDataHead, f.mrConfigId, f.tcbStatus, f.mrTd)));
+        bytes32 seed = keccak256(abi.encode(f.reportDataHead, f.mrConfigId, f.tcbStatus, f.mrTd, ++_quoteCount));
+        quote = rawQuote(f.quoteVersion, seed);
         dcap.setResult(quote, true, TdxOutputBuilder.output(f));
+    }
+
+    /// @notice The bytes of a TDX quote of `version` whose content is drawn from `seed`.
+    function rawQuote(uint16 version, bytes32 seed) internal pure returns (bytes memory) {
+        bytes memory header = abi.encodePacked(
+            bytes2(uint16(version) << 8), hex"0200", hex"81000000", hex"00000000", keccak256(abi.encode(seed, "qe")), bytes4(0)
+        );
+        bytes memory body = new bytes(584);
+        for (uint256 i; i < 584; i += 32) {
+            bytes32 word = keccak256(abi.encode(seed, "body", i));
+            for (uint256 j; j < 32 && i + j < 584; ++j) body[i + j] = word[j];
+        }
+        bytes memory descriptor = version == 5 ? bytes(hex"0300" hex"48020000") : bytes("");
+        bytes memory signature = abi.encodePacked(keccak256(abi.encode(seed, "r")), keccak256(abi.encode(seed, "s")));
+        bytes memory authData = abi.encodePacked(keccak256(abi.encode(seed, "attestation key")), keccak256(abi.encode(seed, "qe report")));
+        return abi.encodePacked(header, descriptor, body, uint32ToLe(uint32(64 + authData.length)), signature, authData);
+    }
+
+    function uint32ToLe(uint32 v) internal pure returns (bytes4) {
+        return bytes4(uint32((v & 0xff) << 24 | ((v >> 8) & 0xff) << 16 | ((v >> 16) & 0xff) << 8 | (v >> 24)));
     }
 
     function admitA(address key, string memory role, bytes32 compose) internal returns (uint64 expiresAt) {
@@ -108,10 +134,11 @@ abstract contract RegistryFixture is Test {
         a.role = role;
         a.hpkeKey = hpkeOf(key);
         a.imageId = imageId;
-        a.quoteHash = keccak256(abi.encodePacked("raw quote on HCS of", key));
+        a.quoteHash = keccak256(abi.encodePacked("raw quote on HCS of", key, role, block.timestamp));
         a.hcsTopic = 7_001_001;
         a.hcsSequence = 42;
         a.expiresAt = uint64(block.timestamp + 8 days);
+        a.registry = address(registry);
     }
 
     function signAdmission(EnclaveRegistry.AttestedAdmission memory a, uint256 pk) internal view returns (bytes memory) {

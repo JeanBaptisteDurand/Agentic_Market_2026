@@ -206,7 +206,7 @@ data (80 characters at most, filtered), which the panel shows when the indexer i
 | `refusal` | `op`, `txId` (the reverted transaction, or null), `refusedBy` (`vault`, `allowance`, `host`), `reason`, `test`, `amount`, `tokenId` | a refused spend; the demo's is `test: true` |
 | `alert` | `cause` (`oracle-gap`, `stale-price`, `fast-spend`, `low-hbar`), `target`, `reason`, `test` | the Sentinel saw something |
 | `order-ack` | `orderType`, `orderSequence` | the host read an order and obeyed |
-| `approval-request` | `id` (the vault's request id), `amount`, `tokenId`, `expiresAt` | P2, the green light (I18) |
+| `approval-request` | `id` (the vault's request id), `amount`, `tokenId`, `expiresAt` | P2, the green light (I18): a swap above the soft limit was sent as `requestLargeSwap`; the owner can approve it until `expiresAt` = request time + 1 h (`REQUEST_TTL`), only while it is the latest swap request; the host then makes exactly that swap (same path and minimum output) within 30 minutes |
 | `error` | `turn`, `reason` | a failed turn (the agent shows in Error) |
 
 Amounts are base units (strings); times come from the consensus timestamp, not from the message.
@@ -274,15 +274,32 @@ The rules of a vault (ARCHITECTURE § 5.4 and § 5.9), in the shape
 | `tokens` | array, 1 to 8 | `{ token, dailyCap, maxPerOp, softLimit? }`: the token's EVM address, its cap per rolling 24 h, its maximum per operation, and (P2, I18) the soft limit above which a spend needs the owner's approval |
 | `topUpToken` | address | the `topUp` token (Circle USDC); it must be one of `tokens` |
 | `topUpDailyCap` | integer | the `topUp` sub-cap per 24 h (400000 = 0.40 USDC) |
-| `recipients` | addresses, 16 at most | allowed recipients: the gateway for `pay`, the routers for `swap` |
+| `recipients` | addresses, 16 at most | allowed `pay` recipients (the AI gateway); **never a router**: a SaucerSwap router here makes `createVault` revert (`AgentVault: a router is never a pay recipient`) |
 | `routerV2`, `routerV1` | address | SaucerSwap V2 `0x…159398` and V1 `0x…4b40`; the zero address = none |
 | `endsAt` | unix seconds | end of the rules |
 | `guardian` | address | the Sentinel, which can only pause (I17); the zero address = none |
+| `swapRoutes` | array, 0 to 8 | the **only** swaps the agent may make (`AgentVault.SwapRoute`): `{ venue, path, minRate }`, see below; empty = no swap |
+
+A swap route: `venue` is `"V2"` (SwapRouter V2, `exactInput`) or `"V1"` (RouterV3 of V1); `path`
+is the exact packed path, lowercase hex (V2: token, 3-byte fee, token, …, built by
+`swapPathV2(tokens, fees)`; V1: 20-byte tokens, built by `swapPathV1(tokens)`), so it fixes every
+pool and the output token; `minRate` is the least output per unit of input × 1e18, in the
+tokens' base units (0 = only a non-zero minimum output). `minRate` is a uint256: a JSON integer
+while it is a safe integer, else a decimal string (`"4200000000000000000000"`; Foundry's
+`parseJsonUint` reads both, and the schema accepts each value in one form only). Every swap must
+name an allowed route and give a non-zero `amountOutMin` at or above `amountIn × minRate / 1e18`.
+Smart DCA+ allows SaucerSwap USDC `0.0.5449` → WHBAR `0.0.15058` on the V2 pool at 0.3 %
+(`0x000bb8`) and on the V1 pair, `minRate` 0 for now (the test pools price HBAR about 47× the
+oracles, test S9: a floor must come from the pools themselves). The vault's key of a route is
+`routeKey(venue, path)` = keccak256(abi.encode(uint8 venue, bytes path)), `swapRouteKey` in the
+sdk.
 
 Amounts are **JSON integers** in base units here (Foundry's `parseJsonUint` reads them), not
 strings. Build the rules with `buildVaultRules` (it takes `0.0.x` ids or addresses, writes
-lowercase addresses, sorts the recipients, and writes absent routers and guardian as the zero
-address).
+lowercase addresses, sorts the recipients, writes absent routers and guardian as the zero
+address, sorts the swap routes (V2 first, then by path) and always writes `minRate`). The schema
+also refuses a router among the recipients, a route listed twice, a path of the wrong shape and a
+route whose first token is not one of `tokens`.
 
 **`rulesHash` = `policyOf()` = keccak256 of the exact UTF-8 bytes of the rules JSON text** given
 to the vault at creation and published as `rulesJson` in the `set-rules` message
@@ -295,13 +312,14 @@ a `rulesHash` that is not keccak256 of its `rulesJson`. Give `CreateVault.s.sol`
 these same bytes (no trailing newline), or its hash differs.
 
 **Test vector** (the demo rules of spec S6 § 2: 0.50 per trade, 2.00 a day, 0.40 of top-up a
-day, both routers, until 2026-12-11 00:00 UTC). The exact bytes hashed:
+day, the two SaucerSwap USDC → WHBAR routes, no pay recipient, until 2026-12-11 00:00 UTC). The
+exact bytes hashed:
 
 ```text
-{"endsAt":1796947200,"guardian":"0x0000000000000000000000000000000000000000","recipients":["0x0000000000000000000000000000000000004b40","0x0000000000000000000000000000000000159398"],"routerV1":"0x0000000000000000000000000000000000004b40","routerV2":"0x0000000000000000000000000000000000159398","template":"smart-dca-plus","tokens":[{"dailyCap":2000000,"maxPerOp":500000,"token":"0x0000000000000000000000000000000000001549"},{"dailyCap":400000,"maxPerOp":400000,"token":"0x0000000000000000000000000000000000068cda"}],"topUpDailyCap":400000,"topUpToken":"0x0000000000000000000000000000000000068cda","version":1}
+{"endsAt":1796947200,"guardian":"0x0000000000000000000000000000000000000000","recipients":[],"routerV1":"0x0000000000000000000000000000000000004b40","routerV2":"0x0000000000000000000000000000000000159398","swapRoutes":[{"minRate":0,"path":"0x0000000000000000000000000000000000001549000bb80000000000000000000000000000000000003ad2","venue":"V2"},{"minRate":0,"path":"0x00000000000000000000000000000000000015490000000000000000000000000000000000003ad2","venue":"V1"}],"template":"smart-dca-plus","tokens":[{"dailyCap":2000000,"maxPerOp":500000,"token":"0x0000000000000000000000000000000000001549"},{"dailyCap":400000,"maxPerOp":400000,"token":"0x0000000000000000000000000000000000068cda"}],"topUpDailyCap":400000,"topUpToken":"0x0000000000000000000000000000000000068cda","version":1}
 ```
 
-`rulesHash` = `0x84dbe720533a2bbeb14259414747f32023ed52fa10201837d07c0e7729ad809c`
+`rulesHash` = `0x2b396c994e0b2a1f954cfc1938ae73a51425db73bb8c3964477d550743abd882`
 (checked by `packages/sdk/test/rules.test.ts`).
 
 <!-- schema: OrderMessageSchema -->
@@ -309,7 +327,7 @@ day, both routers, until 2026-12-11 00:00 UTC). The exact bytes hashed:
 {
   "v": 1,
   "type": "set-rules",
-  "rulesJson": "{\"endsAt\":1796947200,\"guardian\":\"0x0000000000000000000000000000000000000000\",\"recipients\":[\"0x0000000000000000000000000000000000004b40\",\"0x0000000000000000000000000000000000159398\"],\"routerV1\":\"0x0000000000000000000000000000000000004b40\",\"routerV2\":\"0x0000000000000000000000000000000000159398\",\"template\":\"smart-dca-plus\",\"tokens\":[{\"dailyCap\":2000000,\"maxPerOp\":500000,\"token\":\"0x0000000000000000000000000000000000001549\"},{\"dailyCap\":400000,\"maxPerOp\":400000,\"token\":\"0x0000000000000000000000000000000000068cda\"}],\"topUpDailyCap\":400000,\"topUpToken\":\"0x0000000000000000000000000000000000068cda\",\"version\":1}",
-  "rulesHash": "0x84dbe720533a2bbeb14259414747f32023ed52fa10201837d07c0e7729ad809c"
+  "rulesJson": "{\"endsAt\":1796947200,\"guardian\":\"0x0000000000000000000000000000000000000000\",\"recipients\":[],\"routerV1\":\"0x0000000000000000000000000000000000004b40\",\"routerV2\":\"0x0000000000000000000000000000000000159398\",\"swapRoutes\":[{\"minRate\":0,\"path\":\"0x0000000000000000000000000000000000001549000bb80000000000000000000000000000000000003ad2\",\"venue\":\"V2\"},{\"minRate\":0,\"path\":\"0x00000000000000000000000000000000000015490000000000000000000000000000000000003ad2\",\"venue\":\"V1\"}],\"template\":\"smart-dca-plus\",\"tokens\":[{\"dailyCap\":2000000,\"maxPerOp\":500000,\"token\":\"0x0000000000000000000000000000000000001549\"},{\"dailyCap\":400000,\"maxPerOp\":400000,\"token\":\"0x0000000000000000000000000000000000068cda\"}],\"topUpDailyCap\":400000,\"topUpToken\":\"0x0000000000000000000000000000000000068cda\",\"version\":1}",
+  "rulesHash": "0x2b396c994e0b2a1f954cfc1938ae73a51425db73bb8c3964477d550743abd882"
 }
 ```

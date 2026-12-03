@@ -40,6 +40,7 @@ const SKILLS = "0x00000000000000000000000000000000006b1a02";
 const VOTES = "0x00000000000000000000000000000000006b1a03";
 const MACHINE = "0x1f9840a85d5af5bf1d1762f925bdaddc4201f984";
 const HPKE = `0x${"ab".repeat(32)}` as const;
+const USED_RECEIPT = `0x${"9a".repeat(32)}` as const;
 
 /** A relay that answers eth_call from a table of (to, function) → result. */
 function fakeRelay(handler: (to: string, data: Hex) => Hex | null): FetchLike {
@@ -111,7 +112,19 @@ describe("chain reads over JSON-RPC", () => {
       }
       return encodeFunctionResult({ abi: SKILL_REGISTRY_ABI, functionName: "get", result: skillStruct(2) });
     }
+    if (to === VOTES) {
+      // Only `isUsed` answers (it also asks the deployments this one replaces): `used` would revert here.
+      const call = decodeFunctionData({ abi: RECEIPT_VOTES_ABI, data });
+      if (call.functionName !== "isUsed") return null;
+      return encodeFunctionResult({ abi: RECEIPT_VOTES_ABI, functionName: "isUsed", result: call.args[0] === USED_RECEIPT });
+    }
     return null;
+  });
+
+  it("asks ReceiptVotes.isUsed whether a receipt has voted, in any deployment", async () => {
+    const r = reads(relay);
+    expect(await r.receiptUsed(USED_RECEIPT)).toBe(true);
+    expect(await r.receiptUsed(`0x${"cd".repeat(32)}`)).toBe(false);
   });
 
   it("reads admissions and the admitted HPKE key", async () => {

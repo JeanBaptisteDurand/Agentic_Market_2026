@@ -4,6 +4,7 @@ pragma solidity ^0.8.28;
 import {Script, console} from "forge-std/Script.sol";
 import {EnclaveRegistry} from "../src/EnclaveRegistry.sol";
 import {Deployments} from "./Deployments.sol";
+import {HederaTestnet} from "./HederaTestnet.sol";
 
 /// @notice Platform setup after test S3: allows the production system image (dstack 0.6.6) and one software image
 /// for one role. Run once per role and per VM size (RTMR0 depends on the size).
@@ -15,6 +16,7 @@ import {Deployments} from "./Deployments.sol";
 /// must be the one the verifier built and approved in SkillRegistry (I13), or the call reverts.
 contract AllowImage is Script {
     function run() external returns (bytes32 osId, bytes32 imageId) {
+        HederaTestnet.requireTestnet();
         address registryAddress = vm.envOr("ENCLAVE_REGISTRY_ADDRESS", address(0));
         if (registryAddress == address(0)) registryAddress = Deployments.contractAddress(vm, "EnclaveRegistry");
         EnclaveRegistry registry = EnclaveRegistry(registryAddress);

@@ -48,10 +48,14 @@ describe("docs/contracts test vectors", () => {
       ],
       topUpToken: sdk.HEDERA_TESTNET_EXTERNAL.usdc.tokenId,
       topUpDailyCap: 400_000n,
-      recipients: [sdk.HEDERA_TESTNET_EXTERNAL.saucerswap.swapRouterV2.address, sdk.HEDERA_TESTNET_EXTERNAL.saucerswap.routerV1.address],
+      recipients: [],
       routerV2: sdk.HEDERA_TESTNET_EXTERNAL.saucerswap.swapRouterV2.address,
       routerV1: sdk.HEDERA_TESTNET_EXTERNAL.saucerswap.routerV1.address,
       endsAt: new Date("2026-12-11T00:00:00Z"),
+      swapRoutes: [
+        { venue: "V2", path: sdk.swapPathV2([sdk.HEDERA_TESTNET_EXTERNAL.saucerUsdc.tokenId, sdk.WHBAR_TOKEN_ID], [3000]) },
+        { venue: "V1", path: sdk.swapPathV1([sdk.HEDERA_TESTNET_EXTERNAL.saucerUsdc.tokenId, sdk.WHBAR_TOKEN_ID]) },
+      ],
     });
     const page = read("hcs-messages.md");
     expect(page).toContain(sdk.canonicalRulesJson(rules));
