@@ -1,10 +1,12 @@
+import { keccak256, toBytes } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";
-import { toLongZeroAddress } from "@am/sdk";
+import { buildBirthCertificate, signBirthCertificate, templateHash, toLongZeroAddress } from "@am/sdk";
 import { AgentDetailSchema, FleetResponseSchema, TemplatesResponseSchema, agentGroup } from "@am/sdk";
 import { ABIS } from "../src/events.ts";
 import { OwnersResponseSchema } from "../src/schemas.ts";
-import { hashscanLinksOk, start, strings } from "./helpers.ts";
-import { ID, KEYS, NOW, RULES_HASH, VAULT_ADDRESS, ts } from "./world.ts";
+import { hashscanLinksOk, start, strings, type Started } from "./helpers.ts";
+import { ID, KEYS, NOW, RULES_HASH, RULES_TEXT, VAULT_ADDRESS, ts } from "./world.ts";
 
 const vault = { id: ID.vault, address: VAULT_ADDRESS };
 
@@ -197,6 +199,58 @@ describe("the 7 states, from public data (spec S7 § 5)", () => {
     // Still running, but "to check": the sdk's group rule puts it first in the panel.
     expect(agent.state).toBe("running");
     expect(agentGroup(agent.state, agent.alerts)).toBe("to-check");
+  });
+});
+
+/** A second agent of the demo owner, `dca-2`, in its own vault; its journal may start with something else than `born`. */
+async function addSecondAgent(s: Started, options: { junkFirst: boolean; signer?: ReturnType<typeof privateKeyToAccount> }): Promise<void> {
+  const m = s.world.mirror;
+  const agentKey = privateKeyToAccount(keccak256(toBytes("sealcell indexer test: dca-2")));
+  const vault2 = { id: "0.0.7019610", address: "0x2222222222222222222222222222222222222222" };
+  const created = NOW - 5000;
+  m.addContract(vault2.id, vault2.address);
+  m.addAccount("0.0.7019611", agentKey.address, ts(created + 50), 2_000_000_000n);
+  m.addEvent({ id: ID.factory, address: toLongZeroAddress(ID.factory) }, ABIS.AgentVaultFactory, "VaultCreated", { owner: KEYS.owner.address, vault: vault2.address, rulesHash: RULES_HASH }, ts(created));
+  m.addEvent(vault2, ABIS.AgentVault, "RulesHashSet", { rulesHash: RULES_HASH }, ts(created));
+  const bornAt = created + 100;
+  m.addEvent(vault2, ABIS.AgentVault, "AgentRegistered", { agent: agentKey.address, host: KEYS.host.address, templateHash: templateHash("smart-dca-plus"), rulesHash: RULES_HASH, bornAt: BigInt(bornAt) }, ts(created + 400));
+  m.addTopicCreation("0.0.7019612", ID.owner, ts(created + 20));
+  m.addMessage("0.0.7019612", { v: 1, type: "set-rules", rulesJson: RULES_TEXT, rulesHash: RULES_HASH }, ts(created + 21), ID.owner);
+  m.addTopicCreation("0.0.7019613", "0.0.7019611", ts(created + 200));
+  const certificate = await signBirthCertificate(
+    buildBirthCertificate({ agent: agentKey.address, owner: KEYS.owner.address, templateId: "smart-dca-plus", rulesHash: RULES_HASH, vault: vault2.address, bornAt }),
+    options.signer ?? KEYS.host,
+  );
+  if (options.junkFirst) m.addMessage("0.0.7019613", { v: 1, type: "decision", hello: "not a journal message" }, ts(created + 250), "0.0.7019611");
+  m.addMessage("0.0.7019613", { v: 1, type: "born", name: "dca-2", template: "smart-dca-plus", aiModel: null, turnSeconds: 3600, certificate, erc8004AgentId: null }, ts(created + 300), "0.0.7019611");
+  m.addMessage("0.0.7019613", { v: 1, type: "decision", turn: 1, decision: "skip", amount: null, tokenId: null, venue: null, reason: "Price above its average.", aiModel: null, aiReceiptHash: null, data: {} }, ts(NOW - 60), "0.0.7019611");
+}
+
+describe("the birth certificate (the journal must start with a verified born)", () => {
+  it("serves a second agent whose journal starts with its born message", async () => {
+    const s = await start();
+    await addSecondAgent(s, { junkFirst: false });
+    await s.indexer.refresh();
+    const fleet = FleetResponseSchema.parse((await s.get(`/api/fleet?owner=${ID.owner}`)).json);
+    expect(fleet.agents.map((a) => a.name).sort()).toEqual(["dca-1", "dca-2"]);
+  });
+
+  it("skips an agent whose first journal message is not a valid born, even with a born later", async () => {
+    const s = await start();
+    await addSecondAgent(s, { junkFirst: true });
+    await s.indexer.refresh();
+    const fleet = FleetResponseSchema.parse((await s.get(`/api/fleet?owner=${ID.owner}`)).json);
+    expect(fleet.agents.map((a) => a.name)).toEqual(["dca-1"]);
+    expect(s.indexer.snapshot?.issues.some((i) => i.includes("does not start with a valid born message"))).toBe(true);
+  });
+
+  it("skips an agent whose certificate another key signed", async () => {
+    const s = await start();
+    await addSecondAgent(s, { junkFirst: false, signer: KEYS.creator });
+    await s.indexer.refresh();
+    const fleet = FleetResponseSchema.parse((await s.get(`/api/fleet?owner=${ID.owner}`)).json);
+    expect(fleet.agents.map((a) => a.name)).toEqual(["dca-1"]);
+    expect(s.indexer.snapshot?.issues.some((i) => i.includes("not signed by its registered host"))).toBe(true);
   });
 });
 

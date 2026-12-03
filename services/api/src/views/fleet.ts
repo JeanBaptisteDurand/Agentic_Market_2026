@@ -295,9 +295,11 @@ export function buildFleet(input: FleetInput): FleetBuild {
     }
     agentOwners.set(a.account, vault.ownerAccount);
     const { entries, invalid } = parseJournal(a.journal);
-    const bornEntry = entries.find((e) => e.msg.type === "born");
+    // `born` is always the journal's first message (hcs-messages.md); a born found later is not trusted.
+    const first = a.journal[0];
+    const bornEntry = first && entries[0]?.m === first ? entries[0] : undefined;
     if (!bornEntry || bornEntry.msg.type !== "born") {
-      issues.push(`${label}: its journal ${a.journalTopic} has no born message`);
+      issues.push(`${label}: its journal ${a.journalTopic} does not start with a valid born message`);
       continue;
     }
     const born = bornEntry.msg;
@@ -306,8 +308,12 @@ export function buildFleet(input: FleetInput): FleetBuild {
       issues.push(`${label}: its birth certificate names another agent, vault or owner`);
       continue;
     }
-    if (a.certificateOk === false) {
-      issues.push(`${label}: its birth certificate is not signed by its registered host`);
+    if (a.certificateOk !== true) {
+      issues.push(
+        a.certificateOk === false
+          ? `${label}: its birth certificate is not signed by its registered host`
+          : `${label}: its birth certificate is not verified yet`,
+      );
       continue;
     }
     if (!a.ordersTopic) {
@@ -552,8 +558,9 @@ function buildAgent(
 
 const HOST_STATUS_WORDS: Record<string, string> = { revoked: "revoked", expired: "expired", "image-withdrawn": "withdrawn: its image is no longer allowed" };
 
+/** The `born` message: the journal's first (checked by `buildFleet` before it builds the agent). */
 function bornEntry(entries: Entry[]): Entry | undefined {
-  return entries.find((e) => e.msg.type === "born");
+  return entries[0]?.msg.type === "born" ? entries[0] : undefined;
 }
 
 function alertOf(
