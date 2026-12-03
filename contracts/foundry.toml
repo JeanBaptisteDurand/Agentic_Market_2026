@@ -1,0 +1,35 @@
+# Foundry project for the Hedera testnet contracts (spec S1).
+# Dependencies come from Soldeer and stay out of git: run `forge soldeer install` once.
+
+[profile.default]
+src = "src"
+test = "test"
+script = "script"
+out = "out"
+cache_path = "cache"
+libs = ["dependencies"]
+solc_version = "0.8.30"
+# Hedera's EVM (Besu) is at Pectra level; we target Cancun to stay conservative.
+evm_version = "cancun"
+optimizer = true
+optimizer_runs = 200
+bytecode_hash = "none"
+
+[fuzz]
+runs = 256
+
+[soldeer]
+remappings_generate = false
+remappings_regenerate = false
+remappings_version = false
+remappings_location = "txt"
+recursive_deps = false
+
+[dependencies]
+forge-std = "1.12.0"
+"@openzeppelin-contracts" = "5.5.0"
+
+[lint]
+# Readable keccak256(abi.encode…) is kept on purpose; the gas saved by assembly is not worth it here.
+# Public immutables keep readable getter names (owner(), registry()) for the TypeScript side.
+exclude_lints = ["asm-keccak256", "screaming-snake-case-immutable"]
