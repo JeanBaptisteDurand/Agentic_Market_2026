@@ -8,7 +8,7 @@ import { expect, test } from 'claude-code/testing'
 import { OWNER, SEVEN, THREE, TX, apiAgent, fleet, fleetList, fleetUrl, minutes } from './fixtures'
 import { install, json, nextTick, start } from './harness'
 
-const withDca1 = (more: { [key: string]: unknown }): unknown[] =>
+const withDca1 = (more: { [key: string]: unknown }): { [key: string]: unknown }[] =>
   THREE.map(agent => (agent.name === 'dca-1' ? { ...agent, ...more } : agent))
 
 test('the first read is quiet; a new journal message then makes a toast', async ($, on) => {

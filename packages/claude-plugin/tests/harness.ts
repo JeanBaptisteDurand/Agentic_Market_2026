@@ -27,6 +27,8 @@ export type World = {
   /** Whether an opened pane is placed (false: a narrow terminal, for a pane the mod opens by itself). */
   isOpenPlaced: boolean
   notify: 'sent' | 'no-surface'
+  /** What the module's store holds at the start (`$.store`, kept across sessions). */
+  store: { [key: string]: unknown }
 }
 
 export type Recorded = {
@@ -54,11 +56,12 @@ export function install(
     isPaneShown: true,
     isOpenPlaced: true,
     notify: 'sent',
+    store: {},
     ...partial,
   }
   const calls: Recorded = { mcp: [], fetches: [], toasts: [], notifies: [], statuses: [], fills: [], opens: [] }
   const clock = mock.clock(on, { now: NOW })
-  mock.store(on)
+  mock.store(on, world.store)
 
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', (_, e) => ({ value: { command: e.name } }))
