@@ -1,0 +1,35 @@
+{
+  "name": "@am/web",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "The site: proofs, the store, the agents' books and the agent page for judges (spec S4 § 1).",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@am/api": "workspace:*",
+    "@am/sdk": "workspace:*",
+    "@fontsource-variable/atkinson-hyperlegible-mono": "5.3.0",
+    "@fontsource-variable/atkinson-hyperlegible-next": "5.3.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "viem": "2.58.8",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "happy-dom": "21.0.4",
+    "tailwindcss": "4.3.5",
+    "vite": "8.4.1"
+  }
+}

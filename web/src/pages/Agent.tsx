@@ -1,0 +1,297 @@
+/**
+ * The agent page: the panel of Claude Code for a judge without Claude Code (spec S4 § 1, spec S7
+ * § 4). Read-only, no wallet: the state, the day's spend against the caps, the last action, the
+ * journal with its filtered reasons, the refusals, the vault's rules and their hash, the verified
+ * host. Refreshed every 15 s, like the panel.
+ */
+import { EntityIdSchema, filterReason, fromLongZeroAddress, hashscanAccountUrl, type AgentDetail, type VaultRules } from "@am/sdk";
+import { Badge, Facts, Freshness, Gate, Hash, HashscanLink, Id, Meter, Notice, PageTitle, Section, StateBadge, Unavailable, When } from "../components/ui.tsx";
+import { useApi, usePolled } from "../hooks.ts";
+import { ratio, utc } from "../lib/format.ts";
+import { Link } from "../router.tsx";
+
+const TOKEN_NAMES: Record<string, string> = {
+  "0.0.5449": "USDC (SaucerSwap test, for swaps)",
+  "0.0.429274": "USDC (Circle, for AI decisions and payments)",
+  "0.0.15058": "WHBAR",
+};
+
+const tokenName = (tokenId: string, symbol: string): string => TOKEN_NAMES[tokenId] ?? `${symbol} (${tokenId})`;
+
+export function AgentPage({ name, owner }: { name: string; owner: string | null }) {
+  const api = useApi();
+  const validOwner = owner !== null && EntityIdSchema.safeParse(owner).success;
+  const polled = usePolled(
+    () => (validOwner ? api.agent(name, owner!) : Promise.resolve({ kind: "failed" as const, message: "Give the owner's account in the address: ?owner=0.0.1234." })),
+    `agent-${name}-${owner}`,
+  );
+  if (!validOwner) {
+    return (
+      <div>
+        <PageTitle>{name}</PageTitle>
+        <Unavailable result={{ kind: "failed", message: "This page needs the owner's account: add ?owner=0.0.1234 to its address, or open it from the agents page." }} what="this agent" />
+      </div>
+    );
+  }
+  return (
+    <Gate polled={polled} what="this agent">
+      {(detail) => <AgentView detail={detail} />}
+    </Gate>
+  );
+}
+
+export function AgentView({ detail: a }: { detail: AgentDetail }) {
+  const rulesMatch = a.rulesHash !== null && a.policyHash != null ? a.rulesHash === a.policyHash : null;
+  return (
+    <div>
+      <PageTitle
+        lead={
+          <>
+            {a.template}
+            {a.aiModel ? <>, its decisions taken by {a.aiModel} in a sealed machine</> : null}. Owner <Id value={a.owner} href={hashscanAccountUrl(a.owner)} />.
+          </>
+        }
+      >
+        <span className="font-mono">{a.name}</span>
+      </PageTitle>
+
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <StateBadge state={a.state} />
+        <span>
+          since <When iso={a.stateSince} />
+        </span>
+        {a.pausedBy ? <span className="text-muted">paused by {a.pausedBy === "sentinel" ? "the Sentinel" : "its owner"}</span> : null}
+        {a.nextTurn ? (
+          <span className="text-muted">
+            next turn <When iso={a.nextTurn} relativeOnly />
+          </span>
+        ) : null}
+      </div>
+      <div className="mt-3">
+        <Freshness updatedAt={a.updatedAt} source={a.source} />
+      </div>
+      <p className="mt-3 max-w-[70ch] text-sm text-muted">
+        Read-only: public data from Hedera, no wallet. Only the owner can pause, stop or top up this agent, from Claude Code; the vault and the network cap every spend anyway.{" "}
+        <Link to={`/agents?owner=${a.owner}`}>The owner's other agents</Link>
+      </p>
+
+      {a.alerts.length > 0 ? (
+        <div className="mt-6 space-y-2">
+          {a.alerts.map((alert, i) => (
+            <Notice key={i} tone={alert.isTest ? "neutral" : "refused"}>
+              <span className="font-semibold">{alert.text}</span>
+              {alert.at ? (
+                <span className="text-muted">
+                  {" "}
+                  (<When iso={alert.at} relativeOnly />)
+                </span>
+              ) : null}
+              {alert.link ? (
+                <>
+                  {" "}
+                  <HashscanLink href={alert.link}>on HashScan</HashscanLink>
+                </>
+              ) : null}
+            </Notice>
+          ))}
+        </div>
+      ) : null}
+
+      <div className="mt-10 grid gap-x-12 gap-y-2 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+        <div className="min-w-0">
+          <Section title="Today's spend against its caps" aside="the vault's rolling 24 h">
+            {a.budget ? (
+              <div className="space-y-5">
+                {a.budget.tokens.map((t) => (
+                  <div key={t.tokenId}>
+                    <p className="mb-1 text-sm font-semibold">{tokenName(t.tokenId, t.symbol)}</p>
+                    <Meter spent={t.spentToday} cap={t.dailyCap} ratio={ratio(t.spentToday, t.dailyCap)} unit={t.symbol} />
+                    <p className="tabular mt-1 flex flex-wrap gap-x-5 text-sm text-muted">
+                      <span>At most {t.maxPerOperation} per operation</span>
+                      <span>{t.allowanceLeft !== null ? `${t.allowanceLeft} left in the owner's allowance` : "Allowance not read yet"}</span>
+                    </p>
+                  </div>
+                ))}
+                {a.budget.aiSpentToday !== null && a.budget.topUpDailyCap !== null ? (
+                  <div>
+                    <p className="mb-1 text-sm font-semibold">AI decisions (bought with the top-up)</p>
+                    <Meter spent={a.budget.aiSpentToday} cap={a.budget.topUpDailyCap} ratio={ratio(a.budget.aiSpentToday, a.budget.topUpDailyCap)} unit="USDC" />
+                  </div>
+                ) : null}
+                <p className="tabular text-sm">
+                  <span className="font-semibold">{a.budget.hbarBalance} HBAR</span> <span className="text-muted">on its account for network fees</span>
+                </p>
+              </div>
+            ) : (
+              <p className="text-muted">Its budget is not read yet.</p>
+            )}
+          </Section>
+
+          <Section title="Last action">
+            {a.lastAction ? (
+              <p className={a.lastAction.isRefusal ? "text-refused" : ""}>
+                <span className="font-semibold">{a.lastAction.text}</span>
+                {a.lastAction.isTest ? (
+                  <>
+                    {" "}
+                    <Badge tone="quiet">test</Badge>
+                  </>
+                ) : null}{" "}
+                <span className="text-muted">
+                  <When iso={a.lastAction.at} relativeOnly />
+                </span>{" "}
+                {a.lastAction.link ? <HashscanLink href={a.lastAction.link}>on HashScan</HashscanLink> : null}
+              </p>
+            ) : (
+              <p className="text-muted">No action yet.</p>
+            )}
+          </Section>
+
+          <Section title="Journal" aside={a.links.journal ? <HashscanLink href={a.links.journal}>The whole journal on HashScan</HashscanLink> : null}>
+            <ol className="m-0 list-none divide-y divide-rule p-0">
+              {a.journal.map((row) => (
+                <li key={`${row.sequence ?? row.at}-${row.decision}`} className="py-3">
+                  <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                    <span className={`font-semibold ${row.isRefusal ? "text-refused" : ""}`}>{row.decision}</span>
+                    {row.isRefusal ? <Badge tone="refused">Refused</Badge> : null}
+                    {row.isTest ? <Badge tone="quiet">test</Badge> : null}
+                    {row.aiModel ? <Badge tone="neutral">AI decision ({row.aiModel})</Badge> : null}
+                  </div>
+                  {row.reason ? (
+                    <p className="mt-1 max-w-[70ch] text-[0.95rem] text-muted">
+                      <span className="sr-only">Reason: </span>
+                      {filterReason(row.reason).text}
+                    </p>
+                  ) : null}
+                  <p className="mt-1 text-sm text-muted">
+                    <time dateTime={row.at}>{utc(row.at)}</time> {row.link ? <HashscanLink href={row.link}>on HashScan</HashscanLink> : null}
+                  </p>
+                </li>
+              ))}
+            </ol>
+            {a.journal.length === 0 ? <p className="text-muted">The journal is empty.</p> : null}
+            <p className="mt-3 text-sm text-muted">The 20 newest entries. A reason is written by the agent's AI from market data, filtered before it is stored and again here, and shown for reading only.</p>
+          </Section>
+
+          {a.refusals.length > 0 ? (
+            <Section title="Refusals" aside="a refusal is good news: the rule held">
+              <ul className="m-0 list-none space-y-2 p-0">
+                {a.refusals.map((r, i) => (
+                  <li key={i} className="text-refused">
+                    <span className="font-semibold">{r.text}</span> {r.isTest ? <Badge tone="quiet">test</Badge> : null}{" "}
+                    <span className="text-muted">
+                      <When iso={r.at} relativeOnly />
+                    </span>{" "}
+                    {r.link ? <HashscanLink href={r.link}>on HashScan</HashscanLink> : null}
+                  </li>
+                ))}
+              </ul>
+            </Section>
+          ) : null}
+
+          {a.approvals.length > 0 ? (
+            <Section title="Waiting for the owner's approval">
+              <ul className="m-0 list-none space-y-2 p-0">
+                {a.approvals.map((x) => (
+                  <li key={x.id}>
+                    Request {x.id}: <span className="tabular font-semibold">{x.amount} {x.symbol}</span>, {x.status ?? "pending"}, until <When iso={x.expiresAt} relativeOnly />
+                  </li>
+                ))}
+              </ul>
+            </Section>
+          ) : null}
+        </div>
+
+        <aside className="min-w-0">
+          <Section title="Its rules">
+            {a.rules ? <RulesView rules={a.rules} /> : <p className="text-muted">No rules published.</p>}
+            <div className="mt-4 text-sm">
+              <p className="font-semibold">Rules hash</p>
+              {a.rulesHash ? <Hash value={a.rulesHash} full copy /> : <span className="text-muted">not published</span>}
+              <p className="mt-1">
+                {rulesMatch === true ? (
+                  <Badge tone="seal">The vault's policyOf() returns the same hash</Badge>
+                ) : rulesMatch === false ? (
+                  <Badge tone="refused">Different from the vault's policyOf()</Badge>
+                ) : (
+                  <span className="text-muted">The vault's hash is not read yet.</span>
+                )}
+              </p>
+            </div>
+          </Section>
+
+          <Section title="Where it runs">
+            {a.host ? (
+              <Facts
+                items={[
+                  ["Host", <Id value={a.host.account} href={hashscanAccountUrl(a.host.account)} />],
+                  ["Verified", a.host.admissionLink ? <HashscanLink href={a.host.admissionLink}>Admission on HashScan</HashscanLink> : "yes"],
+                  a.host.expiresAt ? ["Admission ends", <When iso={a.host.expiresAt} />] : null,
+                ]}
+              />
+            ) : (
+              <p className="text-muted">Its host machine is not admitted on Hedera now.</p>
+            )}
+          </Section>
+
+          <Section title="On Hedera">
+            <Facts
+              items={[
+                ["Agent account", <Id value={a.account} href={hashscanAccountUrl(a.account)} />],
+                ["Vault", a.vault ? <Id value={a.vault} href={a.links.vault} /> : <span className="text-muted">none</span>],
+                ["Journal topic", <Id value={a.journalTopic} href={a.links.journal ?? null} />],
+                ["Orders topic", <Id value={a.ordersTopic} href={a.links.orders} />],
+                ["ERC-8004 identity", a.erc8004AgentId ? <><span className="font-mono">{a.erc8004AgentId}</span> {a.links.identity ? <HashscanLink href={a.links.identity}>registry</HashscanLink> : null}</> : <span className="text-muted">not registered</span>],
+                ["Stopped", a.isStopped ? "yes" : "no"],
+              ]}
+            />
+          </Section>
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+function units(value: number, decimals = 6): string {
+  const whole = Math.trunc(value / 10 ** decimals);
+  const frac = String(value % 10 ** decimals).padStart(decimals, "0").replace(/0+$/, "").padEnd(2, "0");
+  return `${whole}.${frac}`;
+}
+
+function addressName(address: string): string {
+  const named: Record<string, string> = {
+    "0x0000000000000000000000000000000000159398": "SaucerSwap V2 router",
+    "0x0000000000000000000000000000000000004b40": "SaucerSwap V1 router",
+  };
+  if (named[address.toLowerCase()]) return named[address.toLowerCase()]!;
+  try {
+    return fromLongZeroAddress(address) ?? address;
+  } catch {
+    return address;
+  }
+}
+
+function RulesView({ rules }: { rules: VaultRules }) {
+  return (
+    <div className="space-y-3 text-[0.95rem]">
+      <ul className="m-0 list-none space-y-1 p-0">
+        {rules.tokens.map((t) => {
+          const id = fromLongZeroAddress(t.token) ?? t.token;
+          return (
+            <li key={t.token} className="tabular">
+              <span className="font-semibold">{TOKEN_NAMES[id] ?? id}</span>: at most {units(t.dailyCap, id === "0.0.15058" ? 8 : 6)} a day, {units(t.maxPerOp, id === "0.0.15058" ? 8 : 6)} per operation
+            </li>
+          );
+        })}
+      </ul>
+      <p className="tabular">Top-up for AI decisions: at most {units(rules.topUpDailyCap)} USDC a day.</p>
+      <p>
+        May pay only: {rules.recipients.map(addressName).join(", ")}.
+      </p>
+      <p>
+        Ends <When iso={new Date(rules.endsAt * 1000).toISOString()} />.
+      </p>
+      <p>{rules.guardian === "0x0000000000000000000000000000000000000000" ? "No Sentinel can pause it." : <>Its Sentinel <span className="font-mono">{rules.guardian}</span> can pause it, and do nothing else.</>}</p>
+    </div>
+  );
+}
