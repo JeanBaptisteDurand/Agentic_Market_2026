@@ -1,12 +1,18 @@
 /**
  * The machines and their proofs (spec S4 § 1, "Proofs"), from `EnclaveRegistry`'s events and
  * the `machines` topic: one entry per (key, role), its latest admission, and whether it is
- * verified now (admitted, not expired, not revoked, its image still allowed).
+ * verified now, as `EnclaveRegistry.isAdmittedRoleId` decides it: admitted, not expired, not
+ * revoked, its image and its system image still allowed, and neither disallowed since the
+ * admission (the contract's image and OS epochs: a disallow then a re-allow ends an admission).
+ *
+ * The operator is the one the platform or the key named (`OperatorSet`); the account that sent an
+ * admission (`EnclaveAdmitted.sender`) gets no right over the key and is not shown. A verdict
+ * withdrawn (`ValidationWithdrawn`) after its last answer is not shown.
  */
 import { MachinesTopicMessageSchema, hashscanContractUrl, hashscanTransactionUrl, isEntityId } from "@am/sdk";
 import { tsIso, type AccountInfo, type TopicMessage } from "../chain.ts";
 import type { ReadyContract } from "../deployments.ts";
-import { argAddress, argBigint, argBytes32, argNumber, argString, byChainOrder, type ChainEvent } from "../events.ts";
+import { argAddress, argBigint, argBytes32, argNumber, argObject, argString, byChainOrder, type ChainEvent } from "../events.ts";
 import { HBAR_DECIMALS, fmtAmount, unixToIso } from "../format.ts";
 import type { Machine, MachinesResponse, MachineStatus } from "../schemas.ts";
 
@@ -26,60 +32,142 @@ export type MachinesInput = {
   ledgerTopics: ReadonlyMap<string, string>;
   /** Account → HBAR balance, tinybars. */
   balances: ReadonlyMap<string, bigint>;
+  /**
+   * `<skill id>|<imageId>` of every image a `verified` or `flagged` version of the skill names
+   * (`SkillRegistry.approvedImageCount` ≠ 0, I13 live); null when `SkillRegistry` is not read.
+   */
+  skillImages: ReadonlySet<string> | null;
 };
 
-type Admission = { event: ChainEvent; key: `0x${string}`; role: string; imageId: `0x${string}`; expiresAt: number; route: number; operator: `0x${string}` };
+/** `SkillRegistry.Status`: `Verified` and `Flagged` keep an image approved (I13). */
+const APPROVED_SKILL_STATUSES = new Set([2, 3]);
+
+/** The skill images approved now, from `SkillRegistry`'s events (see `MachinesInput.skillImages`). */
+export function approvedSkillImages(events: readonly ChainEvent[]): Set<string> {
+  const versions = new Map<string, { imageId: `0x${string}`; status: number }>();
+  for (const e of events) {
+    try {
+      if (e.name === "SkillPublished") {
+        const p = argObject(e, "publication");
+        versions.set(`${argString(p, "id")}@${argString(p, "version")}`, { imageId: argBytes32(p, "imageId"), status: 1 });
+      } else if (e.name === "SkillStatusChanged") {
+        const v = versions.get(`${argString(e, "id")}@${argString(e, "version")}`);
+        if (v) v.status = argNumber(e, "status");
+      }
+    } catch {
+      // skipped
+    }
+  }
+  const approved = new Set<string>();
+  for (const [key, v] of versions) if (APPROVED_SKILL_STATUSES.has(v.status)) approved.add(`${key.slice(0, key.indexOf("@"))}|${v.imageId}`);
+  return approved;
+}
+
+type Admission = {
+  event: ChainEvent;
+  key: `0x${string}`;
+  role: string;
+  imageId: `0x${string}`;
+  expiresAt: number;
+  route: number;
+  /** How many times its image (for its role) and its image's system image had been disallowed. */
+  imageEpoch: number;
+  osEpoch: number;
+};
+
+const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 
 const ROLE_ORDER = (role: string): number => (role === "inference" ? 0 : role === "fleet-host" ? 1 : role === "verifier" ? 3 : 2);
 
 export function buildMachines(input: MachinesInput): MachinesResponse {
   const images = new Map<string, { allowed: boolean; composeHash: `0x${string}` | null; osId: `0x${string}` | null }>();
+  /** `EnclaveRegistry.osOfImage`: keyed by the image alone. */
+  const osOfImage = new Map<string, `0x${string}`>();
+  const osAllowed = new Map<string, boolean>();
+  const imageEpochs = new Map<string, number>();
+  const osEpochs = new Map<string, number>();
   const revokedAt = new Map<string, ChainEvent>();
   const admissions = new Map<string, Admission[]>();
-  const verdicts = new Map<string, ChainEvent>();
+  const operators = new Map<string, `0x${string}` | null>();
+  /** requestHash → its last answer, or null once withdrawn after it. */
+  const answers = new Map<string, ChainEvent | null>();
 
   for (const e of input.events) {
     try {
       switch (e.name) {
+        case "OsAllowed":
+          osAllowed.set(argBytes32(e, "osId"), true);
+          break;
+        case "OsDisallowed": {
+          const osId = argBytes32(e, "osId");
+          osAllowed.set(osId, false);
+          osEpochs.set(osId, (osEpochs.get(osId) ?? 0) + 1);
+          break;
+        }
         case "ImageAllowed": {
-          images.set(`${argString(e, "role")}|${argBytes32(e, "imageId")}`, {
-            allowed: true,
-            composeHash: argBytes32(e, "composeHash"),
-            osId: argBytes32(e, "osId"),
-          });
+          const imageId = argBytes32(e, "imageId");
+          const osId = argBytes32(e, "osId");
+          images.set(`${argString(e, "role")}|${imageId}`, { allowed: true, composeHash: argBytes32(e, "composeHash"), osId });
+          osOfImage.set(imageId, osId);
           break;
         }
         case "ImageDisallowed": {
           const k = `${argString(e, "role")}|${argBytes32(e, "imageId")}`;
           const prev = images.get(k);
           images.set(k, { allowed: false, composeHash: prev?.composeHash ?? null, osId: prev?.osId ?? null });
+          imageEpochs.set(k, (imageEpochs.get(k) ?? 0) + 1);
           break;
         }
         case "EnclaveRevoked":
           revokedAt.set(argAddress(e, "key"), e);
           break;
+        case "OperatorSet": {
+          const operator = argAddress(e, "operator");
+          operators.set(argAddress(e, "key"), operator === ZERO_ADDRESS ? null : operator);
+          break;
+        }
         case "EnclaveAdmitted": {
+          const role = argString(e, "role");
+          const imageId = argBytes32(e, "imageId");
+          const osId = osOfImage.get(imageId);
           const a: Admission = {
             event: e,
             key: argAddress(e, "key"),
-            role: argString(e, "role"),
-            imageId: argBytes32(e, "imageId"),
+            role,
+            imageId,
             expiresAt: argNumber(e, "expiresAt"),
             route: argNumber(e, "route"),
-            operator: argAddress(e, "operator"),
+            imageEpoch: imageEpochs.get(`${role}|${imageId}`) ?? 0,
+            osEpoch: osId ? (osEpochs.get(osId) ?? 0) : 0,
           };
           const k = `${a.key}|${a.role}`;
           admissions.set(k, [...(admissions.get(k) ?? []), a]);
           break;
         }
         case "ValidationAnswered":
-          verdicts.set(`${argAddress(e, "key")}|${argString(e, "role")}`, e);
+          answers.set(argBytes32(e, "requestHash"), e);
+          break;
+        case "ValidationWithdrawn":
+          answers.set(argBytes32(e, "requestHash"), null);
           break;
         default:
           break;
       }
     } catch {
       // An event with an unexpected shape is skipped (a newer contract version).
+    }
+  }
+
+  // The latest verdict still standing for each (key, role).
+  const verdicts = new Map<string, ChainEvent>();
+  for (const e of answers.values()) {
+    if (!e) continue;
+    try {
+      const k = `${argAddress(e, "key")}|${argString(e, "role")}`;
+      const prev = verdicts.get(k);
+      if (!prev || byChainOrder(e, prev) > 0) verdicts.set(k, e);
+    } catch {
+      // skipped
     }
   }
 
@@ -102,8 +190,18 @@ export function buildMachines(input: MachinesInput): MachinesResponse {
     const image = images.get(`${latest.role}|${latest.imageId}`);
     const revoked = revokedAt.get(latest.key);
     let status: MachineStatus;
-    if (revoked && byChainOrder(revoked, latest.event) > 0) status = "revoked";
-    else if (image && !image.allowed) status = "image-withdrawn";
+    const osId = osOfImage.get(latest.imageId);
+    const imageWithdrawn =
+      !image ||
+      !image.allowed ||
+      osId === undefined ||
+      osAllowed.get(osId) !== true ||
+      (imageEpochs.get(`${latest.role}|${latest.imageId}`) ?? 0) !== latest.imageEpoch ||
+      (osId ? (osEpochs.get(osId) ?? 0) : 0) !== latest.osEpoch ||
+      (latest.role.startsWith("skill:") && input.skillImages !== null && !input.skillImages.has(`${latest.role.slice(6)}|${latest.imageId}`));
+    // A revocation is for good (`isRevoked`), whatever came after it.
+    if (revoked) status = "revoked";
+    else if (imageWithdrawn) status = "image-withdrawn";
     else if (latest.expiresAt <= input.now) status = "expired";
     else status = "verified";
     const account = input.accounts.get(latest.key) ?? null;
@@ -134,7 +232,7 @@ export function buildMachines(input: MachinesInput): MachinesResponse {
       osId: image?.osId ?? null,
       systemImage: proof?.osImage ?? null,
       vmSize: proof?.vmSize ?? null,
-      operator: latest.operator === "0x0000000000000000000000000000000000000000" ? null : latest.operator,
+      operator: operators.get(latest.key) ?? null,
       proof:
         proof && input.machinesTopic && isEntityId(input.machinesTopic)
           ? { topic: input.machinesTopic, sequence: proof.sequence, link: hashscanTransactionUrl(proof.timestamp) }

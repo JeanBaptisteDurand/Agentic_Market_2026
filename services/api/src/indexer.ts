@@ -66,7 +66,7 @@ import {
 import { mapLimit, messageOf } from "./util.ts";
 import { buildFleet, vaultState, type AgentInput, type FleetBuild, type VaultInput } from "./views/fleet.ts";
 import { buildFaucetGrants, buildLedgers, classificationSummary, type LedgerBuild } from "./views/ledger.ts";
-import { buildMachines } from "./views/machines.ts";
+import { approvedSkillImages, buildMachines } from "./views/machines.ts";
 import { buildSkills, type SkillsBuild } from "./views/skills.ts";
 
 export type Snapshot = {
@@ -263,6 +263,7 @@ export class Indexer implements IndexerView {
           accounts: machineAccounts,
           ledgerTopics,
           balances: this.balances,
+          skillImages: skillLogs ? approvedSkillImages(skillLogs.events) : null,
         })
       : null;
     if (machines) machines.machines = keepValid(machines.machines, MachineSchema, issues, "machine");
