@@ -14,7 +14,7 @@
 import { BRAND, HEDERA_TESTNET_EXTERNAL, formatUsdc, hashscanAccountUrl, hashscanTransactionUrl, isTransactionId } from "@am/sdk";
 import { configPath, envName, type ResolvedConfig } from "../config.ts";
 import { createExclusive } from "../secureFile.ts";
-import { ensureBridgeToken, ensureWallet, loadWalletSecret, readWalletInfo, setWalletAccountId, walletPath } from "../wallets.ts";
+import { ensureBridgeToken, ensureWallet, loadInitWallet, readWalletInfo, setWalletAccountId, walletPath } from "../wallets.ts";
 import { ASSISTANT_BIN, installCommands, installPanelModule, type PluginInstallResult } from "./claudePlugin.ts";
 import { detectVersion, type RunCommand, type Version } from "./exec.ts";
 import {
@@ -178,7 +178,7 @@ export async function runInit(deps: InitDeps, options: InitOptions = {}): Promis
         log("  The account is hollow and its funder is not known yet: run init again in a minute to complete it");
       } else {
         try {
-          const secret = await loadWalletSecret(config.configDir, "init");
+          const secret = await loadInitWallet(config.configDir);
           const { transactionId } = await deps.completeAccount({ accountId: state.account, privateKey: secret.privateKey, to });
           account = { state: "completed", transactionId };
           log(`  Account completed by its first transaction (1 tinybar)${isTransactionId(transactionId) ? `: ${hashscanTransactionUrl(transactionId)}` : ""}`);

@@ -88,10 +88,18 @@ describe("I15: a fleet spend needs the dialog's mandatory field", () => {
     const { deps } = await baseDeps();
     const unsupported = await connect(deps, null);
     expect(await unsupported.confirmer.confirmWithOutcome(TICK)).toBe("unsupported");
+    expect(await unsupported.confirmer.confirmAnswer(TICK)).toEqual({ confirmed: false, reason: "unsupported" });
     await unsupported.close();
     const declined = await connect(deps, { action: "decline" });
     expect(await declined.confirmer.confirmWithOutcome(TICK)).toBe("declined");
+    expect(await declined.confirmer.confirmAnswer(TICK)).toEqual({ confirmed: false, reason: "declined" });
     await declined.close();
+    const wrong = await connect(deps, { action: "accept", content: { confirm: false } });
+    expect(await wrong.confirmer.confirmAnswer(TICK)).toEqual({ confirmed: false, reason: "invalid" });
+    await wrong.close();
+    const right = await connect(deps, { action: "accept", content: { confirm: true } });
+    expect(await right.confirmer.confirmAnswer(TICK)).toEqual({ confirmed: true });
+    await right.close();
   });
 });
 
@@ -103,6 +111,7 @@ describe("the MCP server's tools", () => {
     expect(names).toEqual(expect.arrayContaining(["skill_search", "skill_add", "skill_run", "skill_rate", "wallet_status", "proofs", "store_publish"]));
     expect(session.fleetContext).toMatchObject({ configDir: config.configDir, apiBaseUrl: config.apiBaseUrl, mirrorNodeUrl: config.mirrorNodeUrl });
     expect(session.fleetContext.jsonRpcUrls).toEqual(["https://testnet.hashio.io/api", "https://296.rpc.thirdweb.com"]);
+    expect("deployments" in session.fleetContext).toBe(true); // read by the fleet tools of lane C
     const publish = await call(session.client, "store_publish", { folder: "." });
     expect(publish.isError).toBe(true);
     expect(publish.structured.error?.code).toBe("not-supported");

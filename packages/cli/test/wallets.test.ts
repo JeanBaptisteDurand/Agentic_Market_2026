@@ -115,6 +115,34 @@ describe("wallets", () => {
     await expect(importOwnerWallet(dir, "not a key", null)).rejects.toThrow(/secp256k1/);
   });
 
+  it("writes the fields the fleet tools read (version, accountId, keyType, privateKey)", async () => {
+    const dir = await tempDir();
+    await ensureWallet(dir, "owner", { newKey: () => testSecret("owner-format") });
+    await setWalletAccountId(dir, "owner", "0.0.7019100");
+    const file = JSON.parse(await readFile(walletPath(dir, "owner"), "utf8"));
+    expect(file).toMatchObject({ version: 1, accountId: "0.0.7019100", keyType: "ecdsa", privateKey: testSecret("owner-format") });
+  });
+
+  it("reads an owner file written in the fleet tools' format, ECDSA (hex or DER) or ED25519", async () => {
+    const dir = await tempDir();
+    const hex = testSecret("hand-written").slice(2);
+    await writeFile(walletPath(dir, "owner"), JSON.stringify({ version: 1, accountId: "0.0.7019100", keyType: "ecdsa", privateKey: `3030020100300706052b8104000a04220420${hex}` }), { mode: 0o600 });
+    const ecdsa = await loadWalletSecret(dir, "owner");
+    expect(ecdsa.privateKey).toBe(`0x${hex}`);
+    expect(ecdsa.accountId).toBe("0.0.7019100");
+
+    await writeFile(walletPath(dir, "owner"), JSON.stringify({ version: 1, accountId: "0.0.7019100", keyType: "ed25519", privateKey: hex }), { mode: 0o600 });
+    expect(await readWalletInfo(dir, "owner")).toMatchObject({ keyType: "ed25519", address: "0x00000000000000000000000000000000006b1a5c", accountId: "0.0.7019100" });
+    await expect(importOwnerWallet(dir, hex, null, { keyType: "ed25519" })).rejects.toThrow(/account id/);
+    expect((await importOwnerWallet(dir, hex, "0.0.7019101", { keyType: "ed25519" })).keyType).toBe("ed25519");
+  });
+
+  it("refuses an ED25519 init wallet: the init wallet pays from an EVM alias", async () => {
+    const dir = await tempDir();
+    await writeFile(walletPath(dir, "init"), JSON.stringify({ version: 1, accountId: "0.0.7019200", keyType: "ed25519", privateKey: testSecret("x").slice(2) }));
+    await expect(loadWalletSecret(dir, "init")).rejects.toThrow(/ECDSA/);
+  });
+
   it("creates the bridge token once, 0600", async () => {
     const dir = await tempDir();
     expect((await ensureBridgeToken(dir)).created).toBe(true);

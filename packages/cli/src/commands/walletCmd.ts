@@ -36,8 +36,8 @@ export async function showWallets(config: ResolvedConfig, deps: { accountInfo: (
   return found ? 0 : 1;
 }
 
-export async function importOwner(config: ResolvedConfig, keyText: string, accountId: string | null, log: (line: string) => void): Promise<number> {
-  const owner = await importOwnerWallet(config.configDir, keyText, accountId);
+export async function importOwner(config: ResolvedConfig, keyText: string, accountId: string | null, keyType: "ecdsa" | "ed25519", log: (line: string) => void): Promise<number> {
+  const owner = await importOwnerWallet(config.configDir, keyText, accountId, { keyType });
   log(`Owner wallet imported: ${owner.address}${owner.accountId ? ` · account ${owner.accountId}` : ""}. The init wallet is unchanged.`);
   return 0;
 }

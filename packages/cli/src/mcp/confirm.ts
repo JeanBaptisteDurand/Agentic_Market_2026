@@ -35,12 +35,32 @@ function checkRequest(request: ConfirmRequest): string | null {
   return null;
 }
 
+/** The answer form the fleet tools can read to give the exact error code (`confirmation-declined`, `-invalid`, `-unsupported`). */
+export type ConfirmAnswerObject = { confirmed: true } | { confirmed: false; reason: "declined" | "invalid" | "unsupported" };
+
 export type Confirmer = {
   /** The `FleetToolContext.confirm` of lane C: true only when confirmed. */
   confirm(request: ConfirmRequest): Promise<boolean>;
-  /** The same, with the reason (to choose `confirmation-declined`, `-invalid` or `-unsupported`). */
+  /** The same, with the reason. */
   confirmWithOutcome(request: ConfirmRequest): Promise<ConfirmOutcome>;
+  /** The same, in the fleet tools' `ConfirmOutcome` shape (a timeout counts as declined). */
+  confirmAnswer(request: ConfirmRequest): Promise<ConfirmAnswerObject>;
 };
+
+export function toConfirmAnswer(outcome: ConfirmOutcome): ConfirmAnswerObject {
+  switch (outcome) {
+    case "confirmed":
+      return { confirmed: true };
+    case "declined":
+    case "cancelled":
+    case "error":
+      return { confirmed: false, reason: "declined" };
+    case "unsupported":
+      return { confirmed: false, reason: "unsupported" };
+    case "invalid":
+      return { confirmed: false, reason: "invalid" };
+  }
+}
 
 export function createConfirmer(server: Server, options: { timeoutMs?: number } = {}): Confirmer {
   async function confirmWithOutcome(request: ConfirmRequest): Promise<ConfirmOutcome> {
@@ -75,6 +95,9 @@ export function createConfirmer(server: Server, options: { timeoutMs?: number } 
     confirmWithOutcome,
     async confirm(request) {
       return (await confirmWithOutcome(request)) === "confirmed";
+    },
+    async confirmAnswer(request) {
+      return toConfirmAnswer(await confirmWithOutcome(request));
     },
   };
 }

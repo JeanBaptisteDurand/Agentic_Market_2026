@@ -8,12 +8,16 @@
  * - `bridge-token`: a random local token that `<name> claude` gives the coding assistant as its
  *   API token, so it never sends the person's own credentials to the bridge.
  *
+ * The file format is the one the fleet tools read (`{ version, accountId, keyType, privateKey }`),
+ * plus `kind`, `address` and `createdAt`. A new key is always ECDSA; an imported owner account
+ * may be ED25519 (then its `accountId` is required, and its address is the long-zero one).
+ *
  * Every file is 0600 in a 0700 folder. **No function here returns a key in an enumerable
  * field, and nothing prints one**: `WalletSecret.privateKey` is non-enumerable, so
  * `JSON.stringify` and `console.log` leave it out.
  */
 import { randomBytes } from "node:crypto";
-import { EntityIdSchema, IsoDateTimeSchema, LowercaseAddressSchema } from "@am/sdk";
+import { EntityIdSchema, IsoDateTimeSchema, LowercaseAddressSchema, toLongZeroAddress } from "@am/sdk";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { z } from "zod";
 import { configPath } from "./config.ts";
@@ -21,33 +25,41 @@ import { createExclusive, ensurePrivateDir, readTextIfExists, writeAtomic } from
 
 export const WALLET_KINDS = ["init", "owner"] as const;
 export type WalletKind = (typeof WALLET_KINDS)[number];
+export type KeyType = "ecdsa" | "ed25519";
 
-const PRIVATE_KEY_RE = /^0x[0-9a-f]{64}$/;
+/** Hedera's DER prefixes of a private key (followed by the 32-byte key). */
+const ECDSA_DER_PREFIX = "3030020100300706052b8104000a04220420";
+const ED25519_DER_PREFIX = "302e020100300506032b657004220420";
 
-/** The file format of `wallet.json` and `owner.json` (the same for both, `kind` tells them apart). */
-export const WalletFileSchema = z.strictObject({
+/** The file format of `wallet.json` and `owner.json`. Unknown fields are kept out, never echoed. */
+export const WalletFileSchema = z.object({
   version: z.literal(1),
-  kind: z.enum(WALLET_KINDS),
-  /** The EVM address of the key (lowercase): the account's alias on Hedera. */
-  address: LowercaseAddressSchema,
+  kind: z.enum(WALLET_KINDS).optional(),
+  /** Absent means ECDSA. */
+  keyType: z.enum(["ecdsa", "ed25519"]).optional(),
+  /** The EVM address of an ECDSA key (lowercase): the account's alias on Hedera. */
+  address: LowercaseAddressSchema.optional(),
   /** The Hedera account (`0.0.x`) once it exists on the network; null before. */
-  accountId: EntityIdSchema.nullable(),
-  /** secp256k1 private key, 0x + 64 lowercase hex digits. Never printed. */
-  privateKey: z.string().regex(PRIVATE_KEY_RE),
-  createdAt: IsoDateTimeSchema,
+  accountId: EntityIdSchema.nullable().optional(),
+  /** ECDSA: 0x + 64 hex digits (or DER); ED25519: 64 hex digits or DER. Never printed. */
+  privateKey: z.string().min(32).max(400),
+  createdAt: IsoDateTimeSchema.optional(),
 });
 type WalletFile = z.infer<typeof WalletFileSchema>;
 
 /** What may be shown: no key. */
 export type WalletInfo = {
   kind: WalletKind;
+  keyType: KeyType;
   address: `0x${string}`;
   accountId: string | null;
-  createdAt: string;
+  createdAt: string | null;
 };
 
 /** A loaded wallet, for signing only. `privateKey` is non-enumerable (never serialized or logged). */
-export type WalletSecret = WalletInfo & { readonly privateKey: `0x${string}` };
+export type WalletSecret = WalletInfo & { readonly privateKey: string };
+/** The init wallet: always ECDSA, its key as 0x + 64 hex digits. */
+export type EcdsaWalletSecret = WalletInfo & { readonly privateKey: `0x${string}` };
 
 export class WalletError extends Error {
   override name = "WalletError";
@@ -61,7 +73,22 @@ export function walletPath(configDir: string, kind: WalletKind): string {
   return configPath(configDir, fileOf(kind));
 }
 
-function parseWallet(text: string, kind: WalletKind, path: string): WalletFile {
+/** 0x + 64 lowercase hex digits from a raw hex or Hedera DER ECDSA key; null otherwise. */
+export function normalizeEcdsaKey(text: string): `0x${string}` | null {
+  const hex = text.trim().toLowerCase().replace(/^0x/, "");
+  if (/^[0-9a-f]{64}$/.test(hex)) return `0x${hex}`;
+  if (hex.startsWith(ECDSA_DER_PREFIX) && /^[0-9a-f]{64}$/.test(hex.slice(ECDSA_DER_PREFIX.length))) return `0x${hex.slice(ECDSA_DER_PREFIX.length)}`;
+  return null;
+}
+
+function isEd25519Key(text: string): boolean {
+  const hex = text.trim().toLowerCase().replace(/^0x/, "");
+  return /^[0-9a-f]{64}$/.test(hex) || (hex.startsWith(ED25519_DER_PREFIX) && /^[0-9a-f]{64}$/.test(hex.slice(ED25519_DER_PREFIX.length)));
+}
+
+type Parsed = { info: WalletInfo; privateKey: string; file: WalletFile };
+
+function parseWallet(text: string, kind: WalletKind, path: string): Parsed {
   let json: unknown;
   try {
     json = JSON.parse(text);
@@ -71,28 +98,40 @@ function parseWallet(text: string, kind: WalletKind, path: string): WalletFile {
   const parsed = WalletFileSchema.safeParse(json);
   // The message names the field, never its value (it could be the key).
   if (!parsed.success) throw new WalletError(`${path} is not a valid wallet file (field ${parsed.error.issues[0]?.path.join(".") || "?"})`);
-  if (parsed.data.kind !== kind) throw new WalletError(`${path} holds a ${parsed.data.kind} wallet, not the ${kind} wallet`);
-  if (privateKeyToAccount(parsed.data.privateKey as `0x${string}`).address.toLowerCase() !== parsed.data.address) {
-    throw new WalletError(`${path}: the address does not match the key`);
+  const file = parsed.data;
+  if (file.kind !== undefined && file.kind !== kind) throw new WalletError(`${path} holds a ${file.kind} wallet, not the ${kind} wallet`);
+  const keyType: KeyType = file.keyType ?? "ecdsa";
+  if (kind === "init" && keyType !== "ecdsa") throw new WalletError(`${path}: the init wallet must be an ECDSA (secp256k1) key`);
+  let address: `0x${string}`;
+  let privateKey: string;
+  if (keyType === "ecdsa") {
+    const key = normalizeEcdsaKey(file.privateKey);
+    if (key === null) throw new WalletError(`${path}: the key is not a secp256k1 private key`);
+    address = privateKeyToAccount(key).address.toLowerCase() as `0x${string}`;
+    if (file.address !== undefined && file.address !== address) throw new WalletError(`${path}: the address does not match the key`);
+    privateKey = key;
+  } else {
+    if (!isEd25519Key(file.privateKey)) throw new WalletError(`${path}: the key is not an ED25519 private key`);
+    if (!file.accountId) throw new WalletError(`${path}: an ED25519 wallet needs its accountId`);
+    address = toLongZeroAddress(file.accountId);
+    privateKey = file.privateKey.trim();
   }
-  return parsed.data;
+  return { info: { kind, keyType, address, accountId: file.accountId ?? null, createdAt: file.createdAt ?? null }, privateKey, file };
 }
 
-function toInfo(file: WalletFile): WalletInfo {
-  return { kind: file.kind, address: file.address as `0x${string}`, accountId: file.accountId, createdAt: file.createdAt };
-}
-
-function toSecret(file: WalletFile): WalletSecret {
-  const secret = toInfo(file) as WalletSecret;
-  Object.defineProperty(secret, "privateKey", { value: file.privateKey, enumerable: false, writable: false });
+function toSecret(parsed: Parsed): WalletSecret {
+  const secret = { ...parsed.info } as WalletSecret;
+  Object.defineProperty(secret, "privateKey", { value: parsed.privateKey, enumerable: false, writable: false });
   return secret;
 }
+
+const isoNow = (now: () => Date) => now().toISOString().replace(/\.\d{3}Z$/, "Z");
 
 /** The wallet's public data, or null when the file does not exist. */
 export async function readWalletInfo(configDir: string, kind: WalletKind): Promise<WalletInfo | null> {
   const path = walletPath(configDir, kind);
   const text = await readTextIfExists(path);
-  return text === null ? null : toInfo(parseWallet(text, kind, path));
+  return text === null ? null : parseWallet(text, kind, path).info;
 }
 
 /** The wallet with its key (for signing); throws a clear error when it does not exist. */
@@ -105,8 +144,18 @@ export async function loadWalletSecret(configDir: string, kind: WalletKind): Pro
   return toSecret(parseWallet(text, kind, path));
 }
 
+/** The init wallet, whose key is always ECDSA in 0x hex form. */
+export async function loadInitWallet(configDir: string): Promise<EcdsaWalletSecret> {
+  return (await loadWalletSecret(configDir, "init")) as EcdsaWalletSecret;
+}
+
+function fileText(info: { kind: WalletKind; keyType: KeyType; address: string; accountId: string | null; createdAt: string | null }, privateKey: string): string {
+  const file = { version: 1, kind: info.kind, keyType: info.keyType, address: info.address, accountId: info.accountId, privateKey, ...(info.createdAt ? { createdAt: info.createdAt } : {}) };
+  return `${JSON.stringify(file, null, 2)}\n`;
+}
+
 /**
- * Creates the wallet if it does not exist (a new random key), or keeps the existing one:
+ * Creates the wallet if it does not exist (a new random ECDSA key), or keeps the existing one:
  * running `init` twice never replaces a key.
  */
 export async function ensureWallet(
@@ -117,26 +166,25 @@ export async function ensureWallet(
   await ensurePrivateDir(configDir);
   const path = walletPath(configDir, kind);
   const existing = await readTextIfExists(path);
-  if (existing !== null) return { wallet: toInfo(parseWallet(existing, kind, path)), created: false };
+  if (existing !== null) return { wallet: parseWallet(existing, kind, path).info, created: false };
 
-  const privateKey = (options.newKey ?? generatePrivateKey)();
-  if (!PRIVATE_KEY_RE.test(privateKey)) throw new WalletError("the key generator returned a malformed key");
-  const file: WalletFile = {
-    version: 1,
+  const privateKey = normalizeEcdsaKey((options.newKey ?? generatePrivateKey)());
+  if (privateKey === null) throw new WalletError("the key generator returned a malformed key");
+  const info: WalletInfo = {
     kind,
-    address: privateKeyToAccount(privateKey).address.toLowerCase(),
+    keyType: "ecdsa",
+    address: privateKeyToAccount(privateKey).address.toLowerCase() as `0x${string}`,
     accountId: null,
-    privateKey,
-    createdAt: (options.now ?? (() => new Date()))().toISOString().replace(/\.\d{3}Z$/, "Z"),
+    createdAt: isoNow(options.now ?? (() => new Date())),
   };
-  const created = await createExclusive(path, `${JSON.stringify(file, null, 2)}\n`);
+  const created = await createExclusive(path, fileText(info, privateKey));
   if (!created) {
     // Another process created it meanwhile: use that one.
     const text = await readTextIfExists(path);
     if (text === null) throw new WalletError(`${path} disappeared while it was being created`);
-    return { wallet: toInfo(parseWallet(text, kind, path)), created: false };
+    return { wallet: parseWallet(text, kind, path).info, created: false };
   }
-  return { wallet: toInfo(file), created: true };
+  return { wallet: info, created: true };
 }
 
 /** Records the wallet's Hedera account id once the network created it (keeps the key and the mode). */
@@ -145,32 +193,42 @@ export async function setWalletAccountId(configDir: string, kind: WalletKind, ac
   const path = walletPath(configDir, kind);
   const text = await readTextIfExists(path);
   if (text === null) throw new WalletError(`no ${kind} wallet at ${path}`);
-  const file = parseWallet(text, kind, path);
-  if (file.accountId === accountId) return toInfo(file);
-  const next: WalletFile = { ...file, accountId };
-  await writeAtomic(path, `${JSON.stringify(next, null, 2)}\n`);
-  return toInfo(next);
+  const parsed = parseWallet(text, kind, path);
+  if (parsed.info.accountId === accountId) return parsed.info;
+  const info: WalletInfo = { ...parsed.info, accountId };
+  await writeAtomic(path, fileText(info, parsed.privateKey));
+  return info;
 }
 
 /**
  * Replaces the owner wallet with an existing account's key (the demo's owner account),
  * read from a file or standard input by the caller: never from the command line.
+ * ECDSA keys may come as hex or DER; an ED25519 key needs the account id.
  */
-export async function importOwnerWallet(configDir: string, privateKeyText: string, accountId: string | null, now: () => Date = () => new Date()): Promise<WalletInfo> {
-  const key = privateKeyText.trim().toLowerCase().replace(/^(?!0x)/, "0x");
-  if (!PRIVATE_KEY_RE.test(key)) throw new WalletError("expected a secp256k1 (ECDSA) private key: 64 hex digits, with or without 0x");
+export async function importOwnerWallet(
+  configDir: string,
+  privateKeyText: string,
+  accountId: string | null,
+  options: { keyType?: KeyType; now?: () => Date } = {},
+): Promise<WalletInfo> {
+  const keyType = options.keyType ?? "ecdsa";
   if (accountId !== null) EntityIdSchema.parse(accountId);
+  let info: WalletInfo;
+  let privateKey: string;
+  if (keyType === "ecdsa") {
+    const key = normalizeEcdsaKey(privateKeyText);
+    if (key === null) throw new WalletError("expected a secp256k1 (ECDSA) private key: 64 hex digits, with or without 0x, or Hedera's DER form");
+    privateKey = key;
+    info = { kind: "owner", keyType, address: privateKeyToAccount(key).address.toLowerCase() as `0x${string}`, accountId, createdAt: isoNow(options.now ?? (() => new Date())) };
+  } else {
+    if (!isEd25519Key(privateKeyText)) throw new WalletError("expected an ED25519 private key: 64 hex digits or Hedera's DER form");
+    if (accountId === null) throw new WalletError("an ED25519 owner key needs its account id (--account 0.0.x)");
+    privateKey = privateKeyText.trim();
+    info = { kind: "owner", keyType, address: toLongZeroAddress(accountId), accountId, createdAt: isoNow(options.now ?? (() => new Date())) };
+  }
   await ensurePrivateDir(configDir);
-  const file: WalletFile = {
-    version: 1,
-    kind: "owner",
-    address: privateKeyToAccount(key as `0x${string}`).address.toLowerCase(),
-    accountId,
-    privateKey: key,
-    createdAt: now().toISOString().replace(/\.\d{3}Z$/, "Z"),
-  };
-  await writeAtomic(walletPath(configDir, "owner"), `${JSON.stringify(file, null, 2)}\n`);
-  return toInfo(file);
+  await writeAtomic(walletPath(configDir, "owner"), fileText(info, privateKey));
+  return info;
 }
 
 /** The local token of the bridge (created once, 0600). */

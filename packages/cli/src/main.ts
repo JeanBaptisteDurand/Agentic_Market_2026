@@ -48,7 +48,7 @@ export function helpText(): string {
     "  up        [--port <n>]",
     "  claude    [--disable-betas] [-- <claude arguments>]",
     "  skill     search [text] | add <id> [--confirm-flagged] | run <id> --file <path>… [--instruction <text>] [--out <dir>] [--confirm-flagged] | rate <id> <1-5>",
-    "  wallet    [import-owner [--account 0.0.x] < key-file] [caps [--per-call <usdc>] [--daily <usdc>]]",
+    "  wallet    [import-owner [--account 0.0.x] [--key-type ecdsa|ed25519] < key-file] [caps [--per-call <usdc>] [--daily <usdc>]]",
     "  leaks",
   ].join("\n");
 }
@@ -80,6 +80,7 @@ function cliConfirmer(confirmed: boolean): Confirmer {
   return {
     confirm: async () => confirmed,
     confirmWithOutcome: async () => (confirmed ? "confirmed" : "unsupported"),
+    confirmAnswer: async () => (confirmed ? { confirmed: true } : { confirmed: false, reason: "unsupported" }),
   };
 }
 
@@ -120,7 +121,7 @@ async function walletCommand(config: ResolvedConfig, args: string[], io: Io): Pr
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
-    options: { account: { type: "string" }, "per-call": { type: "string" }, daily: { type: "string" } },
+    options: { account: { type: "string" }, "key-type": { type: "string" }, "per-call": { type: "string" }, daily: { type: "string" } },
   });
   const sub = positionals[0];
   if (sub === undefined) {
@@ -133,7 +134,14 @@ async function walletCommand(config: ResolvedConfig, args: string[], io: Io): Pr
       log: io.out,
     });
   }
-  if (sub === "import-owner") return importOwner(config, await io.readStdin(), values.account ?? null, io.out);
+  if (sub === "import-owner") {
+    const keyType = values["key-type"] ?? "ecdsa";
+    if (keyType !== "ecdsa" && keyType !== "ed25519") {
+      io.err("--key-type is ecdsa or ed25519");
+      return 2;
+    }
+    return importOwner(config, await io.readStdin(), values.account ?? null, keyType, io.out);
+  }
   if (sub === "caps") return setCaps(config, { ...(values["per-call"] !== undefined ? { perCall: values["per-call"] } : {}), ...(values.daily !== undefined ? { daily: values.daily } : {}) }, io.out);
   io.err(`usage: ${BRAND.name} wallet [import-owner [--account 0.0.x] < key-file | caps --per-call <usdc> --daily <usdc>]`);
   return 2;

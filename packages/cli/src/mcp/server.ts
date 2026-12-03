@@ -17,7 +17,7 @@ import { configPath, type ResolvedConfig } from "../config.ts";
 import { createLeakCounter, createReceiptStore, type LeakCounter, type ReceiptStore } from "../ledger.ts";
 import { createInitWalletSigner, createX402Payer } from "../payments.ts";
 import { createFileSpendGuard, type FileSpendGuard } from "../spend.ts";
-import { loadWalletSecret } from "../wallets.ts";
+import { loadInitWallet } from "../wallets.ts";
 import type { PayerHandle } from "../bridge/gateway.ts";
 import { createConfirmer, type Confirmer } from "./confirm.ts";
 import { registerFleetTools, type FleetToolContext } from "./fleet/index.ts";
@@ -149,14 +149,18 @@ export function createMcpServer(deps: McpDeps): { server: McpServer; confirmer: 
     (args) => guarded((a: { folder: string }) => storePublish(a), args),
   );
 
-  const fleetContext: FleetToolContext = {
+  // Built as a value, then typed: `deployments` (read by the fleet tools of lane C's branch) rides
+  // along without being a field of main's `FleetToolContext` yet.
+  const context = {
     configDir: deps.config.configDir,
     apiBaseUrl: deps.config.apiBaseUrl,
     fleetHostUrl: deps.config.fleetHostUrl,
     jsonRpcUrls: [...deps.config.jsonRpcUrls],
     mirrorNodeUrl: deps.config.mirrorNodeUrl,
-    confirm: (request) => confirmer.confirm(request),
+    confirm: (request: Parameters<FleetToolContext["confirm"]>[0]) => confirmer.confirm(request),
+    deployments: deps.config.deployments,
   };
+  const fleetContext: FleetToolContext = context;
   registerFleetTools(server, fleetContext);
   return { server, confirmer, fleetContext };
 }
@@ -164,7 +168,7 @@ export function createMcpServer(deps: McpDeps): { server: McpServer; confirmer: 
 /** `ReceiptVotes.vote`, signed by the init wallet (the receipt's payer must be the sender). */
 export function viemVoteSender(config: ResolvedConfig): VoteSender {
   return async ({ receiptVotes, signed, rating }) => {
-    const wallet = await loadWalletSecret(config.configDir, "init");
+    const wallet = await loadInitWallet(config.configDir);
     const [{ createWalletClient, fallback, http }, { hederaTestnet }, { privateKeyToAccount }] = await Promise.all([import("viem"), import("viem/chains"), import("viem/accounts")]);
     const client = createWalletClient({ account: privateKeyToAccount(wallet.privateKey), chain: hederaTestnet, transport: fallback(config.jsonRpcUrls.map((url) => http(url))) });
     const r: SignedReceipt["receipt"] = signed.receipt;
@@ -201,7 +205,7 @@ export function mcpDepsFromConfig(config: ResolvedConfig): McpDeps {
   let payer: Promise<PayerHandle> | null = null;
   const getPayer = () => {
     payer ??= (async () => {
-      const wallet = await loadWalletSecret(config.configDir, "init");
+      const wallet = await loadInitWallet(config.configDir);
       const signer = await createInitWalletSigner(wallet);
       return { payer: createX402Payer({ signer, guard, payToReads: reads }), address: wallet.address, accountId: wallet.accountId as string };
     })();

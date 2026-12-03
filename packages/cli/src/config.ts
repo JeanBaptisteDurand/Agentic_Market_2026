@@ -116,6 +116,8 @@ export type ResolvedConfig = {
   skillMachines: Record<string, string>;
   /** Where generated `SKILL.md` files go (read by the coding assistant and by OpenCode). */
   skillsDir: string;
+  /** `deployments/hedera-testnet.json` when it exists (the fleet tools read `AgentVaultFactory` there). */
+  deployments: Deployments | null;
 };
 
 export function resolveConfigDir(env: Env = process.env, home: string = homedir()): string {
@@ -218,6 +220,7 @@ export async function resolveConfig(options: { env?: Env; home?: string } = {}):
     identityRegistry: deployments?.external.erc8004.identity ?? HEDERA_TESTNET_EXTERNAL.erc8004.identity,
     skillMachines: settings?.skillMachines ?? {},
     skillsDir: env[envName("SKILLS_DIR")] ?? join(home, ".claude", "skills"),
+    deployments,
   };
 }
 

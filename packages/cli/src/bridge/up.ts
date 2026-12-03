@@ -11,7 +11,7 @@ import { configPath, type ResolvedConfig } from "../config.ts";
 import { createLeakCounter, createReceiptStore, formatBytes, type LeakTotals } from "../ledger.ts";
 import { createInitWalletSigner, createX402Payer } from "../payments.ts";
 import { createFileSpendGuard } from "../spend.ts";
-import { loadWalletSecret } from "../wallets.ts";
+import { loadInitWallet } from "../wallets.ts";
 import { createBridgeApp } from "./app.ts";
 import { createGatewayClient, describeGateway, type GatewayClient, type PayerHandle } from "./gateway.ts";
 import { buildStatus, statusLine } from "./status.ts";
@@ -62,7 +62,7 @@ export function createBridgeRuntime(config: ResolvedConfig, overrides: BridgeOve
     overrides.getPayer ??
     (() => {
       payerHandle ??= (async () => {
-        const wallet = await loadWalletSecret(config.configDir, "init");
+        const wallet = await loadInitWallet(config.configDir);
         const signer = await createInitWalletSigner(wallet);
         const account = privateKeyToAccount(wallet.privateKey);
         return {
