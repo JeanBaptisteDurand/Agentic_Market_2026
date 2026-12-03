@@ -5,7 +5,8 @@
   "type": "module",
   "description": "The enclave kit shared by every sealed machine: in-memory keys, Intel proof, sealed HTTP, x402, receipts, HCS ledger, ERC-8004 (spec S2 section 1).",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./testing": "./src/testing.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",

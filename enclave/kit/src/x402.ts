@@ -1,0 +1,239 @@
+/**
+ * The x402 server side of a machine (spec S2 § 1, "Le serveur x402"):
+ * - `@x402/hedera` 2.33.0, scheme `exact`, network `hedera:testnet`, asset Circle USDC `0.0.429274`;
+ * - `payTo` = the machine's own Hedera account (x402 on Hedera has one recipient, a fixed price,
+ *   and the facilitator pays the fees);
+ * - facilitators in order: Blocky402 testnet, then x402.org, then Launa (all without a key), from
+ *   the environment; a facilitator that fails is moved to the end and the next one is used;
+ * - every 402 answer declares `extensions.bazaar` (`info` and `schema`), so the facilitator can
+ *   list the resource in the Bazaar.
+ *
+ * Wire (x402 v2): the 402 carries the requirements in the `PAYMENT-REQUIRED` header (base64 JSON)
+ * and, for readability, in the JSON body; the client pays with `PAYMENT-SIGNATURE` (the name
+ * `X-PAYMENT` of COMMON.md is accepted too) and retries the same request; success carries
+ * `PAYMENT-RESPONSE`.
+ *
+ * Flow: verify (facilitator `/verify`) → serve → settle (`/settle`). A failed settlement returns
+ * a 402 and never the result.
+ */
+import { decodePaymentSignatureHeader, encodePaymentRequiredHeader, encodePaymentResponseHeader } from "@x402/core/http";
+import { HTTPFacilitatorClient, x402ResourceServer, type FacilitatorClient } from "@x402/core/server";
+import type { Network, PaymentPayload, PaymentRequired, PaymentRequirements } from "@x402/core/types";
+import { bazaarResourceServerExtension, declareDiscoveryExtension } from "@x402/extensions/bazaar";
+import { ExactHederaScheme } from "@x402/hedera/exact/server";
+import { HEDERA_TESTNET_EXTERNAL } from "@am/sdk";
+import type { Logger } from "./log.ts";
+import { silentLogger } from "./log.ts";
+
+export const X402_NETWORK: Network = "hedera:testnet";
+export const X402_ASSET = HEDERA_TESTNET_EXTERNAL.usdc.tokenId;
+/** Blocky402 testnet (default), then the two keyless backups (VERIFIED, spec S2). */
+export const DEFAULT_FACILITATOR_URLS = [
+  "https://api.testnet.blocky402.com",
+  "https://x402.org/facilitator",
+  "https://testnet.facilitator.launa.dev",
+] as const;
+
+/** What one paid resource costs and how it is described in the 402 and the Bazaar. */
+export type Price = {
+  /** Circle USDC base units (6 decimals). */
+  amount: bigint;
+  /** Absolute URL or path of the resource, as the 402 names it. */
+  resource: string;
+  description: string;
+  mimeType?: string;
+  /** The Bazaar declaration: an example JSON input, its JSON schema, an example output. */
+  discovery: { input: Record<string, unknown>; inputSchema: Record<string, unknown>; output?: unknown };
+};
+
+export type PaymentDecision =
+  | { kind: "required"; response: Response }
+  | { kind: "verified"; payment: VerifiedPayment };
+
+export type VerifiedPayment = {
+  payload: PaymentPayload;
+  requirements: PaymentRequirements;
+  extensions: Record<string, unknown>;
+  /** The payer as the facilitator names it (a `0.0.x` account on Hedera). */
+  payer: string;
+};
+
+export type Settlement =
+  | { ok: true; transaction: string; payer: string; headers: Record<string, string> }
+  | { ok: false; reason: string; response: Response };
+
+export type PaymentGateOptions = {
+  facilitators: FacilitatorClient[];
+  /** The machine's Hedera account (`0.0.x`), or null while it is not funded yet. */
+  payTo: () => string | null;
+  network?: Network;
+  asset?: string;
+  /** How long the payer's signed transfer stays valid (seconds); default 180. */
+  maxTimeoutSeconds?: number;
+  log?: Logger;
+};
+
+/** The facilitators of the environment, in order (`FACILITATOR_URLS`, comma separated). */
+export function facilitatorsFromUrls(urls: readonly string[], timeoutMs = 30_000): FacilitatorClient[] {
+  return urls.map((url) => new HTTPFacilitatorClient({ url, timeoutMs }));
+}
+
+const PAYMENT_HEADERS = ["payment-signature", "x-payment"] as const;
+
+export class PaymentGate {
+  readonly #facilitators: FacilitatorClient[];
+  readonly #payTo: () => string | null;
+  readonly #network: Network;
+  readonly #asset: string;
+  readonly #maxTimeoutSeconds: number;
+  readonly #log: Logger;
+  #server: x402ResourceServer | null = null;
+  #initializing: Promise<x402ResourceServer> | null = null;
+
+  constructor(options: PaymentGateOptions) {
+    if (options.facilitators.length === 0) throw new Error("at least one x402 facilitator is needed");
+    this.#facilitators = [...options.facilitators];
+    this.#payTo = options.payTo;
+    this.#network = options.network ?? X402_NETWORK;
+    this.#asset = options.asset ?? X402_ASSET;
+    this.#maxTimeoutSeconds = options.maxTimeoutSeconds ?? 180;
+    this.#log = options.log ?? silentLogger;
+  }
+
+  /** Builds the resource server on the first facilitator that answers `/supported` for Hedera exact. */
+  async #ready(): Promise<x402ResourceServer> {
+    if (this.#server) return this.#server;
+    this.#initializing ??= (async () => {
+      let lastError: unknown;
+      for (let i = 0; i < this.#facilitators.length; i++) {
+        const facilitator = this.#facilitators[0]!;
+        const server = new x402ResourceServer(facilitator);
+        server.register(this.#network, new ExactHederaScheme());
+        server.registerExtension(bazaarResourceServerExtension);
+        try {
+          await server.initialize();
+          if (!server.getSupportedKind(2, this.#network, "exact")) throw new Error("no exact scheme for this network");
+          this.#server = server;
+          this.#log.info("x402.facilitator", { index: i });
+          return server;
+        } catch (error) {
+          lastError = error;
+          this.#log.warn("x402.facilitator.down", { index: i });
+          this.#facilitators.push(this.#facilitators.shift()!);
+        }
+      }
+      throw new Error("no x402 facilitator answers for Hedera exact", { cause: lastError });
+    })().finally(() => {
+      this.#initializing = null;
+    });
+    return this.#initializing;
+  }
+
+  /** A facilitator call failed for network reasons: use the next one from now on. */
+  #rotate(): void {
+    this.#facilitators.push(this.#facilitators.shift()!);
+    this.#server = null;
+  }
+
+  #transport(resource: string) {
+    // What the bazaar extension reads to fill in the HTTP method (an HTTPRequestContext shape).
+    return { method: "POST", path: resource, adapter: { getPath: () => resource } };
+  }
+
+  async #requirements(price: Price): Promise<{ server: x402ResourceServer; requirements: PaymentRequirements; extensions: Record<string, unknown> }> {
+    const payTo = this.#payTo();
+    if (payTo === null) throw new PaymentUnavailableError("the machine's account is not funded yet");
+    const server = await this.#ready();
+    const [requirements] = await server.buildPaymentRequirements({
+      scheme: "exact",
+      network: this.#network,
+      payTo,
+      price: { asset: this.#asset, amount: price.amount.toString() },
+      maxTimeoutSeconds: this.#maxTimeoutSeconds,
+    });
+    if (!requirements) throw new PaymentUnavailableError("no payment requirements");
+    const declared = declareDiscoveryExtension({
+      bodyType: "json",
+      input: price.discovery.input,
+      inputSchema: price.discovery.inputSchema,
+      ...(price.discovery.output === undefined ? {} : { output: { example: price.discovery.output } }),
+    });
+    const extensions = server.enrichExtensions(declared, this.#transport(price.resource));
+    return { server, requirements, extensions };
+  }
+
+  /** The 402 answer for this price (requirements in the clear, bazaar extension included). */
+  async paymentRequired(price: Price, error?: string): Promise<Response> {
+    const { server, requirements, extensions } = await this.#requirements(price);
+    const body: PaymentRequired = await server.createPaymentRequiredResponse(
+      [requirements],
+      { url: price.resource, description: price.description, mimeType: price.mimeType ?? "application/json" },
+      error,
+      extensions,
+      this.#transport(price.resource),
+    );
+    return new Response(JSON.stringify(body), {
+      status: 402,
+      headers: { "content-type": "application/json", "cache-control": "no-store", "payment-required": encodePaymentRequiredHeader(body) },
+    });
+  }
+
+  /**
+   * Reads and verifies the payment of a request: a 402 when there is none or it does not verify;
+   * otherwise the verified payment, to settle after serving.
+   */
+  async check(headers: Headers, price: Price): Promise<PaymentDecision> {
+    const header = PAYMENT_HEADERS.map((h) => headers.get(h)).find((v) => v !== null && v !== "");
+    if (header === undefined || header === null) return { kind: "required", response: await this.paymentRequired(price) };
+    let payload: PaymentPayload;
+    try {
+      payload = decodePaymentSignatureHeader(header);
+    } catch {
+      return { kind: "required", response: await this.paymentRequired(price, "invalid payment header") };
+    }
+    const { server, requirements, extensions } = await this.#requirements(price);
+    const matched = server.findMatchingRequirements([requirements], payload);
+    if (!matched) return { kind: "required", response: await this.paymentRequired(price, "the payment does not match these requirements") };
+    let verified: Awaited<ReturnType<x402ResourceServer["verifyPayment"]>>;
+    try {
+      verified = await server.verifyPayment(payload, matched, extensions, this.#transport(price.resource));
+    } catch {
+      this.#log.warn("x402.verify.failed", { reason: "facilitator error" });
+      this.#rotate();
+      return { kind: "required", response: await this.paymentRequired(price, "the facilitator could not verify the payment, retry") };
+    }
+    if (!verified.isValid) {
+      this.#log.info("x402.verify.refused", { reason: verified.invalidReason ?? "invalid" });
+      return { kind: "required", response: await this.paymentRequired(price, verified.invalidReason ?? "invalid payment") };
+    }
+    const payer = verified.payer ?? "";
+    return { kind: "verified", payment: { payload, requirements: matched, extensions, payer } };
+  }
+
+  /** Settles a verified payment, after the work is done. */
+  async settle(payment: VerifiedPayment, price: Price): Promise<Settlement> {
+    const server = await this.#ready();
+    try {
+      const settled = await server.settlePayment(payment.payload, payment.requirements, payment.extensions, this.#transport(price.resource));
+      if (!settled.success || !settled.transaction) {
+        const reason = settled.errorReason ?? "settlement failed";
+        this.#log.warn("x402.settle.refused", { reason });
+        return { ok: false, reason, response: await this.paymentRequired(price, reason) };
+      }
+      return {
+        ok: true,
+        transaction: settled.transaction,
+        payer: settled.payer || payment.payer,
+        headers: { "payment-response": encodePaymentResponseHeader(settled) },
+      };
+    } catch {
+      this.#log.warn("x402.settle.failed", { reason: "facilitator error" });
+      this.#rotate();
+      return { ok: false, reason: "settlement failed", response: await this.paymentRequired(price, "settlement failed, nothing was charged") };
+    }
+  }
+}
+
+export class PaymentUnavailableError extends Error {
+  override name = "PaymentUnavailableError";
+}

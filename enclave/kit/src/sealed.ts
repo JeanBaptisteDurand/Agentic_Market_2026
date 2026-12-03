@@ -1,0 +1,118 @@
+/**
+ * The sealed HTTP channel (COMMON.md, "Sealed HTTP"): the bridge, the MCP server or another
+ * machine seals an inner request to the machine's HPKE key admitted on `EnclaveRegistry`.
+ *
+ * - `POST /sealed/v1`, `Content-Type: application/octet-stream`, body = `sealRequest(...).message`
+ *   of `@am/sdk` (`enc ‖ ciphertext`), HPKE `info` = `DEFAULT_HPKE_INFO`, `aad` = UTF-8 of
+ *   `POST /sealed/v1`.
+ * - Inner request (UTF-8 JSON): `{ "v": 1, "method": "POST", "path": "/v1/chat/completions", "headers": { "x-credit-token": "…" }, "body": <JSON> }`.
+ * - Outer `200` with `sealResponse(...)` bytes; inner response (UTF-8 JSON):
+ *   `{ "v": 1, "status", "headers", "body", "receipt": <signed receipt or null> }`.
+ *
+ * The receipt's hashes are over what is in clear inside the seal:
+ * - `requestHash` = sha256 of the exact plaintext bytes of the sealed request (the inner request JSON as sent);
+ * - `responseHash` = sha256 of the UTF-8 of `JSON.stringify(body)`, `body` being the inner response's
+ *   `body` field (the bridge gets the same text back with `JSON.stringify(JSON.parse(inner).body)`).
+ */
+import { DEFAULT_HPKE_INFO, hashBody, HpkeError, openRequest, sealRequest, type HpkeKeyPair, type SignedReceipt } from "@am/sdk";
+import type { Hex } from "viem";
+import { z } from "zod";
+
+export const SEALED_PATH = "/sealed/v1";
+export const SEALED_AAD_TEXT = "POST /sealed/v1";
+export const SEALED_AAD = new TextEncoder().encode(SEALED_AAD_TEXT);
+/** A request is 1 MB at most (spec S2 § 2, lesson of ArcHive); the inner JSON adds its wrapping. */
+export const MAX_INNER_BODY_BYTES = 1_000_000;
+/** The sealed message: the inner request, plus `enc` (32 bytes), the AEAD tag (16) and the wrapping. */
+export const MAX_SEALED_BYTES = MAX_INNER_BODY_BYTES + 16 * 1024;
+
+export class SealedEnvelopeError extends Error {
+  override name = "SealedEnvelopeError";
+}
+
+export const InnerRequestSchema = z.object({
+  v: z.literal(1),
+  method: z.enum(["GET", "POST"]),
+  path: z.string().regex(/^\/[A-Za-z0-9._~/-]{0,200}$/, "expected a path like /v1/chat/completions"),
+  headers: z.record(z.string().regex(/^[a-z0-9-]{1,64}$/), z.string().max(16_384)).default({}),
+  body: z.unknown(),
+});
+export type InnerRequest = z.infer<typeof InnerRequestSchema>;
+
+export type InnerResponse = {
+  v: 1;
+  status: number;
+  headers: Record<string, string>;
+  body: unknown;
+  /** The signed receipt of a paid call (`{ receipt, signer, signature }`, the sdk's format); null otherwise. */
+  receipt: SignedReceipt | null;
+};
+
+export type OpenedSealedRequest = {
+  request: InnerRequest;
+  /** sha256 of the exact plaintext: the receipt's `requestHash`. */
+  requestHash: Hex;
+  /** Size of the plaintext in bytes (for logs). */
+  size: number;
+  /** Seals the inner response for the sender of this request only. */
+  seal(response: InnerResponse): Promise<Uint8Array>;
+};
+
+/** sha256 of `JSON.stringify(body)`: the receipt's `responseHash`. */
+export function responseHashOf(body: unknown): Hex {
+  return hashBody(JSON.stringify(body ?? null));
+}
+
+/** Opens a sealed request with the machine's in-memory HPKE key. Throws `SealedEnvelopeError` (outer 400). */
+export async function openSealedRequest(hpke: HpkeKeyPair, message: Uint8Array): Promise<OpenedSealedRequest> {
+  if (message.length > MAX_SEALED_BYTES) throw new SealedEnvelopeError("sealed request too large");
+  let opened: Awaited<ReturnType<typeof openRequest>>;
+  try {
+    opened = await openRequest(hpke, message, { info: DEFAULT_HPKE_INFO, aad: SEALED_AAD });
+  } catch (error) {
+    if (error instanceof HpkeError) throw new SealedEnvelopeError("cannot open: not sealed for this machine's key, or altered");
+    throw error;
+  }
+  let json: unknown;
+  try {
+    json = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(opened.plaintext));
+  } catch {
+    throw new SealedEnvelopeError("the inner request is not UTF-8 JSON");
+  }
+  if (typeof json === "object" && json !== null && !Array.isArray(json)) {
+    const headers = (json as { headers?: unknown }).headers;
+    if (typeof headers === "object" && headers !== null && !Array.isArray(headers)) {
+      (json as { headers: Record<string, unknown> }).headers = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
+    }
+  }
+  const parsed = InnerRequestSchema.safeParse(json);
+  if (!parsed.success) throw new SealedEnvelopeError(`malformed inner request: ${parsed.error.issues[0]?.path.join(".") ?? "?"}`);
+  return {
+    request: parsed.data,
+    requestHash: hashBody(opened.plaintext),
+    size: opened.plaintext.length,
+    seal: (response) => opened.sealResponse(new TextEncoder().encode(JSON.stringify(response))),
+  };
+}
+
+/**
+ * The client side (the bridge, the MCP server, a machine buying from another): seals an inner
+ * request to the HPKE key admitted on chain, and opens the answer. Given here for tests and for
+ * the lanes that call machines.
+ */
+export async function sealInnerRequest(
+  admittedHpkePublicKey: Uint8Array,
+  request: { path: string; body: unknown; headers?: Record<string, string>; method?: "GET" | "POST" },
+): Promise<{ message: Uint8Array; plaintext: Uint8Array; openResponse(bytes: Uint8Array): Promise<InnerResponse> }> {
+  const plaintext = new TextEncoder().encode(
+    JSON.stringify({ v: 1, method: request.method ?? "POST", path: request.path, headers: request.headers ?? {}, body: request.body }),
+  );
+  const sealed = await sealRequest(admittedHpkePublicKey, plaintext, { info: DEFAULT_HPKE_INFO, aad: SEALED_AAD });
+  return {
+    message: sealed.message,
+    plaintext,
+    async openResponse(bytes) {
+      return JSON.parse(new TextDecoder().decode(await sealed.openResponse(bytes))) as InnerResponse;
+    },
+  };
+}
