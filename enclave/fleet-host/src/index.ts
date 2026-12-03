@@ -18,3 +18,6 @@ export * from "./host/fleetHost.ts";
 export * from "./server.ts";
 export * from "./adapters/hedera.ts";
 export * from "./service.ts";
+export * from "./deployments.ts";
+export * from "./env.ts";
+export * from "./boot.ts";

@@ -1,0 +1,14 @@
+# deployments/
+
+- `hedera-testnet.json`: **written by the deploy scripts** (`contracts/script/deploy.sh` and
+  `record-deployment.mjs`), read by every package. It does not exist until the contracts are
+  deployed: every reader then answers "not deployed yet" (the CLI's fleet tools `not-supported`,
+  the bridge `not-deployed`, the site API `503 not-deployed`, the admission script and the fleet
+  host refuse to start).
+- `hedera-testnet.example.json`: the format (COMMON.md, docs/contracts/deployments.md) with
+  placeholder addresses for our contracts (`0x…e1` to `0x…e4`, no `0.0.x` id, empty topics) and the
+  public testnet constants (Circle USDC, SaucerSwap, ERC-8004, oracles). Never copy it to
+  `hedera-testnet.json`: our contracts are not at those addresses.
+- `vault-<owner 0.0.x>.json`: one per owner, written by the fleet tools.
+
+Public data only: no key, no account of a person, no host name.

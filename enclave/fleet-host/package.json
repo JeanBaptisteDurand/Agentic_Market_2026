@@ -9,6 +9,7 @@
     "./recipes": "./recipes/index.ts"
   },
   "scripts": {
+    "start": "node src/main.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run"
   },

@@ -1,11 +1,11 @@
 /**
- * Wiring the fleet host in the enclave: the kit (lane A) gives the identity, the HPKE key and the
- * attestation; this module adds the Hedera adapters and serves the API.
+ * Wiring the fleet host in the enclave: the kit (`@am/enclave-kit`) gives the identity, the HPKE
+ * key and the attestation (`hostKitOf(machine)`); this module adds the Hedera adapters and serves
+ * the API. The machine's entry point is `main.ts` (through `bootFleetHost` in `boot.ts`).
  *
  * ```ts
- * import { startFleetHostService } from "@am/fleet-host";
- * const kit = await loadKitFromEnclaveKit();   // lane A: identity, hpke, attestation (role "fleet-host")
- * await startFleetHostService(kit, { deployments, port: 8080 });
+ * const machine = await createMachineFromEnv({ role: "fleet-host", identity }, env, log);
+ * await startFleetHostService(hostKitOf(machine), { deployments, port: 8080, replays: new ReplayGuard(), fallback: machine.app.fetch });
  * ```
  */
 import type { Server } from "node:http";
@@ -22,8 +22,8 @@ import { createHieroAgentHcs, createHostReads, createRelayEvm } from "./adapters
 import { lower } from "./chain/evm.ts";
 import type { AiDecider } from "./host/ai.ts";
 import { createFleetHost, type FleetHost, type FleetHostDeployments } from "./host/fleetHost.ts";
-import type { HostKit } from "./kit.ts";
-import { createFleetHostServer } from "./server.ts";
+import type { AgentEvm, AgentHcs, HostKit, HostReads } from "./kit.ts";
+import { createFleetHostServer, type FleetHostServerOptions } from "./server.ts";
 
 /** The addresses the host needs, from `deployments/hedera-testnet.json`. */
 export function deploymentsForHost(deployments: Deployments): FleetHostDeployments {
@@ -53,6 +53,14 @@ export type FleetHostServiceConfig = {
   maxAgents?: number;
   pollMs?: number;
   log?: (event: string, fields?: Record<string, string | number | boolean | null>) => void;
+  /** The kit's replay guard on the sealed endpoint (`new ReplayGuard()` of `@am/enclave-kit`). */
+  replays?: FleetHostServerOptions["replays"];
+  /** The kit machine's app (`machine.app.fetch`): its renewal and registration routes. */
+  fallback?: FleetHostServerOptions["fallback"];
+  /** Tests only: the Hedera edges (default: the relays, the mirror node and the Hiero SDK). */
+  adapters?: { reads: HostReads; hcs: AgentHcs; evm: AgentEvm };
+  /** Tests only: the clock of the host (unix seconds). */
+  now?: () => number;
 };
 
 export async function startFleetHostService(kit: HostKit, config: FleetHostServiceConfig): Promise<{ host: FleetHost; server: Server; close(): Promise<void> }> {
@@ -60,16 +68,23 @@ export async function startFleetHostService(kit: HostKit, config: FleetHostServi
   const mirror = createMirrorNodeClient({ baseUrl: config.mirrorNodeUrl ?? HEDERA_TESTNET.mirrorNodeUrl });
   const host = createFleetHost({
     kit,
-    reads: createHostReads({ rpc, mirror }),
-    hcs: createHieroAgentHcs(),
-    evm: createRelayEvm({ rpc, mirror }),
+    reads: config.adapters?.reads ?? createHostReads({ rpc, mirror }),
+    hcs: config.adapters?.hcs ?? createHieroAgentHcs(),
+    evm: config.adapters?.evm ?? createRelayEvm({ rpc, mirror }),
+    ...(config.now !== undefined ? { now: config.now } : {}),
     deployments: deploymentsForHost(config.deployments),
     ai: config.ai ?? null,
     agentPageBaseUrl: config.agentPageBaseUrl ?? null,
     ...(config.maxAgents !== undefined ? { maxAgents: config.maxAgents } : {}),
     ...(config.log !== undefined ? { log: config.log } : {}),
   });
-  const server = createFleetHostServer({ host, kit, ...(config.log !== undefined ? { log: config.log } : {}) });
+  const server = createFleetHostServer({
+    host,
+    kit,
+    ...(config.log !== undefined ? { log: config.log } : {}),
+    ...(config.replays !== undefined ? { replays: config.replays } : {}),
+    ...(config.fallback !== undefined ? { fallback: config.fallback } : {}),
+  });
   await new Promise<void>((resolve) => server.listen(config.port, config.hostname ?? "0.0.0.0", resolve));
   host.start(config.pollMs ?? 5000);
   return {
