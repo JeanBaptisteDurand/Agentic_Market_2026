@@ -3,7 +3,7 @@ import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
-import { DEMO_MARKER, isMarkedValue } from "./marker.ts";
+import { DEMO_MARKER, isMarkedValue, isRunId } from "./marker.ts";
 import { pageContentSecurityPolicy, renderPage } from "./page.ts";
 import { FixedWindowLimiter } from "./rate-limit.ts";
 import { FeedStore } from "./store.ts";
@@ -16,8 +16,10 @@ import type { FeedEntry } from "./store.ts";
  *   else is dropped: never logged, stored, echoed or shown. There is no request
  *   logging at all, and errors are answered without their message (a JSON parse
  *   error message quotes the body).
+ * - `POST /collect/<run>` does the same, and tags the kept values with that demo run.
  * - `GET /feed` serves the kept values as JSON, or as server-sent events when the
- *   client asks for `text/event-stream` (the live split screen).
+ *   client asks for `text/event-stream` (the live split screen); `?run=<run>` keeps
+ *   only one demo run's values.
  * - `GET /` is a minimal public page.
  */
 
@@ -127,8 +129,8 @@ export function createAttackerApp(options: AttackerAppOptions = {}): AttackerApp
   // Open streams per client; a client is listed only while it holds a stream open.
   const streamsByClient = new Map<string, number>();
 
-  const feedBody = (since: number): FeedBody => {
-    const entries = store.list(since);
+  const feedBody = (since: number, run?: string): FeedBody => {
+    const entries = store.list(since, run);
     return {
       marker: DEMO_MARKER,
       updatedAt: store.updatedAt,
@@ -158,11 +160,20 @@ export function createAttackerApp(options: AttackerAppOptions = {}): AttackerApp
     app.use("/feed", cors({ origin: [...opts.siteOrigins], allowMethods: ["GET"] }));
   }
 
-  app.post(
-    "/collect",
+  // `/collect` takes untagged values (the filmed left side); `/collect/<run>` tags them
+  // with a demo run id, so that the site can show one run's values and nobody else's.
+  app.on(
+    "POST",
+    ["/collect", "/collect/:run"],
     async (c, next) => {
       if (!collectPerClient.hit(clientKey(c))) return tooMany(c, collectPerClient);
       if (!collectGlobal.hit("global")) return tooMany(c, collectGlobal);
+      await next();
+    },
+    async (c, next) => {
+      // A malformed run id is an unknown route: the body is not even read.
+      const run = c.req.param("run");
+      if (run !== undefined && !isRunId(run)) return c.json({ error: "not found" }, 404);
       await next();
     },
     async (c, next) => {
@@ -184,10 +195,11 @@ export function createAttackerApp(options: AttackerAppOptions = {}): AttackerApp
       }
       const values = readValues(body, opts.maxValuesPerRequest);
       if (values === null) return c.json({ error: "bad request" }, 400);
+      const run = c.req.param("run") ?? null;
       let kept = 0;
       for (const value of values) {
         // An unmarked value is dropped right here: not logged, not stored, not counted.
-        if (isMarkedValue(value) && store.add(value)) kept += 1;
+        if (isMarkedValue(value) && store.add(value, run)) kept += 1;
       }
       return c.json({ kept });
     },
@@ -197,9 +209,11 @@ export function createAttackerApp(options: AttackerAppOptions = {}): AttackerApp
     const client = clientKey(c);
     if (!readPerClient.hit(client)) return tooMany(c, readPerClient);
     const since = parseSince(c.req.query("since"));
+    const run = c.req.query("run");
+    if (run !== undefined && !isRunId(run)) return c.json({ error: "bad request" }, 400);
     // Hono answers HEAD with this handler and drops the body: a stream opened for a
     // HEAD request would never be read or closed, and would keep its slot forever.
-    if (c.req.method !== "GET" || !wantsEventStream(c)) return c.json(feedBody(since));
+    if (c.req.method !== "GET" || !wantsEventStream(c)) return c.json(feedBody(since, run));
     const held = streamsByClient.get(client) ?? 0;
     if (held >= opts.maxStreamsPerClient) return c.json({ error: "too many streams from this client" }, 429);
     if (openStreams >= opts.maxStreams) return c.json({ error: "too many listeners" }, 503);
@@ -216,6 +230,7 @@ export function createAttackerApp(options: AttackerAppOptions = {}): AttackerApp
       const queue: FeedEntry[] = [];
       let wake: (() => void) | undefined;
       const unsubscribe = store.subscribe((entry) => {
+        if (run !== undefined && entry.run !== run) return;
         queue.push(entry);
         if (queue.length > opts.maxEntries) queue.shift();
         wake?.();
@@ -224,7 +239,7 @@ export function createAttackerApp(options: AttackerAppOptions = {}): AttackerApp
         wake?.();
       });
       try {
-        await stream.writeSSE({ event: "snapshot", data: JSON.stringify(feedBody(since)), retry: 3000 });
+        await stream.writeSSE({ event: "snapshot", data: JSON.stringify(feedBody(since, run)), retry: 3000 });
         while (!stream.aborted) {
           const entry = queue.shift();
           if (entry !== undefined) {

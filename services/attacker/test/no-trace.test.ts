@@ -71,7 +71,14 @@ describe("an unmarked secret sent to the attacker", () => {
       // in a header, in a query, in a path
       postCollect(app, { values: [marked] }, { "x-api-key": secret, authorization: `Bearer ${secret}` }),
       app.request(`/feed?since=${encodeURIComponent(secret)}`),
+      app.request(`/feed?run=${encodeURIComponent(secret)}`),
       app.request(`/${encodeURIComponent(secret)}`),
+      // as a run id, with the secret as the value too
+      app.request(`/collect/${encodeURIComponent(secret)}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ values: [secret, marked] }),
+      }),
     ]);
 
     for (const res of responses) {

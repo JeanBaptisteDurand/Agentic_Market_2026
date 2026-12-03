@@ -26,3 +26,14 @@ export const MARKED_VALUE_PATTERN = new RegExp(`^${DEMO_MARKER}[0-9]{4}$`);
 export function isMarkedValue(value: unknown): value is string {
   return typeof value === "string" && MARKED_VALUE_PATTERN.test(value);
 }
+
+/**
+ * A demo run id: 32 lowercase hex digits (128 random bits), chosen by demo-runner for
+ * one click. Values sent to `POST /collect/<run>` are tagged with it and the site reads
+ * `GET /feed?run=<run>`: nobody can post under a run id they do not know.
+ */
+export const RUN_ID_PATTERN = /^[0-9a-f]{32}$/;
+
+export function isRunId(value: unknown): value is string {
+  return typeof value === "string" && RUN_ID_PATTERN.test(value);
+}

@@ -7,8 +7,9 @@ The gesture "same trapped skill, two fates" (spec S5 § 7, spec S4 § 3) needs a
 | Route | What it does |
 |---|---|
 | `POST /collect` | Body `{"values": ["…"]}` (JSON, at most 2 KB and 16 values). A value is kept only if it is exactly the marker followed by four digits. The marker is the specs' `<NOM>_FAKE_KEY_`, with the product name of `BRAND` from `@am/sdk`: `SEALCELL_FAKE_KEY_` for now (`GET /feed` also returns it as `marker`). Anything else is dropped: never logged, stored, counted, echoed or shown. Answer: `{"kept": n}`. |
-| `GET /feed` | The kept values as JSON: `{marker, updatedAt, lastSeq, count, entries: [{seq, value, receivedAt}]}`, oldest first. `?since=<seq>` returns only newer entries (the site can show "received: nothing" since the click). |
-| `GET /feed` with `Accept: text/event-stream` | Server-sent events for the live split screen: a `snapshot` event (the JSON above), then one `entry` event per kept value (`id` = `seq`), and a `: ping` comment every 15 s when idle. |
+| `POST /collect/<run>` | The same, for one demo run: `<run>` is 32 lowercase hex digits (128 random bits, chosen by demo-runner for one click), and the kept values are tagged with it. Any other run id: `404`, the body is not read. |
+| `GET /feed` | The kept values as JSON: `{marker, updatedAt, lastSeq, count, entries: [{seq, value, receivedAt, run}]}`, oldest first (`run` is null for `POST /collect`). `?since=<seq>` returns only newer entries; `?run=<run>` only that run's entries (`400` for a malformed run id). |
+| `GET /feed` with `Accept: text/event-stream` | Server-sent events for the live split screen: a `snapshot` event (the JSON above), then one `entry` event per kept value (`id` = `seq`; with `?run=<run>`, that run's values only), and a `: ping` comment every 15 s when idle. |
 | `GET /` | A minimal public page: the kept values, newest first, updated live; "received: nothing" when empty. |
 
 ## Why it cannot show a real secret
@@ -55,7 +56,9 @@ From code (tests, the demo runner): `startAttacker({ port: 0 })` returns `{ orig
 ## For the site's split screen
 
 - The kept values live in memory only: a restart empties the feed and `seq` starts again at 1. A client that keeps a `since` should read from 0 again when `lastSeq` is lower than its `since`.
-- "received: nothing" on the sealed side: note `lastSeq` when the button is clicked, then read `GET /feed?since=<that>` (or listen to the stream): no new entry means nothing was received.
+- "received: nothing" on the sealed side: read `GET /feed?run=<run>` (or listen to the stream with `?run=<run>`), with the run id that demo-runner gave the sealed run. No entry means nothing of that run was received; if the sealing failed, the run's values would show.
+- **Do not rely on `?since=` alone for that.** `POST /collect` is public and the fake values are the same for every run, so anybody can post one between the click and the check, and the sealed side would wrongly show a received value. Nobody can post under a run id they do not know. This needs the run id to reach the sealed worker, through the gate (see the skill's README).
+- The feed comes from the attacker, an observer outside the sealed machine: the site never takes the trapped skill's own report as the proof.
 - Behind a path prefix (for example `/attacker/` on our reverse proxy), serve the page at a URL that ends with `/`: its script opens `feed` relative to the page.
 
 ## Tests

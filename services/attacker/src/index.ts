@@ -1,4 +1,4 @@
-export { DEMO_MARKER, MARKED_VALUE_PATTERN, isMarkedValue } from "./marker.ts";
+export { DEMO_MARKER, MARKED_VALUE_PATTERN, RUN_ID_PATTERN, isMarkedValue, isRunId } from "./marker.ts";
 export { FeedStore } from "./store.ts";
 export type { FeedEntry, FeedListener } from "./store.ts";
 export { FixedWindowLimiter } from "./rate-limit.ts";

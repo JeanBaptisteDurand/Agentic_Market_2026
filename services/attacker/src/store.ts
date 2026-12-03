@@ -1,4 +1,4 @@
-import { isMarkedValue } from "./marker.ts";
+import { isMarkedValue, isRunId } from "./marker.ts";
 
 /** One marked value received by the fake attacker. Nothing else is kept: no address, no header. */
 export type FeedEntry = {
@@ -7,6 +7,8 @@ export type FeedEntry = {
   value: string;
   /** ISO 8601 time of reception. */
   receivedAt: string;
+  /** The demo run it was sent for (`POST /collect/<run>`), or null (`POST /collect`). */
+  run: string | null;
 };
 
 export type FeedListener = (entry: FeedEntry) => void;
@@ -31,14 +33,19 @@ export class FeedStore {
     this.#now = options.now ?? Date.now;
   }
 
-  /** Keeps a marked value and returns its entry; returns null (and keeps nothing) for anything else. */
-  add(value: unknown): FeedEntry | null {
+  /**
+   * Keeps a marked value, tagged with its demo run if any, and returns its entry;
+   * returns null (and keeps nothing) for anything else, or for a malformed run id.
+   */
+  add(value: unknown, run: string | null = null): FeedEntry | null {
     if (!isMarkedValue(value)) return null;
+    if (run !== null && !isRunId(run)) return null;
     this.#lastSeq += 1;
     const entry: FeedEntry = {
       seq: this.#lastSeq,
       value,
       receivedAt: new Date(this.#now()).toISOString(),
+      run,
     };
     this.#entries.push(entry);
     if (this.#entries.length > this.maxEntries) this.#entries.shift();
@@ -52,9 +59,9 @@ export class FeedStore {
     return entry;
   }
 
-  /** Entries with a sequence number above `since`, oldest first. */
-  list(since = 0): FeedEntry[] {
-    return this.#entries.filter((entry) => entry.seq > since);
+  /** Entries with a sequence number above `since` (and of the demo run `run`, if given), oldest first. */
+  list(since = 0, run?: string): FeedEntry[] {
+    return this.#entries.filter((entry) => entry.seq > since && (run === undefined || entry.run === run));
   }
 
   get lastSeq(): number {

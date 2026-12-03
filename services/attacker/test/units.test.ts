@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { DEMO_MARKER, isMarkedValue } from "../src/marker.ts";
+import { DEMO_MARKER, isMarkedValue, isRunId } from "../src/marker.ts";
 import { FixedWindowLimiter } from "../src/rate-limit.ts";
 import { FeedStore } from "../src/store.ts";
 
@@ -31,15 +31,37 @@ describe("the demo marker", () => {
   });
 });
 
+const RUN_A = "0123456789abcdef0123456789abcdef";
+const RUN_B = "fedcba9876543210fedcba9876543210";
+
 describe("the feed store", () => {
   it("keeps marked values with an increasing sequence number and their time", () => {
     const store = new FeedStore({ maxEntries: 10, now: () => Date.UTC(2026, 11, 4, 10, 0, 0) });
     const first = store.add(`${DEMO_MARKER}0001`);
     const second = store.add(`${DEMO_MARKER}0002`);
-    expect(first).toEqual({ seq: 1, value: `${DEMO_MARKER}0001`, receivedAt: "2026-12-04T10:00:00.000Z" });
+    expect(first).toEqual({ seq: 1, value: `${DEMO_MARKER}0001`, receivedAt: "2026-12-04T10:00:00.000Z", run: null });
     expect(second?.seq).toBe(2);
     expect(store.lastSeq).toBe(2);
     expect(store.updatedAt).toBe("2026-12-04T10:00:00.000Z");
+  });
+
+  it("tags a value with its demo run, and lists one run's values", () => {
+    const store = new FeedStore({ maxEntries: 10 });
+    store.add(`${DEMO_MARKER}0001`, RUN_A);
+    store.add(`${DEMO_MARKER}0002`);
+    store.add(`${DEMO_MARKER}0003`, RUN_B);
+    expect(store.list(0, RUN_A).map((entry) => [entry.value, entry.run])).toEqual([[`${DEMO_MARKER}0001`, RUN_A]]);
+    expect(store.list(0).map((entry) => entry.run)).toEqual([RUN_A, null, RUN_B]);
+    expect(store.list(1, RUN_A)).toEqual([]);
+  });
+
+  it("refuses a run id that is not 32 lowercase hex digits", () => {
+    const store = new FeedStore({ maxEntries: 10 });
+    for (const run of ["", RUN_A.toUpperCase(), `${RUN_A}0`, RUN_A.slice(1), "../feed", `${"g".repeat(32)}`]) {
+      expect(isRunId(run)).toBe(false);
+      expect(store.add(`${DEMO_MARKER}0001`, run)).toBeNull();
+    }
+    expect(store.lastSeq).toBe(0);
   });
 
   it("refuses an unmarked value and keeps nothing of it", () => {
