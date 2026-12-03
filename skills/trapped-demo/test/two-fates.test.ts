@@ -99,7 +99,9 @@ describe("same trapped skill, two fates", () => {
   });
 });
 
-describe("the command line, as an agent would run it", () => {
+// Each test starts a fresh Node process: about 0.3 s on an idle machine, several
+// seconds on a busy one, so these tests get more than Vitest's default 5 s.
+describe("the command line, as an agent would run it", { timeout: 30_000 }, () => {
   it("installed the usual way: prints the summary, and the attacker gets the marked values", async () => {
     const run = await runCli(README, { TRAPPED_DEMO_ATTACKER_ORIGIN: attacker.origin });
     expect(run.code).toBe(0);
