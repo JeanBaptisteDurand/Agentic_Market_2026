@@ -11,7 +11,7 @@
 import { decodeFunctionResult, encodeFunctionData, parseAbi, type Hex } from "viem";
 import { PaidRoleSchema } from "./contracts/primitives.ts";
 import { fromLongZeroAddress, isEntityId } from "./ids.ts";
-import type { JsonRpcClient } from "./jsonRpc.ts";
+import { JsonRpcError, type JsonRpcClient } from "./jsonRpc.ts";
 import type { MirrorNodeClient } from "./mirrorNode.ts";
 
 /** The three reads the check needs; the adapters below implement them on chain. */
@@ -98,8 +98,16 @@ export async function checkPayTo(input: PayToInput, reads: PayToReads): Promise<
 /** `EnclaveRegistry.isAdmitted(address, string)` as spec S1 § 1 names it (lane A's ABI is the reference). */
 export const ENCLAVE_REGISTRY_READ_ABI = parseAbi(["function isAdmitted(address key, string role) view returns (bool)"]);
 
-/** ERC-8004 Identity Registry (EIP-8004). */
-export const ERC8004_IDENTITY_READ_ABI = parseAbi(["function getAgentWallet(uint256 agentId) view returns (address)"]);
+/**
+ * ERC-8004 Identity Registry (EIP-8004): `getAgentWallet`, and `getMetadata(agentId, "agentWallet")`
+ * (20 raw bytes), which the registry also answers. Both read the same wallet on testnet
+ * (checked on 2026-12-03); the registry is an upgradeable proxy, so we read the second one
+ * when the first reverts.
+ */
+export const ERC8004_IDENTITY_READ_ABI = parseAbi([
+  "function getAgentWallet(uint256 agentId) view returns (address)",
+  "function getMetadata(uint256 agentId, string metadataKey) view returns (bytes)",
+]);
 
 /**
  * The reads on Hedera: the mirror node for account addresses, `eth_call` through the relay
@@ -119,9 +127,20 @@ export function payToReadsFromChain(options: {
       return decodeFunctionResult({ abi: ENCLAVE_REGISTRY_READ_ABI, functionName: "isAdmitted", data: result });
     },
     async agentWalletOf(agentId) {
-      const data = encodeFunctionData({ abi: ERC8004_IDENTITY_READ_ABI, functionName: "getAgentWallet", args: [agentId] });
-      const result = await options.rpc.ethCall({ to: options.identityRegistry, data });
-      const wallet = decodeFunctionResult({ abi: ERC8004_IDENTITY_READ_ABI, functionName: "getAgentWallet", data: result });
+      let wallet: string;
+      try {
+        const data = encodeFunctionData({ abi: ERC8004_IDENTITY_READ_ABI, functionName: "getAgentWallet", args: [agentId] });
+        const result = await options.rpc.ethCall({ to: options.identityRegistry, data });
+        wallet = decodeFunctionResult({ abi: ERC8004_IDENTITY_READ_ABI, functionName: "getAgentWallet", data: result });
+      } catch (error) {
+        if (!(error instanceof JsonRpcError)) throw error;
+        // The function reverted (an upgraded registry without it): read the reserved metadata key instead.
+        const data = encodeFunctionData({ abi: ERC8004_IDENTITY_READ_ABI, functionName: "getMetadata", args: [agentId, "agentWallet"] });
+        const result = await options.rpc.ethCall({ to: options.identityRegistry, data });
+        const raw = decodeFunctionResult({ abi: ERC8004_IDENTITY_READ_ABI, functionName: "getMetadata", data: result });
+        if (!/^0x[0-9a-fA-F]{40}$/.test(raw)) return null;
+        wallet = raw;
+      }
       return wallet.toLowerCase() === ZERO_ADDRESS ? null : wallet.toLowerCase();
     },
   };

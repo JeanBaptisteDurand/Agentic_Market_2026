@@ -141,4 +141,26 @@ describe("reads on chain", () => {
     expect(await checkPayTo({ payTo: GATEWAY_ACCOUNT, role: "inference", agentId: 212 }, reads)).toEqual({ ok: true, address: GATEWAY_ADDRESS });
     expect(seen).toEqual([`isAdmitted(${GATEWAY_ADDRESS},inference)`, "getAgentWallet(212)"]);
   });
+  it("reads getMetadata(agentId, \"agentWallet\") when getAgentWallet reverts", async () => {
+    const IDENTITY = "0x8004A818BFB912233c491871b3d84c89A494BD9e";
+    const fetch: FetchLike = async (_url, init) => {
+      const { id, params } = JSON.parse(String(init?.body)) as { id: number; params: [{ to: string; data: `0x${string}` }] };
+      const { data } = params[0];
+      if (data.startsWith(toFunctionSelector("function getAgentWallet(uint256)"))) {
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id, error: { code: 3, message: "execution reverted" } }));
+      }
+      expect(data.startsWith(toFunctionSelector("function getMetadata(uint256,string)"))).toBe(true);
+      const { args } = decodeFunctionData({ abi: ERC8004_IDENTITY_READ_ABI, data });
+      expect(args).toEqual([212n, "agentWallet"]);
+      const result = encodeFunctionResult({ abi: ERC8004_IDENTITY_READ_ABI, functionName: "getMetadata", result: GATEWAY_ADDRESS });
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id, result }));
+    };
+    const reads = payToReadsFromChain({
+      rpc: createJsonRpcClient({ relays: ["https://relay.example"], fetch }),
+      mirror: { getEvmAddress: async () => GATEWAY_ADDRESS },
+      enclaveRegistry: "0x00000000000000000000000000000000006b1a01",
+      identityRegistry: IDENTITY,
+    });
+    expect(await reads.agentWalletOf(212n)).toBe(GATEWAY_ADDRESS);
+  });
 });
