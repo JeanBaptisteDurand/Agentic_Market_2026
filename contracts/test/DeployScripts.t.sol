@@ -115,6 +115,30 @@ contract DeployScriptsTest is Test {
         assertEq(routes[1].path, abi.encodePacked(HederaTestnet.SAUCER_USDC, HederaTestnet.WHBAR));
     }
 
+    /// The canonical rules text the sdk writes (`canonicalRulesJson`, docs/contracts/hcs-messages.md): the
+    /// script reads it, and its hash is the sdk's `rulesHash`. A `minRate` above 2^53 is a decimal string there.
+    function test_createVault_readsTheSdkCanonicalRules() public {
+        string memory sdkText =
+            '{"endsAt":1796947200,"guardian":"0x0000000000000000000000000000000000000000","recipients":[],"routerV1":"0x0000000000000000000000000000000000004b40","routerV2":"0x0000000000000000000000000000000000159398","swapRoutes":[{"minRate":0,"path":"0x0000000000000000000000000000000000001549000bb80000000000000000000000000000000000003ad2","venue":"V2"},{"minRate":0,"path":"0x00000000000000000000000000000000000015490000000000000000000000000000000000003ad2","venue":"V1"}],"template":"smart-dca-plus","tokens":[{"dailyCap":2000000,"maxPerOp":500000,"token":"0x0000000000000000000000000000000000001549"},{"dailyCap":400000,"maxPerOp":400000,"token":"0x0000000000000000000000000000000000068cda"}],"topUpDailyCap":400000,"topUpToken":"0x0000000000000000000000000000000000068cda","version":1}';
+        CreateVault script = new CreateVault();
+        AgentVault.Config memory cfg = script.configFromJson(sdkText);
+        assertEq(
+            cfg.rulesHash, 0x2b396c994e0b2a1f954cfc1938ae73a51425db73bb8c3964477d550743abd882, "the sdk's rulesHash"
+        );
+        assertEq(cfg.tokens.length, 2);
+        assertEq(cfg.tokens[0].token, HederaTestnet.SAUCER_USDC);
+        assertEq(cfg.recipients.length, 0);
+        assertEq(cfg.swapRoutes.length, 2);
+        assertEq(uint8(cfg.swapRoutes[0].venue), uint8(AgentVault.Venue.V2));
+        assertEq(cfg.swapRoutes[0].path, abi.encodePacked(HederaTestnet.SAUCER_USDC, uint24(3000), HederaTestnet.WHBAR));
+        assertEq(cfg.swapRoutes[1].path, abi.encodePacked(HederaTestnet.SAUCER_USDC, HederaTestnet.WHBAR));
+
+        string memory bigRate =
+            '{"swapRoutes":[{"minRate":"4200000000000000000000","path":"0x0000000000000000000000000000000000001549000bb80000000000000000000000000000000000003ad2","venue":"V2"}]}';
+        AgentVault.SwapRoute[] memory routes = script.swapRoutesFromJson(bigRate);
+        assertEq(routes[0].minRate, 4200e18);
+    }
+
     function test_allowImage_allowsTheSystemImageThenTheRoleImage() public {
         (EnclaveRegistry enclaveRegistry,,) = new DeployPlatform().run();
         vm.setEnv("ENCLAVE_REGISTRY_ADDRESS", vm.toString(address(enclaveRegistry)));
