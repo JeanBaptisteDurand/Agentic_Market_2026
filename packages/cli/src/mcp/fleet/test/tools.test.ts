@@ -11,8 +11,8 @@ import {
 } from "@am/sdk";
 import { keccak256 } from "viem";
 import { describe, expect, it } from "vitest";
-import { createFleetTools } from "../tools.ts";
-import { AGENT, AGENT_ACCOUNT, fakeFleet, HOST, OWNER_ACCOUNT, VAULT, VAULT_ID, type FakeFleet } from "./fakes.ts";
+import { createFleetTools, describeSwap } from "../tools.ts";
+import { AGENT, AGENT_ACCOUNT, fakeFleet, HOST, OWNER_ACCOUNT, SWAP_TERMS, VAULT, VAULT_ID, type FakeFleet } from "./fakes.ts";
 
 const SENTENCE = "buy HBAR every hour when it's cheap, max 2 USDC a day, for a week";
 
@@ -353,7 +353,26 @@ describe("fleet_approve and fleet_status", () => {
     expect(out).toMatchObject({ ok: true, agent: "dca-1", id: "3", message: "Approved 1.5 USDC for 30 minutes" });
     expect(f.ops.at(-1)).toMatchObject({ fn: "approve", args: [VAULT_ID, 3n] });
     expect(await tools.call("fleet_approve", { agent: "dca-1", id: "4" })).toMatchObject({ ok: false, error: { code: "invalid-input" } });
-    expect(f.confirmRequests.at(-1)!.message).toMatch(/one swap of 1\.5 USDC \(the exact route and minimum output the agent asked\)/);
+    expect(f.confirmRequests.at(-1)!.message).toMatch(/one swap of 1\.5 USDC: USDC \(SaucerSwap\) → WHBAR on SaucerSwap V2 \(pool fee 0\.30 %\), at least 29 WHBAR out/);
+  });
+
+  it("refuses a large swap whose route and minimum output cannot be read, or are not the ones the vault holds", async () => {
+    const f = fakeFleet();
+    const { tools } = await launched(f);
+    const before = f.confirmRequests.length;
+    const reads = f.deps.reads!;
+    const swapRequest = reads.swapRequest.bind(reads);
+    reads.swapRequest = async () => null;
+    expect(await tools.call("fleet_approve", { agent: "dca-1", id: "3" })).toMatchObject({ ok: false, error: { message: expect.stringMatching(/cannot be read yet/) } });
+    // A minimum output of 1 (a hostile agent) shown as 29 WHBAR would not match the vault's hash.
+    reads.swapRequest = async (vault, id) => ({ ...(await swapRequest(vault, id))!, amountOutMin: 1n });
+    expect(await tools.call("fleet_approve", { agent: "dca-1", id: "3" })).toMatchObject({ ok: false, error: { code: "invalid-input", message: expect.stringMatching(/not the ones the vault holds/) } });
+    expect(f.confirmRequests.length).toBe(before);
+    expect(f.ops.some((o) => o.fn === "approve")).toBe(false);
+    expect(describeSwap({ ...SWAP_TERMS, amountOutMin: 1n })).toBe("USDC (SaucerSwap) → WHBAR on SaucerSwap V2 (pool fee 0.30 %), at least 0.00000001 WHBAR out");
+    expect(describeSwap({ venue: 1, path: "0x00000000000000000000000000000000000015490000000000000000000000000000000000003ad2", amountOutMin: 5n })).toBe(
+      "USDC (SaucerSwap) → WHBAR on SaucerSwap V1, at least 0.00000005 WHBAR out",
+    );
   });
 
   it("refuses, before any signature, a replaced request, one over 1 hour old, one from a former agent", async () => {

@@ -22,7 +22,7 @@ import { VAULT_FACTORY_ABI, VAULT_OWNER_ABI } from "../abi.ts";
 import type { FleetHostClient, HostActivateAnswer, HostLaunchAnswer } from "../hostClient.ts";
 import type { Address, OwnerChain } from "../ownerChain.ts";
 import type { FleetReads, VaultView } from "../reads.ts";
-import type { FleetDeps } from "../tools.ts";
+import { swapTermsHash, type FleetDeps } from "../tools.ts";
 import type { ConfirmAnswer, ConfirmRequest } from "../types.ts";
 
 export const OWNER_ACCOUNT = "0.0.7019100";
@@ -63,6 +63,13 @@ type TopicMessage = { sequenceNumber: number; lastSequenceNumber: number; consen
 
 /** A key-shaped string built at run time (never a real key; the fake signer never reads it). */
 const fakeKey = () => "ab".repeat(32);
+
+/** Request 3's terms: SaucerSwap USDC → WHBAR on V2 (0.3 %), at least 29 WHBAR out. */
+export const SWAP_TERMS = {
+  venue: 0,
+  path: "0x0000000000000000000000000000000000001549000bb80000000000000000000000000000000000003ad2" as `0x${string}`,
+  amountOutMin: 2_900_000_000n,
+};
 
 export function fakeFleet(options: { confirm?: (request: ConfirmRequest) => Promise<ConfirmAnswer>; withOwner?: boolean } = {}) {
   const configDir = mkdtempSync(join(tmpdir(), "fleet-tools-"));
@@ -180,7 +187,9 @@ export function fakeFleet(options: { confirm?: (request: ConfirmRequest) => Prom
       executed: false,
       requestedAt: id === 3n || id === 2n ? Math.floor(START_MS / 1000) : 0,
       agent: AGENT,
+      terms: id === 3n ? (swapTermsHash(SWAP_TERMS) as `0x${string}`) : `0x${"00".repeat(32)}`,
     }),
+    swapRequest: async (_vault, id) => (id === 3n ? { ...SWAP_TERMS } : null),
     pendingRequest: async (_vault, action) => (action === 2 ? 3n : 0n),
     allowance: async (_owner, spender, token) => allowances.get(`${spender}|${token}`) ?? 0n,
     async account(id) {

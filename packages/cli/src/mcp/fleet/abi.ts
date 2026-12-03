@@ -35,6 +35,7 @@ export const VAULT_OWNER_ABI = parseAbi([
   "function requestOf(uint256 id) view returns ((uint8 action, address token, address to, uint256 amount, uint64 requestedAt, uint64 approvedUntil, bool executed, bytes32 terms, address agent))",
   "function pendingRequestOf(uint8 action) view returns (uint256 id)",
   "function swapRoutes() view returns ((uint8 venue, bytes path, uint256 minRate)[] list)",
+  "event LargeSwapRequested(uint256 indexed id, uint8 venue, bytes path, uint256 amountOutMin)",
 ]);
 
 /** `AgentVault.Venue`, in the contract's order. */
