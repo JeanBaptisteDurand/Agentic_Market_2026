@@ -226,6 +226,29 @@ contract AgentVaultApprovalTest is VaultFixture {
         assertFalse(vault.requestOf(id).executed);
     }
 
+    /// VAULT-6: a flood of requests leaves one approvable request per action, and a request expires.
+    function test_VAULT6_aNewRequestReplacesThePendingOne() public {
+        uint256 first = _request(AgentVault.Action.Pay, address(usdc), gateway, 150_000);
+        uint256 topUpId = _request(AgentVault.Action.TopUp, address(usdc), agent, 150_000);
+        uint256 second = _request(AgentVault.Action.Pay, address(usdc), gateway, 160_000);
+        assertEq(vault.pendingRequestOf(AgentVault.Action.Pay), second);
+        vm.prank(owner);
+        vm.expectRevert(bytes("AgentVault: request replaced by a newer one"));
+        vault.approve(first);
+        _approve(second);
+        _approve(topUpId); // another action keeps its own pending request
+    }
+
+    function test_VAULT6_aRequestOlderThanAnHourCannotBeApproved() public {
+        uint256 id = _request(AgentVault.Action.Pay, address(usdc), gateway, 150_000);
+        vm.warp(block.timestamp + 1 hours + 1);
+        vm.prank(owner);
+        vm.expectRevert(bytes("AgentVault: request too old"));
+        vault.approve(id);
+        vm.warp(block.timestamp - 2);
+        _approve(id);
+    }
+
     function test_I18_capsStillApplyToAnApprovedSpend() public {
         uint256 id = _requestSwap(600_000, AgentVault.Venue.V2);
         _approve(id);

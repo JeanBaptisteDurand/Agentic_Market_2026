@@ -144,6 +144,8 @@ contract AgentVault {
     uint256 public constant BUCKET_SECONDS = 1 hours;
     /// @notice How long an owner's approval of a large spend stays valid (I18).
     uint64 public constant APPROVAL_WINDOW = 30 minutes;
+    /// @notice How long a request can wait for the owner's approval (I18): an older one must be asked again.
+    uint64 public constant REQUEST_TTL = 1 hours;
     int64 private constant HTS_SUCCESS = 22;
     int64 private constant HTS_ALREADY_ASSOCIATED = 194;
 
@@ -180,6 +182,8 @@ contract AgentVault {
     uint256 public requestCount;
     mapping(uint256 id => LargeRequest) private _requests;
     mapping(bytes32 key => uint256 id) private _approvedRequestOf;
+    /// @notice The one request per action that the owner can approve: a new request replaces the previous one.
+    mapping(Action action => uint256 id) public pendingRequestOf;
 
     SwapRoute[] private _routeList;
     mapping(bytes32 routeKey => RouteRule) private _routes;
@@ -374,13 +378,16 @@ contract AgentVault {
 
     // ------------------------------------------------------------------ the owner (and the guardian)
 
-    /// @notice (P2, I18) Approves request `id`: the agent can make exactly that spend in the next 30 minutes.
+    /// @notice (P2, I18) Approves request `id`: the agent that asked can make exactly that spend in the next 30
+    /// minutes. Only the latest request of its action, at most one hour old, from the current agent.
     function approve(uint256 id) external {
         _onlyOwner();
         require(!killed, "AgentVault: vault killed");
         LargeRequest storage r = _requests[id];
         require(r.requestedAt != 0 && !r.executed, "AgentVault: unknown or used request");
         require(r.agent == agent, "AgentVault: request from another agent");
+        require(pendingRequestOf[r.action] == id, "AgentVault: request replaced by a newer one");
+        require(block.timestamp <= r.requestedAt + REQUEST_TTL, "AgentVault: request too old");
         uint64 validUntil = uint64(block.timestamp) + APPROVAL_WINDOW;
         r.approvedUntil = validUntil;
         _approvedRequestOf[_largeKey(r.action, r.token, r.to, r.amount, r.terms, r.agent)] = id;
@@ -735,6 +742,7 @@ contract AgentVault {
     {
         require(_limits[token].listed && amount != 0, "AgentVault: bad large request");
         id = ++requestCount;
+        pendingRequestOf[action] = id;
         _requests[id] = LargeRequest({
             action: action,
             token: token,
