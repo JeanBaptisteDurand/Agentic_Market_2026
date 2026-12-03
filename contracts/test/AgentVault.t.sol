@@ -209,7 +209,7 @@ contract AgentVaultTest is VaultFixture {
         vault.pay(address(saucerUsdc), makeAddr("attacker"), 100_000, bytes32(0));
 
         vm.prank(owner);
-        vault.setRecipient(address(routerV2), false, keccak256("rules without V2"));
+        vault.setRouters(address(0), address(routerV1), keccak256("rules without V2"));
         vm.prank(agent);
         vm.expectRevert(bytes("AgentVault: router not allowed"));
         vault.swap(100_000, 1, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
@@ -481,7 +481,7 @@ contract AgentVaultTest is VaultFixture {
         assertEq(list[1].token, address(saucerUsdc));
         assertEq(list[1].dailyCap, SAUCER_DAILY);
         address[] memory recipients = vault.allowedRecipients();
-        assertEq(recipients.length, 3);
+        assertEq(recipients.length, 1);
         assertEq(recipients[0], gateway);
     }
 
@@ -503,10 +503,10 @@ contract AgentVaultTest is VaultFixture {
         vm.expectRevert(bytes(err));
         vault.setTopUp(address(usdc), TOPUP_DAILY + 1, h);
         vm.expectRevert(bytes(err));
-        vault.setRouters(address(routerV2), address(0), h);
+        vault.setRouters(makeAddr("new router"), address(routerV1), h);
 
         vault.setTokenLimit(address(usdc), 500_000, 100_000, h);
-        vault.setRecipient(address(routerV1), false, h);
+        vault.setRouters(address(routerV2), address(0), h); // dropping a venue is stricter
         vault.setEndsAt(end - 1 days, h);
         vault.setTopUp(address(usdc), 100_000, h);
         vm.stopPrank();

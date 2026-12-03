@@ -67,8 +67,10 @@ contract DeployScriptsTest is Test {
         assertEq(vault.topUpDailyCap(), 400_000);
         assertEq(vault.routerV2(), HederaTestnet.SAUCERSWAP_ROUTER_V2);
         assertEq(vault.routerV1(), HederaTestnet.SAUCERSWAP_ROUTER_V1);
-        assertTrue(vault.isAllowedRecipient(HederaTestnet.SAUCERSWAP_ROUTER_V2));
-        assertTrue(vault.isAllowedRecipient(HederaTestnet.SAUCERSWAP_ROUTER_V1));
+        // VAULT-5: the routers are not pay recipients.
+        assertFalse(vault.isAllowedRecipient(HederaTestnet.SAUCERSWAP_ROUTER_V2));
+        assertFalse(vault.isAllowedRecipient(HederaTestnet.SAUCERSWAP_ROUTER_V1));
+        assertTrue(vault.wasRouter(HederaTestnet.SAUCERSWAP_ROUTER_V1));
         assertEq(vault.endsAt(), 1_797_033_600); // 2026-12-12 00:00 UTC
         assertEq(vault.guardian(), address(0));
         // VAULT-1: the two SaucerSwap USDC -> WHBAR routes (V2 pool at 0.3 %, V1 pair), no minimum rate yet.

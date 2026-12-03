@@ -62,7 +62,7 @@ contract AgentVault {
     /// @param tokens the tokens the agent may spend, each with its limits (max 8)
     /// @param topUpToken the token of `topUp` (Circle USDC); it must be in `tokens`
     /// @param topUpDailyCap sub-cap of `topUp` per 24 h (for example 400 000 = 0.40 USDC)
-    /// @param recipients allowed recipients: the AI gateway for `pay`, the routers for `swap` (max 16)
+    /// @param recipients allowed `pay` recipients, for example the AI gateway (max 16); never a router
     /// @param routerV2 SaucerSwap SwapRouter V2 (`exactInput`); zero = no V2 swaps
     /// @param routerV1 SaucerSwap RouterV3 of V1 (`swapExactTokensForTokens`); zero = no V1 swaps
     /// @param endsAt end date (unix seconds): nothing runs at or after it
@@ -160,6 +160,8 @@ contract AgentVault {
     mapping(address recipient => bool) public isAllowedRecipient;
     address public routerV2;
     address public routerV1;
+    /// @notice Every address that was ever one of the two routers: it can never be a pay recipient.
+    mapping(address router => bool) public wasRouter;
     uint64 public endsAt;
     address public guardian;
     bytes32 public rulesHash;
@@ -241,12 +243,10 @@ contract AgentVault {
             }
         }
         _setTopUp(cfg.topUpToken, cfg.topUpDailyCap);
+        _setRouters(cfg.routerV2, cfg.routerV1);
         for (uint256 i; i < cfg.recipients.length; ++i) {
             _setRecipient(cfg.recipients[i], true);
         }
-        routerV2 = cfg.routerV2;
-        routerV1 = cfg.routerV1;
-        emit RoutersSet(cfg.routerV2, cfg.routerV1);
         require(cfg.endsAt > block.timestamp, "AgentVault: end date in the past");
         endsAt = cfg.endsAt;
         emit EndsAtSet(cfg.endsAt);
@@ -264,9 +264,7 @@ contract AgentVault {
     /// the AI gateway). The vault holds nothing.
     function pay(address token, address to, uint256 amount, bytes32 memoHash) external {
         _onlyActiveAgent();
-        require(
-            isAllowedRecipient[to] && to != routerV2 && to != routerV1, "AgentVault: recipient not allowed"
-        );
+        require(isAllowedRecipient[to], "AgentVault: recipient not allowed");
         _spend(token, amount);
         _useApprovalIfLarge(Action.Pay, token, to, amount, bytes32(0));
         token.transferFromStrict(owner, to, amount);
@@ -353,7 +351,7 @@ contract AgentVault {
     function requestLarge(Action action, address token, address to, uint256 amount) external returns (uint256 id) {
         _onlyActiveAgent();
         if (action == Action.Pay) {
-            require(isAllowedRecipient[to] && to != routerV2 && to != routerV1, "AgentVault: recipient not allowed");
+            require(isAllowedRecipient[to], "AgentVault: recipient not allowed");
         } else {
             require(action == Action.TopUp, "AgentVault: a large swap uses requestLargeSwap");
             require(to == msg.sender && token == topUpToken, "AgentVault: a top-up goes to the agent");
@@ -515,14 +513,17 @@ contract AgentVault {
         _setRulesHash(newRulesHash);
     }
 
-    /// @notice Sets the two routers. Only while no agent is registered (to drop a venue with an agent, remove
-    /// its router from the recipients).
+    /// @notice Sets the two routers. While an agent is registered, only to drop a venue (set its router to zero).
     function setRouters(address newRouterV2, address newRouterV1, bytes32 newRulesHash) external {
         _onlyOwner();
-        require(agent == address(0), "AgentVault: rules can only get stricter while an agent is registered");
-        routerV2 = newRouterV2;
-        routerV1 = newRouterV1;
-        emit RoutersSet(newRouterV2, newRouterV1);
+        if (agent != address(0)) {
+            require(
+                (newRouterV2 == routerV2 || newRouterV2 == address(0))
+                    && (newRouterV1 == routerV1 || newRouterV1 == address(0)),
+                "AgentVault: rules can only get stricter while an agent is registered"
+            );
+        }
+        _setRouters(newRouterV2, newRouterV1);
         _setRulesHash(newRulesHash);
     }
 
@@ -781,7 +782,7 @@ contract AgentVault {
         returns (address router)
     {
         router = venue == Venue.V2 ? routerV2 : routerV1;
-        require(router != address(0) && isAllowedRecipient[router], "AgentVault: router not allowed");
+        require(router != address(0), "AgentVault: router not allowed");
         RouteRule storage r = _routes[routeKey(venue, path)];
         require(r.allowed, "AgentVault: swap route not allowed");
         require(
@@ -819,8 +820,22 @@ contract AgentVault {
         emit TopUpSet(token, dailyCap);
     }
 
+    /// @dev A router, current or former, is never a pay recipient: a router holds tokens for an instant and some
+    /// let anyone sweep them (VAULT-5).
+    function _setRouters(address newRouterV2, address newRouterV1) private {
+        require(
+            !isAllowedRecipient[newRouterV2] && !isAllowedRecipient[newRouterV1], "AgentVault: a router is never a pay recipient"
+        );
+        wasRouter[newRouterV2] = true;
+        wasRouter[newRouterV1] = true;
+        routerV2 = newRouterV2;
+        routerV1 = newRouterV1;
+        emit RoutersSet(newRouterV2, newRouterV1);
+    }
+
     function _setRecipient(address recipient, bool allowed) private {
         require(recipient != address(0), "AgentVault: zero recipient");
+        require(!allowed || !wasRouter[recipient], "AgentVault: a router is never a pay recipient");
         if (allowed && !_inRecipientList(recipient)) {
             require(_recipientList.length < MAX_RECIPIENTS, "AgentVault: too many recipients");
             _recipientList.push(recipient);

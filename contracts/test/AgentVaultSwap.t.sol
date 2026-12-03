@@ -49,22 +49,46 @@ contract AgentVaultSwapTest is VaultFixture {
         assertEq(whbar.balanceOf(owner), 240_000);
     }
 
+    /// A third router can only come from the owner (`setRouters`, never while an agent is registered).
     function test_swap_thirdRouterIsRefused() public {
         MockSaucerSwapV2Router third = new MockSaucerSwapV2Router();
-        vm.startPrank(owner);
-        vault.removeAgent();
-        vault.setRouters(address(third), address(routerV1), keccak256("rules with a third router"));
-        vm.stopPrank();
-        AgentVault.BirthCertificate memory cert = certificate(agent);
-        cert.rulesHash = keccak256("rules with a third router");
-        bytes memory sig = signCertificate(cert, hostPk);
         vm.prank(owner);
-        vault.registerAgent(cert, sig);
+        vm.expectRevert(bytes("AgentVault: rules can only get stricter while an agent is registered"));
+        vault.setRouters(address(third), address(routerV1), keccak256("rules with a third router"));
+        swapV2(100_000);
+        assertEq(third.calls(), 0);
+        assertEq(routerV2.calls(), 1);
+    }
+
+    // ================================================================ VAULT-5: routers are never pay recipients
+
+    function test_VAULT5_aRouterIsNeverAPayRecipient() public {
+        AgentVault.Config memory cfg = defaultConfig();
+        cfg.recipients = new address[](2);
+        cfg.recipients[0] = gateway;
+        cfg.recipients[1] = address(routerV1);
+        vm.prank(owner);
+        vm.expectRevert(bytes("AgentVault: a router is never a pay recipient"));
+        factory.createVault(cfg);
 
         vm.prank(agent);
-        vm.expectRevert(bytes("AgentVault: router not allowed"));
-        vault.swap(100_000, 1, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
-        assertEq(third.calls(), 0);
+        vm.expectRevert(bytes("AgentVault: recipient not allowed"));
+        vault.pay(address(usdc), address(routerV2), 100_000, bytes32(0));
+    }
+
+    /// The owner drops V1: the former router can never become a pay recipient, and a pay recipient can never
+    /// become a router.
+    function test_VAULT5_aFormerRouterCannotBePaid() public {
+        vm.startPrank(owner);
+        vault.setRouters(address(routerV2), address(0), keccak256("V2 only"));
+        vault.removeAgent();
+        vm.expectRevert(bytes("AgentVault: a router is never a pay recipient"));
+        vault.setRecipient(address(routerV1), true, keccak256("r"));
+        vm.expectRevert(bytes("AgentVault: a router is never a pay recipient"));
+        vault.setRouters(gateway, address(0), keccak256("r"));
+        vm.stopPrank();
+        assertTrue(vault.wasRouter(address(routerV1)));
+        assertFalse(vault.isAllowedRecipient(address(routerV1)));
     }
 
     function test_swap_venueWithoutRouterIsRefused() public {

@@ -10,7 +10,7 @@ import {RegistryFixture} from "./RegistryFixture.sol";
 /// @notice A vault with the demo rules of spec S6 § 2, created through the factory, before the agent is born:
 /// - Circle USDC: 1 USDC per 24 h, 0.20 per operation; `topUp` sub-cap 0.40 per 24 h;
 /// - SaucerSwap USDC: 2 USDC per 24 h, 0.50 per operation;
-/// - recipients: the AI gateway and the two SaucerSwap routers; 7 days; a guardian (the Sentinel);
+/// - pay recipient: the AI gateway; the two SaucerSwap routers; 7 days; a guardian (the Sentinel);
 /// - swap routes: SaucerSwap USDC -> WHBAR on V2 and on V1, and one V2 multi-hop path, no minimum rate.
 /// The fleet host is admitted for `fleet-host` (route C) and signs the agent's birth certificate.
 abstract contract VaultFixture is RegistryFixture {
@@ -70,10 +70,8 @@ abstract contract VaultFixture is RegistryFixture {
         cfg.tokens[1] = AgentVault.TokenLimit(address(saucerUsdc), SAUCER_DAILY, SAUCER_PER_OP, 0);
         cfg.topUpToken = address(usdc);
         cfg.topUpDailyCap = TOPUP_DAILY;
-        cfg.recipients = new address[](3);
+        cfg.recipients = new address[](1);
         cfg.recipients[0] = gateway;
-        cfg.recipients[1] = address(routerV2);
-        cfg.recipients[2] = address(routerV1);
         cfg.routerV2 = address(routerV2);
         cfg.routerV1 = address(routerV1);
         cfg.endsAt = uint64(block.timestamp + 7 days);
