@@ -406,6 +406,34 @@ contract EnclaveRegistryTest is RegistryFixture {
         assertFalse(fresh.isAdmitted(gateway, INFERENCE));
     }
 
+    // ---------------------------------------------------------------- REGISTRY-5: no silent comeback
+
+    function test_REGISTRY5_reallowingAnImageDoesNotBringBackOldAdmissions() public {
+        bytes32 imageId = allowRole(INFERENCE, composeHash);
+        admitA(gateway, INFERENCE, composeHash);
+        vm.startPrank(platform);
+        registry.disallowImage(INFERENCE, imageId);
+        registry.allowImage(INFERENCE, mrTd, rtMr0, rtMr1, rtMr2, composeHash);
+        vm.stopPrank();
+        assertFalse(registry.isAdmitted(gateway, INFERENCE), "cut off machines stay cut off");
+        // A new proof admits it again.
+        admitA(gateway, INFERENCE, composeHash);
+        assertTrue(registry.isAdmitted(gateway, INFERENCE));
+    }
+
+    function test_REGISTRY5_reallowingASystemImageDoesNotBringBackOldAdmissions() public {
+        allowRole(INFERENCE, composeHash);
+        admitA(gateway, INFERENCE, composeHash);
+        vm.startPrank(platform);
+        registry.disallowOs(osId);
+        registry.allowOs(mrTd, rtMr1, rtMr2);
+        vm.stopPrank();
+        assertFalse(registry.isAdmitted(gateway, INFERENCE));
+        assertEq(registry.osEpoch(osId), 1);
+        admitA(gateway, INFERENCE, composeHash);
+        assertTrue(registry.isAdmitted(gateway, INFERENCE));
+    }
+
     // ---------------------------------------------------------------- REGISTRY-1: no operator slot to squat
 
     /// The quote is public (the machine serves it on /attestation). An attacker sends it first: the key is

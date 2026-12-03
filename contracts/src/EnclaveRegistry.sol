@@ -89,6 +89,11 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
     /// @notice Quotes (keccak256 of the raw quote) already used for an admission, by either route: a renewal
     /// needs a new quote, so an old one cannot keep a dead machine admitted.
     mapping(bytes32 quoteHash => bool) public quoteUsed;
+    /// @notice How many times an image (per role) or a system image was disallowed. An admission keeps the two
+    /// numbers it was made with, and counts only while they are unchanged.
+    mapping(bytes32 roleId => mapping(bytes32 imageId => uint64)) public imageEpoch;
+    mapping(bytes32 osId => uint64) public osEpoch;
+    mapping(address key => mapping(bytes32 roleId => uint128)) private _epochsAt;
     mapping(address key => mapping(bytes32 roleId => Admission)) private _admissions;
     /// @notice The key and role an ERC-8004 request was first answered for: later answers must be for the same,
     /// and `withdrawValidation` reads them.
@@ -134,9 +139,11 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
         emit OsAllowed(osId, mrTd, rtMr1, rtMr2);
     }
 
-    /// @notice Stops admitting machines on this system image, and makes the ones already admitted not admitted.
+    /// @notice Stops admitting machines on this system image, and makes the ones already admitted not admitted,
+    /// for good: allowing it again later does not bring them back (they must be admitted again).
     function disallowOs(bytes32 osId) external onlyOwner {
         osAllowed[osId] = false;
+        ++osEpoch[osId];
         emit OsDisallowed(osId);
     }
 
@@ -171,10 +178,12 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
         emit ImageAllowed(roleId, imageId, role, osId, composeHash);
     }
 
-    /// @notice Stops admitting this image for this role, and makes the keys admitted with it not admitted.
+    /// @notice Stops admitting this image for this role, and makes the keys admitted with it not admitted, for
+    /// good: allowing it again later does not bring them back (they must be admitted again).
     function disallowImage(string calldata role, bytes32 imageId) external onlyOwner {
         bytes32 roleId = Roles.id(role);
         imageAllowed[roleId][imageId] = false;
+        ++imageEpoch[roleId][imageId];
         emit ImageDisallowed(roleId, imageId, role);
     }
 
@@ -320,6 +329,7 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
         );
         a.admittedAt = uint64(block.timestamp);
         _admissions[key][roleId] = a;
+        _epochsAt[key][roleId] = _epochs(roleId, a.imageId);
         emit EnclaveAdmitted(key, roleId, a.imageId, role, a.expiresAt, a.route, msg.sender);
     }
 
@@ -396,7 +406,12 @@ contract EnclaveRegistry is IEnclaveRegistry, Ownable2Step {
     /// for the fleet host that signed an agent's birth certificate.
     function isAdmittedIgnoringExpiry(address key, bytes32 roleId) public view returns (bool) {
         Admission storage a = _admissions[key][roleId];
-        return a.admittedAt != 0 && !isRevoked[key] && imageAllowedNow(roleId, a.imageId);
+        return a.admittedAt != 0 && !isRevoked[key] && imageAllowedNow(roleId, a.imageId)
+            && _epochsAt[key][roleId] == _epochs(roleId, a.imageId);
+    }
+
+    function _epochs(bytes32 roleId, bytes32 imageId) private view returns (uint128) {
+        return (uint128(imageEpoch[roleId][imageId]) << 64) | osEpoch[osOfImage[imageId]];
     }
 
     /// @notice True when `imageId` is allowed for the role now: the image and its system image are allowed, and,
