@@ -1,0 +1,920 @@
+/**
+ * The fleet host (spec S6 § 1, flow F7): agent slots (5 at most), the birth of each agent (its key
+ * drawn in memory, its birth certificate signed with the host's admitted key, citing a vault that
+ * exists already), its activation (journal, ledger, ERC-8004 identity, `born`), the owner's orders
+ * read on `orders-<agent>`, and the turns of each recipe.
+ *
+ * Nothing here holds the owner's money: a decision reaches the chain only through the executor,
+ * which checks the recipe's allowed functions and the vault's state before every action, and the
+ * vault and the HIP-336 allowances cap everything anyway.
+ */
+import {
+  BRAND,
+  buildBirthCertificate,
+  hashscanTopicUrl,
+  hashscanTransactionUrl,
+  hbarFeeLine,
+  formatUsdc,
+  formatUnits,
+  keccak256CanonicalJson,
+  OrderMessageSchema,
+  parseRulesJson,
+  parseUnits,
+  rulesHashOfText,
+  SetRulesMessageSchema,
+  signBirthCertificate,
+  toLongZeroAddress,
+  decodeHcsMessage,
+  type OrderMessage,
+  type SignedBirthCertificate,
+  type VaultRules,
+} from "@am/sdk";
+import type { Hex } from "viem";
+import { ENCLAVE_REGISTRY_ABI } from "../abi.ts";
+import {
+  ACTIVATE_WITHIN_SECONDS,
+  HOST_API_VERSION,
+  LaunchRequestSchema,
+  type ActivateResponse,
+  type AgentPhase,
+  type AgentStatus,
+  type HostErrorCode,
+  type LaunchResponse,
+  type WatchEntry,
+} from "../api.ts";
+import { lower, readContract, ZERO_ADDRESS, type Address } from "../chain/evm.ts";
+import { readChainlinkLatest, readSupra, type OraclePrice } from "../chain/oracles.ts";
+import { createChainlinkHistory, type ChainlinkHistory } from "../chain/priceHistory.ts";
+import { encodeV2Path, quoteV1, quoteV2, VENUE_JOURNAL_NAME, WHBAR_ADDRESS } from "../chain/saucerswap.ts";
+import { readTokenWindow, readVaultGate, readVaultState } from "../chain/vault.ts";
+import type { AgentEvm, AgentHcs, HostKit, HostReads } from "../kit.ts";
+import { getRecipe, isAllowedVaultFunction, type Decision, type RecipeAction, type RecipeInfo, type SwapAction } from "../../recipes/index.ts";
+import { finishBuy, planBuy, poolSample, SMART_DCA_PLUS_ID, type PoolSample, type SmartDcaPlusParams, type VenueQuotes } from "../../recipes/smartDcaPlus.ts";
+import { decide as sentinelDecide, SENTINEL_ID, type SentinelParams, type WatchedVault } from "../../recipes/sentinel.ts";
+import { createAgentKey, type AgentKey } from "./agentKey.ts";
+import type { AiDecider } from "./ai.ts";
+import { agentIdFromLogs, agentUri, buildAgentCard, encodeRegister, REGISTER_GAS } from "./erc8004.ts";
+import { executeAction, NotAllowedError, type ExecutionResult } from "./executor.ts";
+import { createAgentWriters, storedReason, storedText, type AgentWriters } from "./journal.ts";
+
+export type FleetHostDeployments = {
+  enclaveRegistry: Address;
+  erc8004Identity: Address;
+  chainlinkHbarUsd: Address;
+  supraPush: Address;
+  quoterV2: Address;
+  routerV1: Address;
+  saucerUsdc: { tokenId: string; address: Address };
+  /** Circle USDC: the `topUp` token (the agent's AI purchases). */
+  usdc: { tokenId: string; address: Address };
+};
+
+export type FleetHostOptions = {
+  kit: HostKit;
+  reads: HostReads;
+  hcs: AgentHcs;
+  evm: AgentEvm;
+  deployments: FleetHostDeployments;
+  /** The AI decision of Smart DCA+ (x402 + gateway); null: the rule decides alone (no "AI decision" line). */
+  ai?: AiDecider | null;
+  /** Agent slots (spec S6 § 1: 5 in the demo). */
+  maxAgents?: number;
+  /** Milliseconds since the epoch. */
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  /** How long `launch` waits for `set-rules` to reach the mirror node, and `activate` for the HBAR. */
+  waitMs?: { orders?: number; funding?: number };
+  /** The agent's account must hold at least this before activation (1 HBAR). */
+  minFundingTinybars?: bigint;
+  /** The agent's page on our site, `<base>/agents/<name>?owner=<0.0.x>`, for its ERC-8004 card. */
+  agentPageBaseUrl?: string | null;
+  /** Draws agent keys (tests give deterministic ones). */
+  createKey?: () => AgentKey;
+  /** Service log: event names, sizes, durations, codes; never a key, never the owner's rules. */
+  log?: (event: string, fields?: Record<string, string | number | boolean | null>) => void;
+};
+
+export class HostError extends Error {
+  override name = "HostError";
+  readonly code: HostErrorCode;
+  readonly status: number;
+  constructor(code: HostErrorCode, message: string, status: number) {
+    super(message);
+    this.code = code;
+    this.status = status;
+  }
+}
+
+/** A pending fake reading for the Sentinel (`test-sentinel`). */
+type TestReading = { source: "chainlink" | "supra"; price: bigint; ageSeconds: number };
+
+type AgentRecord = {
+  name: string;
+  templateId: string;
+  recipe: RecipeInfo<unknown>;
+  params: unknown;
+  ownerAccount: string;
+  ownerAddress: Address;
+  vault: Address | null;
+  vaultId: string | null;
+  ordersTopic: string;
+  rulesJson: string | null;
+  rules: VaultRules | null;
+  rulesHash: Hex | null;
+  aiModel: string | null;
+  /** The period announced in `born` (the panel's "2 turns" rule uses it). */
+  turnSeconds: number;
+  /** How often the agent really looks (the Sentinel looks more often than it writes). */
+  checkSeconds: number;
+  watch: WatchEntry[];
+  key: AgentKey;
+  certificate: SignedBirthCertificate;
+  phase: AgentPhase;
+  bornAt: number;
+  activateBefore: number;
+  activation: ActivateResponse | null;
+  writers: AgentWriters | null;
+  account: string | null;
+  journalTopic: string | null;
+  ledgerTopic: string | null;
+  erc8004AgentId: string | null;
+  registered: boolean;
+  pausedByOrder: boolean;
+  turn: number;
+  lastTurnAt: number | null;
+  nextTurnAt: number | null;
+  lastJournalAt: number | null;
+  lastError: string | null;
+  orders: { afterTimestamp: string | undefined; lastSequence: number };
+  poolHistory: PoolSample[];
+  /** The Sentinel: what each watched vault had spent, and when (the last hour). */
+  spendSamples: Map<Address, Array<{ spent: bigint; at: number }>>;
+  pendingTest: TestReading | null;
+  busy: boolean;
+};
+
+const UNREGISTERED_GIVE_UP_SECONDS = 2 * 3600;
+const ERROR_TEXT = (e: unknown): string => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").slice(0, 160);
+
+export function createFleetHost(options: FleetHostOptions) {
+  const { kit, reads, hcs, evm, deployments } = options;
+  const maxAgents = options.maxAgents ?? 5;
+  const nowMs = options.now ?? (() => Date.now());
+  const nowS = () => Math.floor(nowMs() / 1000);
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const waitOrders = options.waitMs?.orders ?? 30_000;
+  const waitFunding = options.waitMs?.funding ?? 60_000;
+  const minFunding = options.minFundingTinybars ?? 100_000_000n;
+  const createKey = options.createKey ?? createAgentKey;
+  const log = options.log ?? (() => undefined);
+  const hostAddress = lower(kit.identity.address);
+  const agents = new Map<Address, AgentRecord>();
+  let history: ChainlinkHistory | null = null;
+  let timer: ReturnType<typeof setInterval> | null = null;
+
+  const chainlinkHistory = (): ChainlinkHistory =>
+    (history ??= createChainlinkHistory({ ethCall: reads.ethCall, aggregator: deployments.chainlinkHbarUsd }));
+
+  const iso = (seconds: number | null): string | null => (seconds === null ? null : new Date(seconds * 1000).toISOString());
+
+  async function isAdmittedNow(): Promise<boolean> {
+    try {
+      return await readContract(reads.ethCall, {
+        address: deployments.enclaveRegistry,
+        abi: ENCLAVE_REGISTRY_ABI,
+        functionName: "isAdmitted",
+        args: [hostAddress, "fleet-host"],
+      });
+    } catch {
+      return false;
+    }
+  }
+
+  function liveAgents(): AgentRecord[] {
+    return [...agents.values()].filter((a) => a.phase === "born" || a.phase === "active");
+  }
+
+  function expire(): void {
+    const now = nowS();
+    for (const [address, a] of agents) {
+      if (a.phase === "born" && now > a.activateBefore) {
+        agents.delete(address);
+        log("agent-expired", { phase: "born" });
+      }
+    }
+  }
+
+  /** Waits until the orders topic's first message is `set-rules` with this hash. */
+  async function waitForSetRules(topicId: string, rulesHash: Hex): Promise<boolean> {
+    const deadline = nowMs() + waitOrders;
+    for (;;) {
+      try {
+        const page = await reads.readTopic(topicId);
+        const first = page.messages[0];
+        if (first) {
+          const decoded = decodeHcsMessage(SetRulesMessageSchema, first.bytes);
+          return decoded.ok && decoded.message.rulesHash === rulesHash;
+        }
+      } catch {
+        // the mirror node may lag or fail: try again until the deadline
+      }
+      if (nowMs() >= deadline) return false;
+      await sleep(2000);
+    }
+  }
+
+  // ------------------------------------------------------------------ launch
+
+  async function launch(raw: unknown): Promise<LaunchResponse> {
+    const parsed = LaunchRequestSchema.safeParse(raw);
+    if (!parsed.success) {
+      throw new HostError("bad-request", `invalid launch request: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ").slice(0, 200)}`, 400);
+    }
+    const req = parsed.data;
+    const recipe = getRecipe(req.template);
+    if (recipe === null) throw new HostError("unknown-template", `no recipe for template ${req.template}`, 400);
+    if (!(await isAdmittedNow())) throw new HostError("not-admitted", "this fleet host is not admitted on EnclaveRegistry now", 503);
+    expire();
+    if (liveAgents().length >= maxAgents) throw new HostError("slots-full", `all ${maxAgents} agent slots are taken`, 409);
+    if (liveAgents().some((a) => a.ownerAccount === req.ownerAccount && a.name === req.name)) {
+      throw new HostError("name-taken", `this owner already has a live agent named ${req.name}`, 409);
+    }
+    const params = recipe.paramsSchema.safeParse(req.params);
+    if (!params.success) throw new HostError("bad-request", `invalid params: ${params.error.issues[0]?.message ?? "invalid"}`, 400);
+
+    let owner: Address;
+    let vault: Address | null = null;
+    let rules: VaultRules | null = null;
+    let rulesHash: Hex;
+    if (recipe.id === SENTINEL_ID) {
+      if (req.vault !== null || req.rulesJson !== null) throw new HostError("bad-request", "the Sentinel has no vault and no rules of its own", 400);
+      const watch = req.watch ?? [];
+      if (watch.length === 0) throw new HostError("bad-request", "the Sentinel needs at least one vault to watch", 400);
+      const owners = await Promise.all(watch.map((w) => readVaultState(reads.ethCall, lower(w.vault)).then((s) => s.owner)));
+      owner = owners[0]!;
+      if (owners.some((o) => o !== owner)) throw new HostError("bad-request", "every watched vault must have the same owner", 400);
+      rulesHash = keccak256CanonicalJson({ template: recipe.id, watch: watch.map((w) => lower(w.vault)).sort(), params: params.data as Record<string, number> });
+    } else {
+      if (req.vault === null || req.rulesJson === null) throw new HostError("bad-request", "this template needs its vault and its rules", 400);
+      vault = lower(req.vault);
+      let state;
+      try {
+        state = await readVaultState(reads.ethCall, vault);
+      } catch (e) {
+        throw new HostError("vault-not-ready", `the vault cannot be read: ${ERROR_TEXT(e)}`, 409);
+      }
+      if (state.agent !== ZERO_ADDRESS) throw new HostError("vault-not-ready", "this vault already has an agent", 409);
+      if (state.killed || state.isStopped) throw new HostError("vault-not-ready", "this vault is stopped", 409);
+      rulesHash = state.policy;
+      if (rulesHashOfText(req.rulesJson) !== rulesHash) {
+        throw new HostError("rules-mismatch", "keccak256 of rulesJson is not the vault's policyOf()", 409);
+      }
+      try {
+        rules = parseRulesJson(req.rulesJson);
+      } catch {
+        throw new HostError("bad-request", "rulesJson is not in the vault rules format", 400);
+      }
+      if (recipe.id === SMART_DCA_PLUS_ID && lower(rules.tokens[0]!.token) !== lower(deployments.saucerUsdc.address)) {
+        throw new HostError("bad-request", "Smart DCA+ trades SaucerSwap USDC: it must be the rules' first token", 400);
+      }
+      if (!(await waitForSetRules(req.ordersTopic, rulesHash))) {
+        throw new HostError("orders-not-ready", "the orders topic does not start with set-rules for these rules (yet)", 409);
+      }
+      owner = state.owner;
+    }
+
+    const key = createKey();
+    const bornAt = nowS();
+    const certificate = await signBirthCertificate(
+      buildBirthCertificate({ agent: key.address, owner, templateId: recipe.id, rulesHash, vault: vault ?? ZERO_ADDRESS, bornAt }),
+      kit.identity,
+    );
+    const record: AgentRecord = {
+      name: req.name,
+      templateId: recipe.id,
+      recipe,
+      params: params.data,
+      ownerAccount: req.ownerAccount,
+      ownerAddress: owner,
+      vault,
+      vaultId: req.vaultId ?? null,
+      ordersTopic: req.ordersTopic,
+      rulesJson: req.rulesJson,
+      rules,
+      rulesHash: vault !== null ? rulesHash : null,
+      aiModel: recipe.usesAi ? req.aiModel : null,
+      turnSeconds: req.turnSeconds,
+      checkSeconds: recipe.id === SENTINEL_ID ? Math.min(req.turnSeconds, recipe.defaultTurnSeconds) : req.turnSeconds,
+      watch: req.watch ?? [],
+      key,
+      certificate,
+      phase: "born",
+      bornAt,
+      activateBefore: bornAt + ACTIVATE_WITHIN_SECONDS,
+      activation: null,
+      writers: null,
+      account: null,
+      journalTopic: null,
+      ledgerTopic: null,
+      erc8004AgentId: null,
+      registered: false,
+      pausedByOrder: false,
+      turn: 0,
+      lastTurnAt: null,
+      nextTurnAt: null,
+      lastJournalAt: null,
+      lastError: null,
+      orders: { afterTimestamp: undefined, lastSequence: 0 },
+      poolHistory: [],
+      spendSamples: new Map(),
+      pendingTest: null,
+      busy: false,
+    };
+    agents.set(key.address, record);
+    log("agent-born", { template: recipe.id, slots: liveAgents().length });
+    return {
+      v: HOST_API_VERSION,
+      agent: { name: record.name, address: key.address, phase: "born", certificate, activateBefore: iso(record.activateBefore)! },
+    };
+  }
+
+  // ------------------------------------------------------------------ activation
+
+  function find(address: string): AgentRecord {
+    const record = /^0x[0-9a-fA-F]{40}$/.test(address) ? agents.get(lower(address)) : undefined;
+    if (!record) throw new HostError("unknown-agent", "no agent with this address on this host", 404);
+    return record;
+  }
+
+  async function activate(address: string): Promise<ActivateResponse> {
+    const record = find(address);
+    if (record.activation !== null) return record.activation;
+    if (record.phase !== "born") throw new HostError("wrong-phase", `the agent is ${record.phase}`, 409);
+    if (nowS() > record.activateBefore) {
+      agents.delete(record.key.address);
+      throw new HostError("wrong-phase", "the agent was not activated in time; launch it again", 409);
+    }
+    // 1. The owner's HBAR created the agent's (hollow) account.
+    const deadline = nowMs() + waitFunding;
+    let account: string | null = null;
+    for (;;) {
+      const found = await reads.account(record.key.address).catch(() => null);
+      if (found !== null && found.balanceTinybars >= minFunding) {
+        account = found.accountId;
+        break;
+      }
+      if (nowMs() >= deadline) break;
+      await sleep(2000);
+    }
+    if (account === null) throw new HostError("not-funded", "the agent's account has not received its HBAR yet", 409);
+
+    // 2. Its journal: the agent's first transaction, which completes its account. Then its ledger.
+    let journal;
+    let ledger;
+    try {
+      journal = await hcs.createTopic(record.key, account, `${BRAND.name} journal ${record.name}`);
+      ledger = await hcs.createTopic(record.key, account, `${BRAND.name} ledger ${record.name}`);
+    } catch (e) {
+      throw new HostError("chain-error", `creating the agent's topics failed: ${ERROR_TEXT(e)}`, 502);
+    }
+    record.account = account;
+    record.journalTopic = journal.topicId;
+    record.ledgerTopic = ledger.topicId;
+    const writers = createAgentWriters({ hcs, key: record.key, account, journalTopic: journal.topicId, ledgerTopic: ledger.topicId });
+    record.writers = writers;
+
+    // 3. Its ERC-8004 identity, registered by its own key (so its agentWallet is its address).
+    let identityLink: string | null = null;
+    try {
+      const card = buildAgentCard({
+        name: record.name,
+        templateId: record.templateId,
+        journalTopic: journal.topicId,
+        ledgerTopic: ledger.topicId,
+        ordersTopic: record.ordersTopic,
+        vault: record.vault === null ? null : { id: record.vaultId, address: record.vault },
+        hostAddress,
+        pageUrl: options.agentPageBaseUrl ? `${options.agentPageBaseUrl.replace(/\/+$/, "")}/agents/${record.name}?owner=${record.ownerAccount}` : null,
+      });
+      const outcome = await evm.send(record.key, { to: deployments.erc8004Identity, data: encodeRegister(agentUri(card)), gas: REGISTER_GAS });
+      identityLink = hashscanTransactionUrl(outcome.txId);
+      if (outcome.status === "success") {
+        const id = agentIdFromLogs(outcome.logs, deployments.erc8004Identity, record.key.address);
+        record.erc8004AgentId = id === null ? null : id.toString();
+      }
+      await writers.ledger(hbarFeeLine({ tinybars: outcome.feeTinybars, txId: outcome.txId, at: nowS() })).catch(() => undefined);
+    } catch (e) {
+      log("erc8004-failed", { reason: ERROR_TEXT(e).slice(0, 80) });
+    }
+
+    // 4. `born`, always the first journal message.
+    await writers.journal({
+      v: 1,
+      type: "born",
+      name: record.name,
+      template: record.templateId,
+      aiModel: record.aiModel,
+      turnSeconds: record.turnSeconds,
+      certificate: record.certificate,
+      erc8004AgentId: record.erc8004AgentId,
+      text: storedText(`Born in the fleet host${record.erc8004AgentId === null ? "" : `, ERC-8004 identity ${record.erc8004AgentId}`}.`),
+    });
+    record.lastJournalAt = nowS();
+    record.phase = "active";
+    record.nextTurnAt = nowS();
+    record.activation = {
+      v: HOST_API_VERSION,
+      agent: {
+        name: record.name,
+        address: record.key.address,
+        account,
+        journalTopic: journal.topicId,
+        ledgerTopic: ledger.topicId,
+        erc8004AgentId: record.erc8004AgentId,
+        links: { journal: hashscanTopicUrl(journal.topicId), ledger: hashscanTopicUrl(ledger.topicId), identity: identityLink },
+        journalTxId: journal.txId,
+      },
+    };
+    log("agent-active", { template: record.templateId, identity: record.erc8004AgentId !== null });
+    return record.activation;
+  }
+
+  // ------------------------------------------------------------------ status
+
+  function statusOf(record: AgentRecord): AgentStatus {
+    return {
+      v: HOST_API_VERSION,
+      name: record.name,
+      template: record.templateId,
+      address: record.key.address,
+      phase: record.phase,
+      ownerAccount: record.ownerAccount,
+      account: record.account,
+      vault: record.vault,
+      ordersTopic: record.ordersTopic,
+      journalTopic: record.journalTopic,
+      ledgerTopic: record.ledgerTopic,
+      erc8004AgentId: record.erc8004AgentId,
+      rulesHash: record.rulesHash,
+      registered: record.registered,
+      pausedByOrder: record.pausedByOrder,
+      turn: record.turn,
+      turnSeconds: record.turnSeconds,
+      lastTurnAt: iso(record.lastTurnAt),
+      nextTurnAt: iso(record.nextTurnAt),
+      lastError: record.lastError,
+    };
+  }
+
+  function status(address: string): AgentStatus {
+    return statusOf(find(address));
+  }
+
+  // ------------------------------------------------------------------ journal helpers
+
+  async function journal(record: AgentRecord, message: Parameters<AgentWriters["journal"]>[0]): Promise<string | null> {
+    if (record.writers === null) return null;
+    try {
+      const { txId } = await record.writers.journal(message);
+      record.lastJournalAt = nowS();
+      return txId;
+    } catch (e) {
+      record.lastError = `journal write failed: ${ERROR_TEXT(e)}`.slice(0, 200);
+      log("journal-failed", { type: String(message.type) });
+      return null;
+    }
+  }
+
+  const OP = { swap: "swap", topUp: "top-up", pause: "pause" } as const;
+  const tokenIdOf = (address: Address): string | null => {
+    if (lower(address) === lower(deployments.saucerUsdc.address)) return deployments.saucerUsdc.tokenId;
+    if (lower(address) === WHBAR_ADDRESS) return "0.0.15058";
+    return /^0x0{24}/.test(address) ? `0.0.${BigInt(`0x${address.slice(26)}`)}` : null;
+  };
+
+  /** `Refused by vault: 200 > daily cap` (docs/contracts/fleet-api.md). */
+  function refusalLine(refusedBy: string, amount: bigint | null, reason: string): string {
+    const cause = reason.replace(/^refused by \w+:\s*/, "");
+    if (amount !== null && cause.startsWith("over ")) return `Refused by ${refusedBy}: ${formatUsdc(amount)} > ${cause.slice(5)}`;
+    return `Refused by ${refusedBy}: ${cause}`;
+  }
+
+  /** Runs one action and writes its result: `action`, or `refusal` (by the vault, the allowance or the host). */
+  async function runAction(record: AgentRecord, action: RecipeAction, flags: { test: boolean; skipRuleCheck?: boolean }): Promise<ExecutionResult | null> {
+    let result: ExecutionResult;
+    const amount = action.fn === "swap" ? action.amountIn : action.fn === "topUp" ? action.amount : null;
+    const tokenId = action.fn === "swap" ? tokenIdOf(action.tokenIn) : action.fn === "topUp" ? deployments.usdc.tokenId : null;
+    try {
+      result = await executeAction({ key: record.key, vault: record.vault, recipe: record.recipe, reads, evm }, action, { skipRuleCheck: flags.skipRuleCheck === true });
+    } catch (e) {
+      if (e instanceof NotAllowedError) {
+        await journal(record, {
+          v: 1,
+          type: "refusal",
+          op: action.fn === "pause" ? "pause" : action.fn === "topUp" ? "top-up" : "swap",
+          txId: null,
+          refusedBy: "host",
+          reason: storedReason(`refused by host: the ${record.templateId} recipe may not call ${action.fn}`),
+          test: flags.test,
+          amount: amount === null ? null : amount.toString(),
+          tokenId,
+          text: storedText(`Refused by host: ${action.fn} is not allowed for this recipe`),
+        });
+        return null;
+      }
+      record.lastError = `action failed: ${ERROR_TEXT(e)}`.slice(0, 200);
+      await journal(record, { v: 1, type: "error", turn: record.turn > 0 ? record.turn : null, reason: storedReason(`The ${action.fn} could not be sent: ${ERROR_TEXT(e)}`) });
+      return null;
+    }
+    if (result.status === "blocked") {
+      await journal(record, {
+        v: 1,
+        type: "refusal",
+        op: OP[action.fn],
+        txId: null,
+        refusedBy: "host",
+        reason: storedReason(`refused by host: ${result.reason}`),
+        test: flags.test,
+        amount: amount === null ? null : amount.toString(),
+        tokenId,
+        text: storedText(refusalLine("host", amount, `refused by host: ${result.reason}`)),
+      });
+      return result;
+    }
+    const at = nowS();
+    if (record.writers !== null) {
+      await record.writers.ledger(hbarFeeLine({ tinybars: result.outcome.feeTinybars, txId: result.outcome.txId, at })).catch(() => undefined);
+    }
+    if (result.status === "refused") {
+      await journal(record, {
+        v: 1,
+        type: "refusal",
+        op: OP[action.fn],
+        txId: result.outcome.txId,
+        refusedBy: result.refusedBy,
+        reason: storedReason(result.reason),
+        test: flags.test,
+        amount: amount === null ? null : amount.toString(),
+        tokenId,
+        text: storedText(refusalLine(result.refusedBy, amount, result.reason)),
+      });
+      return result;
+    }
+    let text: string | undefined;
+    if (action.fn === "swap") {
+      const out = result.amountOut === null ? "?" : formatUnits(result.amountOut, 8, { minFractionDigits: 2 });
+      text = `${flags.test ? "UNEXPECTED test spend went through: " : ""}Bought ${out} HBAR for ${formatUsdc(action.amountIn, { minFractionDigits: 2 })} USDC on ${action.venue.toUpperCase()}`;
+    } else if (action.fn === "pause") {
+      text = `Paused the vault of ${action.target ?? "a watched agent"} (${action.cause})`;
+    } else {
+      text = `Topped up ${formatUsdc(action.amount, { minFractionDigits: 2 })} USDC for AI decisions`;
+    }
+    await journal(record, {
+      v: 1,
+      type: "action",
+      op: OP[action.fn],
+      txId: result.outcome.txId,
+      amountIn: amount === null ? null : amount.toString(),
+      tokenIn: tokenId,
+      amountOut: result.amountOut === null ? null : result.amountOut.toString(),
+      tokenOut: action.fn === "swap" ? tokenIdOf(action.tokenOut) : null,
+      venue: action.fn === "swap" ? VENUE_JOURNAL_NAME[action.venue] : null,
+      target: action.fn === "pause" ? action.target : null,
+      text: storedText(text),
+    });
+    return result;
+  }
+
+  async function writeDecision(record: AgentRecord, decision: Decision, ai: { model: string | null; receiptHash: Hex | null }): Promise<void> {
+    await journal(record, {
+      v: 1,
+      type: "decision",
+      turn: Math.max(1, record.turn),
+      decision: decision.verb,
+      amount: decision.amount === null ? null : decision.amount.toString(),
+      tokenId: decision.tokenId,
+      venue: decision.venue === null ? null : VENUE_JOURNAL_NAME[decision.venue],
+      reason: storedReason(decision.reason),
+      aiModel: ai.model,
+      aiReceiptHash: ai.receiptHash,
+      data: decision.data,
+      text: storedText(decisionLine(decision)),
+    });
+  }
+
+  function decisionLine(d: Decision): string {
+    if (d.verb === "buy" && d.amount !== null && d.venue !== null) return `Buy ${formatUsdc(d.amount, { minFractionDigits: 2 })} USDC of HBAR on ${d.venue.toUpperCase()}`;
+    if (d.verb === "pause") return `Pause ${d.actions.length} vault${d.actions.length === 1 ? "" : "s"}`;
+    if (d.verb === "watch") return "All watched vaults look normal";
+    if (d.verb === "stop") return "Stopped: the rules have ended";
+    return d.verb === "wait" ? "Wait for a cheaper hour" : "Skip this turn";
+  }
+
+  // ------------------------------------------------------------------ stopping
+
+  async function stopAgent(record: AgentRecord, reason: string | null): Promise<void> {
+    if (record.phase === "stopped") return;
+    record.phase = "stopped";
+    record.nextTurnAt = null;
+    if (reason !== null) {
+      await journal(record, {
+        v: 1,
+        type: "decision",
+        turn: Math.max(1, record.turn),
+        decision: "stop",
+        amount: null,
+        tokenId: null,
+        venue: null,
+        reason: storedReason(reason),
+        aiModel: null,
+        aiReceiptHash: null,
+        data: {},
+        text: storedText("Stopped"),
+      });
+    }
+    log("agent-stopped", { template: record.templateId });
+  }
+
+  // ------------------------------------------------------------------ orders
+
+  async function ack(record: AgentRecord, orderType: OrderMessage["type"], sequence: number): Promise<void> {
+    await journal(record, { v: 1, type: "order-ack", orderType, orderSequence: sequence, text: storedText(`Order ${orderType} read`) });
+  }
+
+  async function handleOrder(record: AgentRecord, order: OrderMessage, sequence: number): Promise<void> {
+    switch (order.type) {
+      case "set-rules": {
+        if (record.vault === null) return ack(record, "set-rules", sequence);
+        const state = await readVaultState(reads.ethCall, record.vault);
+        if (order.rulesHash !== state.policy) {
+          await journal(record, { v: 1, type: "error", turn: null, reason: storedReason("New rules on the orders topic do not match the vault's policy; keeping the vault's rules.") });
+          return;
+        }
+        record.rulesJson = order.rulesJson;
+        record.rules = parseRulesJson(order.rulesJson);
+        record.rulesHash = state.policy;
+        return ack(record, "set-rules", sequence);
+      }
+      case "pause":
+        record.pausedByOrder = true;
+        return ack(record, "pause", sequence);
+      case "resume":
+        record.pausedByOrder = false;
+        return ack(record, "resume", sequence);
+      case "stop":
+        await ack(record, "stop", sequence);
+        return stopAgent(record, null);
+      case "test-vault": {
+        await ack(record, "test-vault", sequence);
+        // The demo of the vault's refusal: a swap beyond the rules, signed by the agent key,
+        // WITHOUT our own rule check ("we skip our own check to show the vault's").
+        const tokenIn = lower(toLongZeroAddress(order.tokenId));
+        const action: SwapAction = {
+          fn: "swap",
+          venue: "v2",
+          tokenIn,
+          tokenOut: WHBAR_ADDRESS,
+          amountIn: BigInt(order.amount),
+          expectedOut: 0n,
+          minOut: 1n,
+          path: encodeV2Path(tokenIn, WHBAR_ADDRESS),
+        };
+        await runAction(record, action, { test: true, skipRuleCheck: true });
+        return;
+      }
+      case "test-sentinel": {
+        await ack(record, "test-sentinel", sequence);
+        if (record.templateId !== SENTINEL_ID) {
+          await journal(record, { v: 1, type: "error", turn: null, reason: storedReason("A test-sentinel order reached an agent that is not a Sentinel; ignored.") });
+          return;
+        }
+        record.pendingTest = { source: order.reading.source, price: parseUnits(order.reading.price, 18), ageSeconds: order.reading.ageSeconds };
+        await sentinelTurn(record);
+        return;
+      }
+    }
+  }
+
+  async function pollOrders(record: AgentRecord): Promise<void> {
+    if (record.phase !== "active") return;
+    const page = await reads.readTopic(record.ordersTopic, record.orders.afterTimestamp);
+    for (const message of page.messages) {
+      if (message.sequenceNumber <= record.orders.lastSequence) continue;
+      record.orders.lastSequence = message.sequenceNumber;
+      const decoded = decodeHcsMessage(OrderMessageSchema, message.bytes);
+      if (!decoded.ok) {
+        log("order-unreadable", { sequence: message.sequenceNumber });
+        continue;
+      }
+      await handleOrder(record, decoded.message, message.sequenceNumber);
+      if (record.phase !== "active") break;
+    }
+    if (page.resumeAfter !== null) record.orders.afterTimestamp = page.resumeAfter;
+  }
+
+  // ------------------------------------------------------------------ turns
+
+  async function readOracle<T>(read: () => Promise<T>): Promise<T | null> {
+    try {
+      return await read();
+    } catch {
+      return null;
+    }
+  }
+
+  async function readQuotes(amountIn: bigint, at: number, record: AgentRecord): Promise<VenueQuotes> {
+    const tokenIn = lower(deployments.saucerUsdc.address);
+    const [v2, v1] = await Promise.all([
+      quoteV2(reads.ethCall, deployments.quoterV2, tokenIn, WHBAR_ADDRESS, amountIn),
+      quoteV1(reads.ethCall, deployments.routerV1, tokenIn, WHBAR_ADDRESS, amountIn),
+    ]);
+    if (v2 !== null) record.poolHistory.push(poolSample("v2", amountIn, v2, at));
+    if (v1 !== null) record.poolHistory.push(poolSample("v1", amountIn, v1, at));
+    record.poolHistory = record.poolHistory.filter((s) => s.at >= at - 86_400).slice(-96);
+    return { amountIn, v2, v1 };
+  }
+
+  async function dcaTurn(record: AgentRecord): Promise<void> {
+    const vault = record.vault!;
+    const rules = record.rules!;
+    const params = record.params as SmartDcaPlusParams;
+    const gate = await readVaultGate(reads.ethCall, vault);
+    if (gate.killed || gate.isStopped) return stopAgent(record, "The vault is stopped: the agent stops.");
+    record.registered = gate.agent === record.key.address;
+    if (!record.registered) {
+      if (nowS() - record.bornAt > UNREGISTERED_GIVE_UP_SECONDS) {
+        await journal(record, { v: 1, type: "error", turn: null, reason: storedReason("The owner did not register this agent in its vault within 2 hours; stopping.") });
+        await stopAgent(record, null);
+      }
+      return;
+    }
+    if (gate.paused || record.pausedByOrder) return;
+    record.turn += 1;
+    const now = nowS();
+    const trading = rules.tokens[0]!;
+    const [refresh, supra, window] = await Promise.all([
+      readOracle(() => chainlinkHistory().refresh(now)),
+      readOracle(() => readSupra(reads.ethCall, deployments.supraPush)),
+      readTokenWindow(reads.ethCall, vault, lower(trading.token)),
+    ]);
+    const tradingToken = { token: lower(trading.token), tokenId: deployments.saucerUsdc.tokenId, tokenOut: WHBAR_ADDRESS, maxPerOp: window.maxPerOp, remaining: window.remaining };
+    const plan = planBuy(
+      { now, endsAt: rules.endsAt, chainlink: refresh?.latest ?? null, supra, history: refresh?.samples ?? [], trading: tradingToken },
+      params,
+    );
+    let decision: Decision;
+    let aiInfo: { model: string | null; receiptHash: Hex | null } = { model: null, receiptHash: null };
+    if (plan.kind === "skip") {
+      decision = plan.decision;
+    } else {
+      decision = finishBuy(plan, await readQuotes(plan.amount, now, record), params, tradingToken, record.poolHistory, now);
+      const ai = options.ai ?? null;
+      if (decision.verb === "buy" && ai !== null) {
+        const result = await ai
+          .decide(
+            { templateId: record.templateId, proposal: decision.reason, facts: decision.data, bounds: { maxAmount: plan.amount, minAmount: BigInt(params.minAmount) } },
+            { key: record.key, account: record.account!, topUp: (amount) => topUpForAi(record, amount) },
+          )
+          .catch((e: unknown) => ({ ok: false as const, reason: ERROR_TEXT(e) }));
+        if (!result.ok) {
+          decision = { ...decision, verb: "skip", reason: `No AI decision this turn (${result.reason}); nothing done in doubt.`, actions: [], amount: null, tokenId: null, venue: null };
+        } else {
+          aiInfo = { model: result.model, receiptHash: result.receiptHash };
+          if (result.purchase !== null && record.writers !== null) {
+            await record.writers
+              .ledger({ kind: "usdc-cost", amount: result.purchase.amount.toString(), asset: "USDC", counterparty: result.purchase.payee, txId: result.purchase.txId, receiptHash: result.receiptHash, at: now })
+              .catch(() => undefined);
+          }
+          if (!result.answer.buy) {
+            decision = { ...decision, verb: "wait", reason: result.answer.reason, actions: [], amount: null, tokenId: null, venue: null };
+          } else if (result.answer.amount < plan.amount) {
+            const smaller = { ...plan, amount: result.answer.amount };
+            decision = finishBuy(smaller, await readQuotes(smaller.amount, now, record), params, tradingToken, record.poolHistory, now);
+            if (decision.verb === "buy") decision = { ...decision, reason: result.answer.reason };
+          } else {
+            decision = { ...decision, reason: result.answer.reason };
+          }
+        }
+      }
+    }
+    await writeDecision(record, decision, aiInfo);
+    for (const action of decision.actions) {
+      // Read the vault again before each action (the owner or the Sentinel may have paused it).
+      if (record.pausedByOrder || record.phase !== "active") break;
+      await runAction(record, action, { test: false });
+    }
+    if (decision.verb === "stop") await stopAgent(record, null);
+  }
+
+  /** `topUp` for the agent's own x402 purchases, through the executor (Smart DCA+ may call it). */
+  async function topUpForAi(record: AgentRecord, amount: bigint): Promise<boolean> {
+    if (!isAllowedVaultFunction(record.recipe, "topUp")) return false;
+    const result = await runAction(record, { fn: "topUp", amount }, { test: false });
+    return result !== null && result.status === "done";
+  }
+
+  async function sentinelTurn(record: AgentRecord): Promise<void> {
+    const params = record.params as SentinelParams;
+    const now = nowS();
+    const test = record.pendingTest;
+    record.pendingTest = null;
+    record.turn += 1;
+    let [chainlink, supra] = await Promise.all([
+      readOracle<OraclePrice>(() => readChainlinkLatest(reads.ethCall, deployments.chainlinkHbarUsd)),
+      readOracle<OraclePrice>(() => readSupra(reads.ethCall, deployments.supraPush)),
+    ]);
+    if (test !== null) {
+      const reading = { price: test.price, updatedAt: now - test.ageSeconds };
+      if (test.source === "chainlink") chainlink = reading;
+      else supra = reading;
+    }
+    const watched: WatchedVault[] = await Promise.all(
+      record.watch.map(async (w): Promise<WatchedVault> => {
+        const vault = lower(w.vault);
+        const [gate, window, account] = await Promise.all([
+          readVaultGate(reads.ethCall, vault),
+          readTokenWindow(reads.ethCall, vault, lower(deployments.saucerUsdc.address)).catch(() => null),
+          w.account === null ? Promise.resolve(null) : reads.account(w.account).catch(() => null),
+        ]);
+        const samples = (record.spendSamples.get(vault) ?? []).filter((s) => s.at >= now - params.fastSpendWindowSeconds);
+        const spent = window?.spent ?? 0n;
+        const previous = samples[0] ?? null;
+        samples.push({ spent, at: now });
+        record.spendSamples.set(vault, samples);
+        return {
+          name: w.name,
+          account: w.account,
+          vault,
+          paused: gate.paused,
+          killed: gate.killed || gate.isStopped,
+          dailyCap: window?.dailyCap ?? 0n,
+          spent,
+          previous,
+          hbarTinybars: account?.balanceTinybars ?? null,
+        };
+      }),
+    );
+    const decision = sentinelDecide({ now, chainlink, supra, test: test !== null, watched }, params);
+    const heartbeatDue = record.lastJournalAt === null || now - record.lastJournalAt >= record.turnSeconds;
+    if (decision.actions.length > 0 || test !== null || heartbeatDue) await writeDecision(record, decision, { model: null, receiptHash: null });
+    for (const alert of decision.alerts) {
+      await journal(record, { v: 1, type: "alert", cause: alert.cause, target: alert.target, reason: storedReason(alert.reason), test: alert.test, text: storedText(`${alert.test ? "TEST " : ""}${alert.cause} alert`) });
+    }
+    for (const action of decision.actions) await runAction(record, action, { test: test !== null });
+  }
+
+  async function runTurn(record: AgentRecord): Promise<void> {
+    if (record.phase !== "active") return;
+    const now = nowS();
+    record.lastTurnAt = now;
+    record.nextTurnAt = now + record.checkSeconds;
+    try {
+      if (record.templateId === SMART_DCA_PLUS_ID) await dcaTurn(record);
+      else if (record.templateId === SENTINEL_ID) await sentinelTurn(record);
+      record.lastError = null;
+    } catch (e) {
+      record.lastError = `turn failed: ${ERROR_TEXT(e)}`.slice(0, 200);
+      await journal(record, { v: 1, type: "error", turn: record.turn > 0 ? record.turn : null, reason: storedReason(`The turn failed: ${ERROR_TEXT(e)}`) });
+    }
+  }
+
+  /** One pass: expire stale births, read every agent's orders, run the turns that are due. */
+  async function tick(): Promise<void> {
+    expire();
+    const now = nowS();
+    for (const record of liveAgents()) {
+      if (record.phase !== "active" || record.busy) continue;
+      record.busy = true;
+      try {
+        await pollOrders(record).catch((e: unknown) => {
+          record.lastError = `orders read failed: ${ERROR_TEXT(e)}`.slice(0, 200);
+        });
+        if (record.phase === "active" && record.nextTurnAt !== null && record.nextTurnAt <= now) await runTurn(record);
+      } finally {
+        record.busy = false;
+      }
+    }
+  }
+
+  return {
+    hostAddress,
+    launch,
+    activate,
+    status,
+    list: (): AgentStatus[] => [...agents.values()].map(statusOf),
+    slots: () => ({ used: liveAgents().length, max: maxAgents }),
+    tick,
+    /** Polls orders every `pollMs` (5 s) and runs due turns. */
+    start(pollMs = 5000): void {
+      if (timer !== null) return;
+      timer = setInterval(() => void tick().catch(() => undefined), pollMs);
+      timer.unref?.();
+    },
+    stop(): void {
+      if (timer !== null) clearInterval(timer);
+      timer = null;
+    },
+  };
+}
+
+export type FleetHost = ReturnType<typeof createFleetHost>;

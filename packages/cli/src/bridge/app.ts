@@ -1,0 +1,124 @@
+/**
+ * The local bridge's HTTP API (spec S3 § 2), served on 127.0.0.1 only:
+ * - `GET /v1/models` (OpenAI form; Anthropic form when the client sends `anthropic-version`);
+ * - `POST /v1/chat/completions` (OpenAI, with `stream`) and `POST /v1/messages` (Anthropic);
+ * - `GET /local/status` (the read-only status JSON of the panel's band) and `GET /local/leaks`.
+ *
+ * Guards, before any route: the `Host` header must be `127.0.0.1:<port>` or `localhost:<port>`
+ * (DNS rebinding), a browser `Origin` must be local, a POST must be JSON, and a body is
+ * 1 MB at most. No header of the client is forwarded: the inner request carries only the
+ * credit token (and, for `/v1/messages`, the Anthropic version and beta flags).
+ */
+import { BRAND } from "@am/sdk";
+import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { soldModels } from "../config.ts";
+import { BridgeError, type GatewayClient } from "./gateway.ts";
+import { SSE_HEADERS, anthropicMessageToSse, openAiCompletionToSse } from "./sse.ts";
+
+/** Spec S3 § 2: a request of 1 MB at most. */
+export const MAX_REQUEST_BYTES = 1_000_000;
+
+export type BridgeAppDeps = {
+  port: number;
+  gateway: GatewayClient;
+  /** The status JSON (sdk `BridgeStatus`). */
+  status: () => Promise<unknown>;
+  /** The leak page (HTML). */
+  leaksPage: () => Promise<string>;
+};
+
+type Flavor = "openai" | "anthropic";
+
+function errorBody(flavor: Flavor, status: number, code: string, message: string): unknown {
+  if (flavor === "anthropic") {
+    const type = status === 400 ? "invalid_request_error" : status === 402 ? "billing_error" : status === 403 ? "permission_error" : status === 413 ? "request_too_large" : "api_error";
+    return { type: "error", error: { type, message: `${BRAND.name} bridge: ${message}` } };
+  }
+  return { error: { message: `${BRAND.name} bridge: ${message}`, type: code, code } };
+}
+
+const flavorOf = (path: string): Flavor => (path.startsWith("/v1/messages") ? "anthropic" : "openai");
+
+function fail(c: Context, status: number, code: string, message: string): Response {
+  return c.json(errorBody(flavorOf(c.req.path), status, code, message) as Record<string, unknown>, status as 400);
+}
+
+export function createBridgeApp(deps: BridgeAppDeps): Hono {
+  const app = new Hono();
+  const allowedHosts = new Set([`127.0.0.1:${deps.port}`, `localhost:${deps.port}`]);
+  const allowedOrigins = new Set([`http://127.0.0.1:${deps.port}`, `http://localhost:${deps.port}`]);
+
+  // DNS rebinding: a page of another site resolved to 127.0.0.1 still sends its own Host.
+  app.use("*", async (c, next) => {
+    const host = (c.req.header("host") ?? "").toLowerCase();
+    if (!allowedHosts.has(host)) return c.json({ error: { message: `${BRAND.name} bridge: refused host`, type: "forbidden-host", code: "forbidden-host" } }, 403);
+    const origin = c.req.header("origin");
+    if (origin !== undefined && !allowedOrigins.has(origin.toLowerCase())) return fail(c, 403, "forbidden-origin", "requests from web pages are refused");
+    if (c.req.header("sec-fetch-site") === "cross-site") return fail(c, 403, "forbidden-origin", "cross-site requests are refused");
+    if (c.req.method === "POST" && !(c.req.header("content-type") ?? "").toLowerCase().includes("application/json")) {
+      return fail(c, 415, "unsupported-media-type", "send JSON (content-type: application/json)");
+    }
+    return next();
+  });
+  app.use("*", bodyLimit({ maxSize: MAX_REQUEST_BYTES, onError: (c) => fail(c, 413, "request-too-large", `the request is larger than ${MAX_REQUEST_BYTES} bytes`) }));
+
+  app.get("/v1/models", (c) => {
+    const models = soldModels();
+    if (c.req.header("anthropic-version") !== undefined) {
+      const data = models.map((m) => ({ type: "model", id: m.id, display_name: m.name, created_at: "2026-12-01T00:00:00Z" }));
+      return c.json({ data, has_more: false, first_id: data[0]?.id ?? null, last_id: data.at(-1)?.id ?? null });
+    }
+    return c.json({ object: "list", data: models.map((m) => ({ id: m.id, object: "model", created: 1_796_083_200, owned_by: BRAND.name, name: m.name })) });
+  });
+
+  async function readJson(c: Context): Promise<Record<string, unknown> | Response> {
+    let body: unknown;
+    try {
+      body = JSON.parse(await c.req.text());
+    } catch {
+      return fail(c, 400, "invalid-json", "the body is not valid JSON");
+    }
+    if (typeof body !== "object" || body === null || Array.isArray(body)) return fail(c, 400, "invalid-request", "the body must be a JSON object");
+    const record = body as Record<string, unknown>;
+    if (typeof record.model !== "string") return fail(c, 400, "invalid-request", "model is required");
+    if (!Array.isArray(record.messages)) return fail(c, 400, "invalid-request", "messages must be an array");
+    return record;
+  }
+
+  async function relay(c: Context, path: "/v1/chat/completions" | "/v1/messages"): Promise<Response> {
+    const body = await readJson(c);
+    if (body instanceof Response) return body;
+    const wantsStream = body.stream === true;
+    const headers: Record<string, string> = {};
+    if (path === "/v1/messages") {
+      for (const name of ["anthropic-version", "anthropic-beta"]) {
+        const value = c.req.header(name);
+        if (value !== undefined) headers[name] = value;
+      }
+    }
+    let result;
+    try {
+      result = await deps.gateway.complete(path, body, headers);
+    } catch (error) {
+      if (error instanceof BridgeError) return fail(c, error.status, error.code, error.message);
+      return fail(c, 502, "bridge-error", error instanceof Error ? error.message : "unexpected error");
+    }
+    if (result.status !== 200 || !wantsStream) {
+      return c.json(result.body as Record<string, unknown>, result.status as 200);
+    }
+    const includeUsage = typeof body.stream_options === "object" && body.stream_options !== null && (body.stream_options as Record<string, unknown>).include_usage === true;
+    const text = path === "/v1/messages" ? anthropicMessageToSse(result.body) : openAiCompletionToSse(result.body, { includeUsage });
+    return new Response(text, { status: 200, headers: SSE_HEADERS });
+  }
+
+  app.post("/v1/chat/completions", (c) => relay(c, "/v1/chat/completions"));
+  app.post("/v1/messages", (c) => relay(c, "/v1/messages"));
+
+  app.get("/local/status", async (c) => c.json((await deps.status()) as Record<string, unknown>, 200, { "cache-control": "no-store" }));
+  app.get("/local/leaks", async (c) => c.html(await deps.leaksPage(), 200, { "cache-control": "no-store" }));
+
+  app.notFound((c) => fail(c, 404, "not-found", `no route ${c.req.method} ${c.req.path}`));
+  app.onError((error, c) => fail(c, 500, "bridge-error", error.message));
+  return app;
+}
