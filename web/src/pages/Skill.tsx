@@ -1,7 +1,7 @@
 /** One skill (spec S4 § 1): the manifest, the fingerprints compared with the verifier's (I13), its machine, its split, its receipts, its report. */
 import { hashscanAccountUrl, hashscanTopicUrl } from "@am/sdk";
 import type { SkillDetail } from "@am/api/schemas";
-import { Badge, CopyButton, ExternalLink, Facts, Freshness, Gate, Hash, HashscanLink, Id, PageTitle, Section, SplitBar, When } from "../components/ui.tsx";
+import { Badge, CopyButton, ExternalLink, Facts, Freshness, Gate, Hash, HashscanLink, Id, Notice, PageTitle, Section, SplitBar, When } from "../components/ui.tsx";
 import { Seal } from "../components/Seal.tsx";
 import { SITE } from "../config.ts";
 import { useApi, usePolled } from "../hooks.ts";
@@ -46,11 +46,13 @@ export function SkillView({ skill: s }: { skill: SkillDetail }) {
       <Freshness updatedAt={s.updatedAt} />
 
       {s.status === "flagged" && s.report ? (
-        <div className="mt-6 max-w-[72ch] border-l-4 border-caution bg-surface px-4 py-3">
-          <p className="font-semibold">Flagged: {s.report.findings.map((f) => FINDING[f] ?? f).join(", ") || "see the report"}.</p>
-          <p className="mt-1">
-            It is admitted on purpose: sealed, its code has no network, so what it reads cannot leave. Installing it asks you to confirm first, with this report shown.
-          </p>
+        <div className="mt-6 max-w-[72ch]">
+          <Notice tone="caution">
+            <p className="font-semibold">Flagged: {s.report.findings.map((f) => FINDING[f] ?? f).join(", ") || "see the report"}.</p>
+            <p className="mt-1">
+              It is admitted on purpose: sealed, its code has no network, so what it reads cannot leave. Installing it asks you to confirm first, with this report shown.
+            </p>
+          </Notice>
         </div>
       ) : null}
 

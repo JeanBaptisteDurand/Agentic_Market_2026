@@ -208,7 +208,7 @@ export function SplitBar({ split }: { split: { creator: number; operator: number
 
 export function Notice({ tone = "neutral", children }: { tone?: Tone; children: ReactNode }) {
   const border = tone === "refused" ? "border-refused" : tone === "caution" ? "border-caution" : tone === "seal" ? "border-seal" : "border-rule";
-  return <div className={`border-l-4 ${border} bg-surface px-4 py-3`}>{children}</div>;
+  return <div className={`rounded border ${border} bg-surface px-4 py-3`}>{children}</div>;
 }
 
 // ---------------------------------------------------------------- loading states

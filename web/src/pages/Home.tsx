@@ -66,7 +66,7 @@ export function HomePage() {
         </figure>
       </section>
 
-      <section className="mt-14 max-w-[68ch] border-l-4 border-refused pl-4">
+      <section className="mt-14 max-w-[68ch] border-t border-rule pt-6">
         <p className="text-lg">
           This summer, a family of cloned, then trojanized agent skills gained 1.7 million installs. That figure is cumulative installs, not distinct victims (Zenity Labs at Black Hat, reported on 7 Aug 2026).
         </p>
