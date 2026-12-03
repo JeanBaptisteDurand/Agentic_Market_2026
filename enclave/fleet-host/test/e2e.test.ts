@@ -139,7 +139,8 @@ function mcpReads(world: FakeHedera, kit: HostKit): FleetReads {
     },
     tokenLimit: async () => ({ listed: true, dailyCap: 2_000_000n, maxPerOp: 500_000n, spent: 0n }),
     topUp: async () => ({ cap: 400_000n, spent: 0n }),
-    request: async () => ({ action: 2, token: "0x0000000000000000000000000000000000001549", amount: 0n, approvedUntil: 0, executed: false, requestedAt: 0, agent: "0x0000000000000000000000000000000000000000" }),
+    request: async () => ({ action: 2, token: "0x0000000000000000000000000000000000001549", amount: 0n, approvedUntil: 0, executed: false, requestedAt: 0, agent: "0x0000000000000000000000000000000000000000", terms: `0x${"00".repeat(32)}` }),
+    swapRequest: async () => null,
     pendingRequest: async () => 0n,
     allowance: async () => 0n,
     async account(id) {
