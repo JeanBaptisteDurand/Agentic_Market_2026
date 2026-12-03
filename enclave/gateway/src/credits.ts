@@ -11,10 +11,11 @@
  * sealed inner request, header `x-credit-token`.
  *
  * Bound to the payer: every receipt of a call served from the pack names the token's payer, and
- * the ledger line names its account. A token is a bearer token inside the seal; for proof of
- * possession, the inner request may carry `x-credit-proof`: the payer's EIP-191 signature over
+ * the ledger line names its account. Proof of possession: the inner request carries
+ * `x-credit-proof`, the payer's EIP-191 signature over
  * `<name> credit v1\n<pack id>\n<sha256 of JSON.stringify(body)>`. A proof signed by another key
- * is refused (the token of another payer); with `requireProof`, a token without proof is refused.
+ * is refused (the token of another payer); with `requireProof` (the default, `CREDIT_PROOF=required`),
+ * a token without proof is refused too: a stolen token alone spends nothing.
  *
  * Packs live in memory: a restarted VM has new keys, so its old tokens are refused anyway.
  */
@@ -73,7 +74,8 @@ export class CreditBook {
     this.#machine = options.machine;
     this.#signer = options.signer;
     this.#now = options.now ?? Date.now;
-    this.#requireProof = options.requireProof ?? false;
+    // bound to the payer by default (spec S2 § 2): a token without the payer's proof is refused
+    this.#requireProof = options.requireProof ?? true;
   }
 
   /** Issues the token of a paid pack. */

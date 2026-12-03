@@ -189,7 +189,8 @@ export function gatewayCompose(input: GatewayComposeInput): BuiltCompose {
     ...commonEnv(input, port),
     REDPILL_BASE_URL: input.redpillBaseUrl ?? "https://api.redpill.ai/v1",
     REDPILL_ACCEPTED_COMPOSE_HASHES: input.redpillAcceptedComposeHashes.map((h) => h.replace(/^0x/, "").toLowerCase()).join(","),
-    CREDIT_PROOF: input.creditProof ?? "optional",
+    // a credit token is bound to its payer (spec S2 § 2): a bare token is refused unless set otherwise
+    CREDIT_PROOF: input.creditProof ?? "required",
     RECEIPT_AUDIT: input.receiptAudit ?? "sync",
     ...secretRefs(secrets),
   };

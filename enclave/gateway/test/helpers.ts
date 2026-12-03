@@ -88,7 +88,7 @@ export async function createTestGateway(options: { requireProof?: boolean; recei
   });
   const provider = createFakeProvider();
   const guard = new ProviderGuard({ verifier: provider, retryMs: 0 });
-  const credits = new CreditBook({ machine: t.machine.keys.address, signer: t.machine.keys.account, requireProof: options.requireProof ?? false });
+  const credits = new CreditBook({ machine: t.machine.keys.address, signer: t.machine.keys.account, requireProof: options.requireProof ?? false }); // tests opt in to bare tokens; the default is required
   const costs = new CostMeter();
   installGateway({ machine: t.machine, guard, credits, costs, log: { info() {}, warn() {}, error() {}, addSecret() {} }, upstream: { baseURL: "https://api.redpill.ai/v1", apiKey: "rp-test-key-not-real" }, receiptAudit: options.receiptAudit ?? "sync" });
   return {

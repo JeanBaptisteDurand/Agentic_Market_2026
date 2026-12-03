@@ -55,6 +55,7 @@ describe("I14: the compose we build", () => {
       REDPILL_ACCEPTED_COMPOSE_HASHES: "c".repeat(64),
       REDPILL_API_KEY: "${REDPILL_API_KEY}",
       PUBLIC_URL: "${PUBLIC_URL}",
+      CREDIT_PROOF: "required", // a credit token is bound to its payer by default
     });
     expect(gateway!.appCompose["allowed_envs"]).toEqual(["HEDERA_JSON_RPC_BACKUP_URL", "MACHINE_OPERATOR", "PUBLIC_URL", "REDPILL_API_KEY"]);
     expect(env["MACHINE_OPERATOR"]).toBe("${MACHINE_OPERATOR}");

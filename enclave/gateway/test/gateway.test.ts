@@ -4,7 +4,8 @@ import { payFor, readPaymentRequired } from "@am/enclave-kit/testing";
 import { keccak256, sha256, toBytes } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { afterEach, describe, expect, it } from "vitest";
-import { creditProofMessage, decodeCreditToken } from "../src/credits.ts";
+import { CreditBook, creditProofMessage, decodeCreditToken } from "../src/credits.ts";
+import { GatewayEnvSchema } from "../src/env.ts";
 import { MAX_OUTPUT_TOKENS } from "../src/upstream.ts";
 import { createTestGateway, stopAll, type TestGateway } from "./helpers.ts";
 
@@ -142,6 +143,15 @@ describe("credit tokens", () => {
     expect(otherModel.outer.status).toBe(402);
     expect(g.provider.calls).toHaveLength(0);
     expect(g.credits.remaining(id)).toBe(10);
+  });
+
+  it("in the default configuration, refuses a bare token (a stolen token alone spends nothing)", async () => {
+    expect(GatewayEnvSchema.parse({ REDPILL_API_KEY: "rp-test-key-not-real" }).CREDIT_PROOF).toBe("required");
+    const g = await bootedGateway();
+    const book = new CreditBook({ machine: g.machine.keys.address, signer: g.machine.keys.account });
+    const purchase = await book.issue({ payer: { accountId: "0.0.8001", evmAddress: "0x5b38da6a701c568545dcfcb03fcb875f56beddc4" }, model: FLASH, requests: 10, perRequest: 15_000n, purchaseTx: "0.0.7000-1796900001-000000042" });
+    expect(await book.use(purchase.token, { model: FLASH, body: chat() })).toEqual({ refused: "credit proof required" });
+    expect(book.remaining(decodeCreditToken(purchase.token)!.id)).toBe(10);
   });
 
   it("with proofs required, serves the payer's own proof and refuses a token without one", async () => {

@@ -233,7 +233,8 @@ before the payment (I2: `503`, nothing charged). Answer, once the payment settle
 - It rides in the inner header `x-credit-token`. Bound to the payer: every receipt of the pack
   names the payer. Proof of possession: `x-credit-proof` = the payer's EIP-191 signature over
   `sealcell credit v1\n<pack id>\n<sha256 of JSON.stringify(inner body)>`; a proof by another key
-  is refused, and with `CREDIT_PROOF=required` a token without proof too.
+  is refused, and with `CREDIT_PROOF=required` (the default) a token without proof too
+  (`optional` accepts a bare token: only for a client that cannot sign).
 - Refused tokens (forged, of another machine, expired, for another model, used up) fall back to
   x402 (`402` with `X-Credit-Refused`). A call that fails (inner status ≥ 400) gives its request
   back to the pack.
