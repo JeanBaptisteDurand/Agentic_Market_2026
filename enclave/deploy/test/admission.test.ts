@@ -1,7 +1,7 @@
-import { decodeHcsMessage, MachinesTopicMessageSchema } from "@am/sdk";
+import { decodeHcsMessage, MachinesTopicMessageSchema, quoteKey } from "@am/sdk";
 import { createMockAttester, parseTdxQuote, runtimeEventDigest, DSTACK_EVENT_TAG, type AttestationDocument, type Machine } from "@am/enclave-kit";
 import { createTestMachine } from "@am/enclave-kit/testing";
-import { keccak256, recoverTypedDataAddress, sha256, stringToBytes, toBytes, type Hex } from "viem";
+import { bytesToHex, concat, hexToBytes, keccak256, recoverTypedDataAddress, sha256, stringToBytes, toBytes, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse, stringify } from "yaml";
@@ -300,6 +300,22 @@ describe("the reviewed EnclaveRegistry (a quote admits once, admissions bound to
     const plan = await planAdmission(fresh, { machineUrl: "x", role: "inference", route: "A", vmSize: "tdx.small", reads });
     expect(plan.ok).toBe(true);
     expect(plan.quoteHash).toBe(keccak256(fresh.quote as Hex));
+  });
+
+  it("checks and signs the contract's quoteKey: appended bytes or another s are not a new quote (REGISTRY-2)", async () => {
+    const { doc } = await machineDoc();
+    // The mock's quote has no signature: give it the auth data size and a signature r ‖ s, as a real one has.
+    const signed = concat([hexToBytes(doc.quote as Hex), new Uint8Array([128, 0, 0, 0]), toBytes(keccak256(toBytes("r"))), toBytes(keccak256(toBytes("s")))]);
+    const seen: Hex[] = [];
+    const reads = { ...mockReads(), quoteUsed: async (h: Hex) => (seen.push(h), false) };
+    const plan = await planAdmission({ ...doc, quote: bytesToHex(signed) }, { machineUrl: "x", role: "inference", route: "A", vmSize: "tdx.small", reads });
+    expect(plan.ok).toBe(true);
+    expect(plan.quoteHash).toBe(quoteKey(signed));
+    expect(plan.quoteHash).not.toBe(keccak256(signed));
+    expect(seen).toEqual([plan.quoteHash]);
+    const padded = concat([signed, new Uint8Array([0])]);
+    const other = await planAdmission({ ...doc, quote: bytesToHex(padded) }, { machineUrl: "x", role: "inference", route: "A", vmSize: "tdx.small", reads });
+    expect(other.quoteHash).toBe(plan.quoteHash);
   });
 
   it("sends nothing for a key admitted now, unless --renew; a renewal never ends before the current admission", async () => {

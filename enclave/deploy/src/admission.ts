@@ -25,7 +25,7 @@
  * 7. ERC-8004: the machine registers its own identity once admitted (its key must own it, so that
  *    its `agentWallet` is its `payTo`, I16); the script waits for it and checks the wallet.
  */
-import { BRAND, bytesToBase64, encodeHcsMessage, HEDERA_TESTNET_CHAIN_ID, MachinesTopicMessageSchema, parseEntityId } from "@am/sdk";
+import { BRAND, bytesToBase64, encodeHcsMessage, HEDERA_TESTNET_CHAIN_ID, MachinesTopicMessageSchema, parseEntityId, quoteKey } from "@am/sdk";
 import { AttestationDocumentSchema, composeHashFromEventLog, composeHashFromMrConfigId, parseTdxQuote, reportDataFor, reportDataMatches, type AttestationDocument, type TdReport } from "@am/enclave-kit";
 import { concat, hexToBytes, keccak256, sha256, stringToBytes, type Hex } from "viem";
 import { checkAppCompose } from "./composeCheck.ts";
@@ -66,7 +66,7 @@ export interface AdmissionReads {
   osAllowed(osId: Hex): Promise<boolean>;
   /** `imageAllowedNow(roleId, imageId)`: the image and its system image allowed, and for a skill a version still verified or flagged. */
   imageAllowed(role: string, imageId: Hex): Promise<boolean>;
-  /** `quoteUsed(keccak256(quote))`: a quote admits once, either route. */
+  /** `quoteUsed(quoteKey(quote))`: a quote admits once, either route (REGISTRY-2). */
   quoteUsed(quoteHash: Hex): Promise<boolean>;
   /** `operatorOf(key)` (null when none). */
   operatorOf(address: string): Promise<string | null>;
@@ -183,7 +183,14 @@ export async function planAdmission(doc: AttestationDocument, options: PlanOptio
   const checks: Check[] = [];
   const check = (name: string, ok: boolean, detail: string) => checks.push({ name, ok, detail });
   const quote = hexToBytes(doc.quote as Hex);
-  const quoteHash = keccak256(quote);
+  // The contract's key of the quote (header, TD report and signature r): appended bytes or a flipped s do not
+  // make a new quote, so route C signs the same key route A would store.
+  let quoteHash: Hex = keccak256(quote);
+  try {
+    quoteHash = quoteKey(quote);
+  } catch {
+    // a quote without its signature (the kit's mock) keeps keccak256; one that is not TDX fails the check below
+  }
   const composeHash = doc.composeHash as Hex;
 
   check("role", doc.role === options.role, `the machine serves role ${doc.role}; expected ${options.role}`);
