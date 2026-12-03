@@ -1,0 +1,684 @@
+/**
+ * The indexer (spec S4 § 2): every `refreshMs` (5 to 10 s), it reads what is new on the mirror
+ * node and rebuilds an in-memory snapshot that the routes serve as is.
+ *
+ * - Configured by `deployments/hedera-testnet.json`, re-read at each refresh: when it is absent
+ *   or partial, the parts that need a missing contract answer "not deployed yet".
+ * - Reads are incremental (contract logs and topics from where they stopped). Lookups that do
+ *   not change (an account, a contract id, the topic an account created first) are cached.
+ * - Balances and allowances are read every 4th refresh.
+ * - A transient mirror-node failure stops the refresh and keeps the last snapshot (its
+ *   `updatedAt` then ages, which the panel shows); a problem with one entity is recorded as an
+ *   issue and the rest goes on.
+ * - Every fleet answer is checked against the `@am/sdk` schemas before it is served.
+ */
+import {
+  AgentDetailSchema,
+  FleetAgentSchema,
+  JournalMessageSchema,
+  OrderMessageSchema,
+  TemplateSchema,
+  isEntityId,
+  verifyBirthCertificate,
+  type Deployments,
+} from "@am/sdk";
+import {
+  LogStream,
+  OutgoingTransfers,
+  TopicStream,
+  createdTopics,
+  fetchAccount,
+  fetchContractId,
+  fetchToken,
+  isTransient,
+  type AccountInfo,
+  type CreatedTopic,
+  type Mirror,
+} from "./chain.ts";
+import { missingForClassification, type PayerRules } from "./classify.ts";
+import type { ApiConfig } from "./config.ts";
+import {
+  NO_ACCOUNTS,
+  loadDeployments,
+  loadOurAccounts,
+  readyContract,
+  readyTopic,
+  type DeploymentState,
+  type OurAccounts,
+  type ReadyContract,
+} from "./deployments.ts";
+import { ABIS, argAddress, argBytes32, type ChainEvent } from "./events.ts";
+import { knownToken, type TokenInfo } from "./format.ts";
+import { loadManifestStore, manifestStoreOf, type ManifestStore } from "./manifests.ts";
+import {
+  ClassificationSchema,
+  LedgerAgentSchema,
+  LedgerRowSchema,
+  MachineSchema,
+  SkillDetailSchema,
+  SkillListItemSchema,
+  type ComponentState,
+  type Health,
+  type MachinesResponse,
+  type RevenueResponse,
+} from "./schemas.ts";
+import { mapLimit, messageOf } from "./util.ts";
+import { buildFleet, vaultState, type AgentInput, type FleetBuild, type VaultInput } from "./views/fleet.ts";
+import { buildFaucetGrants, buildLedgers, classificationSummary, type LedgerBuild } from "./views/ledger.ts";
+import { buildMachines } from "./views/machines.ts";
+import { buildSkills, type SkillsBuild } from "./views/skills.ts";
+
+export type Snapshot = {
+  updatedAt: string;
+  deployments: Deployments;
+  machines: MachinesResponse | null;
+  skills: SkillsBuild | null;
+  ledger: { build: LedgerBuild; revenue: RevenueResponse } | null;
+  fleet: FleetBuild | null;
+  issues: string[];
+  classificationComplete: boolean;
+};
+
+export type RefreshReport = { at: string; ok: boolean; durationMs: number; error: string | null };
+
+/** What the routes read; the tests can give a fixed one. */
+export type IndexerView = {
+  readonly snapshot: Snapshot | null;
+  readonly deployment: DeploymentState | null;
+  readonly lastRefresh: RefreshReport | null;
+  health(): Health;
+};
+
+export type IndexerOptions = {
+  config: ApiConfig;
+  mirror: Mirror;
+  /** Milliseconds; injectable for the tests. */
+  now?: () => number;
+};
+
+/** A negative lookup (not found yet) is retried after this long. */
+const RETRY_SECONDS = 60;
+/** Balances and allowances are read every this many refreshes. */
+const SLOW_EVERY = 4;
+/** The manifest files are re-read every this many refreshes. */
+const MANIFESTS_EVERY = 8;
+const PARALLEL = 4;
+
+type Cached<T> = { value: T; at: number };
+
+export class Indexer implements IndexerView {
+  snapshot: Snapshot | null = null;
+  deployment: DeploymentState | null = null;
+  lastRefresh: RefreshReport | null = null;
+
+  private readonly config: ApiConfig;
+  private readonly mirror: Mirror;
+  private readonly nowMs: () => number;
+  private cycle = 0;
+  private running: Promise<void> | null = null;
+  private timer: ReturnType<typeof setInterval> | null = null;
+
+  private accounts: OurAccounts = NO_ACCOUNTS;
+  private manifests: ManifestStore = manifestStoreOf([]);
+  private readonly logStreams = new Map<string, LogStream>();
+  private readonly topicStreams = new Map<string, TopicStream>();
+  private readonly accountCache = new Map<string, Cached<AccountInfo | null>>();
+  private readonly contractIds = new Map<string, Cached<string | null>>();
+  private readonly createdTopicCache = new Map<string, Cached<CreatedTopic[]>>();
+  private readonly balances = new Map<string, bigint>();
+  private readonly allowances = new Map<string, Map<string, bigint>>();
+  private readonly ordersTopicOf = new Map<string, string>();
+  private readonly notOrders = new Set<string>();
+  private readonly certificates = new Map<string, boolean>();
+  private readonly faucetStreams = new Map<string, OutgoingTransfers>();
+  private readonly tokenCache = new Map<string, TokenInfo>();
+  private identityRegistryId: Cached<string | null> | null = null;
+
+  constructor(options: IndexerOptions) {
+    this.config = options.config;
+    this.mirror = options.mirror;
+    this.nowMs = options.now ?? (() => Date.now());
+  }
+
+  start(): void {
+    if (this.timer) return;
+    void this.refresh();
+    this.timer = setInterval(() => void this.refresh(), this.config.refreshMs);
+    this.timer.unref?.();
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+
+  /** One refresh at a time: a call during a refresh waits for it. */
+  refresh(): Promise<void> {
+    if (!this.running) {
+      this.running = this.refreshOnce().finally(() => {
+        this.running = null;
+      });
+    }
+    return this.running;
+  }
+
+  private async refreshOnce(): Promise<void> {
+    const started = this.nowMs();
+    try {
+      await this.build();
+      this.lastRefresh = { at: new Date(started).toISOString(), ok: true, durationMs: Math.round(this.nowMs() - started), error: null };
+    } catch (error) {
+      this.lastRefresh = {
+        at: new Date(started).toISOString(),
+        ok: false,
+        durationMs: Math.round(this.nowMs() - started),
+        error: isTransient(error) ? `the mirror node could not be read: ${messageOf(error)}` : messageOf(error),
+      };
+    } finally {
+      this.cycle++;
+    }
+  }
+
+  // ---------------------------------------------------------------- one refresh
+
+  private async build(): Promise<void> {
+    const deployment = await loadDeployments(this.config.deploymentsFile);
+    this.deployment = deployment;
+    if (deployment.kind !== "present") {
+      this.snapshot = null;
+      return;
+    }
+    const d = deployment.deployments;
+    const now = Math.floor(this.nowMs() / 1000);
+    const updatedAt = new Date(this.nowMs()).toISOString().replace(/\.\d{3}Z$/, "Z");
+    const issues: string[] = [];
+    const slow = this.cycle % SLOW_EVERY === 0;
+
+    const accountsState = await loadOurAccounts(this.config.accountsFile);
+    this.accounts = accountsState.accounts;
+    if (accountsState.kind === "invalid") issues.push(`accounts file ignored: ${accountsState.error}`);
+    if (this.cycle % MANIFESTS_EVERY === 0) this.manifests = await loadManifestStore(this.config.manifestDirs);
+
+    const registry = readyContract(d, "EnclaveRegistry");
+    const skillRegistry = readyContract(d, "SkillRegistry");
+    const receiptVotes = readyContract(d, "ReceiptVotes");
+    const factory = readyContract(d, "AgentVaultFactory");
+    const machinesTopic = readyTopic(d, "machines");
+    const skillsTopic = readyTopic(d, "skills");
+    const verifyTopic = readyTopic(d, "verify");
+
+    // 1. Our contracts' events and the platform topics.
+    const registryLogs = registry ? await this.pollLogs(registry, "EnclaveRegistry") : null;
+    const skillLogs = skillRegistry ? await this.pollLogs(skillRegistry, "SkillRegistry") : null;
+    const voteLogs = receiptVotes ? await this.pollLogs(receiptVotes, "ReceiptVotes") : null;
+    const factoryLogs = factory ? await this.pollLogs(factory, "AgentVaultFactory") : null;
+    const machinesStream = machinesTopic ? await this.pollTopic(machinesTopic) : null;
+    const skillsStream = skillsTopic ? await this.pollTopic(skillsTopic) : null;
+    const verifyStream = verifyTopic ? await this.pollTopic(verifyTopic) : null;
+
+    // 2. The machines: their accounts, their ledger topics (the first topic each created), their HBAR.
+    const admitted = new Map<string, Set<string>>();
+    for (const e of registryLogs?.named("EnclaveAdmitted") ?? []) {
+      try {
+        const key = argAddress(e, "key");
+        const role = typeof e.args.role === "string" ? e.args.role : "";
+        admitted.set(key, (admitted.get(key) ?? new Set()).add(role));
+      } catch {
+        // skipped
+      }
+    }
+    const machineAccounts = new Map<string, AccountInfo | null>();
+    const ledgerTopics = new Map<string, string>();
+    await mapLimit([...admitted.keys()], PARALLEL, async (key) => {
+      const info = await this.soft(issues, `machine ${key}`, () => this.account(key, now));
+      machineAccounts.set(key, info ?? null);
+      if (!info) return;
+      if (slow) await this.soft(issues, `machine ${key}`, () => this.refreshBalance(info.account));
+      const roles = admitted.get(key)!;
+      if ([...roles].some((r) => r === "inference" || r.startsWith("skill:"))) {
+        const topics = await this.soft(issues, `machine ${key}`, () => this.firstTopics(info, now));
+        const first = topics?.[0];
+        if (first) ledgerTopics.set(key, first.topicId);
+      }
+    });
+    await mapLimit([...ledgerTopics.values()], PARALLEL, (t) => this.soft(issues, `ledger ${t}`, () => this.pollTopic(t)));
+
+    const machines = registry
+      ? buildMachines({
+          now,
+          updatedAt,
+          registry,
+          events: registryLogs?.events ?? [],
+          machinesTopic,
+          machinesMessages: machinesStream?.messages ?? [],
+          accounts: machineAccounts,
+          ledgerTopics,
+          balances: this.balances,
+        })
+      : null;
+    if (machines) machines.machines = keepValid(machines.machines, MachineSchema, issues, "machine");
+
+    // 3. The vaults, their agents, journals and orders.
+    const agents = factory && factoryLogs ? await this.readFleet(factoryLogs.named("VaultCreated"), now, slow, issues) : [];
+    const agentOwners = new Map<string, string>();
+    for (const a of agents) if (a.account && a.vault.ownerAccount) agentOwners.set(a.account, a.vault.ownerAccount);
+
+    // 4. The faucet's grants (its public USDC transfers) and the revenue classes (I12).
+    const usdcTokenId = d.external.usdc.tokenId;
+    const grants = new Map<string, { granted: bigint; first: string | null }>();
+    for (const faucet of this.accounts.faucet) {
+      const stream = this.faucetStreams.get(faucet) ?? new OutgoingTransfers(faucet, usdcTokenId);
+      this.faucetStreams.set(faucet, stream);
+      const info = await this.soft(issues, `faucet ${faucet}`, () => this.account(faucet, now));
+      await this.soft(issues, `faucet ${faucet}`, () => stream.poll(this.mirror, info?.createdTimestamp ?? null));
+      for (const t of stream.transfers) {
+        const g = grants.get(t.to) ?? { granted: 0n, first: null };
+        grants.set(t.to, { granted: g.granted + t.amount, first: g.first ?? t.transactionId });
+      }
+    }
+    const ours = new Map<string, string>();
+    const add = (list: readonly string[], why: string) => list.forEach((a) => ours.set(a, why));
+    add(this.accounts.team, "team");
+    add(this.accounts.platform, "platform");
+    add(this.accounts.operators, "operator");
+    add(this.accounts.faucet, "faucet");
+    add(this.accounts.testAgents, "test agent");
+    if (this.config.demoOwner) ours.set(this.config.demoOwner, "demo fleet owner");
+    for (const info of machineAccounts.values()) if (info) ours.set(info.account, "our machine");
+    const rules: PayerRules = {
+      ours,
+      demoRunner: new Set(this.accounts.demoRunner),
+      faucetGrants: new Map([...grants].map(([k, v]) => [k, v.granted])),
+      agentOwners,
+    };
+    const missing = missingForClassification(this.accounts);
+
+    // 5. The books of the sealed agents.
+    let ledger: Snapshot["ledger"] = null;
+    if (machines) {
+      const sealed = machines.machines.flatMap((m) => {
+        if (!m.ledgerTopic || !(m.role === "inference" || m.role.startsWith("skill:"))) return [];
+        return [{ machine: m, ledgerTopic: m.ledgerTopic, messages: this.topicStreams.get(m.ledgerTopic)?.messages ?? [] }];
+      });
+      const build = buildLedgers(sealed, rules);
+      build.rows = keepValid(build.rows, LedgerRowSchema, issues, "ledger line");
+      build.agents = keepValid(build.agents, LedgerAgentSchema, issues, "ledger");
+      const classification = ClassificationSchema.parse(
+        classificationSummary({
+          missing,
+          teamAccounts: this.accounts.team.length,
+          ourAccounts: ours.size,
+          faucetAccounts: this.accounts.faucet.length,
+          demoRunnerAccounts: this.accounts.demoRunner.length,
+          faucetServed: grants.size,
+        }),
+      );
+      ledger = {
+        build,
+        revenue: {
+          updatedAt,
+          source: "indexer",
+          tokenId: usdcTokenId,
+          totals: build.revenue.totals,
+          classification,
+          agents: build.revenue.agents,
+          faucetGrants: buildFaucetGrants(
+            [...grants].map(([account, g]) => ({ account, granted: g.granted, firstTransactionId: g.first })),
+            build.classified,
+          ),
+        },
+      };
+    }
+    const rowsByTopic = new Map<string, NonNullable<typeof ledger>["build"]["rows"]>();
+    for (const row of ledger?.build.rows ?? []) rowsByTopic.set(row.ledgerTopic, [...(rowsByTopic.get(row.ledgerTopic) ?? []), row]);
+
+    // 6. The store.
+    let skills: SkillsBuild | null = null;
+    if (skillRegistry && skillLogs) {
+      const creators = new Map<string, string | null>();
+      for (const e of skillLogs.named("SkillPublished")) {
+        try {
+          const creator = argAddress(e, "creator");
+          if (creators.has(creator)) continue;
+          const info = await this.soft(issues, `creator ${creator}`, () => this.account(creator, now));
+          creators.set(creator, info?.account ?? null);
+        } catch {
+          // skipped
+        }
+      }
+      skills = buildSkills({
+        updatedAt,
+        registry: skillRegistry,
+        registryEvents: skillLogs.events,
+        voteEvents: voteLogs?.events ?? [],
+        verifyMessages: verifyStream?.messages ?? [],
+        skillsMessages: skillsStream?.messages ?? [],
+        machines: machines?.machines ?? [],
+        rowsByTopic,
+        creatorAccounts: creators,
+        ours,
+        manifests: this.manifests,
+      });
+      skills.list.skills = keepValid(skills.list.skills, SkillListItemSchema, issues, "skill");
+      for (const [id, detail] of skills.details) if (!SkillDetailSchema.safeParse(detail).success) skills.details.delete(id);
+    }
+
+    // 7. The fleet.
+    let fleet: FleetBuild | null = null;
+    if (factory) {
+      if (this.identityRegistryId === null || (this.identityRegistryId.value === null && now - this.identityRegistryId.at > RETRY_SECONDS)) {
+        const id = await this.soft(issues, "the ERC-8004 identity registry", () => fetchContractId(this.mirror, d.external.erc8004.identity));
+        this.identityRegistryId = { value: id ?? null, at: now };
+      }
+      const gateway = machines?.machines.find((m) => m.role === "inference" && m.ledgerTopic);
+      await this.prefetchTokens(agents, issues);
+      fleet = buildFleet({
+        now,
+        updatedAt,
+        agents,
+        machines: machines?.machines ?? [],
+        tokens: (tokenId) => this.tokenInfo(tokenId),
+        identityRegistryId: this.identityRegistryId.value,
+        siteUrl: this.config.siteUrl,
+        gatewayRows: gateway?.ledgerTopic ? (rowsByTopic.get(gateway.ledgerTopic) ?? []) : [],
+      });
+      issues.push(...fleet.issues);
+      for (const f of fleet.fleets.values()) {
+        f.agents = f.agents.filter((agent) => {
+          const ok = FleetAgentSchema.safeParse(agent).success && AgentDetailSchema.safeParse(fleet!.details.get(`${f.owner}/${agent.name}`)).success;
+          if (!ok) {
+            issues.push(`agent ${agent.name} of ${f.owner} skipped: its data does not fit the fleet API format`);
+            fleet!.details.delete(`${f.owner}/${agent.name}`);
+          }
+          return ok;
+        });
+      }
+      fleet.templates.templates = fleet.templates.templates.filter((t) => TemplateSchema.safeParse(t).success);
+    }
+
+    this.snapshot = {
+      updatedAt,
+      deployments: d,
+      machines,
+      skills,
+      ledger,
+      fleet,
+      issues: [...new Set(issues)].slice(0, 50),
+      classificationComplete: missing.length === 0,
+    };
+  }
+
+  // ---------------------------------------------------------------- the fleet's public data
+
+  private async readFleet(created: readonly ChainEvent[], now: number, slow: boolean, issues: string[]): Promise<AgentInput[]> {
+    const vaults = await mapLimit([...created], PARALLEL, async (e): Promise<VaultInput | null> => {
+      return this.soft(issues, "a vault", async () => {
+        const address = argAddress(e, "vault");
+        const owner = argAddress(e, "owner");
+        const contractId = await this.contractId(address, now);
+        const ownerInfo = await this.account(owner, now);
+        // Keyed by the address, which the mirror node accepts as well as the 0.0.x id.
+        const stream = await this.pollLogs({ name: "AgentVault", address, contractId: address }, "AgentVault");
+        let allowances = this.allowances.get(address) ?? null;
+        if (slow && ownerInfo && contractId) {
+          const list = await this.mirror.getTokenAllowances(ownerInfo.account, { spenderId: contractId });
+          allowances = new Map(list.map((x) => [x.tokenId, x.amount]));
+          this.allowances.set(address, allowances);
+        }
+        return { address, contractId, owner, ownerAccount: ownerInfo?.account ?? null, created: e, events: stream.events, allowances };
+      });
+    });
+
+    const inputs = await mapLimit(
+      vaults.filter((v): v is VaultInput => v !== null),
+      PARALLEL,
+      async (vault): Promise<AgentInput | null> => {
+        const state = vaultState(vault);
+        if (!state.agent) return null;
+        const agent = state.agent;
+        return this.soft(issues, `the agent of vault ${vault.contractId ?? vault.address}`, async () => {
+          const info = await this.account(agent.address, now);
+          if (!info) return { vault, account: null, journalTopic: null, journal: [], ordersTopic: null, orders: [], hbarTinybars: null, certificateOk: null };
+          if (slow || !this.balances.has(info.account)) await this.refreshBalance(info.account);
+          // Its journal: the first topic it created (its first transaction, spec S6 § 1).
+          const journalTopic = (await this.firstTopics(info, now))[0]?.topicId ?? null;
+          const journal = journalTopic ? (await this.pollTopic(journalTopic)).messages : [];
+          const bornJson = journal[0]?.json;
+          const born = JournalMessageSchema.safeParse(bornJson);
+          let certificateOk: boolean | null = null;
+          if (born.success && born.data.type === "born" && journalTopic) {
+            const cached = this.certificates.get(journalTopic);
+            if (cached !== undefined) certificateOk = cached;
+            else {
+              const check = await verifyBirthCertificate(born.data.certificate, { expectedHost: agent.host, expectedVault: vault.address });
+              certificateOk = check.ok && check.certificate.agent === agent.address;
+              this.certificates.set(journalTopic, certificateOk);
+            }
+          }
+          const hint = bornHint(bornJson);
+          const ordersTopic = await this.ordersTopic(vault, hint, now);
+          const orders = ordersTopic ? (await this.pollTopic(ordersTopic)).messages : [];
+          return {
+            vault,
+            account: info.account,
+            journalTopic,
+            journal,
+            ordersTopic,
+            orders,
+            hbarTinybars: this.balances.get(info.account) ?? null,
+            certificateOk,
+          };
+        });
+      },
+    );
+    return inputs.filter((x): x is AgentInput => x !== null);
+  }
+
+  /**
+   * The `orders-<agent>` topic of a vault: the one the `born` message names, if it does; else the
+   * first topic its owner created after the vault whose first message is `set-rules` with the
+   * vault's rules hash (step 4 of `fleet_launch`, spec S6 § 4), not already taken by another vault.
+   */
+  private async ordersTopic(vault: VaultInput, hint: string | null, now: number): Promise<string | null> {
+    const known = this.ordersTopicOf.get(vault.address);
+    if (known) return known;
+    let initialHash: string | null = null;
+    try {
+      initialHash = argBytes32(vault.created, "rulesHash");
+    } catch {
+      return null;
+    }
+    const isOrders = async (topicId: string): Promise<"yes" | "no" | "empty"> => {
+      const first = (await this.pollTopic(topicId)).messages[0];
+      if (!first) return "empty";
+      const p = OrderMessageSchema.safeParse(first.json);
+      return p.success && p.data.type === "set-rules" && p.data.rulesHash === initialHash ? "yes" : "no";
+    };
+    const taken = new Set(this.ordersTopicOf.values());
+    if (hint && !taken.has(hint) && (await isOrders(hint)) === "yes") {
+      this.ordersTopicOf.set(vault.address, hint);
+      return hint;
+    }
+    const ownerInfo = vault.ownerAccount ? await this.account(vault.ownerAccount, now) : null;
+    if (!ownerInfo) return null;
+    const key = `${ownerInfo.account}@${vault.created.timestamp}`;
+    let cached = this.createdTopicCache.get(key);
+    if (!cached || now - cached.at > RETRY_SECONDS) {
+      cached = { value: await createdTopics(this.mirror, ownerInfo.account, vault.created.timestamp, { limit: 25 }), at: now };
+      this.createdTopicCache.set(key, cached);
+    }
+    for (const candidate of cached.value) {
+      if (taken.has(candidate.topicId) || this.notOrders.has(candidate.topicId)) continue;
+      const verdict = await isOrders(candidate.topicId);
+      if (verdict === "yes") {
+        this.ordersTopicOf.set(vault.address, candidate.topicId);
+        return candidate.topicId;
+      }
+      if (verdict === "no") this.notOrders.add(candidate.topicId);
+    }
+    return null;
+  }
+
+  // ---------------------------------------------------------------- cached lookups
+
+  private async pollLogs(contract: Pick<ReadyContract, "address" | "contractId"> & { name: string }, abi: keyof typeof ABIS): Promise<LogStream> {
+    const key = `${abi}:${contract.contractId}`;
+    let stream = this.logStreams.get(key);
+    if (!stream) {
+      stream = new LogStream(contract.contractId, ABIS[abi]);
+      this.logStreams.set(key, stream);
+    }
+    await stream.poll(this.mirror);
+    return stream;
+  }
+
+  private async pollTopic(topicId: string): Promise<TopicStream> {
+    let stream = this.topicStreams.get(topicId);
+    if (!stream) {
+      stream = new TopicStream(topicId);
+      this.topicStreams.set(topicId, stream);
+    }
+    await stream.poll(this.mirror);
+    return stream;
+  }
+
+  private async account(ref: string, now: number): Promise<AccountInfo | null> {
+    const key = ref.toLowerCase();
+    const cached = this.accountCache.get(key);
+    if (cached && (cached.value !== null || now - cached.at < RETRY_SECONDS)) return cached.value;
+    const info = await fetchAccount(this.mirror, ref);
+    this.accountCache.set(key, { value: info, at: now });
+    if (info) {
+      this.accountCache.set(info.account, { value: info, at: now });
+      if (!this.balances.has(info.account)) this.balances.set(info.account, info.balanceTinybars);
+    }
+    return info;
+  }
+
+  private async refreshBalance(account: string): Promise<void> {
+    if (!isEntityId(account)) return;
+    const info = await fetchAccount(this.mirror, account);
+    if (info) this.balances.set(info.account, info.balanceTinybars);
+  }
+
+  private async contractId(address: string, now: number): Promise<string | null> {
+    const cached = this.contractIds.get(address);
+    if (cached && (cached.value !== null || now - cached.at < RETRY_SECONDS)) return cached.value;
+    const id = await fetchContractId(this.mirror, address);
+    this.contractIds.set(address, { value: id, at: now });
+    return id;
+  }
+
+  /** The topics an account created, oldest first (cached once found; retried while none). */
+  private async firstTopics(info: AccountInfo, now: number): Promise<CreatedTopic[]> {
+    const cached = this.createdTopicCache.get(info.account);
+    if (cached && (cached.value.length > 0 || now - cached.at < RETRY_SECONDS)) return cached.value;
+    const topics = await createdTopics(this.mirror, info.account, info.createdTimestamp, { limit: 5 });
+    this.createdTopicCache.set(info.account, { value: topics, at: now });
+    return topics;
+  }
+
+  private tokenInfo(tokenId: string): TokenInfo {
+    return knownToken(tokenId) ?? this.tokenCache.get(tokenId) ?? { tokenId, symbol: tokenId, word: tokenId, decimals: 0, label: tokenId };
+  }
+
+  /** Looks up the decimals of tokens we do not know (a vault's rules may name another token). */
+  private async prefetchTokens(agents: readonly AgentInput[], issues: string[]): Promise<void> {
+    const ids = new Set<string>();
+    for (const a of agents) {
+      for (const e of a.vault.events) {
+        if (e.name !== "TokenLimitSet") continue;
+        const token = typeof e.args.token === "string" ? e.args.token : "";
+        const id = /^0x0{24}/.test(token) ? `0.0.${BigInt(`0x${token.slice(26)}`)}` : null;
+        if (id && !knownToken(id) && !this.tokenCache.has(id)) ids.add(id);
+      }
+    }
+    for (const id of ids) {
+      const t = await this.soft(issues, `token ${id}`, () => fetchToken(this.mirror, id));
+      if (t) this.tokenCache.set(id, { tokenId: id, symbol: t.symbol ?? id, word: t.symbol ?? id, decimals: t.decimals, label: t.symbol ?? id });
+    }
+  }
+
+  /** Runs one entity's read: a transient failure stops the refresh, anything else is an issue. */
+  private async soft<T>(issues: string[], label: string, fn: () => Promise<T>): Promise<T | null> {
+    try {
+      return await fn();
+    } catch (error) {
+      if (isTransient(error)) throw error;
+      issues.push(`${label}: ${messageOf(error)}`);
+      return null;
+    }
+  }
+
+  // ---------------------------------------------------------------- health
+
+  health(): Health {
+    return healthOf(this, this.config, this.nowMs());
+  }
+}
+
+/** The `ordersTopic` a `born` message may name (a field the sdk does not define yet; read raw). */
+function bornHint(json: unknown): string | null {
+  if (json === null || typeof json !== "object") return null;
+  const value = (json as Record<string, unknown>).ordersTopic;
+  return typeof value === "string" && isEntityId(value) ? value : null;
+}
+
+function keepValid<T>(items: T[], schema: { safeParse(v: unknown): { success: boolean } }, issues: string[], what: string): T[] {
+  return items.filter((item) => {
+    const ok = schema.safeParse(item).success;
+    if (!ok) issues.push(`a ${what} was skipped: it does not fit its format`);
+    return ok;
+  });
+}
+
+export function componentStates(view: Pick<IndexerView, "snapshot" | "deployment">): Health["components"] {
+  const deployment = view.deployment;
+  const d = deployment?.kind === "present" ? deployment.deployments : null;
+  const state = (ready: boolean, built: boolean): ComponentState => (!ready ? "not-deployed" : built ? "ok" : view.snapshot ? "error" : "warming-up");
+  const snap = view.snapshot;
+  return {
+    machines: state(d !== null && readyContract(d, "EnclaveRegistry") !== null, snap?.machines != null),
+    skills: state(d !== null && readyContract(d, "SkillRegistry") !== null, snap?.skills != null),
+    ledger: state(d !== null && readyContract(d, "EnclaveRegistry") !== null, snap?.ledger != null),
+    fleet: state(d !== null && readyContract(d, "AgentVaultFactory") !== null, snap?.fleet != null),
+  };
+}
+
+export function healthOf(view: IndexerView, config: Pick<ApiConfig, "refreshMs" | "demoOwner">, nowMs: number): Health {
+  const deployment = view.deployment;
+  const snap = view.snapshot;
+  const last = view.lastRefresh;
+  let status: Health["status"];
+  if (deployment === null) status = "warming-up";
+  else if (deployment.kind === "absent") status = "not-deployed";
+  else if (deployment.kind === "invalid") status = "deployment-invalid";
+  else if (!snap) status = last && !last.ok ? "degraded" : "warming-up";
+  else status = last && !last.ok ? "degraded" : "ok";
+  const d = deployment?.kind === "present" ? deployment.deployments : null;
+  const contracts: Health["deployment"]["contracts"] = {};
+  if (d) {
+    for (const [name, c] of Object.entries(d.contracts)) {
+      if (c) contracts[name] = { address: c.address, contractId: c.contractId || null };
+    }
+  }
+  return {
+    status,
+    service: "indexer",
+    network: "hedera-testnet",
+    now: new Date(nowMs).toISOString().replace(/\.\d{3}Z$/, "Z"),
+    updatedAt: snap?.updatedAt ?? null,
+    refreshMs: config.refreshMs,
+    lastRefresh: last,
+    deployment: {
+      file: deployment?.kind === "present" ? "present" : deployment?.kind === "invalid" ? "invalid" : "absent",
+      updatedAt: d?.updatedAt ?? null,
+      contracts,
+      topics: { machines: d?.topics.machines || null, skills: d?.topics.skills || null, verify: d?.topics.verify || null },
+    },
+    components: componentStates(view),
+    demoOwner: config.demoOwner,
+    classificationComplete: snap?.classificationComplete ?? false,
+    issues: snap?.issues ?? [],
+  };
+}
