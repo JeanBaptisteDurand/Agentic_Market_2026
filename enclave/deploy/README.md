@@ -34,7 +34,10 @@ It writes `out/inference/docker-compose.yml` and `out/inference/app-compose.json
 compose hash (`sha256` of `app-compose.json`) and the checks, and exits 1 if one fails:
 `public_logs: false`, `public_sysinfo: false`, `public_tcbinfo: true`; no service with
 `privileged`, `pid: host`, `network_mode: host`, `uts: host`, nor the Docker socket; images pinned
-by digest; a skill's worker without network (I3). Secrets are `${NAME}` references listed in
+by digest; a skill's worker without network (I3); no `bash_script`, and no `pre_launch_script`
+(it runs as root before the containers) unless the operator read it and pins its sha256 with
+`admit.ts --allow-pre-launch-script <sha256>` (if `phala deploy` adds its own default script to
+the app-compose, read it in the served app-compose, then pin it). Secrets are `${NAME}` references listed in
 `allowed_envs` (passed encrypted by Phala, not measured): `REDPILL_API_KEY` (gateway),
 `PUBLIC_URL` when not known in advance, `HEDERA_JSON_RPC_BACKUP_URL`, and `MACHINE_OPERATOR`
 (the address the machine names as its operator on `EnclaveRegistry`; it may only revoke the key).

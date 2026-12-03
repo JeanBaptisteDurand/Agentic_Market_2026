@@ -174,6 +174,8 @@ export type PlanOptions = {
   reads?: AdmissionReads;
   /** Admit again although admitted now (a renewal before the end, with a new quote). */
   renew?: boolean;
+  /** sha256 of pre-launch scripts the operator read and accepts (I14; none by default). */
+  allowedPreLaunchScripts?: readonly string[];
 };
 
 /** Every check and the steps to come; nothing is sent. */
@@ -206,7 +208,7 @@ export async function planAdmission(doc: AttestationDocument, options: PlanOptio
     check("compose-measured", false, "the machine does not serve its app-compose");
   } else {
     check("compose-measured", sha256(stringToBytes(appCompose)) === composeHash, "sha256(app-compose served) = the compose hash");
-    const i14 = checkAppCompose(appCompose, { role: options.role });
+    const i14 = checkAppCompose(appCompose, { role: options.role, ...(options.allowedPreLaunchScripts ? { allowedPreLaunchScripts: options.allowedPreLaunchScripts } : {}) });
     check("compose-i14", i14.ok, i14.ok ? "no dev-box mark, logs and system information private, images pinned" : i14.errors.join("; "));
   }
   // route C: the compose hash that counts is the one RTMR3 measured (the machine's own claim proves nothing)

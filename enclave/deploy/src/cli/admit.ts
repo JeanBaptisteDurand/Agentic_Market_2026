@@ -3,6 +3,7 @@
  *
  *   node enclave/deploy/src/cli/admit.ts --machine https://<machine> --role inference \
  *     --vm-size tdx.small --route A [--machines-topic 0.0.x] [--renew] [--dry-run] [--offline] [--wait-identity]
+ *     [--allow-pre-launch-script <sha256>]…  (a pre-launch script in the measured app-compose is refused unless pinned)
  *
  * A quote admits once (either route): when the machine's quote was already used (a renewal, or
  * a retry after a failed run), the script asks the machine for a new one (`POST /attestation/renew`)
@@ -37,6 +38,7 @@ const { values } = parseArgs({
     offline: { type: "boolean", default: false },
     "wait-identity": { type: "boolean", default: false },
     renew: { type: "boolean", default: false },
+    "allow-pre-launch-script": { type: "string", multiple: true },
   },
 });
 if (!values.machine || !values.role) fail("usage: admit.ts --machine <url> --role <role> [--vm-size tdx.small] [--route A|C] [--machines-topic 0.0.x] [--renew] [--dry-run] [--offline] [--wait-identity]");
@@ -61,7 +63,9 @@ if (!values.offline) {
   if (!enclaveRegistry) fail("ENCLAVE_REGISTRY is not set and deployments/hedera-testnet.json has no EnclaveRegistry (or use --offline)");
   reads = createAdmissionReads({ rpcUrls, enclaveRegistry: enclaveRegistry as Hex, ...(env["MIRROR_NODE_URL"] ? { mirrorBaseUrl: env["MIRROR_NODE_URL"] } : {}) });
 }
-const planOptions = { machineUrl: values.machine!, role: values.role!, route, vmSize: values["vm-size"]!, renew: values.renew!, ...(reads ? { reads } : {}) };
+const allowedPreLaunchScripts = values["allow-pre-launch-script"] ?? [];
+if (!allowedPreLaunchScripts.every((h) => /^(0x)?[0-9a-fA-F]{64}$/.test(h))) fail("--allow-pre-launch-script takes the sha256 (64 hex digits) of a script you read");
+const planOptions = { machineUrl: values.machine!, role: values.role!, route, vmSize: values["vm-size"]!, renew: values.renew!, allowedPreLaunchScripts, ...(reads ? { reads } : {}) };
 let plan = await planAdmission(doc, planOptions);
 if (!plan.ok && plan.checks.every((c) => c.ok || c.name === "quote-unused")) {
   // the quote was used already: a new one over the same keys, then plan again

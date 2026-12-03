@@ -8,9 +8,13 @@
  * - any service with `privileged: true`, `pid: host`, `network_mode: host` or `uts: host` (the four
  *   marks of Phala's `dev-box`, the SSH container that `phala deploy --dev-os` adds), or `ipc: host`;
  * - a service named `dev-box`, a published port 22, a mounted Docker socket;
- * - an image not pinned by its sha256 digest.
+ * - an image not pinned by its sha256 digest;
+ * - a `bash_script`, or a `pre_launch_script` (it runs as root in the VM before the containers,
+ *   and could open a remote shell with any words) unless its sha256 is in
+ *   `allowedPreLaunchScripts` (pinned by the operator after reading it; none by default).
  * For a skill (`skill:<id>`), the `worker` service has no network (`network_mode: none`, I3).
  */
+import { createHash } from "node:crypto";
 import { parse } from "yaml";
 
 export type ComposeCheck = { ok: boolean; errors: string[]; warnings: string[] };
@@ -80,7 +84,7 @@ export function checkDockerCompose(text: string, options: { role?: string } = {}
 }
 
 /** Checks a dstack app-compose (the measured document: flags plus the docker compose file). */
-export function checkAppCompose(appCompose: string | Record<string, unknown>, options: { role?: string } = {}): ComposeCheck {
+export function checkAppCompose(appCompose: string | Record<string, unknown>, options: { role?: string; allowedPreLaunchScripts?: readonly string[] } = {}): ComposeCheck {
   let doc: unknown = appCompose;
   if (typeof appCompose === "string") {
     try {
@@ -97,7 +101,12 @@ export function checkAppCompose(appCompose: string | Record<string, unknown>, op
   const runner = doc["runner"];
   if (runner !== "docker-compose") errors.push(`runner must be docker-compose, not ${String(runner)}`);
   if (typeof doc["bash_script"] === "string" && doc["bash_script"] !== "") errors.push("a bash_script runs outside the compose");
-  if (typeof doc["pre_launch_script"] === "string" && /ssh|dev-box/i.test(doc["pre_launch_script"])) errors.push("the pre-launch script mentions SSH");
+  const preLaunch = doc["pre_launch_script"];
+  if (preLaunch !== undefined && preLaunch !== null && preLaunch !== "") {
+    const hash = typeof preLaunch === "string" ? `0x${createHash("sha256").update(preLaunch).digest("hex")}` : null;
+    const allowed = (options.allowedPreLaunchScripts ?? []).map((h) => `0x${h.replace(/^0x/i, "").toLowerCase()}`);
+    if (hash === null || !allowed.includes(hash)) errors.push(`a pre_launch_script runs as root before the containers${hash ? ` (sha256 ${hash} not allowed)` : ""}`);
+  }
   const compose = doc["docker_compose_file"];
   if (typeof compose !== "string") return { ok: false, errors: [...errors, "the app-compose has no docker_compose_file"], warnings: [] };
   const inner = checkDockerCompose(compose, options);
