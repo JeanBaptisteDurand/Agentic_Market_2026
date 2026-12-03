@@ -750,6 +750,23 @@ export function createFleetTools(deps: FleetDeps) {
     if (isFailure(env)) return env;
     const amountText = input.amount ?? "200";
     const amount = parseUsdc(amountText);
+    // The test must break the rules: an amount they allow would be a real swap (its minimum output is 1).
+    const vaultAddress = vaultAddressOf(agent);
+    if (vaultAddress === null) return fail("invalid-input", `${agent.id} has no vault to try.`);
+    let limit: Awaited<ReturnType<FleetReads["tokenLimit"]>>;
+    try {
+      limit = await env.reads.tokenLimit(vaultAddress, SAUCER.address as Address);
+    } catch (e) {
+      return failFrom(e, "Reading the vault's limits");
+    }
+    const leftToday = limit.dailyCap > limit.spent ? limit.dailyCap - limit.spent : 0n;
+    if (limit.listed && amount > 0n && amount <= limit.maxPerOp && amount <= leftToday) {
+      const allowedUpTo = limit.maxPerOp < leftToday ? limit.maxPerOp : leftToday;
+      return fail(
+        "invalid-input",
+        `The vault's rules allow ${amountText} USDC (${money(limit.maxPerOp)} per operation, ${money(leftToday)} left today): the test would be a real swap. Choose more than ${formatUsdc(allowedUpTo)} USDC.`,
+      );
+    }
     const refusal = await confirmSpend(deps, {
       message: `This will try to spend ${amountText} USDC from ${agent.id}'s vault; the vault should refuse. We skip our own check to show the vault's. Hedera testnet.`,
       requiredField: { kind: "checkbox", name: "confirm", title: "I confirm the vault test" },

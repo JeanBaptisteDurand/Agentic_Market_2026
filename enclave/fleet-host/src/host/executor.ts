@@ -88,7 +88,12 @@ async function localCheck(ctx: ExecuteContext, vault: Address, action: RecipeAct
   if (gate.agent !== ctx.key.address) return "this agent is not registered in its vault yet";
   if (gate.killed || gate.isStopped) return "the vault is stopped";
   if (gate.paused) return "the vault is paused";
-  if (skipRuleCheck) return null;
+  if (skipRuleCheck) {
+    // The vault test sends a swap past our check to show the vault's refusal: it must break the rules,
+    // otherwise it would be a real swap at any price (its minimum output is 1).
+    if (action.fn === "swap" && (await localCheck(ctx, vault, action, false)) === null) return "a vault test must break the rules; this swap is allowed, so it is not sent";
+    return null;
+  }
   if (action.fn === "swap") {
     const [window, [allowed, minRate]] = await Promise.all([
       readTokenWindow(ethCall, vault, action.tokenIn),

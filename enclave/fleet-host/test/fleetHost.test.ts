@@ -314,6 +314,19 @@ describe("fleet host", () => {
       expect(refusal.text).toBe("Refused by vault: 200 > daily cap");
     });
 
+    it("test-vault: never sends a swap the rules allow (it would be a real swap at any price)", async () => {
+      const { active, address } = await activate();
+      await register(address);
+      const before = world.sent.length;
+      world.publishOrder(world.ordersTopic, { v: 1, type: "test-vault", tokenId: "0.0.5449", amount: "100000" });
+      world.advance(5);
+      await host.tick();
+      expect(world.sent.slice(before).some((s) => s.fn === "swap" && (s.args[0] as bigint) === 100_000n)).toBe(false);
+      const refusal = journalOf(world, active.agent.journalTopic).find((m) => m.type === "refusal") as Extract<JournalMessage, { type: "refusal" }>;
+      expect(refusal).toMatchObject({ op: "swap", refusedBy: "host", test: true, amount: "100000" });
+      expect(refusal.reason).toMatch(/must break the rules/);
+    });
+
     it("the local check refuses an over-cap spend before sending it", async () => {
       const { address } = await activate();
       await register(address);

@@ -302,6 +302,22 @@ describe("fleet_test_vault", () => {
     void tools;
   });
 
+  it("refuses, before any dialog, an amount the vault's rules allow (it would be a real swap)", async () => {
+    const f = fakeFleet();
+    const { tools, out } = await launched(f);
+    const asked = f.confirmRequests.length;
+    const ordersBefore = orders(f, out.agent.ordersTopic).length;
+    // The fake vault: 0.50 per operation, 2.00 a day, 0.50 spent.
+    expect(await tools.call("fleet_test_vault", { agent: "dca-1", amount: "0.5" })).toMatchObject({
+      ok: false,
+      error: { code: "invalid-input", message: expect.stringMatching(/allow 0\.5 USDC .*would be a real swap\. Choose more than 0\.5 USDC/) },
+    });
+    expect(f.confirmRequests.length).toBe(asked);
+    expect(orders(f, out.agent.ordersTopic).length).toBe(ordersBefore);
+    // Over the per-operation maximum: a real test.
+    expect(await tools.call("fleet_test_vault", { agent: "dca-1", amount: "0.6" })).toMatchObject({ ok: true, outcome: "pending" });
+  });
+
   it("says pending when the host does not answer in time", async () => {
     const f = fakeFleet();
     const { tools } = await launched(f);
