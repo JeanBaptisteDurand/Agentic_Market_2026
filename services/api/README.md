@@ -40,10 +40,18 @@ last snapshot (its `updatedAt` ages) and `/api/health` says `degraded`.
 ## Where each number comes from (public data only)
 
 - **Machines:** `EnclaveRegistry` events (`EnclaveAdmitted`, `ImageAllowed` for the compose hash,
-  `ImageDisallowed`, `EnclaveRevoked`, `ValidationAnswered`); the `machine-proof` on the `machines`
-  topic for the system image (only messages paid by a platform or operator account count, once the
-  accounts file lists one). A machine is verified when admitted, not expired, not revoked, and its
-  image still allowed.
+  `ImageDisallowed`, `OsAllowed`, `OsDisallowed`, `EnclaveRevoked`, `OperatorSet`,
+  `ValidationAnswered`, `ValidationWithdrawn`) and `SkillRegistry`'s statuses; the `machine-proof`
+  on the `machines` topic for the system image (only messages paid by a platform or operator
+  account count, once the accounts file lists one). A machine is verified as
+  `EnclaveRegistry.isAdmittedRoleId` decides: admitted, not expired, not revoked, its image and
+  system image still allowed and not disallowed since the admission (a disallow then a re-allow
+  ends it), and, for `skill:<id>`, a `verified` or `flagged` version still naming its image (I13).
+  The operator is the one named by `OperatorSet`; `EnclaveAdmitted.sender` gets no right and is
+  not shown. A verdict withdrawn after its last answer is not shown.
+- **Green light (I18):** the vault's `LargeRequested`, `LargeApproved`, `LargeExecuted`. A request
+  is `pending` only while it is the latest of its action, from the agent registered when it was
+  made (still the agent), and at most 1 h old (`REQUEST_TTL`); an approval lasts 30 minutes.
 - **Ledgers:** a sealed machine's `ledger-<agent>` topic is the first topic its account created
   (spec S2 § 1: its first transaction). Lines that are not valid `ledger-line` messages, or that
   another account than the machine's paid for, are counted and skipped.

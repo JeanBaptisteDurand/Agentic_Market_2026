@@ -16,6 +16,19 @@ fi
 : "${HEDERA_JSON_RPC_URL:?set HEDERA_JSON_RPC_URL (public relay: https://testnet.hashio.io/api)}"
 ARGS=(--rpc-url "$HEDERA_JSON_RPC_URL" --broadcast --slow)
 
+# Hedera testnet only (chain id 296): never broadcast to mainnet (295) or anywhere else by mistake.
+if [ -z "${CAST:-}" ]; then
+  if [ -x "$HOME/.foundry/bin/cast" ]; then CAST="$HOME/.foundry/bin/cast"; else CAST=cast; fi
+fi
+CHAIN_ID="$("$CAST" chain-id --rpc-url "$HEDERA_JSON_RPC_URL")"
+if [ "$CHAIN_ID" != "296" ]; then
+  echo "refused: HEDERA_JSON_RPC_URL answers chain id $CHAIN_ID, not Hedera testnet (296)" >&2
+  exit 1
+fi
+# The recorder refuses a broadcast file older than this run.
+RECORD_SINCE="$(date +%s)"
+export RECORD_SINCE
+
 case "${1:-}" in
   platform)
     : "${PLATFORM_PRIVATE_KEY:?set PLATFORM_PRIVATE_KEY}"

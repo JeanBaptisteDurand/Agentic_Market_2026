@@ -8,7 +8,9 @@
 //
 // It reads contracts/broadcast/<Script>.s.sol/296/run-latest.json (written by `forge script --broadcast`).
 // No key is read or written. Env: HEDERA_MIRROR_NODE_URL (default: the public testnet mirror node),
-// DEPLOYMENTS_DIR (default: ../deployments), RECORD_OFFLINE=1 to skip the mirror node (contractId left empty).
+// DEPLOYMENTS_DIR (default: ../deployments), RECORD_OFFLINE=1 to skip the mirror node (contractId left empty),
+// RECORD_SINCE (unix seconds, set by deploy.sh just before forge runs): refuse a broadcast file older than that,
+// so a stale testnet run is never recorded as fresh (for example after a broadcast to another chain).
 // Prints the recorded addresses; for `vault`, the last line is the vault address.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -54,7 +56,20 @@ const JOBS = {
 function readRun(script) {
   const file = join(contractsDir, "broadcast", script, String(CHAIN_ID), "run-latest.json");
   if (!existsSync(file)) throw new Error(`no broadcast file: ${file} (run forge script with --broadcast first)`);
-  return JSON.parse(readFileSync(file, "utf8"));
+  const run = JSON.parse(readFileSync(file, "utf8"));
+  if (run.chain !== undefined && Number(run.chain) !== CHAIN_ID) {
+    throw new Error(`${file} is for chain ${run.chain}, not Hedera testnet (${CHAIN_ID})`);
+  }
+  const since = process.env.RECORD_SINCE;
+  if (since) {
+    // forge writes the run time in seconds or milliseconds, depending on its version.
+    const ts = Number(run.timestamp ?? 0);
+    const seconds = ts > 1e12 ? ts / 1000 : ts;
+    if (!(seconds >= Number(since))) {
+      throw new Error(`${file} is older than this deployment (${seconds} < ${since}): nothing new was broadcast on chain ${CHAIN_ID}`);
+    }
+  }
+  return run;
 }
 
 async function mirrorGet(path) {

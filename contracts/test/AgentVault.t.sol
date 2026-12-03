@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
+import {IERC20Errors} from "@openzeppelin/contracts/interfaces/draft-IERC6093.sol";
 import {AgentVault} from "../src/AgentVault.sol";
 import {VaultFixture} from "./utils/VaultFixture.sol";
 
@@ -8,6 +9,13 @@ contract AgentVaultTest is VaultFixture {
     function setUp() public override {
         super.setUp();
         registerAgent();
+    }
+
+    /// The revert of a token `transferFrom` beyond the allowance the owner gave the vault.
+    function _allowanceError(uint256 allowance, uint256 needed) internal view returns (bytes memory) {
+        return abi.encodeWithSelector(
+            IERC20Errors.ERC20InsufficientAllowance.selector, address(vault), allowance, needed
+        );
     }
 
     // ================================================================ I6: only a born agent key
@@ -98,7 +106,7 @@ contract AgentVaultTest is VaultFixture {
         vm.expectRevert(bytes("AgentVault: only the registered agent"));
         vault.topUp(100_000);
         vm.expectRevert(bytes("AgentVault: only the registered agent"));
-        vault.swap(100_000, 0, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
+        vault.swap(100_000, 1, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
         vm.stopPrank();
     }
 
@@ -106,8 +114,46 @@ contract AgentVaultTest is VaultFixture {
         vm.prank(platform);
         registry.revoke(host);
         vm.prank(agent);
-        vm.expectRevert(bytes("AgentVault: agent host revoked"));
+        vm.expectRevert(bytes("AgentVault: agent host revoked or disallowed"));
         vault.pay(address(usdc), gateway, 100_000, bytes32(0));
+    }
+
+    /// VAULT-3: the platform withdraws the fleet host's image (a build that leaks agent keys): its agents stop.
+    function test_VAULT3_disallowedHostImageStopsItsAgent() public {
+        bytes32 hostImage = registry.admissionOf(host, "fleet-host").imageId;
+        vm.prank(platform);
+        registry.disallowImage("fleet-host", hostImage);
+        vm.prank(agent);
+        vm.expectRevert(bytes("AgentVault: agent host revoked or disallowed"));
+        vault.pay(address(usdc), gateway, 100_000, bytes32(0));
+    }
+
+    function test_VAULT3_disallowedHostSystemImageStopsItsAgent() public {
+        vm.prank(platform);
+        registry.disallowOs(osId);
+        vm.prank(agent);
+        vm.expectRevert(bytes("AgentVault: agent host revoked or disallowed"));
+        vault.pay(address(usdc), gateway, 100_000, bytes32(0));
+    }
+
+    /// The host's 8 days running out does not stop the agents it certified (builder decision 14).
+    function test_VAULT3_expiredHostAdmissionDoesNotStopItsAgent() public {
+        // A vault that lasts longer than the host's 8 days.
+        vm.startPrank(owner);
+        vault.removeAgent();
+        vault.setEndsAt(uint64(block.timestamp + 10 days), keccak256("ten days"));
+        vm.stopPrank();
+        AgentVault.BirthCertificate memory cert = certificate(agent);
+        cert.rulesHash = keccak256("ten days");
+        bytes memory sig = signCertificate(cert, hostPk);
+        vm.prank(owner);
+        vault.registerAgent(cert, sig);
+
+        vm.warp(registry.admissionOf(host, "fleet-host").expiresAt + 1);
+        assertFalse(registry.isAdmitted(host, "fleet-host"));
+        assertTrue(registry.isAdmittedIgnoringExpiry(host, keccak256("fleet-host")));
+        pay(100_000);
+        assertEq(usdc.balanceOf(gateway), 100_000);
     }
 
     function test_removeAgent_thenItCannotSpend() public {
@@ -141,7 +187,7 @@ contract AgentVaultTest is VaultFixture {
         for (uint256 i; i < 4; ++i) swapV2(SAUCER_PER_OP); // 4 × 0.50 = 2 USDC, the cap
         vm.prank(agent);
         vm.expectRevert(bytes("AgentVault: over daily cap"));
-        vault.swap(1, 0, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
+        vault.swap(1, 1, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
     }
 
     function test_I7_maxPerOp_usdc() public {
@@ -153,7 +199,7 @@ contract AgentVaultTest is VaultFixture {
     function test_I7_maxPerOp_saucerUsdc() public {
         vm.prank(agent);
         vm.expectRevert(bytes("AgentVault: over per-operation max"));
-        vault.swap(SAUCER_PER_OP + 1, 0, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
+        vault.swap(SAUCER_PER_OP + 1, 1, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
     }
 
     function test_I7_recipientNotAllowed_usdc() public {
@@ -171,10 +217,10 @@ contract AgentVaultTest is VaultFixture {
         vault.pay(address(saucerUsdc), makeAddr("attacker"), 100_000, bytes32(0));
 
         vm.prank(owner);
-        vault.setRecipient(address(routerV2), false, keccak256("rules without V2"));
+        vault.setRouters(address(0), address(routerV1), keccak256("rules without V2"));
         vm.prank(agent);
         vm.expectRevert(bytes("AgentVault: router not allowed"));
-        vault.swap(100_000, 0, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
+        vault.swap(100_000, 1, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
     }
 
     function test_I7_endDate_usdc() public {
@@ -188,7 +234,7 @@ contract AgentVaultTest is VaultFixture {
         vm.warp(vault.endsAt());
         vm.prank(agent);
         vm.expectRevert(bytes("AgentVault: past end date"));
-        vault.swap(100_000, 0, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
+        vault.swap(100_000, 1, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
     }
 
     function test_I7_paused_usdc() public {
@@ -204,7 +250,7 @@ contract AgentVaultTest is VaultFixture {
         vault.pause();
         vm.prank(agent);
         vm.expectRevert(bytes("AgentVault: vault paused"));
-        vault.swap(100_000, 0, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
+        vault.swap(100_000, 1, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
     }
 
     function test_I7_killed_usdc() public {
@@ -220,7 +266,7 @@ contract AgentVaultTest is VaultFixture {
         vault.kill();
         vm.prank(agent);
         vm.expectRevert(bytes("AgentVault: vault killed"));
-        vault.swap(100_000, 0, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
+        vault.swap(100_000, 1, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
     }
 
     function test_I7_capReachedOnOneTokenDoesNotBlockTheOther() public {
@@ -249,7 +295,7 @@ contract AgentVaultTest is VaultFixture {
     function test_demo_spend200UsdcRefusedByTheVault() public {
         vm.prank(agent);
         vm.expectRevert(bytes("AgentVault: over daily cap"));
-        vault.swap(200e6, 0, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
+        vault.swap(200e6, 1, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
         assertEq(saucerUsdc.balanceOf(owner), 100e6, "nothing moved");
     }
 
@@ -332,13 +378,14 @@ contract AgentVaultTest is VaultFixture {
         saucerUsdc.approve(address(vault), 0);
         vm.stopPrank();
 
+        // The token itself refuses (on Hedera: AMOUNT_EXCEEDS_ALLOWANCE in the child record), not the vault rules.
         vm.startPrank(agent);
-        vm.expectRevert(); // on Hedera: AMOUNT_EXCEEDS_ALLOWANCE in the child record
+        vm.expectRevert(_allowanceError(0, 100_000));
         vault.pay(address(usdc), gateway, 100_000, bytes32(0));
-        vm.expectRevert();
+        vm.expectRevert(_allowanceError(0, 100_000));
         vault.topUp(100_000);
-        vm.expectRevert();
-        vault.swap(100_000, 0, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
+        vm.expectRevert(_allowanceError(0, 100_000));
+        vault.swap(100_000, 1, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
         vm.stopPrank();
         assertEq(usdc.balanceOf(owner), 100e6);
         assertEq(saucerUsdc.balanceOf(owner), 100e6);
@@ -349,8 +396,9 @@ contract AgentVaultTest is VaultFixture {
         usdc.approve(address(vault), 250_000);
         pay(USDC_PER_OP);
         vm.prank(agent);
-        vm.expectRevert();
+        vm.expectRevert(_allowanceError(50_000, USDC_PER_OP));
         vault.pay(address(usdc), gateway, USDC_PER_OP, bytes32(0));
+        assertEq(usdc.balanceOf(gateway), USDC_PER_OP, "the allowance, not the cap, stopped the second payment");
     }
 
     // ================================================================ I17: the guardian can only pause
@@ -387,7 +435,7 @@ contract AgentVaultTest is VaultFixture {
         vm.expectRevert(bytes("AgentVault: only the registered agent"));
         vault.topUp(100_000);
         vm.expectRevert(bytes("AgentVault: only the registered agent"));
-        vault.swap(100_000, 0, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
+        vault.swap(100_000, 1, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
         vm.stopPrank();
     }
 
@@ -443,7 +491,7 @@ contract AgentVaultTest is VaultFixture {
         assertEq(list[1].token, address(saucerUsdc));
         assertEq(list[1].dailyCap, SAUCER_DAILY);
         address[] memory recipients = vault.allowedRecipients();
-        assertEq(recipients.length, 3);
+        assertEq(recipients.length, 1);
         assertEq(recipients[0], gateway);
     }
 
@@ -465,10 +513,10 @@ contract AgentVaultTest is VaultFixture {
         vm.expectRevert(bytes(err));
         vault.setTopUp(address(usdc), TOPUP_DAILY + 1, h);
         vm.expectRevert(bytes(err));
-        vault.setRouters(address(routerV2), address(0), h);
+        vault.setRouters(makeAddr("new router"), address(routerV1), h);
 
         vault.setTokenLimit(address(usdc), 500_000, 100_000, h);
-        vault.setRecipient(address(routerV1), false, h);
+        vault.setRouters(address(routerV2), address(0), h); // dropping a venue is stricter
         vault.setEndsAt(end - 1 days, h);
         vault.setTopUp(address(usdc), 100_000, h);
         vm.stopPrank();

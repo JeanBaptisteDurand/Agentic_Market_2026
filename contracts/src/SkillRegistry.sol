@@ -72,6 +72,7 @@ contract SkillRegistry is ISkillImageApprovals, Ownable2Step {
         bytes32 indexed idKey, string id, string version, Status status, bytes32 reportHash, bytes32 measuredImageId
     );
     event VerifierSet(address indexed verifier);
+    event CreatorSet(bytes32 indexed idKey, string id, address indexed previous, address indexed creator);
 
     constructor(address platform) Ownable(platform) {}
 
@@ -80,8 +81,20 @@ contract SkillRegistry is ISkillImageApprovals, Ownable2Step {
         emit VerifierSet(newVerifier);
     }
 
+    /// @notice Gives the id `id` to another creator (zero frees it): for an id taken by someone else first, or a
+    /// creator who lost its key. Only the platform. Versions already published keep their creator and status
+    /// (the platform revokes the squatter's versions).
+    function setCreator(string calldata id, address creator) external onlyOwner {
+        require(_validId(bytes(id)), "SkillRegistry: bad id");
+        bytes32 idKey = keyOf(id);
+        address previous = creatorOf[idKey];
+        creatorOf[idKey] = creator;
+        emit CreatorSet(idKey, id, previous, creator);
+    }
+
     /// @notice Publishes a new version as `pending`. The first publisher of an id owns it: later versions only
-    /// come from the same creator. A version cannot be published twice.
+    /// come from the same creator (the platform can give the id to someone else, `setCreator`). A version cannot
+    /// be published twice.
     function publish(Publication calldata p) external {
         require(_validId(bytes(p.id)), "SkillRegistry: bad id");
         require(_validVersion(bytes(p.version)), "SkillRegistry: bad version");

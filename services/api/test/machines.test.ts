@@ -58,7 +58,7 @@ describe("GET /api/machines (the proofs page)", () => {
       registry,
       ABIS.EnclaveRegistry,
       "EnclaveAdmitted",
-      { key: KEYS.gateway.address, roleId: keccak256(toBytes("inference")), imageId: IMAGE.inference, role: "inference", expiresAt: BigInt(NOW + 8 * 86400), route: 3, operator: KEYS.platform.address },
+      { key: KEYS.gateway.address, roleId: keccak256(toBytes("inference")), imageId: IMAGE.inference, role: "inference", expiresAt: BigInt(NOW + 8 * 86400), route: 3, sender: KEYS.creator.address },
       ts(NOW - 10),
     );
     await s.indexer.refresh();

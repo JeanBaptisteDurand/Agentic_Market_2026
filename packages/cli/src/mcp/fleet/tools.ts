@@ -25,6 +25,7 @@ import {
   formatConsensusTimestamp,
   formatHbar,
   formatUsdc,
+  formatUnits,
   fromLongZeroAddress,
   hashscanTopicUrl,
   hashscanTransactionUrl,
@@ -36,9 +37,12 @@ import {
   parseUsdc,
   rulesHashOfText,
   SetRulesMessageSchema,
+  swapRouteMinRate,
   templateLabel,
   toLongZeroAddress,
   truncateCodePoints,
+  VAULT_REQUEST_TTL_SECONDS,
+  WHBAR_TOKEN_ID,
   verifyBirthCertificate,
   type AgentsJsonAgent,
   type Deployments,
@@ -50,9 +54,9 @@ import {
   type Launch,
   type VaultRules,
 } from "@am/sdk";
-import { encodeFunctionData, type Hex } from "viem";
+import { encodeAbiParameters, encodeFunctionData, keccak256, type Hex } from "viem";
 import type { z } from "zod";
-import { VAULT_FACTORY_ABI, VAULT_OWNER_ABI } from "./abi.ts";
+import { VAULT_ACTION, VAULT_FACTORY_ABI, VAULT_OWNER_ABI, VAULT_VENUE } from "./abi.ts";
 import {
   FleetFileError,
   readAgentsFile,
@@ -154,6 +158,7 @@ function vaultConfig(rules: VaultRules, rulesHash: Hex) {
     endsAt: BigInt(rules.endsAt),
     guardian: rules.guardian as Address,
     rulesHash,
+    swapRoutes: rules.swapRoutes.map((r) => ({ venue: VAULT_VENUE[r.venue], path: r.path as Hex, minRate: swapRouteMinRate(r) })),
   };
 }
 
@@ -745,6 +750,23 @@ export function createFleetTools(deps: FleetDeps) {
     if (isFailure(env)) return env;
     const amountText = input.amount ?? "200";
     const amount = parseUsdc(amountText);
+    // The test must break the rules: an amount they allow would be a real swap (its minimum output is 1).
+    const vaultAddress = vaultAddressOf(agent);
+    if (vaultAddress === null) return fail("invalid-input", `${agent.id} has no vault to try.`);
+    let limit: Awaited<ReturnType<FleetReads["tokenLimit"]>>;
+    try {
+      limit = await env.reads.tokenLimit(vaultAddress, SAUCER.address as Address);
+    } catch (e) {
+      return failFrom(e, "Reading the vault's limits");
+    }
+    const leftToday = limit.dailyCap > limit.spent ? limit.dailyCap - limit.spent : 0n;
+    if (limit.listed && amount > 0n && amount <= limit.maxPerOp && amount <= leftToday) {
+      const allowedUpTo = limit.maxPerOp < leftToday ? limit.maxPerOp : leftToday;
+      return fail(
+        "invalid-input",
+        `The vault's rules allow ${amountText} USDC (${money(limit.maxPerOp)} per operation, ${money(leftToday)} left today): the test would be a real swap. Choose more than ${formatUsdc(allowedUpTo)} USDC.`,
+      );
+    }
     const refusal = await confirmSpend(deps, {
       message: `This will try to spend ${amountText} USDC from ${agent.id}'s vault; the vault should refuse. We skip our own check to show the vault's. Hedera testnet.`,
       requiredField: { kind: "checkbox", name: "confirm", title: "I confirm the vault test" },
@@ -853,9 +875,37 @@ export function createFleetTools(deps: FleetDeps) {
     }
     if (request.requestedAt === 0) return fail("invalid-input", `The vault has no request ${input.id}.`);
     if (request.executed) return fail("invalid-input", `Request ${input.id} was already used.`);
+    // The vault's own conditions (AgentVault.approve), checked before anything is signed.
+    let current: Awaited<ReturnType<FleetReads["vault"]>>;
+    let pending: bigint;
+    try {
+      [current, pending] = await Promise.all([env.reads.vault(vaultAddress), env.reads.pendingRequest(vaultAddress, request.action)]);
+    } catch (e) {
+      return failFrom(e, "Reading the request");
+    }
+    if (pending !== BigInt(input.id)) return fail("invalid-input", `Request ${input.id} was replaced by a newer request of the agent: approve the latest one.`);
+    if (request.agent.toLowerCase() !== current.agent.toLowerCase()) return fail("invalid-input", `Request ${input.id} comes from a former agent key: it cannot be approved.`);
+    if (Math.floor(deps.now() / 1000) > request.requestedAt + VAULT_REQUEST_TTL_SECONDS) {
+      return fail("invalid-input", `Request ${input.id} is more than 1 hour old: the agent must ask again.`);
+    }
     const amount = formatUsdc(request.amount);
+    let what = `one spend of ${amount} USDC`;
+    if (request.action === VAULT_ACTION.swap) {
+      // The owner sees the exact terms the approval binds (VAULT-2): the route and the minimum output.
+      let terms: Awaited<ReturnType<FleetReads["swapRequest"]>>;
+      try {
+        terms = await env.reads.swapRequest(vaultAddress, BigInt(input.id));
+      } catch (e) {
+        return failFrom(e, "Reading the swap's route and minimum output");
+      }
+      if (terms === null) return fail("network-error", `The route and minimum output of request ${input.id} cannot be read yet: nothing was approved. Try again in a few seconds.`);
+      if (swapTermsHash(terms) !== request.terms.toLowerCase()) {
+        return fail("invalid-input", `The route and minimum output read for request ${input.id} are not the ones the vault holds: nothing was approved.`);
+      }
+      what = `one swap of ${amount} USDC: ${describeSwap(terms)}`;
+    }
     const refusal = await confirmSpend(deps, {
-      message: `Approve request ${input.id} of ${agent.id}: one spend of ${amount} USDC, valid for 30 minutes. The vault and the allowances still cap it. Hedera testnet.`,
+      message: `Approve request ${input.id} of ${agent.id}: ${what}, valid for 30 minutes. The vault and the allowances still cap it. Hedera testnet.`,
       requiredField: { kind: "type-exact", name: "amount", title: `Type the amount to approve (${amount})`, mustEqual: amount },
     });
     if (refusal !== null) return refusal;
@@ -904,3 +954,32 @@ export function createFleetTools(deps: FleetDeps) {
 }
 
 export type FleetTools = ReturnType<typeof createFleetTools>;
+
+/** keccak256(abi.encode(venue, path, amountOutMin)): `requestOf(id).terms` of a large swap (`AgentVault._swapTerms`). */
+export function swapTermsHash(terms: { venue: number; path: Hex; amountOutMin: bigint }): string {
+  return keccak256(encodeAbiParameters([{ type: "uint8" }, { type: "bytes" }, { type: "uint256" }], [terms.venue, terms.path, terms.amountOutMin])).toLowerCase();
+}
+
+const SWAP_TOKENS: Record<string, { name: string; decimals: number }> = {
+  [HEDERA_TESTNET_EXTERNAL.saucerUsdc.tokenId]: { name: "USDC (SaucerSwap)", decimals: 6 },
+  [HEDERA_TESTNET_EXTERNAL.usdc.tokenId]: { name: "USDC", decimals: 6 },
+  [WHBAR_TOKEN_ID]: { name: "WHBAR", decimals: 8 },
+};
+
+/** A large swap's terms in words: its tokens, venue, pool fees and minimum output. */
+export function describeSwap(terms: { venue: number; path: Hex; amountOutMin: bigint }): string {
+  const hex = terms.path.slice(2).toLowerCase();
+  const v2 = terms.venue === VAULT_VENUE.V2;
+  const step = v2 ? 46 : 40;
+  const tokens: string[] = [];
+  const fees: string[] = [];
+  for (let i = 0; i + 40 <= hex.length; i += step) {
+    const address = `0x${hex.slice(i, i + 40)}`;
+    tokens.push(fromLongZeroAddress(address) ?? address);
+    if (v2 && i + 46 <= hex.length) fees.push(`${(parseInt(hex.slice(i + 40, i + 46), 16) / 10_000).toFixed(2)} %`);
+  }
+  const name = (t: string) => SWAP_TOKENS[t]?.name ?? t;
+  const out = tokens[tokens.length - 1] ?? "?";
+  const minimum = SWAP_TOKENS[out] ? `${formatUnits(terms.amountOutMin, SWAP_TOKENS[out].decimals)} ${SWAP_TOKENS[out].name}` : `${terms.amountOutMin} base units of ${out}`;
+  return `${tokens.map(name).join(" → ")} on SaucerSwap ${v2 ? `V2 (pool fee ${fees.join(", ")})` : "V1"}, at least ${minimum} out`;
+}

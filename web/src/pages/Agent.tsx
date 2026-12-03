@@ -271,6 +271,30 @@ function addressName(address: string): string {
   }
 }
 
+/** A swap route in words: its tokens in order, the venue and, on V2, each pool's fee. */
+function routeText(route: VaultRules["swapRoutes"][number]): string {
+  const hex = route.path.slice(2).toLowerCase();
+  const tokens: string[] = [];
+  const fees: string[] = [];
+  if (route.venue === "V2") {
+    for (let i = 0; i + 40 <= hex.length; i += 46) {
+      tokens.push(`0x${hex.slice(i, i + 40)}`);
+      if (i + 46 <= hex.length) fees.push(`${(parseInt(hex.slice(i + 40, i + 46), 16) / 10_000).toFixed(2)} %`);
+    }
+  } else {
+    for (let i = 0; i + 40 <= hex.length; i += 40) tokens.push(`0x${hex.slice(i, i + 40)}`);
+  }
+  const names = tokens.map((t) => {
+    const id = fromLongZeroAddress(t) ?? t;
+    return TOKEN_SHORT_NAMES[id] ?? id;
+  });
+  const where = route.venue === "V2" ? `SaucerSwap V2 (pool fee ${fees.join(", ")})` : "SaucerSwap V1";
+  const floor = route.minRate === undefined || route.minRate === 0 ? "" : ", with a minimum rate";
+  return `${names.join(" → ")} on ${where}${floor}`;
+}
+
+const TOKEN_SHORT_NAMES: Record<string, string> = { "0.0.5449": "USDC (SaucerSwap test)", "0.0.429274": "USDC (Circle)", "0.0.15058": "WHBAR" };
+
 function RulesView({ rules }: { rules: VaultRules }) {
   return (
     <div className="space-y-3 text-[0.95rem]">
@@ -285,9 +309,8 @@ function RulesView({ rules }: { rules: VaultRules }) {
         })}
       </ul>
       <p className="tabular">Top-up for AI decisions: at most {units(rules.topUpDailyCap)} USDC a day.</p>
-      <p>
-        May pay only: {rules.recipients.map(addressName).join(", ")}.
-      </p>
+      <p>{rules.recipients.length === 0 ? "May pay no one." : <>May pay only: {rules.recipients.map(addressName).join(", ")}.</>}</p>
+      <p>{rules.swapRoutes.length === 0 ? "May not swap." : <>May swap only: {rules.swapRoutes.map(routeText).join("; ")}.</>}</p>
       <p>
         Ends <When iso={new Date(rules.endsAt * 1000).toISOString()} />.
       </p>

@@ -3,7 +3,7 @@
  * keyed URL on the user's machine), allowances, balances and topics (the mirror node), the fleet
  * host's admission (`EnclaveRegistry`). Behind one interface, so the tools are tested offline.
  */
-import { hexToBytes, type Hex } from "viem";
+import { decodeEventLog, hexToBytes, toEventSelector, type Hex } from "viem";
 import { decodeFunctionResult, encodeFunctionData, type Abi } from "viem";
 import type { AssembleResult, JsonRpcClient, MirrorNodeClient } from "@am/sdk";
 import { CHAINLINK_LATEST_ABI, ENCLAVE_REGISTRY_READ_ABI, VAULT_OWNER_ABI } from "./abi.ts";
@@ -24,7 +24,15 @@ export type FleetReads = {
   vault(vault: Address): Promise<VaultView>;
   tokenLimit(vault: Address, token: Address): Promise<{ listed: boolean; dailyCap: bigint; maxPerOp: bigint; spent: bigint }>;
   topUp(vault: Address): Promise<{ cap: bigint; spent: bigint }>;
-  request(vault: Address, id: bigint): Promise<{ action: number; token: Address; amount: bigint; approvedUntil: number; executed: boolean; requestedAt: number }>;
+  /** `requestOf(id)`: `agent` is the key that asked (only it can use the approval). */
+  request(vault: Address, id: bigint): Promise<{ action: number; token: Address; amount: bigint; approvedUntil: number; executed: boolean; requestedAt: number; agent: Address; terms: Hex }>;
+  /**
+   * The terms of a large swap request, from its `LargeSwapRequested` event (mirror node); null when
+   * not found among the vault's recent requests. `requestOf(id).terms` is their hash.
+   */
+  swapRequest(vault: Address, id: bigint): Promise<{ venue: number; path: Hex; amountOutMin: bigint } | null>;
+  /** `pendingRequestOf(action)`: the only request of that action the owner can approve (0 = none). */
+  pendingRequest(vault: Address, action: number): Promise<bigint>;
   /** What remains of the owner's HIP-336 allowance to `spenderId` for `tokenId` (0 when none). */
   allowance(ownerId: string, spenderId: string, tokenId: string): Promise<bigint>;
   account(idOrAddress: string): Promise<{ accountId: string; hbarTinybars: bigint; tokens: Map<string, bigint> } | null>;
@@ -44,6 +52,8 @@ async function view<T>(rpc: JsonRpcClient, to: Address, abi: Abi, functionName: 
 }
 
 const low = (a: string) => a.toLowerCase() as Address;
+
+const LARGE_SWAP_REQUESTED = toEventSelector("LargeSwapRequested(uint256,uint8,bytes,uint256)");
 
 export function createFleetReads(options: { rpc: JsonRpcClient; mirror: MirrorNodeClient; enclaveRegistry: Address | null; chainlink: Address }): FleetReads {
   const { rpc, mirror } = options;
@@ -78,9 +88,23 @@ export function createFleetReads(options: { rpc: JsonRpcClient; mirror: MirrorNo
       return { cap, spent };
     },
     async request(vault, id) {
-      const r = await v<{ action: number; token: string; to: string; amount: bigint; requestedAt: bigint; approvedUntil: bigint; executed: boolean }>(vault, "requestOf", [id]);
-      return { action: r.action, token: low(r.token), amount: r.amount, approvedUntil: Number(r.approvedUntil), executed: r.executed, requestedAt: Number(r.requestedAt) };
+      const r = await v<{ action: number; token: string; to: string; amount: bigint; requestedAt: bigint; approvedUntil: bigint; executed: boolean; agent: string; terms: Hex }>(vault, "requestOf", [id]);
+      return { action: r.action, token: low(r.token), amount: r.amount, approvedUntil: Number(r.approvedUntil), executed: r.executed, requestedAt: Number(r.requestedAt), agent: low(r.agent), terms: r.terms };
     },
+    async swapRequest(vault, id) {
+      // A request waits at most 1 hour: it is among the vault's latest swap requests.
+      const logs = await mirror.getContractLogs(vault, { topic0: LARGE_SWAP_REQUESTED, order: "desc", limit: 50 });
+      for (const log of logs) {
+        try {
+          const e = decodeEventLog({ abi: VAULT_OWNER_ABI, eventName: "LargeSwapRequested", topics: log.topics as [Hex, ...Hex[]], data: log.data as Hex });
+          if (e.args.id === id) return { venue: e.args.venue, path: e.args.path, amountOutMin: e.args.amountOutMin };
+        } catch {
+          // another shape: skipped
+        }
+      }
+      return null;
+    },
+    pendingRequest: (vault, action) => v<bigint>(vault, "pendingRequestOf", [action]),
     async allowance(ownerId, spenderId, tokenId) {
       const list = await mirror.getTokenAllowances(ownerId, { spenderId, tokenId });
       return list[0]?.amount ?? 0n;

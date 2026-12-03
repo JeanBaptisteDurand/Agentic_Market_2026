@@ -36,6 +36,7 @@ export * from "./eip712.ts";
 export * from "./receipts.ts";
 export * from "./birthCertificate.ts";
 export * from "./rules.ts";
+export * from "./quoteKey.ts";
 export * from "./ledger.ts";
 export * from "./hpke.ts";
 

@@ -7,9 +7,9 @@
  * (`canonicalRulesJson`), so `rulesHash(rules)` and `rulesHashOfText(text)` agree, and anyone
  * can recompute the hash from the published text (docs/contracts/hcs-messages.md).
  */
-import { keccak256, type Hex } from "viem";
+import { encodeAbiParameters, keccak256, type Hex } from "viem";
 import { canonicalJson } from "./canonicalJson.ts";
-import { NO_ADDRESS, VaultRulesSchema, type VaultRules } from "./contracts/vaultRules.ts";
+import { NO_ADDRESS, VaultRulesSchema, type SwapRoute, type SwapVenue, type VaultRules } from "./contracts/vaultRules.ts";
 import { isEntityId, toLongZeroAddress } from "./ids.ts";
 
 type Amount = bigint | number;
@@ -22,7 +22,7 @@ export type VaultRulesInput = {
   /** The `topUp` token (Circle USDC), by id or address. */
   topUpToken: string;
   topUpDailyCap: Amount;
-  /** Allowed recipients (ids or addresses, any case, any order, duplicates allowed). */
+  /** Allowed `pay` recipients (ids or addresses, any case, any order, duplicates allowed); never a router. */
   recipients: readonly string[];
   /** Default: none (the zero address). */
   routerV2?: string | null;
@@ -31,6 +31,11 @@ export type VaultRulesInput = {
   endsAt: number | Date;
   /** Default: none (the zero address). */
   guardian?: string | null;
+  /**
+   * The only swaps the agent may make (8 at most): the venue and the exact packed path
+   * (`swapPathV2`, `swapPathV1`), `minRate` default 0. Default: none (the agent cannot swap).
+   */
+  swapRoutes?: ReadonlyArray<{ venue: SwapVenue; path: string; minRate?: bigint | number | string }>;
 };
 
 export class RulesError extends Error {
@@ -50,10 +55,55 @@ function amount(value: Amount, what: string): number {
   return n;
 }
 
+function minRate(value: bigint | number | string | undefined, what: string): number | string {
+  let n: bigint;
+  try {
+    n = BigInt(value ?? 0);
+  } catch {
+    throw new RulesError(`${what} must be a non-negative integer`);
+  }
+  if (n < 0n || n >= 2n ** 256n || (typeof value === "number" && !Number.isSafeInteger(value))) {
+    throw new RulesError(`${what} must be a non-negative integer under 2^256`);
+  }
+  return n <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(n) : n.toString();
+}
+
+/**
+ * The packed SaucerSwap V2 path of `AgentVault.swap`: token, 3-byte fee, token, … (Uniswap V3
+ * style). Tokens by `0.0.x` id or address; `fees[i]` is the pool between `tokens[i]` and
+ * `tokens[i + 1]` in hundredths of a basis point (3000 = 0.3 %, `0x000bb8`).
+ */
+export function swapPathV2(tokens: readonly string[], fees: readonly number[]): Hex {
+  if (tokens.length < 2 || fees.length !== tokens.length - 1) throw new RulesError("a V2 path is token, fee, token, …");
+  let out = address(tokens[0]!).slice(2);
+  fees.forEach((fee, i) => {
+    if (!Number.isInteger(fee) || fee < 0 || fee >= 2 ** 24) throw new RulesError(`bad fee tier: ${fee}`);
+    out += fee.toString(16).padStart(6, "0") + address(tokens[i + 1]!).slice(2);
+  });
+  return `0x${out}`;
+}
+
+/** The packed SaucerSwap V1 path of `AgentVault.swap`: 20-byte token addresses, two at least. */
+export function swapPathV1(tokens: readonly string[]): Hex {
+  if (tokens.length < 2) throw new RulesError("a V1 path has at least two tokens");
+  return `0x${tokens.map((t) => address(t).slice(2)).join("")}`;
+}
+
+/** The key the vault gives a route (`AgentVault.routeKey(venue, path)` = keccak256(abi.encode(venue, path))). */
+export function swapRouteKey(route: Pick<SwapRoute, "venue" | "path">): Hex {
+  return keccak256(encodeAbiParameters([{ type: "uint8" }, { type: "bytes" }], [route.venue === "V2" ? 0 : 1, route.path as Hex]));
+}
+
+/** `minRate` of a route as a bigint (absent = 0). */
+export function swapRouteMinRate(route: Pick<SwapRoute, "minRate">): bigint {
+  return BigInt(route.minRate ?? 0);
+}
+
 /**
  * Normalizes the input and validates it: lowercase addresses (`0.0.x` ids become long-zero
  * addresses), recipients sorted and unique, amounts as JSON integers, absent routers and
- * guardian as the zero address.
+ * guardian as the zero address, swap routes sorted (V2 first, then by path) with `minRate`
+ * always written.
  */
 export function buildVaultRules(input: VaultRulesInput): VaultRules {
   return VaultRulesSchema.parse({
@@ -72,6 +122,9 @@ export function buildVaultRules(input: VaultRulesInput): VaultRules {
     routerV1: input.routerV1 ? address(input.routerV1) : NO_ADDRESS,
     endsAt: input.endsAt instanceof Date ? Math.floor(input.endsAt.getTime() / 1000) : input.endsAt,
     guardian: input.guardian ? address(input.guardian) : NO_ADDRESS,
+    swapRoutes: (input.swapRoutes ?? [])
+      .map((r, i) => ({ venue: r.venue, path: r.path.toLowerCase(), minRate: minRate(r.minRate, `swapRoutes[${i}].minRate`) }))
+      .sort((a, b) => (a.venue === b.venue ? (a.path < b.path ? -1 : a.path > b.path ? 1 : 0) : a.venue === "V2" ? -1 : 1)),
   });
 }
 

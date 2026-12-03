@@ -119,4 +119,52 @@ contract EnclaveRegistryValidationTest is RegistryFixture {
             string.concat("https://example.invalid/machines/", vm.toLowercase(vm.toString(machine)))
         );
     }
+
+    // ---------------------------------------------------------------- REGISTRY-3: a stale verdict is withdrawn
+
+    function test_REGISTRY3_verdictIsWithdrawnAfterRevocation() public {
+        admitA(machine, INFERENCE, composeHash);
+        registry.answerValidation(requestHash, INFERENCE);
+        vm.prank(makeAddr("anyone"));
+        vm.expectRevert(bytes("EnclaveRegistry: key still admitted"));
+        registry.withdrawValidation(requestHash);
+
+        vm.prank(platform);
+        registry.revoke(machine);
+        vm.expectEmit(address(registry));
+        emit EnclaveRegistry.ValidationWithdrawn(requestHash, machine, "tdx-dcap");
+        vm.prank(makeAddr("anyone"));
+        registry.withdrawValidation(requestHash);
+        (, uint8 response,, string memory tag) = _status();
+        assertEq(response, 0);
+        assertEq(tag, "tdx-dcap");
+    }
+
+    function test_REGISTRY3_verdictIsWithdrawnAfterExpiry() public {
+        uint64 expiresAt = admitA(machine, INFERENCE, composeHash);
+        registry.answerValidation(requestHash, INFERENCE);
+        vm.warp(expiresAt);
+        registry.withdrawValidation(requestHash);
+        (, uint8 response,,) = _status();
+        assertEq(response, 0);
+    }
+
+    function test_REGISTRY3_withdrawNeedsAnAnsweredRequest() public {
+        vm.expectRevert(bytes("EnclaveRegistry: request never answered"));
+        registry.withdrawValidation(requestHash);
+    }
+
+    /// REGISTRY-6 (b): the first answer fixes the role; nobody can switch the recorded verdict to another role.
+    function test_REGISTRY6_aVerdictKeepsTheRoleOfItsFirstAnswer() public {
+        allowRole("fleet-host", composeHash);
+        admitA(machine, INFERENCE, composeHash);
+        admitA(machine, "fleet-host", composeHash);
+        registry.answerValidation(requestHash, INFERENCE);
+        vm.expectRevert(bytes("EnclaveRegistry: request answered for another key or role"));
+        registry.answerValidation(requestHash, "fleet-host");
+        (address key, bytes32 roleId) = registry.verdictOf(requestHash);
+        assertEq(key, machine);
+        assertEq(roleId, keccak256(bytes(INFERENCE)));
+        registry.answerValidation(requestHash, INFERENCE); // the same answer again is fine
+    }
 }

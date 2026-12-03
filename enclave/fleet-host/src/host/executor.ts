@@ -4,23 +4,30 @@
  * 2. reads the vault's state just before acting: registered key, not paused, not killed, not past
  *    its end date (`isStopped`);
  * 3. checks the rules locally for a spend (per-operation maximum, what is left of the 24 h cap,
- *    the top-up sub-cap). `fleet_test_vault` skips this step on purpose: "we skip our own check
- *    to show the vault's" (spec S6 § 5);
+ *    the top-up sub-cap; for a swap, a route the vault allows and a non-zero minimum output at or
+ *    above the route's floor). `fleet_test_vault` skips this step on purpose: "we skip our own
+ *    check to show the vault's" (spec S6 § 5);
  * 4. signs with the agent key and sends; a revert comes back as a refusal by the vault (or by the
- *    allowance), with the contract's reason.
+ *    allowance), with the contract's reason. A swap above the token's soft limit (P2, I18) is not
+ *    sent: the executor sends `requestLargeSwap` with the same amount, path, venue and minimum
+ *    output instead (the same "swap" permission), and the host makes the swap once the owner
+ *    approves it (`approved: true`, exactly these terms).
  */
 import { decodeEventLog, encodeFunctionData, type Hex } from "viem";
 import { AGENT_VAULT_ABI, VAULT_VENUE } from "../abi.ts";
+import type { SwapAction } from "../../recipes/types.ts";
 import { lower, readContract, type Address } from "../chain/evm.ts";
 import { readTokenWindow, readVaultGate } from "../chain/vault.ts";
 import type { AgentEvm, EvmOutcome, HostReads } from "../kit.ts";
 import { isAllowedVaultFunction, type RecipeAction, type RecipeInfo } from "../../recipes/types.ts";
 import type { AgentKey } from "./agentKey.ts";
 
-export const GAS = { swap: 1_500_000n, topUp: 500_000n, pause: 150_000n } as const;
+export const GAS = { swap: 1_500_000n, topUp: 500_000n, pause: 150_000n, requestLargeSwap: 600_000n } as const;
 
 export type ExecutionResult =
   | { status: "done"; outcome: EvmOutcome; amountOut: bigint | null }
+  /** A swap above the soft limit: the vault recorded request `requestId` for the owner (I18). */
+  | { status: "requested"; outcome: EvmOutcome; requestId: bigint | null }
   | { status: "refused"; refusedBy: "vault" | "allowance"; reason: string; outcome: EvmOutcome }
   | { status: "blocked"; reason: string };
 
@@ -81,13 +88,23 @@ async function localCheck(ctx: ExecuteContext, vault: Address, action: RecipeAct
   if (gate.agent !== ctx.key.address) return "this agent is not registered in its vault yet";
   if (gate.killed || gate.isStopped) return "the vault is stopped";
   if (gate.paused) return "the vault is paused";
-  if (skipRuleCheck) return null;
+  if (skipRuleCheck) {
+    // The vault test sends a swap past our check to show the vault's refusal: it must break the rules,
+    // otherwise it would be a real swap at any price (its minimum output is 1).
+    if (action.fn === "swap" && (await localCheck(ctx, vault, action, false)) === null) return "a vault test must break the rules; this swap is allowed, so it is not sent";
+    return null;
+  }
   if (action.fn === "swap") {
-    const window = await readTokenWindow(ethCall, vault, action.tokenIn);
+    const [window, [allowed, minRate]] = await Promise.all([
+      readTokenWindow(ethCall, vault, action.tokenIn),
+      readContract(ethCall, { address: vault, abi: AGENT_VAULT_ABI, functionName: "swapRouteOf", args: [VAULT_VENUE[action.venue], action.path] }),
+    ]);
     if (!window.listed) return "the token is not in the vault's rules";
+    if (!allowed) return "the swap route is not in the vault's rules";
     if (action.amountIn > window.maxPerOp) return "over the per-operation maximum";
     if (action.amountIn > window.remaining) return "over what is left of the daily cap";
     if (action.minOut <= 0n) return "no minimum output";
+    if (action.minOut < (action.amountIn * minRate) / 10n ** 18n) return "the minimum output is under the route's floor";
     return null;
   }
   const [token, cap, spent] = await Promise.all([
@@ -101,22 +118,58 @@ async function localCheck(ctx: ExecuteContext, vault: Address, action: RecipeAct
   return null;
 }
 
-/** Runs one action through the guard, the local check and the vault. Throws `NotAllowedError` for a forbidden function. */
-export async function executeAction(ctx: ExecuteContext, action: RecipeAction, options: { skipRuleCheck?: boolean } = {}): Promise<ExecutionResult> {
+/** True when a swap is above its token's soft limit (P2, I18): it needs the owner's approval first. */
+async function isLargeSwap(ctx: ExecuteContext, vault: Address, action: SwapAction): Promise<boolean> {
+  const softLimit = await readContract(ctx.reads.ethCall, { address: vault, abi: AGENT_VAULT_ABI, functionName: "softLimitOf", args: [action.tokenIn] });
+  return softLimit !== 0n && action.amountIn > softLimit;
+}
+
+/**
+ * Runs one action through the guard, the local check and the vault. Throws `NotAllowedError` for a
+ * forbidden function. `approved`: the owner approved this exact swap (sent as is, never requested again).
+ */
+export async function executeAction(
+  ctx: ExecuteContext,
+  action: RecipeAction,
+  options: { skipRuleCheck?: boolean; approved?: boolean } = {},
+): Promise<ExecutionResult> {
   if (!isAllowedVaultFunction(ctx.recipe, action.fn)) {
     throw new NotAllowedError(`the ${ctx.recipe.id} recipe may not call ${action.fn}`);
   }
   const vault = action.fn === "pause" ? action.vault : ctx.vault;
   if (vault === null) return { status: "blocked", reason: "this agent has no vault" };
-  const blocked = await localCheck(ctx, vault, action, options.skipRuleCheck === true);
+  const skipRuleCheck = options.skipRuleCheck === true;
+  const blocked = await localCheck(ctx, vault, action, skipRuleCheck);
   if (blocked !== null) return { status: "blocked", reason: blocked };
-  const { data, gas } = calldata(action);
+  const request = action.fn === "swap" && !skipRuleCheck && options.approved !== true && (await isLargeSwap(ctx, vault, action));
+  const { data, gas } =
+    request && action.fn === "swap"
+      ? {
+          data: encodeFunctionData({ abi: AGENT_VAULT_ABI, functionName: "requestLargeSwap", args: [action.amountIn, action.minOut, action.path, VAULT_VENUE[action.venue]] }),
+          gas: GAS.requestLargeSwap,
+        }
+      : calldata(action);
   const outcome = await ctx.evm.send(ctx.key, { to: vault, data, gas });
   if (outcome.status === "reverted") {
     const refusedBy = refusedByOf(outcome.revertReason);
     return { status: "refused", refusedBy, reason: refusalText(outcome.revertReason, refusedBy), outcome };
   }
+  if (request) return { status: "requested", outcome, requestId: requestedId(outcome, vault) };
   return { status: "done", outcome, amountOut: action.fn === "swap" ? swappedAmountOut(outcome, vault) : null };
+}
+
+/** The request id of the vault's `LargeSwapRequested` (or `LargeRequested`) event in a receipt. */
+export function requestedId(outcome: EvmOutcome, vault: Address): bigint | null {
+  for (const log of outcome.logs) {
+    if (lower(log.address) !== lower(vault)) continue;
+    try {
+      const event = decodeEventLog({ abi: AGENT_VAULT_ABI, data: log.data, topics: log.topics as [Hex, ...Hex[]] });
+      if (event.eventName === "LargeSwapRequested" || event.eventName === "LargeRequested") return (event.args as { id: bigint }).id;
+    } catch {
+      // another event
+    }
+  }
+  return null;
 }
 
 /** The `amountOut` of the vault's `Swapped` event in a receipt. */
