@@ -1,0 +1,28 @@
+# `@am/skill-base`: the sealed skill machine
+
+Spec S5 § 3 and § 5; the contract is [`docs/contracts/skill-machine.md`](../../docs/contracts/skill-machine.md).
+A skill machine is two containers in one compose: the **gate** (this package, on the enclave kit,
+role `skill:<id>`) and the **worker** (the creator's image built by the verifier, plus our
+**supervisor**), with no network (I3), sharing only `/in` and `/out`.
+
+| Where | What |
+|---|---|
+| `src/gate.ts` | the sealed route `/run`: chain check (I5), inputs before payment, price from `SkillRegistry`, one call at a time, the split hook, `GET /skill` |
+| `src/inputs.ts` | the `/run` body against the manifest; the gate renames every file |
+| `src/worker.ts` | the file channel to the supervisor, safe reads and writes, the worker slot |
+| `worker/supervisor.ts` | the worker's entry point: one command per request, time limit, clean-up between calls (Node built-ins only) |
+| `src/drivers/` | `single` (one command) and `video-cut` (analyze, plan purchase, render) |
+| `src/plan.ts` | the gate buys for the worker: sealed x402 call to the gateway, I1, I16, exact price, daily cap |
+| `src/split.ts`, `src/hederaTransfers.ts` | one atomic USDC transfer per settled payment, recipients and parts from the chain, one ledger line |
+| `src/payments.ts` | the kit's `PaymentGate` with a hook after settlement |
+| `src/runtime.ts`, `src/main.ts` | the real wiring (environment, dstack, Hedera, relays, facilitators) |
+| `src/compose.ts`, `src/cli/compose.ts` | the skill machine compose and its worker checks (operator side, `@am/skill-base/compose`) |
+
+```sh
+pnpm --filter @am/skill-base test                                   # offline
+SKILL_BASE_DOCKER_TESTS=1 pnpm --filter @am/skill-base test         # plus I3 in a real container (Docker)
+node enclave/skill-base/src/cli/compose.ts --skill video-cut --config skills/video-cut/machine/compose.json --out out/video-cut
+```
+
+The gate image: `docker buildx build -f enclave/deploy/docker/machine.Dockerfile --build-arg PACKAGE=@am/skill-base --build-arg ENTRY=enclave/skill-base/src/main.ts …`
+(see the journal: that Dockerfile must keep `skills/video-cut`, a dependency of the gate).
