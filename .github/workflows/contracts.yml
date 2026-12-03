@@ -1,0 +1,34 @@
+name: contracts
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  foundry:
+    name: forge build and test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - uses: actions/checkout@v4
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.5.1
+      - name: Restore the Soldeer dependencies (not committed)
+        run: forge soldeer install
+      - name: Build (fails if a contract is over the 24 KB limit)
+        run: forge build --sizes
+      - name: Test
+        run: forge test
+      - name: Lint the contracts
+        run: forge lint src
+      - name: Committed ABIs are up to date
+        run: |
+          script/export-abi.sh
+          git diff --exit-code -- abi/
