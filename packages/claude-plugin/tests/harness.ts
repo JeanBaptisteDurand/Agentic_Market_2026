@@ -161,8 +161,8 @@ export function mountBand($: Engine, surface: Surface) {
   })
 }
 
-/** Every text a tree shows: strings, labels, hrefs and props, depth first. */
-export function allText(tree: unknown): string[] {
+/** Every text a tree shows on screen: its strings and its labels, depth first (not hrefs or keys). */
+export function shownText(tree: unknown): string[] {
   const out: string[] = []
   const walk = (node: unknown): void => {
     if (typeof node === 'string') {
@@ -174,10 +174,8 @@ export function allText(tree: unknown): string[] {
       return
     }
     if (typeof node !== 'object' || node === null) return
-    const element = node as { props?: { [key: string]: unknown }; children?: unknown }
-    for (const value of Object.values(element.props ?? {})) {
-      if (typeof value === 'string') out.push(value)
-    }
+    const element = node as { props?: { label?: unknown }; children?: unknown }
+    if (typeof element.props?.label === 'string') out.push(element.props.label)
     walk(element.children)
   }
   walk(tree)

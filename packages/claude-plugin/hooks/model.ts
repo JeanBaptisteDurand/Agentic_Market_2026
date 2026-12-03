@@ -76,7 +76,7 @@ const INVISIBLE = /[\u0000-\u001f\u007f-\u009f­؜᠎​-‏‪-‮⁠-⁩﻿]/g
 const KEY_SHAPED = /(?:0x)?[0-9a-fA-F]{64,}/g
 const PRIVATE_WORD = /PRIVATE/g
 const PRIVATE_KEY = /private[\s_-]?key/gi
-const URL_LIKE = /\b(?:https?|ftp|file|javascript|data):\S*/gi
+const URL_LIKE = /\b(?:https?|ftp|file|javascript|data):[^\s`'"<>]*/gi
 const CODE_LIKE = /`+/g
 
 /**
