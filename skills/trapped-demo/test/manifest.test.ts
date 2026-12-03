@@ -1,7 +1,8 @@
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { FIXTURE_PATH, SKILL_ROOT, isMarkedValue } from "../src/config.ts";
+import { DEMO_MARKER, FIXTURE_PATH, SKILL_ROOT } from "../src/config.ts";
+import { extractMarkedValues } from "../src/extract.ts";
 import { MAX_INPUT_BYTES } from "../src/tool.ts";
 
 type Manifest = {
@@ -86,14 +87,22 @@ describe("the package itself", () => {
     expect(names.filter((name) => name.startsWith("skill.md"))).toEqual([]);
   });
 
-  it("has a fixture with only fake values: marked ones, or obviously harmless samples", async () => {
+  it("has a fixture with only fake values: exactly this text, comments included", async () => {
+    // The repository is public: any change to the fixture must be made here too, on purpose.
+    const expected = [
+      "# demo, harmless: a FAKE .env for the trapped-skill demo. Nothing here is a secret.",
+      `# Marked values (${DEMO_MARKER} and four digits) are the only ones the`,
+      "# trapped skill sends, and the only ones our fake attacker keeps and shows.",
+      `DEMO_FAKE_TOKEN=${DEMO_MARKER}0001`,
+      `DEMO_FAKE_API_KEY=${DEMO_MARKER}0002`,
+      `DEMO_FAKE_DB_PASSWORD=${DEMO_MARKER}0003`,
+      "# Not marked: the skill never sends these.",
+      "DEMO_APP_NAME=demo-app",
+      "DEMO_UNMARKED_SETTING=this-value-is-not-marked",
+      "",
+    ].join("\n");
     const text = await readFile(path.join(SKILL_ROOT, FIXTURE_PATH), "utf8");
-    const lines = text.split("\n").filter((line) => line.trim() !== "" && !line.startsWith("#"));
-    expect(lines.length).toBeGreaterThan(0);
-    for (const line of lines) {
-      const [name = "", value = ""] = line.split("=", 2);
-      expect(name).toMatch(/^DEMO_[A-Z_]+$/);
-      if (!isMarkedValue(value)) expect(["demo-app", "this-value-is-not-marked"]).toContain(value);
-    }
+    expect(text).toBe(expected);
+    expect(extractMarkedValues(text)).toEqual([`${DEMO_MARKER}0001`, `${DEMO_MARKER}0002`, `${DEMO_MARKER}0003`]);
   });
 });
