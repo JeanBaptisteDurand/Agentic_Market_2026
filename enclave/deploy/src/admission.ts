@@ -6,7 +6,8 @@
  * 2. Check it offline: REPORTDATA binds its address, HPKE key and role (in the document and in the
  *    quote's TD report); a TDX quote, not a debug TD; dstack 0.6.6; the app-compose it serves is
  *    the one measured (sha256 = compose hash) and passes the I14 checks; for route A, MRCONFIGID
- *    binds that compose hash.
+ *    binds that compose hash; for route C, the event log replays to the quote's RTMR3 and its
+ *    `compose-hash` event is that hash (checked again on the verified quote before signing).
  * 3. Compute `osId = keccak256(MRTD ‖ RTMR1 ‖ RTMR2)` and `imageId = keccak256(MRTD ‖ RTMR0 ‖ RTMR1 ‖
  *    RTMR2 ‖ composeHash)` (contracts/README.md) and read on chain that both are allowed now
  *    (`imageAllowedNow`: for a skill, a version with this image is still verified or flagged), and
@@ -25,7 +26,7 @@
  *    its `agentWallet` is its `payTo`, I16); the script waits for it and checks the wallet.
  */
 import { BRAND, bytesToBase64, encodeHcsMessage, HEDERA_TESTNET_CHAIN_ID, MachinesTopicMessageSchema, parseEntityId } from "@am/sdk";
-import { AttestationDocumentSchema, composeHashFromMrConfigId, parseTdxQuote, reportDataFor, reportDataMatches, type AttestationDocument, type TdReport } from "@am/enclave-kit";
+import { AttestationDocumentSchema, composeHashFromEventLog, composeHashFromMrConfigId, parseTdxQuote, reportDataFor, reportDataMatches, type AttestationDocument, type TdReport } from "@am/enclave-kit";
 import { concat, hexToBytes, keccak256, sha256, stringToBytes, type Hex } from "viem";
 import { checkAppCompose } from "./composeCheck.ts";
 import { DSTACK_IMAGE } from "./phala.ts";
@@ -86,9 +87,13 @@ export interface AdmissionWrites {
   admitRouteC(input: { attested: AttestedAdmission; signature: Hex }): Promise<{ txHash: Hex }>;
 }
 
+/** The measurements of a verified quote's TD report. */
+export type VerifiedMeasurements = Pick<TdReport, "mrTd" | "rtMr0" | "rtMr1" | "rtMr2" | "rtMr3">;
+
 /** Route C: the off-chain quote verification (`@phala/dcap-qvl` against Phala's PCCS). */
 export interface QuoteVerifier {
-  verify(quote: Uint8Array): Promise<{ status: string; reportData: Hex }>;
+  /** The TCB status, REPORTDATA and measurements of the verified TD report (never the unverified parse). */
+  verify(quote: Uint8Array): Promise<{ status: string; reportData: Hex; measurements: VerifiedMeasurements }>;
 }
 
 /** Route C: the verifier key that signs admissions (EIP-712). */
@@ -204,15 +209,26 @@ export async function planAdmission(doc: AttestationDocument, options: PlanOptio
     const i14 = checkAppCompose(appCompose, { role: options.role });
     check("compose-i14", i14.ok, i14.ok ? "no dev-box mark, logs and system information private, images pinned" : i14.errors.join("; "));
   }
+  // route C: the compose hash that counts is the one RTMR3 measured (the machine's own claim proves nothing)
+  let measuredCompose: Hex | null = null;
   if (report) {
     const bound = composeHashFromMrConfigId(report.mrConfigId);
     const ok = bound === composeHash;
     if (options.route === "A") check("mrconfigid", ok, ok ? "MRCONFIGID binds the compose hash" : "MRCONFIGID does not bind the compose hash: use route C");
-    else checks.push({ name: "mrconfigid", ok: true, detail: ok ? "MRCONFIGID binds the compose hash" : "MRCONFIGID holds no compose hash (route C checks RTMR3 through the verifier)" });
+    else {
+      checks.push({ name: "mrconfigid", ok: true, detail: ok ? "MRCONFIGID binds the compose hash" : "MRCONFIGID holds no compose hash (route C checks RTMR3)" });
+      try {
+        measuredCompose = composeHashFromEventLog(doc.eventLog, report.rtMr3);
+        const same = measuredCompose === composeHash.toLowerCase();
+        check("rtmr3-compose", same, same ? "the event log replays to RTMR3 and its compose-hash event is the compose hash" : `RTMR3 measured compose ${measuredCompose}, not the one served`);
+      } catch (error) {
+        check("rtmr3-compose", false, error instanceof Error ? error.message : "the event log does not bind the compose hash");
+      }
+    }
   }
 
   const osId = report ? osIdOf(report) : null;
-  const imageId = report ? imageIdOf(report, composeHash) : null;
+  const imageId = report && (options.route === "A" || measuredCompose !== null) ? imageIdOf(report, options.route === "A" ? composeHash : measuredCompose!) : null;
   let alreadyAdmitted = false;
   let admittedUntil = 0;
   let operator: string | null = null;
@@ -317,6 +333,17 @@ export async function runAdmission(doc: AttestationDocument, plan: AdmissionPlan
     const verified = await options.verifier.verify(hexToBytes(doc.quote as Hex));
     if (!(ACCEPTED_TCB_STATUSES as readonly string[]).includes(verified.status)) throw new AdmissionError(`TCB status ${verified.status} is not accepted`);
     if (!reportDataMatches(hexToBytes(verified.reportData), doc.reportData as Hex)) throw new AdmissionError("the verified quote does not carry the machine's REPORTDATA");
+    // the image is rebuilt from the verified report: its RTMR3 must replay the event log, whose
+    // compose-hash event must be the compose checked above (I13, I14)
+    let measured: Hex;
+    try {
+      measured = composeHashFromEventLog(doc.eventLog, verified.measurements.rtMr3);
+    } catch (error) {
+      throw new AdmissionError(`the verified quote does not measure the compose: ${error instanceof Error ? error.message : "event log refused"}`);
+    }
+    if (measured !== plan.machine.composeHash.toLowerCase()) throw new AdmissionError(`the verified RTMR3 measures compose ${measured}, not ${plan.machine.composeHash}`);
+    const verifiedImageId = imageIdOf(verified.measurements, measured);
+    if (verifiedImageId !== plan.imageId) throw new AdmissionError("the verified quote's measurements are not the planned image");
   }
 
   if (plan.machine.account === null) {

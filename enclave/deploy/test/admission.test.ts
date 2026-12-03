@@ -1,7 +1,7 @@
 import { decodeHcsMessage, MachinesTopicMessageSchema } from "@am/sdk";
-import { createMockAttester, type AttestationDocument, type Machine } from "@am/enclave-kit";
+import { createMockAttester, parseTdxQuote, runtimeEventDigest, DSTACK_EVENT_TAG, type AttestationDocument, type Machine } from "@am/enclave-kit";
 import { createTestMachine } from "@am/enclave-kit/testing";
-import { keccak256, recoverTypedDataAddress, toBytes, type Hex } from "viem";
+import { keccak256, recoverTypedDataAddress, sha256, stringToBytes, toBytes, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse, stringify } from "yaml";
@@ -42,6 +42,16 @@ async function machineDoc(options: Parameters<typeof createMockAttester>[0] = {}
   machines.push(t.machine);
   const doc = await fetchAttestation("https://gateway.example", async (url) => t.machine.app.request(new URL(url).pathname));
   return { doc, machine: t.machine };
+}
+
+/** A route C verifier that "verifies" the quote: its status, REPORTDATA and measurements as parsed. */
+function verifierFor(doc: AttestationDocument, status = "UpToDate", overrides: { rtMr3?: Hex } = {}) {
+  return {
+    async verify(quote: Uint8Array) {
+      const r = parseTdxQuote(quote);
+      return { status, reportData: `${doc.reportData}${"00".repeat(32)}` as Hex, measurements: { mrTd: r.mrTd, rtMr0: r.rtMr0, rtMr1: r.rtMr1, rtMr2: r.rtMr2, rtMr3: overrides.rtMr3 ?? r.rtMr3 } };
+    },
+  };
 }
 
 function mockReads(
@@ -175,10 +185,11 @@ describe("running the admission", () => {
     const verifierAccount = privateKeyToAccount(keccak256(toBytes("admission test: verifier key")));
     const signer = { address: verifierAccount.address.toLowerCase() as `0x${string}`, signTypedData: (args: Parameters<typeof verifierAccount.signTypedData>[0]) => verifierAccount.signTypedData(args) };
     const verified: Uint8Array[] = [];
+    const inner = verifierFor(doc);
     const verifier = {
       async verify(quote: Uint8Array) {
         verified.push(quote);
-        return { status: "UpToDate", reportData: `${doc.reportData}${"00".repeat(32)}` as Hex };
+        return inner.verify(quote);
       },
     };
     await runAdmission(doc, plan, { dryRun: false, reads: mockReads(), writes, machinesTopic: "0.0.7019020", enclaveRegistry: REGISTRY, verifier, signer, now: () => 1_796_900_000_000 });
@@ -203,11 +214,70 @@ describe("running the admission", () => {
         writes,
         machinesTopic: "0.0.7019020",
         enclaveRegistry: REGISTRY,
-        verifier: { verify: async () => ({ status: "OutOfDate", reportData: doc.reportData as Hex }) },
+        verifier: verifierFor(doc, "OutOfDate"),
         signer: { address: signer.address, signTypedData: (args) => signer.signTypedData(args) },
       }),
     ).rejects.toThrow(/OutOfDate/);
     expect(calls.map((c) => c.op)).toEqual([]); // verified before anything is paid or published
+  });
+});
+
+describe("route C binds the compose through RTMR3 (I13, I14)", () => {
+  const devCompose = (() => {
+    const d = parse(compose.dockerCompose) as { services: Record<string, unknown> };
+    d.services["dev-box"] = { image: `ghcr.io/example/dev@sha256:${"f".repeat(64)}`, privileged: true };
+    return JSON.stringify({ ...compose.appCompose, docker_compose_file: stringify(d) });
+  })();
+  const devHash = sha256(stringToBytes(devCompose));
+  const signer = privateKeyToAccount(keccak256(toBytes("admission test: verifier key")));
+  const run = (doc: AttestationDocument, plan: Awaited<ReturnType<typeof planAdmission>>, verifier = verifierFor(doc)) => {
+    const { writes, calls } = mockWrites();
+    const promise = runAdmission(doc, plan, {
+      dryRun: false,
+      reads: mockReads(),
+      writes,
+      machinesTopic: "0.0.7019020",
+      enclaveRegistry: REGISTRY,
+      verifier,
+      signer: { address: signer.address, signTypedData: (args) => signer.signTypedData(args) },
+      now: () => 1_796_900_000_000,
+    });
+    return { promise, calls };
+  };
+
+  it("refuses a machine whose RTMR3 measured another compose than the one it serves", async () => {
+    // the VM runs the dev-box compose (RTMR3 measures it) but serves our good compose and its hash
+    const { doc } = await machineDoc({ bindComposeInMrConfigId: false, eventComposeHash: devHash });
+    expect(doc.composeHash).toBe(compose.composeHash);
+    const plan = await planAdmission(doc, { machineUrl: "x", role: "inference", route: "C", vmSize: "tdx.small", reads: mockReads() });
+    expect(plan.checks.filter((c) => !c.ok).map((c) => c.name)).toEqual(["rtmr3-compose"]);
+    expect(plan.imageId).not.toBe(imageIdOf(plan.measurements!, compose.composeHash));
+    const { promise, calls } = run(doc, plan);
+    await expect(promise).rejects.toThrow(/rtmr3-compose/);
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses an event log rewritten to name the good compose (it no longer replays to RTMR3)", async () => {
+    const { doc } = await machineDoc({ bindComposeInMrConfigId: false, eventComposeHash: devHash });
+    const payload = toBytes(compose.composeHash);
+    const forged = (doc.eventLog as Array<Record<string, unknown>>).map((e) =>
+      e["event"] === "compose-hash" ? { ...e, event_payload: Buffer.from(payload).toString("hex"), digest: Buffer.from(runtimeEventDigest(DSTACK_EVENT_TAG, "compose-hash", payload)).toString("hex") } : e,
+    );
+    const plan = await planAdmission({ ...doc, eventLog: forged }, { machineUrl: "x", role: "inference", route: "C", vmSize: "tdx.small", reads: mockReads() });
+    expect(plan.checks.find((c) => c.name === "rtmr3-compose")).toMatchObject({ ok: false, detail: expect.stringMatching(/RTMR3/) });
+    // only the payload changed, the digest kept: the digest no longer matches its payload
+    const kept = (doc.eventLog as Array<Record<string, unknown>>).map((e) => (e["event"] === "compose-hash" ? { ...e, event_payload: Buffer.from(payload).toString("hex") } : e));
+    const plan2 = await planAdmission({ ...doc, eventLog: kept }, { machineUrl: "x", role: "inference", route: "C", vmSize: "tdx.small", reads: mockReads() });
+    expect(plan2.checks.find((c) => c.name === "rtmr3-compose")).toMatchObject({ ok: false, detail: expect.stringMatching(/digest/) });
+  });
+
+  it("takes RTMR3 from the verified quote, not from the parse: a mismatch signs nothing", async () => {
+    const { doc } = await machineDoc({ bindComposeInMrConfigId: false });
+    const plan = await planAdmission(doc, { machineUrl: "x", role: "inference", route: "C", vmSize: "tdx.small", reads: mockReads() });
+    expect(plan.ok).toBe(true);
+    const { promise, calls } = run(doc, plan, verifierFor(doc, "UpToDate", { rtMr3: `0x${"b3".repeat(48)}` }));
+    await expect(promise).rejects.toThrow(/does not measure the compose/);
+    expect(calls).toEqual([]);
   });
 });
 
@@ -252,7 +322,7 @@ describe("the reviewed EnclaveRegistry (a quote admits once, admissions bound to
         writes,
         machinesTopic: "0.0.7019020",
         enclaveRegistry: REGISTRY,
-        verifier: { verify: async () => ({ status: "UpToDate", reportData: `${doc.reportData}${"00".repeat(32)}` as Hex }) },
+        verifier: verifierFor(doc),
         signer: { address: signer.address, signTypedData: (args) => signer.signTypedData(args) },
         now: () => 1_796_900_000_000,
       }),
@@ -285,7 +355,7 @@ describe("the admission script never prints a key", () => {
       writes,
       machinesTopic: "0.0.7019020",
       enclaveRegistry: REGISTRY,
-      verifier: { verify: async () => ({ status: "UpToDate", reportData: `${doc.reportData}${"00".repeat(32)}` as Hex }) },
+      verifier: verifierFor(doc),
       signer,
       now: () => 1_796_900_000_000,
     });

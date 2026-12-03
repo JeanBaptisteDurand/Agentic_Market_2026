@@ -5,7 +5,8 @@
  * accepts it: a mock machine can never be admitted.
  */
 import { encode } from "@msgpack/msgpack";
-import { sha256, stringToBytes, type Hex } from "viem";
+import { hexToBytes, sha256, stringToBytes, type Hex } from "viem";
+import { DSTACK_EVENT_TAG, replayRtmr, runtimeEventDigest } from "./eventLog.ts";
 import { decodeVersionedAttestation, type AttestationEvidence, type TeeAttester, type TeeInfo } from "./evidence.ts";
 import { buildFakeTdxQuote, mrConfigIdFor } from "./tdxQuote.ts";
 
@@ -14,6 +15,8 @@ export type MockAttesterOptions = {
   appCompose?: string;
   dstackVersion?: string;
   measurements?: { mrTd?: Hex; rtMr0?: Hex; rtMr1?: Hex; rtMr2?: Hex; rtMr3?: Hex };
+  /** Serve a compose-hash event for this hash instead of the real one (RTMR3 still replays it). */
+  eventComposeHash?: Hex;
   /** Write MRCONFIGID as dstack's VMM does (`use_mrconfigid`); default true. */
   bindComposeInMrConfigId?: boolean;
   /** Return this report data instead of the requested one (to test the kit's own check). */
@@ -26,6 +29,15 @@ export function createMockAttester(options: MockAttesterOptions = {}): TeeAttest
   const appCompose = options.appCompose ?? MOCK_APP_COMPOSE;
   const composeHash = sha256(stringToBytes(appCompose));
   const state = { calls: 0 };
+  // dstack's runtime events in IMR 3; RTMR3 is their replay unless a test sets it
+  const runtimeEvent = (event: string, payload: Uint8Array) => ({ imr: 3, event_type: DSTACK_EVENT_TAG, digest: runtimeEventDigest(DSTACK_EVENT_TAG, event, payload), event, event_payload: payload });
+  const eventLog = [
+    runtimeEvent("app-id", new Uint8Array(20).fill(0xa9)),
+    runtimeEvent("compose-hash", hexToBytes(options.eventComposeHash ?? composeHash)),
+    runtimeEvent("instance-id", new Uint8Array(20).fill(0x1d)),
+  ];
+  const toHex = (b: Uint8Array) => Buffer.from(b).toString("hex");
+  const rtMr3 = options.measurements?.rtMr3 ?? replayRtmr(eventLog.map((e) => ({ ...e, digest: toHex(e.digest), event_payload: toHex(e.event_payload) })));
   return {
     get calls() {
       return state.calls;
@@ -37,6 +49,7 @@ export function createMockAttester(options: MockAttesterOptions = {}): TeeAttest
       padded.set(options.overrideReportData ?? reportData, 0);
       const quote = buildFakeTdxQuote({
         ...options.measurements,
+        rtMr3,
         mrConfigId: options.bindComposeInMrConfigId === false ? undefined : mrConfigIdFor(composeHash),
         reportData: padded,
         // each quote differs, as real ones do (their ECDSA signature is randomized): a quote admits once
@@ -48,9 +61,7 @@ export function createMockAttester(options: MockAttesterOptions = {}): TeeAttest
           kind: "tdx",
           data: {
             quote,
-            event_log: [
-              { imr: 3, event_type: 134217729, digest: new Uint8Array(48).fill(7), event: "compose-hash", event_payload: stringToBytes(composeHash.slice(2)) },
-            ],
+            event_log: eventLog,
           },
         },
         stack: { kind: "dstack", data: { report_data: padded, runtime_events: [], config: "" } },

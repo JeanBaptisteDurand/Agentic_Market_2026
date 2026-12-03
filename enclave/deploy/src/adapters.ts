@@ -133,7 +133,11 @@ export function createDcapQvlVerifier(options: { pccsUrl?: string } = {}): Quote
       const verified = await getCollateralAndVerify(quote, options.pccsUrl);
       const td = verified.report.asTd10() ?? verified.report.asTd15()?.base ?? verified.report.asTd15Ex()?.base.base ?? null;
       if (!td) throw new Error("the verified quote is not a TDX TD report");
-      return { status: verified.status, reportData: bytesToHex(td.reportData) };
+      return {
+        status: verified.status,
+        reportData: bytesToHex(td.reportData),
+        measurements: { mrTd: bytesToHex(td.mrTd), rtMr0: bytesToHex(td.rtMr0), rtMr1: bytesToHex(td.rtMr1), rtMr2: bytesToHex(td.rtMr2), rtMr3: bytesToHex(td.rtMr3) },
+      };
     },
   };
 }

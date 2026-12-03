@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { encode } from "@msgpack/msgpack";
 import { bytesToHex, hexToBytes, sha256, stringToBytes } from "viem";
 import { describe, expect, it } from "vitest";
 import { AttestationDocumentSchema, attestationDocument, proveMachine } from "../src/attestation/document.ts";
 import { AttestationFormatError, decodeVersionedAttestation } from "../src/attestation/evidence.ts";
+import { composeHashFromEventLog, DSTACK_EVENT_TAG, EventLogError, replayRtmr, runtimeEventDigest } from "../src/attestation/eventLog.ts";
 import { createMockAttester, MOCK_APP_COMPOSE } from "../src/attestation/mock.ts";
 import { buildFakeTdxQuote, composeHashFromMrConfigId, mrConfigIdFor, parseTdxQuote } from "../src/attestation/tdxQuote.ts";
 import { reportDataFor } from "../src/reportData.ts";
@@ -79,5 +81,40 @@ describe("the machine's proof and /attestation", () => {
     const keys = await testKeys();
     const attester = createMockAttester({ overrideReportData: new Uint8Array(32).fill(1) });
     await expect(proveMachine(keys, "inference", attester)).rejects.toThrow(/not our REPORTDATA/);
+  });
+});
+
+describe("the event log replayed to RTMR3", () => {
+  it("a mock machine's log replays to its quote's RTMR3 and names its compose hash", async () => {
+    const attester = createMockAttester();
+    const evidence = await attester.attest(new Uint8Array(32).fill(1));
+    const report = parseTdxQuote(evidence.quote);
+    expect(replayRtmr(evidence.eventLog)).toBe(report.rtMr3);
+    expect(composeHashFromEventLog(evidence.eventLog, report.rtMr3)).toBe(sha256(stringToBytes(MOCK_APP_COMPOSE)));
+  });
+
+  it("follows dstack's fold: sha384(48 zero bytes ‖ digest) for one event, other IMRs ignored", () => {
+    const payload = hexToBytes(`0x${"cc".repeat(32)}`);
+    const digest = runtimeEventDigest(DSTACK_EVENT_TAG, "compose-hash", payload);
+    const log = [
+      { imr: 1, event_type: 1, digest: "ff".repeat(48), event: "", event_payload: "" },
+      { imr: 3, event_type: DSTACK_EVENT_TAG, digest: Buffer.from(digest).toString("hex"), event: "compose-hash", event_payload: "cc".repeat(32) },
+    ];
+    const expected = createHash("sha384").update(new Uint8Array(48)).update(digest).digest("hex");
+    expect(replayRtmr(log)).toBe(`0x${expected}`);
+    expect(composeHashFromEventLog(log, `0x${expected}`)).toBe(`0x${"cc".repeat(32)}`);
+    // the digest is dstack's: sha384(u32 LE type ‖ ":" ‖ name ‖ ":" ‖ payload)
+    const pre = Buffer.concat([Buffer.from([0x01, 0x00, 0x00, 0x08]), Buffer.from(":compose-hash:"), Buffer.from(payload)]);
+    expect(Buffer.from(digest).toString("hex")).toBe(createHash("sha384").update(pre).digest("hex"));
+  });
+
+  it("refuses a log that does not replay, a missing or doubled compose-hash event", () => {
+    const rt = `0x${"00".repeat(48)}` as const;
+    expect(() => composeHashFromEventLog([], `0x${"11".repeat(48)}`)).toThrow(EventLogError);
+    expect(() => composeHashFromEventLog([], rt)).toThrow(/0 compose-hash/);
+    const payload = hexToBytes(`0x${"cc".repeat(32)}`);
+    const e = { imr: 3, event_type: DSTACK_EVENT_TAG, digest: Buffer.from(runtimeEventDigest(DSTACK_EVENT_TAG, "compose-hash", payload)).toString("hex"), event: "compose-hash", event_payload: "cc".repeat(32) };
+    const two = [e, e];
+    expect(() => composeHashFromEventLog(two, replayRtmr(two))).toThrow(/2 compose-hash/);
   });
 });

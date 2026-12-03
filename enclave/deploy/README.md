@@ -84,7 +84,9 @@ node enclave/deploy/src/cli/admit.ts --machine https://<machine> --role inferenc
 What it checks (each one named in the JSON it prints): the role; REPORTDATA = `sha256(address ‖
 HPKE key ‖ role)` in the document and in the quote; a TDX quote, not a debug TD; dstack 0.6.6; the
 app-compose served is the one measured and passes I14; route A: MRCONFIGID binds the compose hash
-(else use route C); on chain: the system image and the image allowed now (`imageAllowedNow`), and
+(else use route C); route C: the event log replays to the quote's RTMR3 (sha384 fold of the IMR 3
+digests from zero) and its single `compose-hash` event, digest recomputed from its payload, is that
+compose hash (`rtmr3-compose`); on chain: the system image and the image allowed now (`imageAllowedNow`), and
 the quote never used (`quoteUsed`).
 
 What it sends, in order:
@@ -93,7 +95,9 @@ What it sends, in order:
    25 HBAR as its HBAR cost in its own ledger and completes the account with its first
    transaction, the creation of its ledger topic);
 2. route C: the quote verified off chain first (TCB status `UpToDate`, `SWHardeningNeeded` or
-   `ConfigurationAndSWHardeningNeeded`), before anything is paid or published;
+   `ConfigurationAndSWHardeningNeeded`), before anything is paid or published; the event log is
+   replayed again against the RTMR3 of the *verified* report, and the `imageId` that is signed is
+   rebuilt from the verified measurements and the compose hash RTMR3 measured;
 3. the `machine-proof` on the HCS `machines` topic (when given);
 4. route A: `admit(quote, role, address, hpkeKey)`; route C: the verifier signs the EIP-712
    `Admission(…, uint64 expiresAt, address registry)` bound to this registry, expiring 8 days less
