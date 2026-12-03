@@ -5,8 +5,8 @@
  */
 import { LIMITS } from "../limits.ts";
 import type { Plan } from "../types.ts";
-import { fallbackPlan } from "./fallback.ts";
-import { PlanParseError, parsePlanAnswer } from "./parse.ts";
+import { checkPlanInput, fallbackPlan } from "./fallback.ts";
+import { PlanParseError, checkPlan, parsePlanAnswer } from "./parse.ts";
 import { type PlanModelRequest, type PlanPromptInput, buildPlanPrompt } from "./prompt.ts";
 
 export interface PlanModelClient {
@@ -25,10 +25,16 @@ export type PlanResult = {
   reason?: string;
 };
 
+/**
+ * Makes the edit plan. Before the paid call, it refuses a target the worker would refuse and
+ * clips too short for any segment (PlanParseError BAD_TARGET or NO_USABLE_CLIP): no plan could
+ * come of them. After the call, it always returns a plan that passes the worker's check.
+ */
 export async function makePlan(client: PlanModelClient, input: PlanPromptInput): Promise<PlanResult> {
   const targetSeconds = input.targetSeconds ?? LIMITS.defaultTargetSeconds;
+  checkPlanInput(input.clips, targetSeconds);
   const fallback = (reason: string): PlanResult => ({
-    plan: fallbackPlan(input.clips, targetSeconds),
+    plan: checkPlan(fallbackPlan(input.clips, targetSeconds), input.clips),
     source: "fallback",
     reason,
   });

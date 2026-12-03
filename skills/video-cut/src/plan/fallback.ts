@@ -4,22 +4,50 @@
  */
 import { LIMITS, OUTPUT } from "../limits.ts";
 import type { ClipMetadata, Plan, Segment } from "../types.ts";
+import { PlanParseError } from "./parse.ts";
+
+/** A clip long enough for one segment: the shortest segment plus one output frame. */
+export function isUsableClip(clip: Pick<ClipMetadata, "durationSeconds">): boolean {
+  return clip.durationSeconds >= LIMITS.minSegmentSeconds + 1 / OUTPUT.fps;
+}
+
+/**
+ * Refuses a request from which no plan can be made, before anything is paid: a target the
+ * worker refuses (BAD_TARGET), or clips all too short for a segment (NO_USABLE_CLIP).
+ */
+export function checkPlanInput(clips: readonly ClipMetadata[], targetSeconds: number): void {
+  if (
+    !Number.isFinite(targetSeconds) ||
+    targetSeconds < LIMITS.minTargetSeconds ||
+    targetSeconds > LIMITS.maxTargetSeconds
+  ) {
+    throw new PlanParseError(
+      "BAD_TARGET",
+      `targetSeconds: must be between ${LIMITS.minTargetSeconds} and ${LIMITS.maxTargetSeconds}`,
+    );
+  }
+  if (!clips.some(isUsableClip)) {
+    throw new PlanParseError("NO_USABLE_CLIP", "clips: none is long enough for a segment");
+  }
+}
 
 /**
  * Gives each clip an equal share of the target, starting at the scene change (or 0) whose
  * stretch is the loudest; the worker then fits the total to the target exactly. Clips are
  * taken in order while their frames fit the render's decode budget (one segment each).
+ * Throws PlanParseError (see `checkPlanInput`).
  */
 export function fallbackPlan(clips: readonly ClipMetadata[], targetSeconds: number = LIMITS.defaultTargetSeconds): Plan {
+  checkPlanInput(clips, targetSeconds);
   const usable: ClipMetadata[] = [];
   let pixels = 0;
   for (const clip of clips) {
-    if (clip.durationSeconds < LIMITS.minSegmentSeconds + 1 / OUTPUT.fps) continue;
+    if (!isUsableClip(clip)) continue;
     if (pixels + clip.width * clip.height > LIMITS.maxDecodePixels) continue;
     usable.push(clip);
     pixels += clip.width * clip.height;
   }
-  if (usable.length === 0) throw new Error("fallbackPlan: no clip is long enough");
+  if (usable.length === 0) throw new PlanParseError("NO_USABLE_CLIP", "clips: none fits the decode budget");
   const share = Math.max(LIMITS.minSegmentSeconds, targetSeconds / usable.length);
   const segments = usable.map((clip): Segment => {
     const length = Math.min(share, clip.durationSeconds);

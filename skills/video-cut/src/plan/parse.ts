@@ -18,8 +18,14 @@ export type PlanParseErrorCode =
   | "BAD_TIMES"
   | "TOO_MANY_SEGMENTS"
   | "INVALID_PLAN"
-  | "BAD_ANALYSIS";
+  | "BAD_ANALYSIS"
+  | "BAD_TARGET"
+  | "NO_USABLE_CLIP";
 
+/**
+ * A refusal of the plan maker: a model answer or an analysis it cannot use, or (BAD_TARGET,
+ * NO_USABLE_CLIP) a request from which no plan can be made, refused before any paid call.
+ */
 export class PlanParseError extends Error {
   readonly code: PlanParseErrorCode;
 
@@ -80,14 +86,22 @@ export function parsePlanAnswer(answer: string, context: { clips: readonly ClipM
     if (caption.length > 0) segment.caption = caption;
     return segment;
   });
-  const sizes = new Map(context.clips.map((clip) => [clip.name, clip]));
-  if (decodePixels(segments, sizes) > LIMITS.maxDecodePixels) {
+  return checkPlan({ segments }, context.clips);
+}
+
+/**
+ * The checks every plan passes before the gate writes it into job.json: the render's decode
+ * budget, then the worker's own `validatePlan`. Throws PlanParseError.
+ */
+export function checkPlan(plan: Plan, clips: readonly ClipMetadata[]): Plan {
+  const sizes = new Map(clips.map((clip) => [clip.name, clip]));
+  if (decodePixels(plan.segments, sizes) > LIMITS.maxDecodePixels) {
     throw new PlanParseError("TOO_MANY_SEGMENTS", "segments: too many for the clips' frame size");
   }
   try {
     return validatePlan(
-      { segments },
-      context.clips.map((clip) => clip.name),
+      plan,
+      clips.map((clip) => clip.name),
     );
   } catch (error) {
     if (error instanceof WorkerError) throw new PlanParseError("INVALID_PLAN", error.message);

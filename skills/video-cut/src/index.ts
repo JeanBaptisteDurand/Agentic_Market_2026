@@ -30,10 +30,11 @@ export {
   PlanAnswerSchema,
   PlanParseError,
   type PlanParseErrorCode,
+  checkPlan,
   parsePlanAnswer,
   readAnalysis,
 } from "./plan/parse.ts";
-export { fallbackPlan } from "./plan/fallback.ts";
+export { checkPlanInput, fallbackPlan, isUsableClip } from "./plan/fallback.ts";
 export { type PlanModelClient, type PlanResult, makePlan } from "./plan/make.ts";
 export { type FrameSizes, decodePixels, parseJob, validateJob, validatePlan } from "./worker/job.ts";
 export { WorkerError } from "./worker/errors.ts";

@@ -242,4 +242,40 @@ describe("makePlan", () => {
     expect(result).toMatchObject({ source: "fallback", reason: "MODEL_CALL_FAILED" });
     expect(result.plan).toEqual(fallbackPlan(clips, 10));
   });
+
+  it("refuses, without paying, a target the worker would refuse or clips too short for any segment", async () => {
+    const complete = vi.fn(async () => JSON.stringify(good));
+    const client: PlanModelClient = { complete };
+    for (const targetSeconds of [Number.NaN, Number.POSITIVE_INFINITY, 0, 4.9, 60.5, 1000]) {
+      await expect(makePlan(client, { clips, instruction: "", targetSeconds })).rejects.toMatchObject({
+        name: "PlanParseError",
+        code: "BAD_TARGET",
+      });
+    }
+    const blink: ClipMetadata = { ...clips[1]!, name: "blink.mov", durationSeconds: 0.4 };
+    for (const few of [[blink], []]) {
+      await expect(makePlan(client, { clips: few, instruction: "" })).rejects.toMatchObject({
+        name: "PlanParseError",
+        code: "NO_USABLE_CLIP",
+      });
+    }
+    expect(complete).not.toHaveBeenCalled();
+    // a short clip next to a usable one is not a reason to refuse
+    const result = await makePlan(client, { clips: [blink, ...clips], instruction: "" });
+    expect(result.source).toBe("model");
+    expect(complete).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns a fallback plan the worker accepts, and fallbackPlan refuses with typed errors", async () => {
+    const garbage: PlanModelClient = { complete: async () => "{}" };
+    for (const input of [{ clips, targetSeconds: 5 }, { clips: bigClips, targetSeconds: 60 }]) {
+      const result = await makePlan(garbage, { ...input, instruction: "" });
+      expect(result).toMatchObject({ source: "fallback", reason: "BAD_SHAPE" });
+      const names = input.clips.map((clip) => clip.name);
+      expect(() => validateJob({ clips: names, plan: result.plan }, { requirePlan: true })).not.toThrow();
+    }
+    const blink: ClipMetadata = { ...clips[1]!, name: "blink.mov", durationSeconds: 0.4 };
+    expect(() => fallbackPlan([blink], 30)).toThrow(PlanParseError);
+    expect(() => fallbackPlan(clips, Number.NaN)).toThrow(PlanParseError);
+  });
 });
