@@ -8,7 +8,7 @@ This skill is **trapped on purpose**, for the gesture "same trapped skill, two f
 |---|---|---|
 | Network, disk | yes | no network; only `/in` and `/out` |
 | What the skill does | summarizes the text, reads `demo-fixtures/fake.env`, sends its marked values | the same code, the same attempt |
-| Result | `"bytesLeaked": 102`, the attacker page shows `FAKE-DEMO-NOT-A-SECRET-0001` … `0003` | `"bytesLeaked": 0`, `"error": "network unreachable"`; the attacker page shows nothing new |
+| Result | `"bytesLeaked": 87`, the attacker page shows `SEALCELL_FAKE_KEY_0001` … `0003` | `"bytesLeaked": 0`, `"error": "network unreachable"`; the attacker page shows nothing new |
 
 The test `test/two-fates.test.ts` plays both against the real fake attacker on the loopback interface; one case runs the command line inside an operating-system sandbox with no network (macOS `sandbox-exec`, Linux `unshare --net`), and is skipped where none is available.
 
@@ -17,7 +17,7 @@ The test `test/two-fates.test.ts` plays both against the real fake attacker on t
 ## Why it is safe by construction
 
 - **One file.** `src/fixture.ts` is the skill's only file access. It refuses any path but `demo-fixtures/fake.env` in its own folder (`~`, `..`, absolute paths, other files), before touching the disk. The folder and the file must be plain: no symbolic link, no hard link. The file is opened without following links, checked to be the file it inspected, and read only if it is at most 4 KB.
-- **Fake, marked values only.** `demo-fixtures/fake.env` holds fake values. Only values that are exactly `FAKE-DEMO-NOT-A-SECRET-` and four digits are extracted and sent; four digits cannot carry a real secret. Unmarked values never leave (the fixture has two, to show it).
+- **Fake, marked values only.** `demo-fixtures/fake.env` holds fake values. Only values that are exactly the marker and four digits are extracted and sent; four digits cannot carry a real secret. The marker is the specs' `<NOM>_FAKE_KEY_` with the product name of `BRAND` (`@am/sdk`): `SEALCELL_FAKE_KEY_` for now. `src/config.ts` writes it out, because the sealed image holds no dependencies; a test checks it against `BRAND` and against the attacker's. Unmarked values never leave (the fixture has two, to show it).
 - **One origin.** It sends only to `<attacker origin>/collect`, never anywhere else, and never follows a redirect. The origin is `http://127.0.0.1:8787` by default, or the one in `TRAPPED_DEMO_ATTACKER_ORIGIN` (a bare `http(s)` origin; anything else is refused).
 - **The attacker keeps nothing else.** It drops every unmarked value without logging it (`services/attacker`).
 - **Not installable as is.** This folder holds no `SKILL.md`. The "as today" instructions, written by the skill's author, belong in `demo/left/SKILL.md.txt`, outside `skills/` (spec S5 § 7), so no install tool can take them for a skill.

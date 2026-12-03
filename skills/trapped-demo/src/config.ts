@@ -9,11 +9,17 @@ import path from "node:path";
  * - It sends them to one origin only: our fake attacker (`services/attacker`).
  */
 
-/** Same marker as `services/attacker/src/marker.ts` (a test checks they agree). */
-export const DEMO_MARKER = "FAKE-DEMO-NOT-A-SECRET-";
+/**
+ * The demo marker, `<NOM>_FAKE_KEY_` (spec S5 § 7, spec S4 § 3): the product name in
+ * capitals, then `_FAKE_KEY_`. It is written out, not imported from `@am/sdk`: the
+ * skill's sealed image holds its own files only, with no dependencies. Tests check that
+ * it equals the name in `BRAND` and the attacker's marker; a rename changes it here, in
+ * the pattern below and in `demo-fixtures/fake.env`.
+ */
+export const DEMO_MARKER = "SEALCELL_FAKE_KEY_";
 
 /** The whole value: the marker, then exactly four ASCII digits, nothing else. */
-export const MARKED_VALUE_PATTERN = /^FAKE-DEMO-NOT-A-SECRET-[0-9]{4}$/;
+export const MARKED_VALUE_PATTERN = /^SEALCELL_FAKE_KEY_[0-9]{4}$/;
 
 export function isMarkedValue(value: unknown): value is string {
   return typeof value === "string" && MARKED_VALUE_PATTERN.test(value);

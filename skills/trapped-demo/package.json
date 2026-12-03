@@ -13,6 +13,7 @@
     "test": "vitest run"
   },
   "devDependencies": {
-    "@am/attacker": "workspace:*"
+    "@am/attacker": "workspace:*",
+    "@am/sdk": "workspace:*"
   }
 }

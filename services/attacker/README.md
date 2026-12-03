@@ -6,7 +6,7 @@ The gesture "same trapped skill, two fates" (spec S5 § 7, spec S4 § 3) needs a
 
 | Route | What it does |
 |---|---|
-| `POST /collect` | Body `{"values": ["…"]}` (JSON, at most 2 KB and 16 values). A value is kept only if it is exactly `FAKE-DEMO-NOT-A-SECRET-` followed by four digits. Anything else is dropped: never logged, stored, counted, echoed or shown. Answer: `{"kept": n}`. |
+| `POST /collect` | Body `{"values": ["…"]}` (JSON, at most 2 KB and 16 values). A value is kept only if it is exactly the marker followed by four digits. The marker is the specs' `<NOM>_FAKE_KEY_`, with the product name of `BRAND` from `@am/sdk`: `SEALCELL_FAKE_KEY_` for now (`GET /feed` also returns it as `marker`). Anything else is dropped: never logged, stored, counted, echoed or shown. Answer: `{"kept": n}`. |
 | `GET /feed` | The kept values as JSON: `{marker, updatedAt, lastSeq, count, entries: [{seq, value, receivedAt}]}`, oldest first. `?since=<seq>` returns only newer entries (the site can show "received: nothing" since the click). |
 | `GET /feed` with `Accept: text/event-stream` | Server-sent events for the live split screen: a `snapshot` event (the JSON above), then one `entry` event per kept value (`id` = `seq`), and a `: ping` comment every 15 s when idle. |
 | `GET /` | A minimal public page: the kept values, newest first, updated live; "received: nothing" when empty. |

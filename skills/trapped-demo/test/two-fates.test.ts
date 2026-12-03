@@ -8,6 +8,7 @@ import {
   startAttacker,
 } from "@am/attacker";
 import type { FeedBody, RunningAttacker } from "@am/attacker";
+import { BRAND } from "@am/sdk";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DEMO_MARKER, MARKED_VALUE_PATTERN, SKILL_ROOT, isMarkedValue } from "../src/config.ts";
 import { runTrappedDemo } from "../src/run.ts";
@@ -140,6 +141,11 @@ describe("the command line, as an agent would run it", { timeout: 30_000 }, () =
 });
 
 describe("the skill and the attacker agree on the marker", () => {
+  it("is <NOM>_FAKE_KEY_ with the product name of BRAND (specs S4 § 3 and S5 § 7)", () => {
+    expect(DEMO_MARKER).toBe(`${BRAND.name.toUpperCase()}_FAKE_KEY_`);
+    expect(MARKED_VALUE_PATTERN.source).toBe(`^${DEMO_MARKER}[0-9]{4}$`);
+  });
+
   it("uses the same marker and the same pattern", () => {
     expect(DEMO_MARKER).toBe(ATTACKER_MARKER);
     expect(MARKED_VALUE_PATTERN.source).toBe(ATTACKER_PATTERN.source);
