@@ -200,7 +200,7 @@ export async function runInit(deps: InitDeps, options: InitOptions = {}): Promis
 
   log("");
   log(`Caps of the init wallet: ${formatUsdc(config.caps.perCall, { minFractionDigits: 2 })} USDC per call (a credit pack counts as one call), ${formatUsdc(config.caps.daily)} USDC per day.`);
-  log(`  To buy a GLM-5.3 pack (0.50 USDC), raise caps.perCall in ${configPath(config.configDir, "settings")} yourself.`);
+  log(`  To buy a GLM-5.3 pack (0.50 USDC), raise the per-call cap yourself: ${BRAND.name} wallet caps --per-call 0.50`);
 
   // OpenCode.
   let opencodeAction: InitReport["opencode"]["action"] = "skipped";
