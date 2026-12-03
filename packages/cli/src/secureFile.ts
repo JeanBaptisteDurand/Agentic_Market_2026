@@ -68,13 +68,14 @@ export async function createExclusive(path: string, content: string, mode = SECR
 }
 
 /** Replaces a file atomically: a temporary file with the mode, then a rename over the target. */
-export async function writeAtomic(path: string, content: string, mode = SECRET_MODE): Promise<void> {
+export async function writeAtomic(path: string, content: string | Uint8Array, mode = SECRET_MODE): Promise<void> {
   const dir = dirname(path);
   await mkdir(dir, { recursive: true });
   const temp = join(dir, `.${randomBytes(6).toString("hex")}.tmp`);
   const handle = await open(temp, "wx", mode);
   try {
-    await handle.writeFile(content, "utf8");
+    if (typeof content === "string") await handle.writeFile(content, "utf8");
+    else await handle.writeFile(content);
     await handle.sync();
   } finally {
     await handle.close();
