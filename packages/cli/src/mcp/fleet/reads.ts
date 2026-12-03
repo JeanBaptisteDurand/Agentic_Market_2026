@@ -1,0 +1,122 @@
+/**
+ * The public reads of the fleet tools: vault state (`eth_call` through Hashio, then thirdweb: no
+ * keyed URL on the user's machine), allowances, balances and topics (the mirror node), the fleet
+ * host's admission (`EnclaveRegistry`). Behind one interface, so the tools are tested offline.
+ */
+import { hexToBytes, type Hex } from "viem";
+import { decodeFunctionResult, encodeFunctionData, type Abi } from "viem";
+import type { AssembleResult, JsonRpcClient, MirrorNodeClient } from "@am/sdk";
+import { CHAINLINK_LATEST_ABI, ENCLAVE_REGISTRY_READ_ABI, VAULT_OWNER_ABI } from "./abi.ts";
+import type { Address } from "./ownerChain.ts";
+
+export type VaultView = {
+  owner: Address;
+  agent: Address;
+  guardian: Address;
+  paused: boolean;
+  killed: boolean;
+  endsAt: number;
+  isStopped: boolean;
+  policy: Hex;
+};
+
+export type FleetReads = {
+  vault(vault: Address): Promise<VaultView>;
+  tokenLimit(vault: Address, token: Address): Promise<{ listed: boolean; dailyCap: bigint; maxPerOp: bigint; spent: bigint }>;
+  topUp(vault: Address): Promise<{ cap: bigint; spent: bigint }>;
+  request(vault: Address, id: bigint): Promise<{ action: number; token: Address; amount: bigint; approvedUntil: number; executed: boolean; requestedAt: number }>;
+  /** What remains of the owner's HIP-336 allowance to `spenderId` for `tokenId` (0 when none). */
+  allowance(ownerId: string, spenderId: string, tokenId: string): Promise<bigint>;
+  account(idOrAddress: string): Promise<{ accountId: string; hbarTinybars: bigint; tokens: Map<string, bigint> } | null>;
+  /** A contract's `0.0.x` id from its EVM address (mirror node); null if unknown. */
+  contractId(address: Address): Promise<string | null>;
+  topic(topicId: string, afterTimestamp?: string): Promise<AssembleResult>;
+  isAdmitted(address: string, role: string): Promise<boolean>;
+  admission(address: string, role: string): Promise<{ hpkeKey: Hex; admittedAt: number; expiresAt: number }>;
+  /** Chainlink HBAR/USD now (8 decimals); null if unreadable. */
+  chainlinkPrice(): Promise<bigint | null>;
+};
+
+async function view<T>(rpc: JsonRpcClient, to: Address, abi: Abi, functionName: string, args: readonly unknown[] = []): Promise<T> {
+  const data = encodeFunctionData({ abi, functionName, args } as never) as Hex;
+  const result = await rpc.ethCall({ to, data });
+  return decodeFunctionResult({ abi, functionName, data: result, args } as never) as T;
+}
+
+const low = (a: string) => a.toLowerCase() as Address;
+
+export function createFleetReads(options: { rpc: JsonRpcClient; mirror: MirrorNodeClient; enclaveRegistry: Address | null; chainlink: Address }): FleetReads {
+  const { rpc, mirror } = options;
+  const v = <T>(to: Address, fn: string, args: readonly unknown[] = []) => view<T>(rpc, to, VAULT_OWNER_ABI as Abi, fn, args);
+  const registry = (): Address => {
+    if (options.enclaveRegistry === null) throw new Error("EnclaveRegistry is not in the deployments yet");
+    return options.enclaveRegistry;
+  };
+  return {
+    async vault(vault) {
+      const [owner, agent, guardian, paused, killed, endsAt, isStopped, policy] = await Promise.all([
+        v<string>(vault, "owner"),
+        v<string>(vault, "agent"),
+        v<string>(vault, "guardian"),
+        v<boolean>(vault, "paused"),
+        v<boolean>(vault, "killed"),
+        v<bigint>(vault, "endsAt"),
+        v<boolean>(vault, "isStopped"),
+        v<string>(vault, "policyOf"),
+      ]);
+      return { owner: low(owner), agent: low(agent), guardian: low(guardian), paused, killed, endsAt: Number(endsAt), isStopped, policy: low(policy) as Hex };
+    },
+    async tokenLimit(vault, token) {
+      const [[listed, dailyCap, maxPerOp], spent] = await Promise.all([
+        v<readonly [boolean, bigint, bigint]>(vault, "limitOf", [token]),
+        v<bigint>(vault, "spentInWindow", [token]),
+      ]);
+      return { listed, dailyCap, maxPerOp, spent };
+    },
+    async topUp(vault) {
+      const [cap, spent] = await Promise.all([v<bigint>(vault, "topUpDailyCap"), v<bigint>(vault, "topUpSpentInWindow")]);
+      return { cap, spent };
+    },
+    async request(vault, id) {
+      const r = await v<{ action: number; token: string; to: string; amount: bigint; requestedAt: bigint; approvedUntil: bigint; executed: boolean }>(vault, "requestOf", [id]);
+      return { action: r.action, token: low(r.token), amount: r.amount, approvedUntil: Number(r.approvedUntil), executed: r.executed, requestedAt: Number(r.requestedAt) };
+    },
+    async allowance(ownerId, spenderId, tokenId) {
+      const list = await mirror.getTokenAllowances(ownerId, { spenderId, tokenId });
+      return list[0]?.amount ?? 0n;
+    },
+    async account(idOrAddress) {
+      const a = await mirror.getAccount(idOrAddress);
+      if (a === null || a.deleted) return null;
+      return { accountId: a.account, hbarTinybars: a.balanceTinybars, tokens: new Map(a.tokens.map((t) => [t.tokenId, t.balance])) };
+    },
+    async contractId(address) {
+      const json = (await mirror.getJson(`/api/v1/contracts/${address}`)) as { contract_id?: string } | null;
+      return json?.contract_id ?? null;
+    },
+    topic: (topicId, afterTimestamp) => mirror.readTopic(topicId, afterTimestamp === undefined ? {} : { afterTimestamp }),
+    isAdmitted: (address, role) => view<boolean>(rpc, registry(), ENCLAVE_REGISTRY_READ_ABI as Abi, "isAdmitted", [address, role]),
+    async admission(address, role) {
+      const a = await view<{ hpkeKey: string; admittedAt: bigint; expiresAt: bigint }>(rpc, registry(), ENCLAVE_REGISTRY_READ_ABI as Abi, "admissionOf", [address, role]);
+      return { hpkeKey: low(a.hpkeKey) as Hex, admittedAt: Number(a.admittedAt), expiresAt: Number(a.expiresAt) };
+    },
+    async chainlinkPrice() {
+      try {
+        const [, answer] = await view<readonly [bigint, bigint, bigint, bigint, bigint]>(rpc, options.chainlink, CHAINLINK_LATEST_ABI as Abi, "latestRoundData");
+        return answer > 0n ? answer : null;
+      } catch {
+        return null;
+      }
+    },
+  };
+}
+
+/** The host's admitted HPKE key as bytes, for the sealed client. */
+export function hostKeyReads(reads: FleetReads) {
+  return {
+    isAdmitted: (address: string, role: string) => reads.isAdmitted(address, role),
+    async admittedHpkeKey(address: string, role: string) {
+      return hexToBytes((await reads.admission(address, role)).hpkeKey);
+    },
+  };
+}
