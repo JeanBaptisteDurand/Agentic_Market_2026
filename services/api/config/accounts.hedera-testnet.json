@@ -1,0 +1,9 @@
+{
+  "$comment": "Public Hedera account ids only (0.0.x), never a key or a name. team: the 5 team members (never external). platform, operators, faucet, testAgents: ours. demoRunner: the demo button's account (funded by us). Until team has 5 entries and the others are set, /api/revenue says the classification is incomplete.",
+  "team": [],
+  "platform": [],
+  "operators": [],
+  "faucet": [],
+  "demoRunner": [],
+  "testAgents": []
+}
