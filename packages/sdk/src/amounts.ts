@@ -86,6 +86,20 @@ export function toBaseUnits(value: bigint): string {
   return value.toString();
 }
 
+/** `parseUnits` that returns null instead of throwing (for zod refinements, which must not throw). */
+export function tryParseUnits(value: string, decimals: number): bigint | null {
+  try {
+    return parseUnits(value, decimals);
+  } catch {
+    return null;
+  }
+}
+
+/** `baseUnitsToBigInt` that returns null instead of throwing. */
+export function tryBaseUnits(value: unknown): bigint | null {
+  return isBaseUnits(value) ? BigInt(value) : null;
+}
+
 export function isBaseUnits(value: unknown): value is string {
   return typeof value === "string" && BASE_UNITS_RE.test(value) && value.length <= 78;
 }
