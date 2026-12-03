@@ -42,30 +42,37 @@ export function analysisArgs(clip: Pick<ClipFile, "path" | "container">, hasAudi
   ];
 }
 
+/**
+ * Lines logged by a filter start with its context: "[scdet @ 0x…]" (ffmpeg 7) or
+ * "[Parsed_scdet_1 @ 0x…]" (ffmpeg 8). Anchoring on it keeps the clip's own metadata
+ * (printed by ffmpeg without that prefix) from being read as a measurement.
+ */
+const SCENE_LINE = /^\[(?:Parsed_)?scdet(?:_\d+)? @ [^\]]*\] .*\blavfi\.scd\.time:\s*(-?[0-9.]+)/;
+const WINDOW_LINE = /^\[(?:Parsed_)?ametadata(?:_\d+)? @ [^\]]*\] frame:\s*\d+\s+pts:\s*-?\d+\s+pts_time:\s*(-?[0-9.]+)/;
+const LEVEL_LINE = /^\[(?:Parsed_)?ametadata(?:_\d+)? @ [^\]]*\] lavfi\.astats\.Overall\.RMS_level=(\S+)/;
+
 /** Reads the scene times (scdet) and the per-second RMS levels (ametadata) from ffmpeg's log. */
 export function parseAnalysis(log: string, durationSeconds: number): { scenes: number[]; loudnessDb: number[] } {
   const scenes: number[] = [];
   const loudness: number[] = [];
   let windowStart: number | null = null;
   for (const line of log.split("\n")) {
-    if (line.includes("Parsed_scdet_")) {
-      const match = /lavfi\.scd\.time:\s*(-?[0-9.]+)/.exec(line);
-      const time = Number(match?.[1]);
-      if (match && Number.isFinite(time) && time > 0 && time < durationSeconds) {
-        scenes.push(Math.round(time * 100) / 100);
-      }
-    } else if (line.includes("Parsed_ametadata_")) {
-      const frame = /\bpts_time:\s*(-?[0-9.]+)/.exec(line);
-      if (frame) {
-        windowStart = Number(frame[1]);
-        continue;
-      }
-      const level = /lavfi\.astats\.Overall\.RMS_level=(\S+)/.exec(line);
-      if (level && windowStart !== null && windowStart >= 0 && windowStart < durationSeconds) {
-        const db = Number(level[1]);
-        loudness.push(Number.isFinite(db) ? Math.max(SILENCE_DB, Math.round(db)) : SILENCE_DB);
-        windowStart = null;
-      }
+    const scene = SCENE_LINE.exec(line);
+    if (scene) {
+      const time = Number(scene[1]);
+      if (Number.isFinite(time) && time > 0 && time < durationSeconds) scenes.push(Math.round(time * 100) / 100);
+      continue;
+    }
+    const window = WINDOW_LINE.exec(line);
+    if (window) {
+      windowStart = Number(window[1]);
+      continue;
+    }
+    const level = LEVEL_LINE.exec(line);
+    if (level && windowStart !== null && windowStart >= 0 && windowStart < durationSeconds) {
+      const db = Number(level[1]);
+      loudness.push(Number.isFinite(db) ? Math.max(SILENCE_DB, Math.round(db)) : SILENCE_DB);
+      windowStart = null;
     }
   }
   return { scenes: spread(unique(scenes), LIMITS.maxScenesPerClip), loudnessDb: loudness };

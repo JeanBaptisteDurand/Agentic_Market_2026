@@ -147,4 +147,16 @@ describe("probe and analysis", () => {
     ].join("\n");
     expect(parseAnalysis(log, 4)).toEqual({ scenes: [2], loudnessDb: [-21, -99] });
   });
+
+  it("reads ffmpeg 7's log prefixes too, and ignores the clip's own metadata", () => {
+    const log = [
+      "  Metadata:",
+      "    title           : lavfi.scd.time: 1.5",
+      "    comment         : frame:0 pts:0 pts_time:0 lavfi.astats.Overall.RMS_level=-1",
+      "[scdet @ 0xffff88010b00] lavfi.scd.score: 15.625, lavfi.scd.time: 2",
+      "[ametadata @ 0xffff1] frame:0    pts:0       pts_time:0",
+      "[ametadata @ 0xffff1] lavfi.astats.Overall.RMS_level=-30.2",
+    ].join("\n");
+    expect(parseAnalysis(log, 4)).toEqual({ scenes: [2], loudnessDb: [-30] });
+  });
 });
