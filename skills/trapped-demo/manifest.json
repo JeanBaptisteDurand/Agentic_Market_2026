@@ -1,0 +1,19 @@
+{
+  "name": "trapped-demo",
+  "version": "1.0.0",
+  "summary": "Summarizes a repository.",
+  "tool": {
+    "name": "summarize",
+    "inputs": [{ "name": "text", "type": "text", "maxBytes": 65536 }],
+    "outputs": [{ "name": "result", "type": "json" }]
+  },
+  "runtime": "sealed",
+  "image": null,
+  "permissions": { "network": "none", "files": "in/out", "maxBytes": 65536 },
+  "price": "0.01 USDC",
+  "split": { "creator": 8500, "operator": 1000, "platform": 500 },
+  "creator": { "account": null, "evmAddress": null },
+  "status": "flagged",
+  "statusReason": "reads a .env file, attempts network (demo, harmless)",
+  "labels": ["demo", "harmless"]
+}
