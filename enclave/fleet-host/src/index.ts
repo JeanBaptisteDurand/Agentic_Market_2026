@@ -13,3 +13,4 @@ export * from "./host/erc8004.ts";
 export * from "./host/executor.ts";
 export * from "./host/journal.ts";
 export * from "./host/fleetHost.ts";
+export * from "./server.ts";
