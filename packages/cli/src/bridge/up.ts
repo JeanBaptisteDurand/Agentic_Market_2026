@@ -97,8 +97,13 @@ export function createBridgeRuntime(config: ResolvedConfig, overrides: BridgeOve
 export type RunningBridge = { url: string; port: number; runtime: BridgeRuntime; close: () => Promise<void> };
 
 /** Serves the bridge on 127.0.0.1 (never another interface). `port: 0` picks a free port (tests). */
-export async function startBridge(config: ResolvedConfig, options: BridgeOverrides & { port?: number; log?: (line: string) => void; statusEveryMs?: number } = {}): Promise<RunningBridge> {
+export async function startBridge(
+  config: ResolvedConfig,
+  options: BridgeOverrides & { port?: number; log?: (line: string) => void; statusLine?: (line: string) => void; statusEveryMs?: number } = {},
+): Promise<RunningBridge> {
   const log = options.log ?? ((line: string) => console.log(line));
+  // The fixed status line (rewritten in place on a terminal), "Sent in clear to unverified machines: 0 B · …".
+  const writeStatus = options.statusLine ?? ((line: string) => log(`  ${line}`));
   const requestedPort = options.port ?? config.bridgePort;
   // The Host check needs the real port (port 0 picks one): the app is built once it is known.
   let app: BridgeRuntime["app"] | null = null;
@@ -133,7 +138,7 @@ export async function startBridge(config: ResolvedConfig, options: BridgeOverrid
   if (every > 0) {
     const print = async () => {
       try {
-        log(`  ${statusLine(await runtime.status())}`);
+        writeStatus(statusLine(await runtime.status()));
       } catch {
         // never stop the bridge for the status line
       }

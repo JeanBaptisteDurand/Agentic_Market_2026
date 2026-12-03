@@ -187,7 +187,12 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
       case "up": {
         const { values } = parseArgs({ args, options: { port: { type: "string" } } });
         const port = values.port !== undefined ? Number(values.port) : config.bridgePort;
-        const running = await startBridge(config, { port, log: io.out });
+        const tty = process.stdout.isTTY === true && io === defaultIo;
+        const running = await startBridge(config, {
+          port,
+          log: io.out,
+          ...(tty ? { statusLine: (line: string) => void process.stdout.write(`\r\x1b[2K  ${line}`) } : {}),
+        });
         await new Promise<void>((resolve) => {
           const stop = () => resolve();
           process.once("SIGINT", stop);

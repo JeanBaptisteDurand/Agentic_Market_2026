@@ -288,6 +288,9 @@ describe("skill_run", () => {
 
   it("refuses inputs the manifest does not accept, before contacting anything", async () => {
     const t = await installed();
+    const inConfig = join(t.config.configDir, "clip.mp4");
+    await writeFile(inConfig, "next to the wallets");
+    expect((await call(t.session.client, "skill_run", { id: "video-cut", files: [inConfig] })).structured.error?.message).toMatch(/config folder/);
     const text = join(t.home, "notes.txt");
     await writeFile(text, "hello");
     expect((await call(t.session.client, "skill_run", { id: "video-cut", files: [text] })).structured.error?.code).toBe("invalid-input");

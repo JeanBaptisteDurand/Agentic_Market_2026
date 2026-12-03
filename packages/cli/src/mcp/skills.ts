@@ -13,7 +13,8 @@
  */
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
-import { basename, extname, isAbsolute, join, resolve } from "node:path";
+import { realpath } from "node:fs/promises";
+import { basename, extname, isAbsolute, join, resolve, sep } from "node:path";
 import {
   SkillIdSchema,
   SkillManifestSchema,
@@ -310,6 +311,12 @@ export async function skillRun(deps: SkillToolDeps, input: { id: string; files?:
     const encoded: Array<{ name: string; mediaType: string; size: number; data: string }> = [];
     for (const file of files) {
       const path = isAbsolute(file) ? file : resolve(deps.cwd, file);
+      // Never send anything from the config folder (the wallets' keys live there), even through a link.
+      const real = await realpath(path).catch(() => path);
+      const configReal = await realpath(deps.config.configDir).catch(() => deps.config.configDir);
+      if (real === configReal || real.startsWith(`${configReal}${sep}`) || path.startsWith(`${deps.config.configDir}${sep}`)) {
+        return failure("invalid-input", "files of the config folder (wallets, keys) are never sent");
+      }
       const mediaType = MEDIA_TYPES[extname(path).toLowerCase()];
       if (mediaType === undefined || !mediaTypeAllowed(mediaType, filesInput.mediaTypes)) return failure("invalid-input", `${basename(path)} is not one of ${filesInput.mediaTypes.join(", ")}`);
       const info = await stat(path).catch(() => null);
