@@ -66,6 +66,7 @@ describe.skipIf(!HAS_FFMPEG)("worker (ffmpeg)", () => {
     makeClips(clipsDir);
     makeGrowingClip(clipsDir, "grow.mkv");
     makePlainClip(clipsDir, "wide.mp4", "2560x1440", 10, 1);
+    makePlainClip(clipsDir, "long.mp4", "160x120", 10, 100);
   });
 
   afterAll(() => {
@@ -258,7 +259,14 @@ describe.skipIf(!HAS_FFMPEG)("worker (ffmpeg)", () => {
 
   describe("refuses invalid jobs, writes an error report and no promo", () => {
     const plan = { segments: [{ clip: "a.mp4", from: 0, to: 3 }] };
-    const cases: { name: string; job: unknown; code: string; setup?: (inDir: string, base: string) => void }[] = [
+    const cases: {
+      name: string;
+      job: unknown;
+      code: string;
+      /** The refusal's message, when several checks share the code. */
+      message?: RegExp;
+      setup?: (inDir: string, base: string) => void;
+    }[] = [
       { name: "path traversal", job: { clips: ["../a.mp4"], plan }, code: "BAD_CLIP_NAME" },
       { name: "absolute path", job: { clips: ["/etc/passwd"], plan }, code: "BAD_CLIP_NAME" },
       { name: "absolute video path", job: { clips: [path.join(tmpdir(), "a.mp4")], plan }, code: "BAD_CLIP_NAME" },
@@ -312,7 +320,40 @@ describe.skipIf(!HAS_FFMPEG)("worker (ffmpeg)", () => {
           plan: { segments: Array.from({ length: 12 }, () => ({ clip: "wide.mp4", from: 0, to: 0.6 })) },
         },
         code: "INPUT_TOO_LARGE",
+        message: /^plan: its segments decode more than 41472000 pixels/,
         setup: (inDir) => cpSync(path.join(clipsDir, "wide.mp4"), path.join(inDir, "wide.mp4")),
+      },
+      {
+        name: "clips longer than 180 s in total",
+        job: { clips: ["long-1.mp4", "long-2.mp4"], plan: { segments: [{ clip: "long-1.mp4", from: 0, to: 3 }] } },
+        code: "INPUT_TOO_LARGE",
+        message: /^clips: longer than 180 s in total$/,
+        setup: (inDir) => {
+          cpSync(path.join(clipsDir, "long.mp4"), path.join(inDir, "long-1.mp4"));
+          cpSync(path.join(clipsDir, "long.mp4"), path.join(inDir, "long-2.mp4"));
+        },
+      },
+      {
+        name: "clips over 30 MiB in total",
+        job: { clips: ["heavy.mp4"], plan: { segments: [{ clip: "heavy.mp4", from: 0, to: 3 }] } },
+        code: "INPUT_TOO_LARGE",
+        message: /^clips: more than 31457280 bytes in total$/,
+        // 31 MiB: an `ftyp` box, then one `free` box for the rest (refused before ffprobe reads it)
+        setup: (inDir) => {
+          const file = Buffer.alloc(31 * 1024 * 1024);
+          file.writeUInt32BE(20, 0);
+          file.write("ftypisom", 4, "latin1");
+          file.write("isom", 16, "latin1");
+          file.writeUInt32BE(file.length - 20, 20);
+          file.write("free", 24, "latin1");
+          writeFileSync(path.join(inDir, "heavy.mp4"), file);
+        },
+      },
+      {
+        name: "a plan longer than 180 s in total",
+        job: { clips: ["a.mp4"], plan: { segments: Array.from({ length: 20 }, () => ({ clip: "a.mp4", from: 0, to: 10 })) } },
+        code: "BAD_TIMES",
+        message: /^plan: longer than 180 s in total$/,
       },
       { name: "no plan", job: { clips: ["a.mp4"] }, code: "INVALID_JOB" },
       { name: "not JSON", job: "{ clips: [", code: "INVALID_JOB" },
@@ -333,6 +374,7 @@ describe.skipIf(!HAS_FFMPEG)("worker (ffmpeg)", () => {
         expect(outcome.ok).toBe(false);
         if (outcome.ok) return;
         expect(outcome.report.error.code).toBe(testCase.code);
+        if (testCase.message) expect(outcome.report.error.message).toMatch(testCase.message);
         expect(existsSync(path.join(dirs.outDir, "promo.mp4"))).toBe(false);
         expect(JSON.parse(readFileSync(path.join(dirs.outDir, "report.json"), "utf8"))).toEqual(outcome.report);
         expect(renders(commands)).toHaveLength(0);
