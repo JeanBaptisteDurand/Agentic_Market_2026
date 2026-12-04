@@ -169,6 +169,17 @@ describe("the bridge relays through the seal", () => {
     expect(JSON.stringify(status)).not.toContain(creditToken(1).slice(0, 20));
   });
 
+  it("buys one pack for parallel requests (a title and the main turn), not one each", async () => {
+    const t = await setup();
+    const answers = await Promise.all([t.post("/v1/chat/completions", chatBody()), t.post("/v1/chat/completions", chatBody()), t.post("/v1/chat/completions", chatBody())]);
+    expect(answers.map((a) => a.status)).toEqual([200, 200, 200]);
+    expect(t.sign).toHaveBeenCalledTimes(1);
+    expect(t.machine.log.sealedCalls.map((c) => c.headers["x-credit-token"])).toEqual([creditToken(1), creditToken(1), creditToken(1)]);
+    const credits = JSON.parse(await readFile(join(t.config.configDir, "credits.json"), "utf8")) as { credits: { remaining: number }[] };
+    expect(credits.credits).toHaveLength(1);
+    expect(credits.credits[0]!.remaining).toBe(7);
+  });
+
   it("re-emits a complete OpenAI answer as SSE when the client asked for a stream", async () => {
     const t = await setup();
     const response = await t.post("/v1/chat/completions", chatBody({ stream: true, stream_options: { include_usage: true } }));

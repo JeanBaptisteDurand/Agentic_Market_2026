@@ -2,7 +2,7 @@
  * Reads of an `AgentVault` (contracts/src/AgentVault.sol). The host reads the vault's state
  * before every action (paused, killed, past its end date) and the token's window before a spend.
  */
-import type { Hex } from "viem";
+import { parseAbi, type Hex } from "viem";
 import { AGENT_VAULT_ABI } from "../abi.ts";
 import { lower, readContract, type Address, type EthCall } from "./evm.ts";
 
@@ -75,4 +75,36 @@ export async function readTokenWindow(ethCall: EthCall, vault: Address, token: A
   ]);
   const [listed, dailyCap, maxPerOp] = limit;
   return { listed, dailyCap, maxPerOp, spent, remaining };
+}
+
+/** The HTS token's ERC-20 facade (HIP-218, HIP-336 allowances), read with `eth_call`. */
+const TOKEN_FACADE_ABI = parseAbi([
+  "function allowance(address owner, address spender) view returns (uint256)",
+  "function balanceOf(address account) view returns (uint256)",
+]);
+
+/**
+ * How much `topUp` may send now: the least of what is left of the top-up cap in the window, the
+ * top-up token's per-operation maximum and what is left of its daily cap (the vault's own checks),
+ * and of what its `transferFrom` can pull from the owner: the owner's remaining HIP-336 allowance
+ * to the vault and the owner's balance. A facade read that fails does not cut (the vault still
+ * refuses what it cannot pull).
+ */
+export async function readTopUpRoom(ethCall: EthCall, vault: Address): Promise<bigint> {
+  const [token, cap, spent, owner] = await Promise.all([
+    readContract(ethCall, { address: vault, abi: AGENT_VAULT_ABI, functionName: "topUpToken" }),
+    readContract(ethCall, { address: vault, abi: AGENT_VAULT_ABI, functionName: "topUpDailyCap" }),
+    readContract(ethCall, { address: vault, abi: AGENT_VAULT_ABI, functionName: "topUpSpentInWindow" }),
+    readContract(ethCall, { address: vault, abi: AGENT_VAULT_ABI, functionName: "owner" }),
+  ]);
+  const tokenAddress = lower(token);
+  const [window, allowance, balance] = await Promise.all([
+    readTokenWindow(ethCall, vault, tokenAddress),
+    readContract(ethCall, { address: tokenAddress, abi: TOKEN_FACADE_ABI, functionName: "allowance", args: [lower(owner), vault] }).catch(() => null),
+    readContract(ethCall, { address: tokenAddress, abi: TOKEN_FACADE_ABI, functionName: "balanceOf", args: [lower(owner)] }).catch(() => null),
+  ]);
+  if (!window.listed) return 0n;
+  const left = cap > spent ? cap - spent : 0n;
+  const bounds = [left, window.maxPerOp, window.remaining, ...(allowance === null ? [] : [allowance]), ...(balance === null ? [] : [balance])];
+  return bounds.reduce((a, b) => (b < a ? b : a));
 }

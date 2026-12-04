@@ -16,7 +16,7 @@ import {
   type AssembleResult,
   type VaultRules,
 } from "@am/sdk";
-import { decodeFunctionData, encodeAbiParameters, encodeEventTopics, type Hex } from "viem";
+import { decodeFunctionData, encodeAbiParameters, encodeEventTopics, parseAbi, type Hex } from "viem";
 import type { z } from "zod";
 import {
   AGENT_VAULT_ABI,
@@ -211,8 +211,19 @@ export function fakeHedera(options: { rules?: VaultRules; chainlinkUsd?: bigint;
     return [id, answer, at, at, id] as const;
   };
 
+  // The owner's Circle USDC: what `topUp`'s transferFrom can pull (HIP-336 allowance to each vault, balance).
+  const ownerUsdc = { balance: 100_000_000n, allowances: new Map<Address, bigint>() };
+  const allowanceOf = (vaultAddress: Address) => ownerUsdc.allowances.get(lower(vaultAddress)) ?? 10_000_000n;
+
   const contracts = () => {
     const all: Record<string, { abi: never; functions: Record<string, (...args: never[]) => unknown> }> = {
+      [CIRCLE_USDC]: {
+        abi: parseAbi(["function allowance(address owner, address spender) view returns (uint256)", "function balanceOf(address account) view returns (uint256)"]) as never,
+        functions: {
+          allowance: (owner: string, spender: string) => (lower(owner) === OWNER ? allowanceOf(lower(spender)) : 0n),
+          balanceOf: (account: string) => (lower(account) === OWNER ? ownerUsdc.balance : 0n),
+        },
+      },
       [DEPLOYMENTS.enclaveRegistry]: {
         abi: ENCLAVE_REGISTRY_ABI as never,
         functions: { isAdmitted: (key: string, role: string) => admitted.has(`${lower(key)}|${role}`), isRevoked: () => false },
@@ -346,8 +357,12 @@ export function fakeHedera(options: { rules?: VaultRules; chainlinkUsd?: bigint;
     if (fn === "topUp") {
       const [amount] = args as [bigint];
       if (amount > v.topUpDailyCap || v.topUpSpent + amount > v.topUpDailyCap) return { revert: "AgentVault: over top-up cap", logs: [] };
+      // transferFrom(owner, agent): HTS refuses above the allowance or the balance (checked first: a revert changes nothing).
+      if (amount > allowanceOf(address) || amount > ownerUsdc.balance) return { revert: "SPENDER_DOES_NOT_HAVE_ALLOWANCE", logs: [] };
       const over = spend(v.topUpToken, amount);
       if (over) return { revert: over, logs: [] };
+      ownerUsdc.allowances.set(lower(address), allowanceOf(address) - amount);
+      ownerUsdc.balance -= amount;
       v.topUpSpent += amount;
       return { revert: null, logs: [] };
     }
@@ -412,6 +427,7 @@ export function fakeHedera(options: { rules?: VaultRules; chainlinkUsd?: bigint;
     admitted,
     sent,
     reads,
+    ownerUsdc,
     hcs,
     evm,
     ordersTopic,
