@@ -7,6 +7,7 @@ relay, real HTS precompiles) before anything goes to testnet. What it found: [`d
 ops/rehearsal/local-node.sh start          # @hashgraph/hedera-local 2.40.2, installed in ops/rehearsal/.local (git-ignored)
 node ops/rehearsal/src/run.ts all          # setup (stand-ins, our deploy scripts, our topics script), then the flows
 node ops/rehearsal/src/run.ts flows fleet  # one flow again: gateway, bridge, skill, x402, fleet, fleet-ai, data-seller, video-cut, trapped, indexer, clients
+node ops/rehearsal/src/run.ts site         # after `all`: the built site behind the Caddyfile's CSP, the local indexer (docs/rehearsal.md § 8)
 node ops/rehearsal/src/run.ts clean        # this run's containers and images (label am.rehearsal=rehearsal2), the chain 298 broadcasts
 ops/rehearsal/local-node.sh stop           # always, even after a failure
 ```
@@ -30,7 +31,21 @@ export NODE_OPTIONS="--import ./ops/rehearsal/src/preload.ts"   # refuses to loa
 `runbook-env` and `runbook-deployments` refuse to write outside the temporary folder; `.env` is never overwritten.
 The local network's block node listens on **127.0.0.1:5005**: never start anything there (a local image registry on
 that port stops `local-node.sh start` with "trying to connect to port 5600"). `local-node.sh start` runs the tool's
-stop and one more start when the first start fails (B18: "docker's misconfiguration", "error mounting").
+stop and one more start when the first start fails (B18: "docker's misconfiguration", "error mounting"). A start counts
+as good only when the relay on 127.0.0.1:7546 answers chain 298 within `REHEARSAL_RELAY_WAIT_SECONDS` (default 120):
+the tool once printed "TERMINATED due to docker's misconfiguration" and exited 0 (§ 6.5, § 8); a second start that
+leaves no relay either stops the script with exit 1 (never a third).
+
+**The site under its policy** (`docs/rehearsal.md` § 8): `pnpm --filter @am/web build`, then `run.ts site` serves
+`web/dist` on 127.0.0.1:18150 as the VPS's Caddy does (the Content-Security-Policy line read from
+`ops/vps/Caddyfile.sealcell` itself, the SPA fallback, `/.well-known/*` without it, `/api/*` to an indexer on the local
+mirror node, the fake attacker, the demo runner without its key); then
+`SITE_CHECK_TOOLS=<tools> ops/rehearsal/site-check.sh <shots>`. That script runs `web/scripts/check-site.ts` in strict
+mode against 127.0.0.1:18150 (it refuses any `SITE_URL` not on this machine, and a `CHROME_PATH` of your own) with
+`ops/rehearsal/chromium-local.sh` as its browser: the wrapper ends every Chromium command with
+`--host-resolver-rules="MAP * ~NOTFOUND , EXCLUDE localhost , EXCLUDE 127.0.0.1"`, so the Proofs page's relay calls
+(allowed by `connect-src`: the public testnet relays) cannot leave the machine. The real Chromium is
+`REHEARSAL_CHROMIUM`, by default playwright-core's own from `SITE_CHECK_TOOLS`.
 
 The second run (`docs/rehearsal.md` § 5) adds the gateway with a model provider stand-in, the bridge,
 the fleet host's AI decision, the data seller and the real skill workers: `video-cut` and `trapped-demo`
@@ -85,5 +100,6 @@ checks that every container running before (other than its own compose project's
 | `src/skillMachine.ts` | video-cut and trapped-demo: the gate in process, the worker in a container with no network, `skill_add` / `skill_run` |
 | `src/costs.ts` | HBAR paid per payer, read on the mirror node |
 | `src/runbookEnv.ts` | `run.ts runbook-env` and `runbook-deployments`: a throwaway clone's `.env` and deployments file for the literal runbook run (§ 7) |
+| `src/site.ts`, `src/siteRun.ts` | `run.ts site`: the built site served as the Caddyfile serves it (its CSP line read from the Caddyfile, the SPA fallback, the proxies), against the local indexer, for the strict site check (§ 8) |
 | `src/preload.ts` | `NODE_OPTIONS=--import`: the local profile for a command a person types (fail-closed outside the local mode) |
 | `src/clients.ts` | the real clients through the bridge (`run.ts flows clients`, never part of `all`): Claude Code's own binary started by `sealcell claude`, OpenCode 1.19.6 (npm) and 2.4.4 (GitHub release, SHA-256 pinned) configured by the real `sealcell init`, each in a temporary HOME behind a refusing proxy; the bridge's local token (401 without it, `{file:…}` in OpenCode's config, the token in no output); report: `docs/rehearsal.md` § 6 and § 6.5 |

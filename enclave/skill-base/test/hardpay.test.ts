@@ -30,7 +30,7 @@ const PAYER = privateKeyToAccount("0x503f38a9c967ed597e47fe25643985f032b072db807
 const OTHER = privateKeyToAccount("0x7e5bfb82febc4c2c8529167104271ceec190eafdca277314912eaabdb67c6e5f");
 
 /** The echo worker: /out/copy.txt = the doc; "crash" exits 1; "slow" works `SLOW_MS` first. */
-const SLOW_MS = 1_500;
+const SLOW_MS = 3_000;
 const ECHO = `
 import { readFileSync, writeFileSync } from "node:fs";
 const [inDir, outDir] = process.argv.slice(2);
@@ -111,13 +111,17 @@ describe("a prepaid credit pays a skill call longer than one transfer's window",
   });
 
   it("a payment whose window ends before the work does is cut (504, not charged) when paid per call, served in full when paid by a credit bought with it", async () => {
-    // a transfer with a short window: the work of SLOW_MS passes its end less the settlement margin
-    const validUntil = () => Date.now() + SETTLEMENT_MARGIN_MS + SLOW_MS / 3;
+    // a transfer with a short window: the work of SLOW_MS passes its end less the settlement margin.
+    // Half of SLOW_MS of slack: the signing and the request must reach the machine's check before the
+    // window less the margin has passed (with a third, 500 ms, a loaded machine got the 402 "this
+    // payment expires" instead, and the test failed on opening it, rehearsal4)
+    const validUntil = () => Date.now() + SETTLEMENT_MARGIN_MS + SLOW_MS / 2;
     const perCall = await echoMachine();
     const sealed = await sealInnerRequest(perCall.machine.keys.hpke.publicKey, { path: "/run", body: runBody("slow") });
     const post = (headers: Record<string, string> = {}) => perCall.machine.app.request("/sealed/v1", { method: "POST", body: sealed.message as Uint8Array<ArrayBuffer>, headers: { "content-type": "application/octet-stream", ...headers } });
     const required = await post();
     const paid = await post({ "payment-signature": payFor(required, { transaction: await transferValidUntil(validUntil()) }).header });
+    expect(paid.status, "the payment was accepted (its window had not passed yet)").toBe(200);
     const cut = await sealed.openResponse(new Uint8Array(await paid.arrayBuffer()));
     expect(cut.status).toBe(504);
     expect(perCall.facilitator.settled).toHaveLength(0);

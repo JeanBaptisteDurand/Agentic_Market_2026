@@ -15,6 +15,8 @@ export type StepResult = {
   readback?: string;
   detail?: string;
   gas?: string;
+  /** How long the step took, in milliseconds (`step` only): the demo's moments are timed from it. */
+  ms?: number;
   at: string;
 };
 
@@ -57,9 +59,10 @@ export function record(result: Omit<StepResult, "at">): StepResult {
 
 /** Runs one step, recording a failure with its reason instead of stopping the whole run. */
 export async function step<T>(flow: string, name: string, run: () => Promise<{ value: T; txs?: string[]; readback?: string; detail?: string; gas?: string }>): Promise<T | null> {
+  const started = Date.now();
   try {
     const r = await run();
-    record({ flow, step: name, ok: true, ...(r.txs ? { txs: r.txs } : {}), ...(r.readback ? { readback: r.readback } : {}), ...(r.detail ? { detail: r.detail } : {}), ...(r.gas ? { gas: r.gas } : {}) });
+    record({ flow, step: name, ok: true, ms: Date.now() - started, ...(r.txs ? { txs: r.txs } : {}), ...(r.readback ? { readback: r.readback } : {}), ...(r.detail ? { detail: r.detail } : {}), ...(r.gas ? { gas: r.gas } : {}) });
     return r.value;
   } catch (error) {
     const base = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
@@ -69,7 +72,7 @@ export async function step<T>(flow: string, name: string, run: () => Promise<{ v
     // the end of what it printed holds the reason (forge prints its traces first)
     const flat = printed.replace(/\s+/g, " ");
     const text = printed ? `${base.split("\n")[0]?.slice(0, 120)} :: ${flat.length > 640 ? `… ${flat.slice(-640)}` : flat}` : base;
-    record({ flow, step: name, ok: false, detail: text.slice(0, 800) });
+    record({ flow, step: name, ok: false, ms: Date.now() - started, detail: text.slice(0, 800) });
     return null;
   }
 }

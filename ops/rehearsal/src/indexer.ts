@@ -113,6 +113,29 @@ export async function indexerFlow(input: { readerCopy: string; accounts: Record<
       const r = await get("/api/ledger");
       return { value: r.json, readback: JSON.stringify(r.json).slice(0, 600) };
     });
+    // since PR 70 (HP5): a revenue line counts only once the mirror node shows its settlement; on the
+    // local mirror node every one must go from pending to verified, and a refused one is a finding
+    await step(flow, "the settlement audit (services/api settlementAudit): every revenue line goes from pending to verified on the local mirror node, none refused", async () => {
+      type Row = { ledgerTopic: string; sequence: number; amount: string; settlement?: { status: string; reason: string | null } | null };
+      const read = async () => ((await get("/api/ledger?kind=revenue&limit=500")).json["lines"] as Row[] | undefined) ?? [];
+      const count = (rows: Row[]) => {
+        const c: Record<string, number> = { verified: 0, pending: 0, refused: 0, none: 0 };
+        for (const r of rows) c[r.settlement?.status ?? "none"] = (c[r.settlement?.status ?? "none"] ?? 0) + 1;
+        return c;
+      };
+      const first = count(await read());
+      let rows = await read();
+      // the audit calls a line refused after 180 s without its settlement: wait a little longer than that at most
+      for (let i = 0; i < 100 && rows.some((r) => r.settlement?.status === "pending"); i++) {
+        await sleep(2000);
+        rows = await read();
+      }
+      const last = count(rows);
+      const refused = rows.filter((r) => r.settlement?.status === "refused").map((r) => `${r.ledgerTopic}#${r.sequence} ${r.amount}: ${r.settlement?.reason}`);
+      if (rows.length === 0) throw new Error("no revenue line");
+      if (refused.length > 0 || last["pending"]! > 0 || last["none"]! > 0) throw new Error(`refused ${refused.join("; ") || 0}; ${JSON.stringify(last)}`);
+      return { value: last, readback: `${rows.length} revenue lines; first read ${JSON.stringify(first)}; then ${JSON.stringify(last)}` };
+    });
     await step(flow, "GET /api/revenue", async () => {
       const r = await get("/api/revenue");
       return { value: r.json, readback: JSON.stringify(r.json).slice(0, 500) };

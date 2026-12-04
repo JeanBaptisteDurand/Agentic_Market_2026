@@ -405,17 +405,20 @@ image. The order below is the one the scripts support. Run it in a shell where `
 
    At boot, after its 25 HBAR and its ledger topic, every machine paid in x402 (the gateway, the
    skills, the data seller; not the fleet host, which receives no payment) associates Circle USDC
-   (`0.0.429274`) with its own account, signed and paid by itself, once (B14: ≈ 0.42 HBAR,
-   ESTIMATED from the USD 0.05 fee of an association; the rehearsal measured the facilitator paying
-   0.4256 HBAR for the automatic association on the first payment, 0.0089 after). Check
+   (`0.0.429274`) with its own account, signed and paid by itself, once (B14: 0.4167 HBAR, measured on
+   the local network with testnet's fee schedule, `docs/rehearsal.md` § 8; the facilitator then pays
+   0.0089 HBAR per payment, the first one included, where it paid 0.4256 for the automatic association
+   before). Check
    `curl -s <machine URL>/health` → `"tokenAssociated": "0.0.429274"`.
 
    **`video-cut` only, after its admission: send it 0.10 Circle USDC** (`0.0.429274`) from the
    operator's account to the machine's account (its `0.0.x`: `account` of `curl -s <machine URL>/skill`,
-   or the admission's output), from the operator's wallet. Without it the machine cannot pay its
-   first plan (the client's payment settles after the run): the gate sees a balance under one plan
-   (0.015), buys nothing, renders the **fallback** plan, and keeps the plan's price out of that call's
-   split (B15: 0.035 shared, 0.015 kept, once), so only the **second** call gets the AI plan. With
+   or the admission's output), from the operator's wallet. Without it the first plan is left to timing:
+   the client's prepaid credit (0.05, bought before the upload) has settled, but the gate reads its
+   balance on the mirror node, seconds behind consensus (in 2 of 3 local runs it did not see the 0.05
+   yet, `docs/rehearsal.md` § 8): it then sees a balance under one plan (0.015), buys nothing, renders
+   the **fallback** plan, and keeps the plan's price out of that call's split (B15: 0.035 shared, 0.015
+   kept, once), so only the **second** call gets the AI plan. With
    the 0.10, the first call already buys the AI plan, and each call pays its plan and keeps 0.015 of
    the price for the next one (the split is on the net: the balance is unchanged per call). Check:
 

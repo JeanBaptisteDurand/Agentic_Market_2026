@@ -2,7 +2,7 @@
  * Phase 2 of the rehearsal: the product's real code against the local network (after `setup`).
  * The local network profile is applied first (profile.ts), then every product module is imported.
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { Deployments } from "@am/sdk";
 import { localAccounts } from "./accounts.ts";
 import { LOCAL_DEPLOYMENTS, OUT_DIR, REHEARSAL_ENV } from "./env.ts";
@@ -45,6 +45,9 @@ export async function runFlows(only: string[] = []): Promise<void> {
   pointX402SdkAtLocalNode();
   const accounts = await localAccounts(REHEARSAL_ENV.MIRROR_NODE_URL);
   const reader = readerCopy();
+  // the agents launched by an earlier invocation (or another network) must never stand for this one's
+  // (B13 compares with the agent the fleet flow launched now; the payers' audit reads the AI agent)
+  for (const f of ["last-agent.json", "last-ai-agent.json"]) rmSync(`${OUT_DIR}/${f}`, { force: true });
   const facilitator = createLocalFacilitator(accounts.facilitator);
   const { fleetHostFlow, fleetFlow, fleetAiFlow } = await import("./fleet.ts");
   const { skillFlow, x402Flow } = await import("./skill.ts");
@@ -91,7 +94,10 @@ export async function runFlows(only: string[] = []): Promise<void> {
       }
     });
     if (want("fleet") || want("fleet-ai")) await guarded("fleet", async () => {
-      const ctx = { accounts, deployments: reader.deployments, standIns, facilitators: [facilitator as never] };
+      // the MCP's fleet_plan reads the owner's agent names from the indexer (B13): one on the local mirror node
+      const fleetApi = await startIndexerHttp({ readerCopy: reader.path, accounts, manifestDirs: [`${OUT_DIR}/skill`], port: 18_121 });
+      closers.push(fleetApi.close);
+      const ctx = { accounts, deployments: reader.deployments, standIns, facilitators: [facilitator as never], apiBaseUrl: fleetApi.url };
       const chain = gatewayUp ? await localChainReads({ enclaveRegistry: contracts["EnclaveRegistry"]!.address, skillRegistry: contracts["SkillRegistry"]?.address ?? null, receiptVotes: contracts["ReceiptVotes"]?.address ?? null }) : null;
       const host = await fleetHostFlow(ctx, 18_102, gatewayUp && chain ? { url: gw!.url, chain } : null);
       if (host) {
@@ -104,7 +110,7 @@ export async function runFlows(only: string[] = []): Promise<void> {
           agentName = existsSync(last) ? ((JSON.parse(readFileSync(last, "utf8")) as { id?: string }).id ?? null) : null;
         }
         if (want("fleet-ai") && gatewayUp) {
-          await guarded("fleet-ai", () => fleetAiFlow(ctx, host, { account: gw!.machine.state.account, address: gw!.machine.keys.address }));
+          await guarded("fleet-ai", () => fleetAiFlow(ctx, host, { account: gw!.machine.state.account, address: gw!.machine.keys.address }, agentName));
           const last = `${OUT_DIR}/last-ai-agent.json`;
           if (existsSync(last)) {
             const a = JSON.parse(readFileSync(last, "utf8")) as { account: string };
