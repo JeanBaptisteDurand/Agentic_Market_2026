@@ -112,7 +112,7 @@ describe('rule I15, in the source', () => {
       spendArgs({ action: 'launch', draftId: 'draft-1' }),
       spendArgs({ action: 'topup', agent: 'dca-1' }),
       spendArgs({ action: 'testVault', agent: 'dca-1' }),
-      spendArgs({ action: 'approve', agent: 'dca-1', id: 'r-1' }),
+      spendArgs({ action: 'approve', agent: 'dca-1', id: '7' }),
     ]
     expect(asked.map(args => Object.keys(args).sort())).toEqual([['draftId'], ['agent'], ['agent'], ['agent', 'id']])
     expect(JSON.stringify(asked)).not.toMatch(/confirm|budget|amount|accept/i)

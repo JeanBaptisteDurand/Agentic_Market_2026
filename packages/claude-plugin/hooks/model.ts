@@ -5,6 +5,7 @@
 
 import type {
   AgentApproval,
+  AgentApprovalStatus,
   AgentApprovalSwap,
   AgentDetail,
   AgentJournalLine,
@@ -277,9 +278,14 @@ function parseTokenBudget(value: unknown): FleetTokenBudget | null {
     spentToday: toNumber(value.spentToday) ?? 0,
     dailyCap: toNumber(value.dailyCap) ?? 0,
     maxPerOperation: toNumber(value.maxPerOperation) ?? 0,
-    allowanceLeft: toNumber(value.allowanceLeft) ?? 0,
+    // Unknown stays unknown: a missing allowance is never drawn as 0.
+    allowanceLeft: toNumber(value.allowanceLeft),
   }
 }
+
+/** What is left of one token's allowance, as drawn: "13.70 USDC", or "USDC not read". */
+export const allowanceText = (token: FleetTokenBudget): string =>
+  token.allowanceLeft === null ? `${token.symbol} not read` : `${amount(token.allowanceLeft)} ${token.symbol}`
 
 function parseBudget(value: unknown): FleetBudget | null {
   if (!isObject(value)) return null
@@ -406,6 +412,7 @@ export function parseDraft(value: unknown): FleetDraft | null {
   if (!isObject(draft)) return null
   const draftId = clean(draft.draftId, 40)
   if (draftId === '') return null
+  const aiModel = draft.aiModel === null ? null : clean(draft.aiModel, 40)
   return {
     draftId,
     summary: clean(draft.summary, 160),
@@ -416,7 +423,15 @@ export function parseDraft(value: unknown): FleetDraft | null {
     budgetUsdc: toNumber(draft.budgetUsdc),
     budgetAiUsdc: toNumber(draft.budgetAiUsdc),
     budgetHbar: toNumber(draft.budgetHbar),
+    // The host's model (fleet_plan drafts it), or none: said under the card, since the summary does not name it.
+    ...(aiModel === null ? { aiModel: null } : aiModel !== '' ? { aiModel } : {}),
   }
+}
+
+/** The draft card's second line: the AI model the agent will use, or that it has none; '' when not said. */
+export function draftAiLine(draft: FleetDraft): string {
+  if (draft.aiModel === undefined) return ''
+  return draft.aiModel === null ? 'No AI: it follows its rule alone' : `AI model: ${draft.aiModel}`
 }
 
 /** The draft card's line (S7 § 7): "Draft: Smart DCA+ · 0.50/trade · 2.00/day · 7 days · total budget …". */
@@ -436,6 +451,16 @@ export function draftLine(draft: FleetDraft): string {
 
 /** What an order returned (S7 § 9): its two proofs, "HCS ✓ ↗ · vault ✓ ↗". */
 export type OrderResult = { hcs: string | null; vault: string | null; message: string }
+
+/**
+ * Why a tool refused, in one line: the MCP answers `{ ok: false, error: { code, message } }` (fleet-tools.md),
+ * so its English message, not the JSON; else the text as it came.
+ */
+export function toolErrorText(value: unknown, fallbackText: string, max: number): string {
+  const error = isObject(value) && isObject(value.error) ? value.error : null
+  const said = error === null ? '' : clean(error.message, max) || clean(error.code, 40)
+  return said !== '' ? said : clean(fallbackText, max)
+}
 
 export function parseOrderResult(value: unknown, fallbackText: string): OrderResult {
   const result = isObject(value) ? value : {}
@@ -477,6 +502,7 @@ function parseRefusal(value: unknown): AgentRefusal | null {
 }
 
 const APPROVAL_ACTIONS = ['pay', 'top-up', 'swap'] as const
+const APPROVAL_STATUSES: readonly AgentApprovalStatus[] = ['pending', 'approved', 'executed', 'expired']
 
 /** The swap of an approval row; null when any part is missing or not in the expected shape. */
 function parseApprovalSwap(value: unknown): AgentApprovalSwap | null {
@@ -493,34 +519,68 @@ function parseApprovalSwap(value: unknown): AgentApprovalSwap | null {
 
 function parseApproval(value: unknown): AgentApproval | null {
   if (!isObject(value)) return null
-  const id = clean(value.id, 40)
+  // The id goes back to `fleet_approve`, into a button key and (by chat) into the prompt: only the
+  // vault's request id, digits as in the sdk's ApprovalRowSchema, or nothing.
+  const id = text(value.id).trim()
   const asked = toNumber(value.amount)
-  if (id === '' || asked === null) return null
+  if (!/^[0-9]{1,20}$/.test(id) || asked === null) return null
   const action = APPROVAL_ACTIONS.find(known => known === text(value.action).trim())
   const swap = action === 'swap' ? parseApprovalSwap(value.swap) : null
+  const said = text(value.status).trim()
+  // A status this version does not know is not approvable: read as expired.
+  const status = said === '' ? undefined : (APPROVAL_STATUSES.find(known => known === said) ?? 'expired')
   return {
     id,
     amount: asked,
     symbol: clean(value.symbol, 10) || 'USDC',
     expiresAt: toIso(value.expiresAt),
+    ...(status !== undefined ? { status } : {}),
     ...(action !== undefined ? { action } : {}),
     ...(swap !== null ? { swap } : {}),
   }
 }
 
 /**
+ * Where a request stands now: the indexer's status, with the clock on top (a pending or approved
+ * request past its time is expired; an unreadable time never makes a request approvable). A row
+ * without status (older API) is pending until it expires.
+ */
+export function approvalState(approval: AgentApproval, now: number): AgentApprovalStatus {
+  const status = approval.status ?? 'pending'
+  if (status === 'executed' || status === 'expired') return status
+  const at = approval.expiresAt === '' ? Number.NaN : Date.parse(approval.expiresAt)
+  return Number.isNaN(at) || at <= now ? 'expired' : status
+}
+
+/** Only a pending request gets the Approve button (S7 § 6: it then shows as executed, or expired). */
+export const isApprovable = (approval: AgentApproval, now: number): boolean => approvalState(approval, now) === 'pending'
+
+/**
  * The line of a green-light request: for a swap, the one swap the approval binds ("one swap of
  * 1.50 USDC: 0.0.5449 → 0.0.15058 on SaucerSwap V2, at least 29.17 WHBAR out"), as
- * docs/contracts/fleet-api.md says to show it; otherwise the amount.
+ * docs/contracts/fleet-api.md says to show it; otherwise the amount. "Approve?" only while it
+ * can be approved; then "Approved", "Done" or "Expired".
  */
 export function approvalLine(approval: AgentApproval, now: number): string {
-  const expires = `expires ${until(approval.expiresAt, now)}`
+  const state = approvalState(approval, now)
   const swap = approval.swap
-  if (approval.action === 'swap' && swap !== undefined) {
-    return `Approve? one swap of ${amount(approval.amount)} ${approval.symbol}: ${swap.tokenIn} → ${swap.tokenOut} on SaucerSwap ${swap.venue}, at least ${swap.minimumOut} ${swap.symbolOut} out · ${expires}`
+  const asked = `${amount(approval.amount)} ${approval.symbol}`
+  const what =
+    approval.action === 'swap' && swap !== undefined
+      ? `one swap of ${asked}: ${swap.tokenIn} → ${swap.tokenOut} on SaucerSwap ${swap.venue}, at least ${swap.minimumOut} ${swap.symbolOut} out`
+      : approval.action === 'swap'
+        ? `one swap of ${asked} (route not read yet${state === 'pending' ? ': the dialog shows it' : ''})`
+        : asked
+  switch (state) {
+    case 'pending':
+      return `Approve? ${what} · expires ${until(approval.expiresAt, now)}`
+    case 'approved':
+      return `Approved: ${what} · usable for ${until(approval.expiresAt, now).replace(/^in /, '')}`
+    case 'executed':
+      return `Done: ${what}`
+    default:
+      return `Expired: ${what}`
   }
-  if (approval.action === 'swap') return `Approve? one swap of ${amount(approval.amount)} ${approval.symbol} (route not read yet: the dialog shows it) · ${expires}`
-  return `Approve? ${amount(approval.amount)} ${approval.symbol} · ${expires}`
 }
 
 function parseLinks(value: unknown): AgentLinks {
@@ -740,7 +800,7 @@ export function agentLines(agent: FleetAgent, now: number): AgentLines {
       state = agent.pausedBy === 'sentinel' ? 'paused by the Sentinel' : agent.pausedBy === 'owner' ? 'paused by you' : 'paused'
       break
     case 'stopped': {
-      const left = (agent.budget?.tokens ?? []).map(token => `${amount(token.allowanceLeft)} ${token.symbol}`)
+      const left = (agent.budget?.tokens ?? []).map(allowanceText)
       state = left.length > 0 ? `allowances ${left.join(' · ')}` : 'stopped'
       break
     }

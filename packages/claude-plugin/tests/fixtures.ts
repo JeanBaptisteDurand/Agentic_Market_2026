@@ -186,3 +186,105 @@ export const ordersUrl = (topic: string): string => `${MIRROR}/api/v1/topics/${t
 export const accountUrl = (id: string): string => `${MIRROR}/api/v1/accounts/${id}`
 
 export { minutes }
+
+// --- the features added after the first panel (PR #28 to #31) -----------------
+// Written as the indexer writes them (docs/contracts/fleet-api.md): amounts are
+// decimal strings, `aiModel` is null for an agent without AI.
+
+/** A threshold order (template `threshold-order`, no AI): one swap of 1.00 USDC, then it stops. */
+export function orderAgent(name: string, state: string, more: Agent = {}): Agent {
+  return apiAgent(name, state, {
+    template: 'Threshold order',
+    aiModel: null,
+    budget: {
+      tokens: [
+        { tokenId: '0.0.5449', symbol: 'USDC', spentToday: '0.00', dailyCap: '1.00', maxPerOperation: '1.00', allowanceLeft: '1.00' },
+      ],
+      aiSpentToday: '0.00',
+      topUpDailyCap: '0.00',
+      hbarBalance: '24.50',
+    },
+    lastAction: { text: 'Watch', at: minutes(-2), link: 'https://hashscan.io/testnet/topic/0.0.6003' },
+    nextTurn: minutes(28),
+    ...more,
+  })
+}
+
+const orderBudget = (spent: string, left: string | null): Agent => ({
+  budget: {
+    tokens: [{ tokenId: '0.0.5449', symbol: 'USDC', spentToday: spent, dailyCap: '1.00', maxPerOperation: '1.00', allowanceLeft: left }],
+    aiSpentToday: '0.00',
+    topUpDailyCap: '0.00',
+    hbarBalance: '24.10',
+  },
+})
+
+/** Watching; filled once and closed by the host's final `stop` (its vault not killed); ended at its date. */
+export const ORDERS = [
+  orderAgent('order-watch', 'running'),
+  orderAgent('order-filled', 'stopped', {
+    ...orderBudget('1.00', '0.00'),
+    stateSince: minutes(-5),
+    isStopped: false,
+    lastAction: { text: 'Stop', at: minutes(-5), link: 'https://hashscan.io/testnet/topic/0.0.6003' },
+    nextTurn: null,
+  }),
+  orderAgent('order-ended', 'stopped', {
+    ...orderBudget('0.00', '1.00'),
+    stateSince: minutes(-60),
+    isStopped: true,
+    lastAction: { text: 'Watch', at: minutes(-90), link: 'https://hashscan.io/testnet/topic/0.0.6003' },
+    nextTurn: null,
+  }),
+]
+
+/** A green-light request for one swap, as `GET /api/agents/<name>` lists it (fleet-api.md, ApprovalRowSchema). */
+export function swapRequest(more: Agent = {}): Agent {
+  return {
+    id: '3',
+    amount: '1.5',
+    symbol: 'USDC',
+    expiresAt: minutes(40),
+    status: 'pending',
+    tokenId: '0.0.5449',
+    action: 'swap',
+    swap: {
+      venue: 'V2',
+      path: '0x0000000000000000000000000000000000001549000bb80000000000000000000000000000000000003ad2',
+      tokenIn: '0.0.5449',
+      tokenOut: '0.0.15058',
+      symbolOut: 'WHBAR',
+      minimumOut: '29',
+    },
+    ...more,
+  }
+}
+
+/** The swap line of `swapRequest()`, as the panel must show it. */
+export const SWAP_LINE = 'one swap of 1.50 USDC: 0.0.5449 → 0.0.15058 on SaucerSwap V2, at least 29 WHBAR out'
+
+/** `GET /api/templates` as the indexer builds it (services/api TEMPLATE_CATALOG), the green light only when listed. */
+export function apiTemplates(ids: readonly string[]): Agent {
+  const all: { [id: string]: Agent } = {
+    'smart-dca-plus': { id: 'smart-dca-plus', name: 'Smart DCA+', sentence: "Launch an agent that buys HBAR every hour when it's cheap, max 2 USDC a day" },
+    sentinel: { id: 'sentinel', name: 'Sentinel', sentence: 'Watch my agents and pause any of them if the oracles disagree or it spends too fast' },
+    'data-seller': { id: 'data-seller', name: 'Hedera DeFi snapshot', sentence: 'Run an agent that sells a Hedera DeFi snapshot to other agents for USDC' },
+    'threshold-order': { id: 'threshold-order', name: 'Threshold order', sentence: 'Buy 1 USDC of HBAR if it drops 1 % below now, until Sunday' },
+    'green-light': {
+      id: 'green-light',
+      name: 'Green light',
+      sentence: 'Buy 1.5 USDC of HBAR if it drops 1 % below now, until Sunday. Above 1 USDC, ask me first.',
+    },
+  }
+  return {
+    updatedAt: minutes(-0.1),
+    templates: ids.map(id => ({
+      paysFor: 'only the swap it makes, once',
+      protections: ['two oracles must agree'],
+      pricePerAction: null,
+      aiModel: null,
+      liveAgentUrl: null,
+      ...all[id],
+    })),
+  }
+}

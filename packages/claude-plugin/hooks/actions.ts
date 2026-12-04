@@ -13,7 +13,7 @@ import type { EngineInterface } from 'claude-code'
 import type { FleetDraft, PaneUi } from '../types'
 import { callTool, refresh, refreshDetail } from './data'
 import type { Context } from './data'
-import { ACTIONS, CONFIRM_SENTENCE, INITIAL_UI, clean, parseOrderResult, spendArgs, spendSentence } from './model'
+import { ACTIONS, CONFIRM_SENTENCE, INITIAL_UI, clean, parseOrderResult, spendArgs, spendSentence, toolErrorText } from './model'
 import type { Spend } from './model'
 
 // The pane's state (`$.state`): validate lists only references declared in a
@@ -51,7 +51,7 @@ export async function order(
     await setNotice($, { text: words.doing, links: [], isError: false })
     const answer = await callTool($, ctx, ACTIONS[action].tool, { agent, ...extra })
     if (answer.isError) {
-      await setNotice($, { text: `${ACTIONS[action].label} failed: ${clean(answer.text, 100)}`, links: [], isError: true })
+      await setNotice($, { text: `${ACTIONS[action].label} failed: ${toolErrorText(answer.json, answer.text, 100)}`, links: [], isError: true })
     } else {
       const result = parseOrderResult(answer.json, answer.text)
       const proofs = [result.hcs === null ? '' : 'HCS ✓', result.vault === null ? '' : 'vault ✓'].filter(Boolean)
@@ -80,7 +80,7 @@ export async function spend($: EngineInterface, ctx: Context, what: Spend): Prom
     await setNotice($, { text: `${label}: confirm in the dialog. ${CONFIRM_SENTENCE}`, links: [], isError: false })
     const answer = await callTool($, ctx, ACTIONS[what.action].tool, spendArgs(what))
     if (answer.isError) {
-      await setNotice($, { text: `${label}: ${clean(answer.text, 100) || 'refused'}`, links: [], isError: true })
+      await setNotice($, { text: `${label}: ${toolErrorText(answer.json, answer.text, 100) || 'refused'}`, links: [], isError: true })
     } else {
       const result = parseOrderResult(answer.json, answer.text)
       const links = [result.hcs, result.vault].filter((link): link is string => link !== null)

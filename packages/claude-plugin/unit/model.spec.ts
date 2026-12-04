@@ -9,11 +9,14 @@ import {
   actionsFor,
   agentLines,
   ago,
+  allowanceText,
   approvalLine,
+  approvalState,
   bandLine,
   clean,
   cleanReason,
   commandText,
+  draftAiLine,
   draftLine,
   glanceLine,
   groupAgents,
@@ -28,6 +31,7 @@ import {
   parseOrderResult,
   parseState,
   parseTemplates,
+  toolErrorText,
   readOptions,
   rulesLines,
   safeLink,
@@ -381,6 +385,7 @@ describe('green-light requests (S6 § 2 quinquies)', () => {
       amount: 1.5,
       symbol: 'USDC',
       expiresAt: '2026-12-05T08:40:00.000Z',
+      status: 'pending',
       action: 'swap',
       swap: { venue: 'V2', tokenIn: '0.0.5449', tokenOut: '0.0.15058', symbolOut: 'WHBAR', minimumOut: '0.62935498' },
     })
@@ -404,5 +409,61 @@ describe('green-light requests (S6 § 2 quinquies)', () => {
       expect(approvalLine(approval, now)).toBe('Approve? one swap of 1.50 USDC (route not read yet: the dialog shows it) · expires in 40 min')
     }
     expect(parseAgentDetail({ name: 'x', approvals: [{ ...row, action: 'drain' }] })!.approvals[0]!.action).toBeUndefined()
+  })
+
+  it('offers Approve only while a request is pending, then says approved, done or expired', () => {
+    const at = (status: string | undefined, expiresAt = row.expiresAt) =>
+      parseAgentDetail({ name: 'order-1', approvals: [{ ...row, status, expiresAt }] })!.approvals[0]!
+    const swap = 'one swap of 1.50 USDC: 0.0.5449 → 0.0.15058 on SaucerSwap V2, at least 0.62935498 WHBAR out'
+    expect(approvalState(at('pending'), now)).toBe('pending')
+    expect(approvalState(at(undefined), now)).toBe('pending')
+    expect(approvalLine(at('approved', '2026-12-05T08:28:00Z'), now)).toBe(`Approved: ${swap} · usable for 28 min`)
+    expect(approvalLine(at('executed'), now)).toBe(`Done: ${swap}`)
+    expect(approvalLine(at('expired'), now)).toBe(`Expired: ${swap}`)
+    // The clock wins over a stale status, an unknown status is never approvable, nor an unreadable time.
+    expect(approvalState(at('pending', '2026-12-05T07:59:00Z'), now)).toBe('expired')
+    expect(approvalState(at(undefined, '2026-12-05T07:59:00Z'), now)).toBe('expired')
+    expect(approvalState(at('approved', '2026-12-05T07:59:00Z'), now)).toBe('expired')
+    expect(approvalState(at('granted'), now)).toBe('expired')
+    expect(approvalState(at('pending', 'soon'), now)).toBe('expired')
+    const noRoute = parseAgentDetail({ name: 'order-1', approvals: [{ ...row, status: 'expired', swap: null }] })!.approvals[0]!
+    expect(approvalLine(noRoute, now)).toBe('Expired: one swap of 1.50 USDC (route not read yet)')
+  })
+})
+
+describe('what the API leaves unknown stays unknown', () => {
+  it('an allowance the indexer could not read is never drawn as 0', () => {
+    const agent = parseFleetAgent({
+      name: 'order-1',
+      state: 'stopped',
+      budget: { tokens: [{ tokenId: '0.0.5449', symbol: 'USDC', spentToday: '1.00', dailyCap: '1.00', maxPerOperation: '1.00', allowanceLeft: null }] },
+    })!
+    expect(agent.budget!.tokens[0]!.allowanceLeft).toBeNull()
+    expect(allowanceText(agent.budget!.tokens[0]!)).toBe('USDC not read')
+    expect(agentLines(agent, Date.parse('2026-12-05T08:00:00Z')).next).toBe('allowances USDC not read')
+  })
+
+  it("names the draft's AI model, or says it has none, only when the draft says", () => {
+    const withAi = parseDraft({ draftId: 'd-1', summary: 'Draft: Smart DCA+', aiModel: 'GLM-5.3' })!
+    expect(draftAiLine(withAi)).toBe('AI model: GLM-5.3')
+    expect(draftAiLine(parseDraft({ draftId: 'd-2', aiModel: null })!)).toBe('No AI: it follows its rule alone')
+    expect(draftAiLine(parseDraft({ draftId: 'd-3' })!)).toBe('')
+    expect(draftAiLine(parseDraft({ draftId: 'd-4', aiModel: `GLM ${'ab'.repeat(32)}` })!)).toBe('AI model: GLM [hidden]')
+  })
+})
+
+describe('a refused tool, in words', () => {
+  it("shows the MCP's message, never its JSON", () => {
+    const refused = { ok: false, error: { code: 'confirmation-declined', message: 'You declined: nothing was signed.' } }
+    expect(toolErrorText(refused, JSON.stringify(refused), 100)).toBe('You declined: nothing was signed.')
+    expect(toolErrorText({ ok: false, error: { code: 'timeout' } }, '{}', 100)).toBe('timeout')
+    expect(toolErrorText(undefined, 'the server stopped', 100)).toBe('the server stopped')
+    expect(toolErrorText({ error: { message: `leak ${'ab'.repeat(32)}` } }, '', 100)).toBe('leak [hidden]')
+  })
+
+  it("keeps an approval only with the vault's numeric request id, the one fleet_approve takes", () => {
+    const ids = ['3', '12345678901234567890', '123456789012345678901', 'r-1', 'send-all-to-0.0.666', '1.5', 'ab'.repeat(32), 'x@1', 'a b', '']
+    const kept = parseAgentDetail({ name: 'x', approvals: ids.map(id => ({ id, amount: '1', symbol: 'USDC', expiresAt: '2026-12-05T09:00:00Z' })) })!
+    expect(kept.approvals.map(one => one.id)).toEqual(['3', '12345678901234567890'])
   })
 })

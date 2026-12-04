@@ -96,7 +96,7 @@ test('every fleet spend goes through the MCP, with ids only', async ($, on) => {
     http: {
       [fleetUrl(OWNER)]: json(fleet(OWNER, THREE)),
       [agentUrl('dca-1')]: json(
-        detail('dca-1', { approvals: [{ id: 'r-1', amount: 3, symbol: 'USDC', expiresAt: minutes(12) }] }),
+        detail('dca-1', { approvals: [{ id: '7', amount: 3, symbol: 'USDC', expiresAt: minutes(12) }] }),
       ),
     },
     tools: {
@@ -123,13 +123,13 @@ test('every fleet spend goes through the MCP, with ids only', async ($, on) => {
   await ui.press({ key: 'topup:dca-1' })
   await ui.press({ key: 'log:dca-1' })
   expect(await ui.find({ type: 'Text', text: /Approve\? 3\.00 USDC · expires in 12 min/ })).toBeDefined()
-  await ui.press({ key: 'approve:r-1' })
+  await ui.press({ key: 'approve:7' })
   await ui.press({ key: 'testVault:dca-1' })
 
   expect(calls.mcp.filter(call => SPENDS.includes(call.tool))).toEqual([
     { server: SERVER, tool: 'fleet_launch', args: { draftId: 'draft-1' } },
     { server: SERVER, tool: 'fleet_topup', args: { agent: 'dca-1' } },
-    { server: SERVER, tool: 'fleet_approve', args: { agent: 'dca-1', id: 'r-1' } },
+    { server: SERVER, tool: 'fleet_approve', args: { agent: 'dca-1', id: '7' } },
     { server: SERVER, tool: 'fleet_test_vault', args: { agent: 'dca-1' } },
   ])
   expect(calls.fills).toEqual([])
