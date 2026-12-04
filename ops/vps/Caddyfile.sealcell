@@ -66,12 +66,12 @@
 	# The demo credit: POST /faucet (the CLI's faucetUrl), GET /faucet/served, GET /faucet/health.
 	handle /faucet {
 		rewrite * /
-		reverse_proxy faucet:8788 {
+		reverse_proxy faucet:8790 {
 			import to_service
 		}
 	}
 	handle_path /faucet/* {
-		reverse_proxy faucet:8788 {
+		reverse_proxy faucet:8790 {
 			import to_service
 		}
 	}
@@ -82,15 +82,14 @@
 		file_server
 	}
 
-	# The discovery files (services/well-known --out), static; `ucp` has no extension: JSON.
-	handle /.well-known/ucp {
-		root * /srv/well-known
-		uri strip_prefix /.well-known
-		header Content-Type application/json
-		file_server
-	}
-	handle_path /.well-known/* {
-		root * /srv/well-known
+	# The discovery files, copied into the built site by web/scripts/well-known.ts at deploy time.
+	# Never the SPA fallback here: a missing file is a 404. `ucp` has no extension: JSON.
+	handle /.well-known/* {
+		root * /srv/site
+		@ucp path /.well-known/ucp
+		header @ucp Content-Type application/json
+		@skillmd path /.well-known/agent-skills/*/SKILL.md
+		header @skillmd Content-Type "text/markdown; charset=utf-8"
 		file_server
 	}
 

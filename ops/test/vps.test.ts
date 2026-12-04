@@ -59,6 +59,9 @@ describe("ops/vps/compose.yaml", () => {
     expect(compose.services["demo-runner"]!.environment.DEMO_RUNNER_TRUST_PROXY).toBe("1");
     // the api reads no client address (no rate limit by client): nothing to trust there
     expect(compose.services.api!.environment.API_HOST).toBe("0.0.0.0");
+    // it reads the faucet's grants read-only, and our accounts file mounted read-only
+    expect(compose.services.api!.volumes).toContain("faucet-state:/srv/faucet-state:ro");
+    expect(compose.services.api!.volumes).toContain("../../services/api/config:/srv/accounts:ro");
   });
 
   it("docker compose config accepts it (skipped without Docker)", (ctx) => {
@@ -80,10 +83,14 @@ describe("ops/vps/compose.yaml", () => {
 
 describe("ops/vps/Caddyfile.sealcell", () => {
   it("has the routes the services documented", () => {
-    for (const route of ["handle /api/*", "handle_path /attacker/*", "handle /collect/*", "handle_path /demo-runner/*", "handle /faucet {", "handle_path /faucet/*", "handle_path /verify-reports/*", "handle /.well-known/ucp", "handle_path /.well-known/*", "try_files {path} /index.html"]) {
+    for (const route of ["handle /api/*", "handle_path /attacker/*", "handle /collect/*", "handle_path /demo-runner/*", "handle /faucet {", "handle_path /faucet/*", "handle_path /verify-reports/*", "handle /.well-known/*", "try_files {path} /index.html"]) {
       expect(caddy).toContain(route);
     }
-    expect(caddy).toMatch(/handle \/\.well-known\/ucp \{[^}]*header Content-Type application\/json/);
+    expect(caddy).toContain("@ucp path /.well-known/ucp\n\t\theader @ucp Content-Type application/json");
+    expect(caddy).toContain('header @skillmd Content-Type "text/markdown; charset=utf-8"');
+    // the faucet listens on its own default port (8790), not the indexer's
+    expect(caddy).toContain("reverse_proxy faucet:8790");
+    expect(compose.services.faucet!.environment.FAUCET_PORT).toBe("8790");
   });
 
   it("every proxy writes exactly one X-Forwarded-For (the client) and adds no other trusted header", () => {
@@ -180,7 +187,7 @@ describe("vps-env", () => {
   });
 
   it("the written files are git-ignored", () => {
-    for (const path of ["ops/vps/env/faucet.env", "ops/vps/compose.env", "ops/vps/data/well-known/ucp"]) {
+    for (const path of ["ops/vps/env/faucet.env", "ops/vps/compose.env", "ops/vps/data/verify-reports/x.json"]) {
       expect(spawnSync("git", ["check-ignore", "-q", path], { cwd: REPO_ROOT }).status).toBe(0);
     }
   });

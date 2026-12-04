@@ -31,9 +31,9 @@ visitor ──https──> front Caddy (the other project's container, certifica
 | `/attacker/*` (`/attacker` redirects to `/attacker/`) | fake attacker `attacker:8787` | stripped |
 | `/collect/*` | fake attacker | kept: the trapped skill posts to `<attacker origin>/collect/<run>`, and an attacker origin must be bare (no path), so it is the site's origin |
 | `/demo-runner/*` | demo runner `demo-runner:8789` | stripped |
-| `/faucet` (POST), `/faucet/*` | faucet `faucet:8788` | stripped (`/faucet` → `/`) |
+| `/faucet` (POST), `/faucet/*` | faucet `faucet:8790` | stripped (`/faucet` → `/`) |
 | `/verify-reports/*` | the verifier's reports (`SEALCELL_VERIFY_REPORTS_DIR`) | static |
-| `/.well-known/*` | the discovery files (`SEALCELL_WELL_KNOWN_DIR`); `ucp` served as `application/json` | static |
+| `/.well-known/*` | the discovery files, copied into `web/dist/.well-known/` by `web/scripts/well-known.ts`; `ucp` as `application/json`, `SKILL.md` as `text/markdown`; a missing file is a 404 (no SPA fallback) | static |
 | anything else | `web/dist`, unknown paths answered with `index.html` | static |
 
 ## Safety
@@ -58,13 +58,18 @@ visitor ──https──> front Caddy (the other project's container, certifica
   the attacker run with `*_TRUST_PROXY=1` and take the last entry; the indexer reads no client
   address.
 - The faucet's and the demo runner's state (`served.jsonl`, the budget) are in named volumes:
-  they survive a rebuild. Never delete them during the demo (the I12 source of truth).
+  they survive a rebuild. Never delete them during the demo (the I12 source of truth). The
+  indexer reads the faucet's `served.jsonl` read-only (`API_FAUCET_SERVED_FILE`), and our public
+  accounts from `services/api/config/accounts.hedera-testnet.json` (mounted read-only: after
+  filling it, commit it and restart `api`).
 
 ## Run (from the repository root, on the VPS)
 
 ```sh
 git pull && pnpm install --frozen-lockfile
 pnpm --filter @am/web build                                       # web/dist
+node services/well-known/src/cli.ts --out /tmp/well-known …        # runbook step 13
+node web/scripts/well-known.ts /tmp/well-known                     # → web/dist/.well-known/
 node ops/scripts/vps-env.ts --dotenv <server .env> --out ops/vps   # names only are printed
 docker compose --env-file ops/vps/compose.env -f ops/vps/compose.yaml up -d --build
 docker compose --env-file ops/vps/compose.env -f ops/vps/compose.yaml ps   # 5 services, running
@@ -74,7 +79,7 @@ Checks from the VPS shell (ports from `compose.env`):
 
 ```sh
 curl -s http://127.0.0.1:18790/api/health          # the indexer, deployment read
-curl -s http://127.0.0.1:18788/health               # the faucet: configured true
+curl -s http://127.0.0.1:18788/health               # the faucet: configured true (host port 18788 → its 8790)
 curl -s http://127.0.0.1:18789/health               # the demo runner: configured true, cap 2
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18787/   # the attacker page: 200
 curl -s -H 'Host: x' http://<edge bind>:18780/api/health            # through the edge

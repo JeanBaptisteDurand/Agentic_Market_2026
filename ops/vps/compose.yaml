@@ -53,9 +53,15 @@ services:
       # the exact manifest bytes of our skills, as committed (I5)
       API_MANIFEST_DIRS: /srv/manifests
       API_SITE_URL: "https://${SITE_DOMAIN:?set SITE_DOMAIN in compose.env}"
+      # our public accounts (I12), committed; mounted so that a change needs a restart, not a rebuild
+      API_ACCOUNTS_FILE: /srv/accounts/accounts.hedera-testnet.json
+      # the faucet's grants, read from its own state (read-only)
+      API_FAUCET_SERVED_FILE: /srv/faucet-state/served.jsonl
     volumes:
       - ../../deployments:/app/deployments:ro
       - ../../skills:/srv/manifests:ro
+      - ../../services/api/config:/srv/accounts:ro
+      - faucet-state:/srv/faucet-state:ro
     ports: ["127.0.0.1:${SEALCELL_API_PORT:-18790}:8788"]
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8788/api/health').then(r=>process.exit(r.status<500?0:1),()=>process.exit(1))"]
@@ -82,13 +88,13 @@ services:
     env_file: [{ path: "${SEALCELL_ENV_DIR:-./env}/faucet.env", required: true }]
     environment:
       FAUCET_HOST: 0.0.0.0
-      FAUCET_PORT: "8788"
+      FAUCET_PORT: "8790"
       FAUCET_TRUST_PROXY: "1"
       FAUCET_STATE_DIR: /app/data/faucet
     volumes:
       - ../../deployments:/app/deployments:ro
       - faucet-state:/app/data/faucet
-    ports: ["127.0.0.1:${SEALCELL_FAUCET_PORT:-18788}:8788"]
+    ports: ["127.0.0.1:${SEALCELL_FAUCET_PORT:-18788}:8790"]
 
   demo-runner:
     <<: *node
@@ -121,8 +127,8 @@ services:
     tmpfs: ["/tmp:size=8m", "/data:size=8m,uid=1000,gid=1000", "/config:size=8m,uid=1000,gid=1000"]
     volumes:
       - ./Caddyfile.sealcell:/etc/caddy/Caddyfile:ro
+      # the built site; its .well-known/ is copied in by web/scripts/well-known.ts at deploy time
       - ../../web/dist:/srv/site:ro
-      - "${SEALCELL_WELL_KNOWN_DIR:-./data/well-known}:/srv/well-known:ro"
       - "${SEALCELL_VERIFY_REPORTS_DIR:-./data/verify-reports}:/srv/verify-reports:ro"
     ports: ["${SEALCELL_EDGE_BIND:-127.0.0.1}:${SEALCELL_EDGE_PORT:-18780}:8080"]
 

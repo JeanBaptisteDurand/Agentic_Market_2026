@@ -14,7 +14,7 @@ export type VpsService = (typeof VPS_SERVICES)[number];
 
 /** Per service: the names it may receive, and those it needs to do its job. */
 export const SERVICE_ENV: Record<VpsService, { names: readonly string[]; required: readonly string[] }> = {
-  api: { names: ["MIRROR_NODE_URL", "API_DEMO_OWNER", "API_REFRESH_MS"], required: ["API_DEMO_OWNER"] },
+  api: { names: ["MIRROR_NODE_URL", "API_DEMO_OWNER", "API_REFRESH_MS", "API_PREVIOUS_RECEIPT_VOTES"], required: ["API_DEMO_OWNER"] },
   attacker: {
     names: ["ATTACKER_MAX_ENTRIES", "ATTACKER_BODY_LIMIT_BYTES", "ATTACKER_MAX_VALUES", "ATTACKER_COLLECT_PER_MINUTE", "ATTACKER_COLLECT_GLOBAL_PER_MINUTE", "ATTACKER_READ_PER_MINUTE", "ATTACKER_MAX_STREAMS", "ATTACKER_MAX_STREAMS_PER_CLIENT"],
     required: [],
@@ -38,7 +38,6 @@ export const COMPOSE_ENV_NAMES = [
   "SEALCELL_ATTACKER_PORT",
   "SEALCELL_FAUCET_PORT",
   "SEALCELL_DEMO_RUNNER_PORT",
-  "SEALCELL_WELL_KNOWN_DIR",
   "SEALCELL_VERIFY_REPORTS_DIR",
 ] as const;
 
