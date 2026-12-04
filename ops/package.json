@@ -12,6 +12,7 @@
     "create-topics": "node scripts/create-topics.ts",
     "publish-skill": "node scripts/publish-skill.ts",
     "vps-env": "node scripts/vps-env.ts",
+    "register-hol": "node scripts/register-hol.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run --testTimeout=30000"
   },
