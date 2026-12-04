@@ -8,7 +8,7 @@ export type RunningFaucet = { origin: string; close: () => Promise<void> };
 
 /** Listens on `host:port` (127.0.0.1 by default: reach it through the reverse proxy). */
 export async function startFaucet(deps: Omit<FaucetAppDeps, "clientAddress"> & { host?: string; port?: number; trustProxy?: boolean }): Promise<RunningFaucet> {
-  const { host = "127.0.0.1", port = 8788, trustProxy = false, ...rest } = deps;
+  const { host = "127.0.0.1", port = 8790, trustProxy = false, ...rest } = deps;
   const app = createFaucetApp({ ...rest, clientAddress: trustProxy ? forwardedAddress : socketAddress });
   const server = createAdaptorServer({ fetch: app.fetch, hostname: host }) as Server;
   await new Promise<void>((resolve, reject) => {

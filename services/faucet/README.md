@@ -34,7 +34,7 @@ fees; the first transfer creates their hollow account) and **0.50 test USDC** (C
 | Variable | Default | Meaning |
 |---|---|---|
 | `FAUCET_HOST` | `127.0.0.1` | listen address (reach it through the reverse proxy) |
-| `FAUCET_PORT` | `8788` | listen port |
+| `FAUCET_PORT` | `8790` | listen port |
 | `FAUCET_TRUST_PROXY` | `0` | `1` behind our reverse proxy (required there, or every visitor is one client) |
 | `FAUCET_STATE_DIR` | `data/faucet` | `served.jsonl`, `limits.json`, `salt` |
 | `FAUCET_HBAR` | `1` | HBAR per grant (5 at most) |

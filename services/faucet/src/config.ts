@@ -36,7 +36,7 @@ export function loadConfig(env: Env): FaucetConfig {
   if (usdc > 2_000_000n || tinybars > 500_000_000n) throw new RangeError("FAUCET_USDC is at most 2 and FAUCET_HBAR at most 5 per grant");
   return {
     host: env.FAUCET_HOST?.trim() || "127.0.0.1",
-    port: int(env, "FAUCET_PORT", 8788, 0, 65_535),
+    port: int(env, "FAUCET_PORT", 8790, 0, 65_535),
     trustProxy: env.FAUCET_TRUST_PROXY === "1" || env.FAUCET_TRUST_PROXY === "true",
     stateDir: env.FAUCET_STATE_DIR?.trim() || "data/faucet",
     mirrorNodeUrl: env.MIRROR_NODE_URL?.trim() || "https://testnet.mirrornode.hedera.com",

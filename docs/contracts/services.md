@@ -10,7 +10,7 @@ Each service's README has its settings; this page has what crosses a lane.
 | Path on the site's origin | Service | Default listen |
 |---|---|---|
 | `/demo-runner/*` | `services/demo-runner` | `127.0.0.1:8789` |
-| `/faucet` (or the URL the CLI is given as `faucetUrl`) | `services/faucet` | `127.0.0.1:8788` |
+| `/faucet` (or the URL the CLI is given as `faucetUrl`) | `services/faucet` | `127.0.0.1:8790` |
 | `/attacker/*` | `services/attacker` (unchanged) | `127.0.0.1:8787` |
 | `/.well-known/*` | static files written by `services/well-known` at deploy time | |
 | `/verify-reports/*` | static files written by `services/verifier` (`--out`) | |
@@ -67,13 +67,15 @@ went through). Count both as "funded by us".
 
 ## I12: accounts to list in `services/api/config/accounts.hedera-testnet.json`
 
-Public ids only, filled at deploy time (no id is invented here):
+Public ids only, filled at deploy time (no id is invented here). Every key must be present (the
+indexer ignores a file that misses one, and then shows no external figure); the full list and its
+meaning are in `services/api/config/accounts.hedera-testnet.example.json`. For the demo services:
 
 | Key | Entry |
 |---|---|
 | `faucet` | the value of `FAUCET_ACCOUNT_ID` |
 | `demoRunner` | the value of `DEMO_RUNNER_ACCOUNT_ID` |
-| `platform` | the verifier's account (`VERIFIER_ACCOUNT_ID`), if it ever pays anything |
+| `verifier` | the value of `VERIFIER_ACCOUNT_ID` (list it even if it is the platform's account) |
 
 ## Verifier
 
