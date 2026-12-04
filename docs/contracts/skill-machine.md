@@ -115,10 +115,11 @@ video-cut's values (tests: `packages/cli/test/timeoutChain.test.ts` reads the re
 | 4 | the plan purchase (video-cut) | `PLAN_BUDGET_MS` (`enclave/skill-base/src/budget.ts`), then the fallback plan | 30 s |
 | 5 | the gate's worst case | `workBudgetMs` = every run's 3, plus 4, plus `GATE_STEPS_MS` (2 s) | 232.2 s |
 | 6 | the kit's request limit | `requestTimeoutMs`, counted **from the body's receipt** (the payment's verification, the payer's look-up and the work all fit in it) ≥ 5; a call that waited for the worker starts only while the time the kit still gives it (6, or 7 when sooner) ≥ 5, else inner `503 busy`, not charged | 240 s |
-| 7 | the payment's window on Hedera | the payer's transfer is valid ≈ 112 to 117 s from its signature (`@x402/hedera` 2.33.0 signs with the SDK's defaults); the kit stops the work `SETTLEMENT_MARGIN_MS` (15 s) before it: inner `504`, not charged | **≈ 97 s, under 5: see below** |
+| 7 | the payment's window on Hedera | the payer's transfer is valid ≈ 112 to 117 s from its signature (`@x402/hedera` 2.33.0 signs with the SDK's defaults); the kit stops the work `SETTLEMENT_MARGIN_MS` (15 s) before it: inner `504`, not charged | **≈ 97 s, under 5**, for a call paid per call; `skill_run` pays with a prepaid credit (11), which has no such window: see below |
 | 8 | the settlement | one facilitator call, `FACILITATOR_TIMEOUT_MS` (30 s), after 6 | 270 s after the body |
 | 9 | the client, once the body is sent | `SKILL_RUN_TIMEOUT_MS` (295 s; `skill_run` waits that plus two uploads at the machines' least pace, 10 s + 256 KiB/s each) and Node's fetch (300 s for the headers, counted after the body) | 295 s |
 | 10 | the answer's download | `skill_run` gives it its own time once the headers are in (its size at the least pace): a settled answer is never cut by the wait for the work | |
+| 11 | the credit's purchase (since 4/12) | `POST /v1/credits` in the clear, x402 at the registered price, before the upload; no work, so it settles at once, well inside its own payment window (`enclave/skill-base/src/credit.ts`) | ≈ 1 s |
 
 **The queue's margin, per skill** (a call that waited for the worker is served only while the
 time left covers 5; tested: a skill with `maxWaiting` > 0 keeps at least 30 s of queue, inside both
@@ -136,12 +137,13 @@ site and its services; the demo runner answers `202` and is polled), which sets 
 passed through to the machine) are not in its public documentation `[À VÉRIFIER]`; a call held
 for 4 to 5 minutes without a byte back must be tried once on the testnet before the video.
 
-**The known gap (7):** one x402 transfer cannot pay a call longer than ≈ 97 s of work (less the
-second upload). video-cut's worst case is 232 s, and a real render on a slow machine may pass 97 s:
-such a call is cut at its payment's window (inner `504`, not charged, the plan bought for it lost).
-Closing it needs a prepaid credit for skills (as the gateway's `POST /v1/credits`: paid before the
-upload, consumed only by a successful call) or a payment that stays valid longer. A skill whose
-`workBudgetMs` passes the window is listed by name in the chain test.
+**The gap of 7, closed on 4/12 by the prepaid credit (11):** one x402 transfer cannot pay a call
+longer than ≈ 97 s of work (less the second upload), and video-cut's worst case is 232 s. So
+`skill_run` first buys one call, prepaid (`docs/contracts/enclave-api.md`, "Prepaid skill credit"):
+the sealed `/run` then carries no transfer, only the credit's token, and has the skill's whole
+request limit (6); the credit is consumed only by a charged answer and given back otherwise. A
+machine that sells no credit (an older image: `404`) is still paid per call, and the gap stays for
+it. A skill whose `workBudgetMs` passes the window is listed by name in the chain test.
 
 ## 3. `POST /run` (sealed, x402)
 

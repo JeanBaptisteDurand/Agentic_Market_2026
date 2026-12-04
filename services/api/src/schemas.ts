@@ -306,7 +306,7 @@ export const LedgerAgentSchema = z.object({
   /** Revenue minus USDC costs, in USDC (HBAR fees and off-chain costs are shown apart, never converted). */
   netUsdc: SignedAmountSchema,
   lines: z.number().int().min(0),
-  /** Its `revenue` lines: one per paid call. */
+  /** Its `revenue` lines that count: one per paid call (a line the settlement audit refused, or has not read yet, is not one). */
   sales: z.number().int().min(0),
   /** The data seller's price and state (see `ServiceStateSchema`); null for the other agents. */
   service: ServiceStateSchema.nullable(),
@@ -429,6 +429,7 @@ export const SkillListItemSchema = z.object({
   statusLink: HashscanUrlSchema.nullable(),
   machine: SkillMachineSchema.nullable(),
   report: SkillReportSchema.nullable(),
+  /** Its receipts that count (their settlement verified, or not audited): a refused or pending line is in `recentReceipts`, never here. */
   receipts: z.object({ count: z.number().int().min(0), revenue: TokenAmountSchema }),
   /** USDC the skill's machine paid to its creator (the creator's share, from its ledger). */
   creatorEarnings: TokenAmountSchema,
@@ -463,7 +464,7 @@ export const SkillDetailSchema = SkillListItemSchema.extend({
   /** The manifest, parsed from the exact bytes (creator text: show it as text only). */
   manifest: z.record(z.string(), z.unknown()).nullable(),
   ledgerTopic: EntityIdSchema.nullable(),
-  /** The newest revenue lines of its ledger: one per receipt. */
+  /** The newest revenue lines of its ledger: one per receipt, each with its `settlement` (a refused or pending one is shown, never counted). */
   recentReceipts: z.array(LedgerRowSchema).max(50),
   versions: z
     .array(

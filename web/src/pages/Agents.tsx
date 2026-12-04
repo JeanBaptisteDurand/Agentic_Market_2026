@@ -357,21 +357,39 @@ export function ChangeText({ line }: { line: LedgerLine }) {
   );
 }
 
+/** A revenue line the indexer's settlement audit did not count: refused (with its reason) or pending; null when it counts (or is not audited). */
+export function uncounted(line: Pick<LedgerLine, "settlement">): { tone: Tone; text: string } | null {
+  const s = line.settlement;
+  if (!s || s.status === "verified") return null;
+  // the reason is the indexer's own words: shown as text only
+  if (s.status === "refused") return { tone: "refused", text: `not counted: ${s.reason ?? "its payment is not shown on the mirror node"}` };
+  return { tone: "caution", text: "not counted yet: not read on the mirror node yet" };
+}
+
+/** The audit's word on a revenue line the totals leave out (nothing for a counted line). */
+export function SettlementNote({ line }: { line: Pick<LedgerLine, "settlement"> }) {
+  const note = uncounted(line);
+  return note ? <Badge tone={note.tone}>{note.text}</Badge> : null;
+}
+
 /** One line of a sealed agent's books. */
 export function LedgerLineItem({ line: l }: { line: LedgerLine }) {
+  // a revenue line the audit refused or has not read yet is shown, never as money counted
+  const left = uncounted(l) !== null;
   return (
     <li className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2 text-[0.95rem]">
       {l.kind === "service-change" ? (
         <ChangeText line={l} />
       ) : (
         <>
-          <span className="tabular font-semibold">
+          <span className={`tabular font-semibold ${left ? "text-muted line-through" : ""}`}>
             {l.kind === "revenue" ? "+" : "−"}
             {l.amount} {l.asset}
           </span>
           <span>{KIND[l.kind]}</span>
         </>
       )}
+      <SettlementNote line={l} />
       {l.payerClass ? <Badge tone={CLASS[l.payerClass].tone}>{CLASS[l.payerClass].label}</Badge> : null}
       {l.counterparty ? <Id value={l.counterparty} href={hashscanAccountUrl(l.counterparty)} /> : null}
       {l.vendor ? <span className="text-muted">to {l.vendor}, declared</span> : null}

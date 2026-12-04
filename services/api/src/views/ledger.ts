@@ -161,7 +161,8 @@ export function buildLedgers(sealed: readonly SealedAgentInput[], rules: PayerRu
     // Money kinds only: a service-change line's amount is a price, never added to anything.
     const sum = (kind: (typeof LEDGER_MONEY_KINDS)[number]) => mine.filter((p) => p.line.kind === kind).reduce((n, p) => n + BigInt(p.line.amount), 0n);
     const usdcCost = sum("usdc-cost");
-    const sales = mine.filter((p) => p.line.kind === "revenue");
+    // a sale counts as its revenue does: a refused or pending line is listed, never counted
+    const sales = mine.filter((p) => p.line.kind === "revenue" && (verdictOf(p)?.status ?? "verified") === "verified");
     return {
       ledgerTopic: s.ledgerTopic,
       ledgerLink: hashscanTopicUrl(s.ledgerTopic),
@@ -184,7 +185,8 @@ export function buildLedgers(sealed: readonly SealedAgentInput[], rules: PayerRu
       netUsdc: fmtSignedAmount(revenue.total - usdcCost, USDC_DECIMALS),
       lines: mine.length,
       sales: sales.length,
-      service: serviceState(s.machine.role, mine),
+      // a refused or pending sale never sets the price shown (its fallback when no change was written)
+      service: serviceState(s.machine.role, mine.filter((p) => p.line.kind !== "revenue" || (verdictOf(p)?.status ?? "verified") === "verified")),
       invalidMessages: invalid.get(s.ledgerTopic) ?? 0,
     };
   });

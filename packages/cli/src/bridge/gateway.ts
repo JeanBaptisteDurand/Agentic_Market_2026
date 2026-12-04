@@ -10,6 +10,10 @@
  *   the per-call cap (GLM-5.3's 0.50 under the default 0.20); the request sealed to the admitted key, the answer opened,
  *   its receipt checked and kept, the counters updated.
  * No silent fallback: when the gateway refuses or fails, the client gets a clear error.
+ * An answer lost on the way (a network error once the sealed body was sent, or a `200` whose body
+ * breaks during its download) is asked for once more with the very same sealed bytes and no
+ * payment header: the gateway keeps a charged answer a few minutes for exactly those bytes and
+ * charges nothing again; a `402` then is never paid (docs/contracts/enclave-api.md).
  */
 import {
   AI_PACK_UNITS,
@@ -38,7 +42,7 @@ import {
   type ModelCheck,
   type VerifiedMachine,
 } from "../machine.ts";
-import { PaymentRefusedError, type X402Payer } from "../payments.ts";
+import { PaymentRefusedError, type PaymentRecord, type X402Payer } from "../payments.ts";
 import { readTextIfExists, writeAtomic } from "../secureFile.ts";
 import { SEALED_PATH, checkReceipt, openInner, sealInner, type ReceiptCheck, type SealedMessage } from "../sealed.ts";
 
@@ -242,6 +246,18 @@ async function outerReason(response: Response): Promise<string | null> {
   const body = (await response.json().catch(() => null)) as { error?: unknown } | null;
   return body !== null && typeof body.error === "string" ? body.error.slice(0, 300) : null;
 }
+
+/**
+ * The gateway's replay refusal (`400`, "this sealed request was already served"): these very bytes
+ * were answered once and that answer is no longer kept (its few minutes ran out, the cache was
+ * full, or the answer was too large to keep). Reads the body: call it on a `400` only.
+ */
+async function alreadyServed(response: Response): Promise<boolean> {
+  return response.status === 400 && /already served/.test((await outerReason(response)) ?? "");
+}
+
+/** The one resend a call may make of its sealed bytes, and the status the gateway gave it (null: none yet, or no answer). */
+type Resend = { done: boolean; status: number | null };
 
 export function createGatewayClient(deps: GatewayDeps): GatewayClient {
   const now = deps.now ?? (() => Date.now());
@@ -459,37 +475,65 @@ export function createGatewayClient(deps: GatewayDeps): GatewayClient {
           throw new BridgeError(500, "size-mismatch", "the sealed request's size differs from the one priced; nothing was sent");
         }
         await deps.leaks.recordEncrypted(machine, message.plaintext.length).catch(notSent);
+        // One resend at most for this call, of these very bytes (docs/contracts/enclave-api.md, "A charged answer lost on the way").
+        const resend: Resend = { done: false, status: null };
         let response: Response;
         try {
-          response = await deps.fetch(`${deps.gatewayUrl}${SEALED_PATH}`, {
-            method: "POST",
-            headers: { "content-type": "application/octet-stream" },
-            body: message.sealed.message,
-            ...(signal ? { signal } : {}),
-          });
+          response = await postSealed(message.sealed.message, signal);
         } catch {
-          // not sent, or cut before the answer (the client hung up): the gateway serves nothing it
-          // cannot deliver and keeps the unit (the kit's caller-gone rule); it comes back here too
-          await credits.giveBack(credit.token, units);
-          throw new BridgeError(502, "gateway-unreachable", "the gateway did not answer; no other provider is tried");
+          if (signal?.aborted) {
+            // the client hung up: the gateway serves nothing it cannot deliver and keeps the unit
+            // (the kit's caller-gone rule), so nothing is sent again and the unit comes back
+            await credits.giveBack(credit.token, units);
+            throw new BridgeError(502, "gateway-unreachable", "the gateway did not answer; no other provider is tried");
+          }
+          // A network error once the bytes may have left: the very same bytes once more, with the
+          // same credit token inside (nothing more is paid). The gateway serves its kept answer, or
+          // the call it is still serving, or, if the first copy never reached it, serves it now.
+          resend.done = true;
+          try {
+            response = await postSealed(message.sealed.message, signal);
+          } catch {
+            await credits.giveBack(credit.token, units);
+            throw new BridgeError(502, "gateway-unreachable", "the gateway did not answer, also when the same sealed request was sent again (nothing more was paid); no other provider is tried");
+          }
         }
         if (response.status === 402) {
           // The pack is spent, too small for this call, or refused: drop it and try once more (one new pack at most).
           await credits.drop(credit.token);
+          const reason = response.headers.get("x-credit-refused");
+          // never after a resend: what was sent again is never paid again (no new pack, no new bytes)
+          if (resend.done) throw new BridgeError(402, "credit-refused", `the gateway refused the credit pack when the same sealed request was sent again after a network error${reason ? ` (${reason})` : ""}; nothing more is paid; retry`);
           refused += 1;
           if (refused >= 2) {
-            const reason = response.headers.get("x-credit-refused");
             throw new BridgeError(402, "credit-refused", `the gateway refused ${refused} credit packs for this call${reason ? ` (${reason})` : ""}; nothing more is paid`);
           }
           continue;
         }
         if (response.status !== 200) {
+          if (resend.done && (await alreadyServed(response))) {
+            // the first copy reached the gateway and was answered (charged, unless it was an error
+            // answer), then the line broke, and that answer is no longer kept: its units stay spent
+            await credits.used(credit.token, units);
+            throw new BridgeError(502, "answer-lost", "the gateway answered this request, then the line broke, and it no longer keeps that answer (a charged answer is kept a few minutes): its units stay spent; nothing more was paid; retry");
+          }
           await credits.giveBack(credit.token, units);
           throw await outerError(response);
         }
+        const answer = await readAnswer(response, message.sealed.message, resend, signal);
+        if (answer === null) {
+          if (resend.status === 402) {
+            // the resend found the pack spent or refused: drop it (a 200 was served: nothing comes back)
+            await credits.drop(credit.token);
+          } else {
+            // a 200 is a served (charged) call: its units stay spent
+            await credits.used(credit.token, units);
+          }
+          throw new BridgeError(502, "gateway-error", "the gateway's answer broke off on the way and could not be fetched again (its units stay spent; nothing more was paid); no other provider is tried");
+        }
         let opened;
         try {
-          opened = await openInner(message, new Uint8Array(await response.arrayBuffer()));
+          opened = await openInner(message, answer);
         } catch (error) {
           // served or not, we cannot tell: the units stay spent
           await credits.used(credit.token, units);
@@ -506,6 +550,45 @@ export function createGatewayClient(deps: GatewayDeps): GatewayClient {
       }
     },
   };
+
+  /** POSTs sealed bytes to the gateway, as they are, with no payment header. */
+  function postSealed(bytes: Uint8Array, signal?: AbortSignal): Promise<Response> {
+    return deps.fetch(`${deps.gatewayUrl}${SEALED_PATH}`, {
+      method: "POST",
+      headers: { "content-type": "application/octet-stream" },
+      body: bytes as Uint8Array<ArrayBuffer>,
+      ...(signal ? { signal } : {}),
+    });
+  }
+
+  /**
+   * Reads a `200` answer's body. When the line breaks during the download (a charged answer), the
+   * very same sealed bytes are sent once more, with no payment, unless the local client hung up or
+   * this call already sent them again: the gateway keeps a charged answer a few minutes for
+   * exactly those bytes and serves it again with nothing charged (docs/contracts/enclave-api.md,
+   * "A charged answer lost on the way"). Anything but a `200` then (a `400`: no longer kept; a
+   * `402`: the credit pack is spent or refused) is never paid; its status is left in
+   * `resend.status`. Null when the answer could not be read.
+   */
+  async function readAnswer(response: Response, bytes: Uint8Array, resend: Resend, signal?: AbortSignal): Promise<Uint8Array | null> {
+    try {
+      return new Uint8Array(await response.arrayBuffer());
+    } catch {
+      if (signal?.aborted || resend.done) return null;
+      resend.done = true;
+      const again = await postSealed(bytes, signal).catch(() => null);
+      if (again === null) return null;
+      resend.status = again.status;
+      if (again.status !== 200) {
+        await again.body?.cancel().catch(() => {});
+        return null;
+      }
+      return await again.arrayBuffer().then(
+        (buffer) => new Uint8Array(buffer),
+        () => null,
+      );
+    }
+  }
 
   /** The outer error of the gateway (the envelope: busy, I2, budget spent, too large, other) as a bridge error. */
   async function outerError(response: Response): Promise<BridgeError> {
@@ -552,7 +635,9 @@ export function createGatewayClient(deps: GatewayDeps): GatewayClient {
     if (message.sealed.message.length > AI_SEALED_MAX_BYTES) throw new BridgeError(413, "request-too-large", `the sealed request is larger than ${AI_SEALED_MAX_BYTES} bytes; nothing was sent`);
     const { price } = checkCap(message.sealed.message.length);
     await deps.leaks.recordEncrypted(machine, message.plaintext.length);
-    let paid;
+    // One resend at most for this call, of these very bytes and never with a payment (docs/contracts/enclave-api.md, "A charged answer lost on the way").
+    const resend: Resend = { done: false, status: null };
+    let paid: { response: Response; payment: PaymentRecord | null };
     try {
       paid = await handle.payer.fetchPaying(
         `${deps.gatewayUrl}${SEALED_PATH}`,
@@ -560,17 +645,44 @@ export function createGatewayClient(deps: GatewayDeps): GatewayClient {
         { role: "inference", agentId: machine.agentId, payee: machine.address, exactAmount: price, exactAmountSource: `of this request's size (${formatMegabytes(message.sealed.message.length)})` },
       );
     } catch (error) {
-      if (error instanceof PaymentRefusedError) throw new BridgeError(402, error.code, error.message);
-      throw new BridgeError(502, "gateway-unreachable", `the gateway did not answer the ${path} request; no other provider is tried`);
+      // A network error after the payment was signed and sent with the sealed bytes (the client
+      // still there): the very same bytes once more, with no payment header. The gateway answers
+      // its kept charged answer (or the call it is still serving), with its PAYMENT-RESPONSE, and
+      // charges nothing again. Anything else is never paid: the payment stays counted (it may have settled).
+      if (error instanceof PaymentRefusedError && error.unconfirmed !== null && !signal?.aborted) {
+        resend.done = true;
+        const again = await postSealed(message.sealed.message, signal).catch(() => null);
+        const unconfirmed = `the payment of ${usdc(error.unconfirmed.amount)} USDC was signed and sent, then the line broke`;
+        if (again === null) {
+          throw new BridgeError(502, "gateway-unreachable", `${unconfirmed}, and the same sealed request sent again (with no payment) got no answer either: nothing more was paid; the payment stays counted today (check the payer's transfers on HashScan); no other provider is tried`);
+        }
+        if (again.status === 402) {
+          await again.body?.cancel().catch(() => {});
+          throw new BridgeError(502, "payment-unconfirmed", `${unconfirmed}, and the gateway keeps no charged answer for the same sealed request (it asks for a payment again, which is never made): nothing more was paid; the payment stays counted today (check the payer's transfers on HashScan); retry`);
+        }
+        if (await alreadyServed(again)) {
+          throw new BridgeError(502, "answer-lost", `${unconfirmed}; the gateway answered this request, and it no longer keeps that answer (a charged answer is kept a few minutes): the payment was made and stays counted today (check the payer's transfers on HashScan); nothing more was paid; retry`);
+        }
+        if (again.status !== 200) throw await outerError(again);
+        // a kept answer is a charged one: the payment stays counted (it is never released)
+        paid = { response: again, payment: null };
+      } else {
+        if (error instanceof PaymentRefusedError) throw new BridgeError(402, error.code, error.message);
+        throw new BridgeError(502, "gateway-unreachable", `the gateway did not answer the ${path} request; no other provider is tried`);
+      }
     }
     const response = paid.response;
     if (response.status !== 200) {
       if (paid.payment) await handle.payer.releaseUnsettled(paid.payment);
       throw await outerError(response);
     }
+    const answer = await readAnswer(response, message.sealed.message, resend, signal);
+    if (answer === null) {
+      throw new BridgeError(502, "gateway-error", "the gateway's answer broke off on the way and could not be fetched again (it was paid: check the payer's transfers on HashScan; nothing more was paid); no other provider is tried");
+    }
     let opened;
     try {
-      opened = await openInner(message, new Uint8Array(await response.arrayBuffer()));
+      opened = await openInner(message, answer);
     } catch (error) {
       throw new BridgeError(502, "gateway-error", error instanceof Error ? error.message : "the gateway's answer cannot be read");
     }

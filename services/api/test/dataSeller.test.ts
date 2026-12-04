@@ -226,6 +226,19 @@ describe("the data seller's machine and books", () => {
     expect(seller.service).toEqual({ price: "0.02", since: new Date(1796430000 * 1000).toISOString(), stopped: false, changes: 0 });
   });
 
+  it("never takes the price of a newer sale the settlement audit refused or has not read yet", async () => {
+    const s = await withSeller({ books: false });
+    s.world.mirror.addMessage(SELLER_LEDGER, line("revenue", "20000", "USDC", BUYER, tx(BUYER, 1796430000), 1796430000), ts(1796430001), SELLER_ID);
+    s.world.mirror.addMessage(SELLER_LEDGER, line("revenue", "30000", "USDC", BUYER, tx(BUYER, 1796430100), 1796430100), ts(1796430101), SELLER_ID);
+    s.world.mirror.addMessage(SELLER_LEDGER, line("revenue", "40000", "USDC", BUYER, tx(BUYER, 1796430200), 1796430200), ts(1796430201), SELLER_ID);
+    s.world.mirror.setSettlement(tx(BUYER, 1796430100), { credits: [{ account: "0.0.9999999", amount: 30_000n }] });
+    s.world.mirror.dropSettlement(tx(BUYER, 1796430200));
+    await s.indexer.refresh();
+    const seller = (await ledger(s, "?agent=data-seller")).agents[0]!;
+    // before the fix: 0.04, the price of a sale the mirror node does not show
+    expect(seller.service).toEqual({ price: "0.02", since: new Date(1796430000 * 1000).toISOString(), stopped: false, changes: 0 });
+  });
+
   it("never mixes a skill whose id is `data-seller` or `gateway` with our own agents' books", async () => {
     const s = await start({
       prepare: (w) => {

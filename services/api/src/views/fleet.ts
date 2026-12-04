@@ -1036,7 +1036,11 @@ export function buildTemplates(
     // The price an agent of this template last paid the gateway for one AI decision (the green
     // light pays for nothing of its own: its agents' AI decisions are their template's).
     const accounts = new Set(mine.map((r) => r.row.account));
-    const paid = id === GREEN_LIGHT ? undefined : input.gatewayRows.find((g) => g.kind === "revenue" && g.counterparty !== null && accounts.has(g.counterparty));
+    // Only a counted line sets it: a refused or pending settlement is no price paid.
+    const paid =
+      id === GREEN_LIGHT
+        ? undefined
+        : input.gatewayRows.find((g) => g.kind === "revenue" && g.counterparty !== null && accounts.has(g.counterparty) && (g.settlement?.status ?? "verified") === "verified");
     const pricePerAction = paid ? paid.amount : entry.listPrice;
     templates.push({
       id,

@@ -3,6 +3,7 @@ import { hashscanAccountUrl, hashscanTopicUrl } from "@am/sdk";
 import type { SkillDetail } from "@am/api/schemas";
 import { Badge, CodeBlock, CopyButton, ExternalLink, Facts, Freshness, Gate, Hash, HashscanLink, Id, Notice, PageTitle, Section, SplitBar, When } from "../components/ui.tsx";
 import { Seal } from "../components/Seal.tsx";
+import { SettlementNote, uncounted } from "./Agents.tsx";
 import { SITE, cliCommand } from "../config.ts";
 import { useApi, usePolled } from "../hooks.ts";
 import { plural } from "../lib/format.ts";
@@ -139,7 +140,8 @@ export function SkillView({ skill: s }: { skill: SkillDetail }) {
         <ul className="m-0 list-none divide-y divide-rule p-0">
           {s.recentReceipts.map((r) => (
             <li key={`${r.ledgerTopic}-${r.sequence}`} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2">
-              <span className="tabular font-semibold">{r.amount} USDC</span>
+              <span className={`tabular font-semibold ${uncounted(r) ? "text-muted line-through" : ""}`}>{r.amount} USDC</span>
+              <SettlementNote line={r} />
               {r.counterparty ? (
                 <span>
                   from <Id value={r.counterparty} href={hashscanAccountUrl(r.counterparty)} />

@@ -173,8 +173,9 @@ connection dropped during the work (the client's network error), the call still 
 retry gets the answer, with no hang-up counted. If the first call ends with no sealed answer at all
 (its caller had gone before the retry came, a refusal in the clear), the retry is served as a new
 call. An answer that was not charged (an error, a free route) is not kept: its bytes get the `400`
-replay as before (the client seals a new request). `skill_run` sends the same bytes once more after
-a network error before the answer, and after a `200` whose body broke off during its download.
+replay as before (the client seals a new request). `skill_run` and the bridge send the same bytes once
+more (with no payment header) after a network error before the answer, and after a `200` whose body
+broke off during its download; a `402` then is never paid.
 
 After a charged call (a settled x402 payment, or a prepaid credit consumed; and the receipt and
 its revenue line), the kit calls the route's `settled(request, { payer, amount, transaction,

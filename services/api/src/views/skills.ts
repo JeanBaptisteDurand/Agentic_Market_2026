@@ -137,6 +137,8 @@ export function buildSkills(input: SkillsInput): SkillsBuild {
     const machine = pickMachine(input.machines, id);
     const rows = machine?.ledgerTopic ? (input.rowsByTopic.get(machine.ledgerTopic) ?? []) : [];
     const receiptRows = rows.filter((r) => r.kind === "revenue");
+    // the receipts counted: a line the settlement audit refused, or has not read yet, is listed, never counted
+    const counted = receiptRows.filter((r) => (r.settlement?.status ?? "verified") === "verified");
     const creatorAccount = input.creatorAccounts.get(latest.creator) ?? null;
     const earnings = creatorAccount
       ? rows.filter((r) => r.kind === "usdc-cost" && r.counterparty === creatorAccount).reduce((n, r) => n + units(r.amount), 0n)
@@ -179,7 +181,7 @@ export function buildSkills(input: SkillsInput): SkillsBuild {
                 : null,
           }
         : null,
-      receipts: { count: receiptRows.length, revenue: fmtAmount(receiptRows.reduce((n, r) => n + units(r.amount), 0n), USDC_DECIMALS) },
+      receipts: { count: counted.length, revenue: fmtAmount(counted.reduce((n, r) => n + units(r.amount), 0n), USDC_DECIMALS) },
       creatorEarnings: fmtAmount(earnings, USDC_DECIMALS),
       votes: { ...votesOf(input.voteEvents, id, latest), replacedDeployments: input.replacedVoteDeployments ?? 0 },
       manifestAvailable: bytes !== undefined,

@@ -699,10 +699,17 @@ hops; never past the grant; an outsider's own money stays external).
    (`POST /v1/credits`) or a skill credit bought, whose token is lost on the way, is not served again
    (the payer's wallet counts it as spent, the transfer is on HashScan). A skill credit lost that way
    is at most one call's price; a gateway pack ten units.
-4. **The bridge does not retry a lost answer yet.** HP4's machine side serves it again; `skill_run`
-   retries once; the bridge (another lane) does not, so a coding session whose answer is lost during
-   its settlement still pays for it. Exact fix: on a network error after the body was sent, send the
-   same sealed bytes once more (`packages/cli/src/bridge/gateway.ts`).
+4. **The bridge retries a lost answer (fixed 4/12, lane polish7).** After a network error once the
+   sealed body was sent, or a `200` whose body breaks during its download, the bridge sends the very
+   same sealed bytes once more, with no payment header (a credit pack's token is inside the bytes,
+   unchanged), and opens the kept answer; once per call, never after the local client hung up, and a
+   `402` on the resend is never paid (no new pack, no new payment, a clear error; a signed x402
+   payment stays counted; on the credit path the pack is dropped, after a network error or a
+   broken body alike). A `400` "already served" on the resend (the gateway charged the first copy
+   but no longer keeps its answer: its few minutes ran out, or it was too large to keep) keeps the
+   pack's units spent, as the gateway does, and says so (`answer-lost`: the answer was charged,
+   nothing more was paid; on the x402 path, the payment was made). Tests:
+   `packages/cli/test/bridgeRetry.test.ts` (12, the real gateway).
 5. **The settlement audit trusts the mirror node** (a public read; anyone can redo it), and counts a
    line `pending` until it is read: the site's revenue lags a refresh or two behind the machines
    (longer after a restart with a large backlog, 100 look-ups a refresh). A lying facilitator may
