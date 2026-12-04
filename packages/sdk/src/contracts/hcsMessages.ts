@@ -231,6 +231,12 @@ export const BornMessageSchema = journal("born", {
   turnSeconds: z.number().int().min(10).max(7 * 86_400),
   certificate: SignedBirthCertificateSchema,
   erc8004AgentId: z.string().regex(/^(0|[1-9]\d{0,77})$/).nullable(),
+  /**
+   * Optional (added later; older messages lack it): `orders-<agent>`, the topic the agent reads its
+   * owner's orders on. The fleet host writes it in every `born`, so a reader (the indexer) does not
+   * have to guess it (the Sentinel has no vault, hence no `set-rules` that would name it).
+   */
+  ordersTopic: EntityIdSchema.optional(),
 });
 
 /** A turn's decision. With an AI decision, `aiModel` names the model (shown as "AI decision (…)"). */

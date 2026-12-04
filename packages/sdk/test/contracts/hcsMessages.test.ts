@@ -72,6 +72,9 @@ describe("journal-<agent>", () => {
       erc8004AgentId: "212",
     };
     expect(JournalMessageSchema.safeParse(born).success).toBe(true);
+    // `ordersTopic` is optional: with it (the fleet host writes it now), or without (older messages).
+    expect(JournalMessageSchema.safeParse({ ...born, ordersTopic: "0.0.7019504" }).success).toBe(true);
+    expect(JournalMessageSchema.safeParse({ ...born, ordersTopic: "7019504" }).success).toBe(false);
   });
 
   const decision = {

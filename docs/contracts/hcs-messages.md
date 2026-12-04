@@ -200,7 +200,7 @@ data (80 characters at most, filtered), which the panel shows when the indexer i
 
 | `type` | Fields | Meaning |
 |---|---|---|
-| `born` | `name`, `template` (id), `aiModel` (model id or null), `turnSeconds`, `certificate` (signed birth certificate, receipts.md), `erc8004AgentId` | always first; it completes the agent's account |
+| `born` | `name`, `template` (id), `aiModel` (model id or null), `turnSeconds`, `certificate` (signed birth certificate, receipts.md), `erc8004AgentId`, `ordersTopic` (optional, `0.0.x`: the agent's `orders-<agent>`; the fleet host writes it in every `born`, older messages lack it) | always first; it completes the agent's account |
 | `decision` | `turn`, `decision` (a short verb: `buy`, `skip`), `amount`, `tokenId`, `venue` (`saucerswap-v1`, `saucerswap-v2`), `reason` (filtered), `aiModel` (shown as "AI decision (…)"), `aiReceiptHash` (the gateway receipt), `data` (numbers as short tokens: prices, quotes, gaps; no prose) | a turn's decision |
 | `action` | `op` (`swap`, `pay`, `top-up`, `pause`, `unpause`, `kill`, `request-large`), `txId`, `amountIn`, `tokenIn`, `amountOut`, `tokenOut`, `venue`, `target` (the Sentinel's paused agent) | a transaction made |
 | `refusal` | `op`, `txId` (the reverted transaction, or null), `refusedBy` (`vault`, `allowance`, `host`), `reason`, `test`, `amount`, `tokenId` | a refused spend; the demo's is `test: true` |

@@ -437,6 +437,7 @@ export function createFleetHost(options: FleetHostOptions) {
       turnSeconds: record.turnSeconds,
       certificate: record.certificate,
       erc8004AgentId: record.erc8004AgentId,
+      ordersTopic: record.ordersTopic,
       text: storedText(`Born in the fleet host${record.erc8004AgentId === null ? "" : `, ERC-8004 identity ${record.erc8004AgentId}`}.`),
     });
     record.lastJournalAt = nowS();
