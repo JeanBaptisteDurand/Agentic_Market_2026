@@ -45,3 +45,5 @@ enclave/fleet-host/deploy/*.json
 !enclave/fleet-host/deploy/*.example.json
 enclave/data-seller/deploy/*.json
 !enclave/data-seller/deploy/*.example.json
+# Foundry broadcast records of Hedera testnet (decision A9): the trace stays in deployments/hedera-testnet.json
+contracts/broadcast/**/296/

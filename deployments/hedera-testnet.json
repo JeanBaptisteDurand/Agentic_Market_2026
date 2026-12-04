@@ -1,0 +1,68 @@
+{
+  "network": "hedera-testnet",
+  "chainId": 296,
+  "updatedAt": "2026-12-04T22:11:01Z",
+  "contracts": {
+    "EnclaveRegistry": {
+      "address": "0x9923c50e9ec06e0b6fd425b1410fa3324740f22a",
+      "contractId": "0.0.11735601",
+      "deployTx": "0x5e22d8c4712e27fa390ffe7698f6fd347da5ad38842f64c1f8727c677923e296"
+    },
+    "SkillRegistry": {
+      "address": "0x08c8dff257144150464797641df3a1d9ea0db87c",
+      "contractId": "0.0.11735602",
+      "deployTx": "0xb3b6fb99838f55e9575488375fc4960c4c6c4c2d26943e9ed5217ce0f0366566"
+    },
+    "ReceiptVotes": {
+      "address": "0xe1c048cb9c5ac6043113f1213c1d29a7b32f2f9b",
+      "contractId": "0.0.11735603",
+      "deployTx": "0x28b934e046448b859b952cc566d030e251e4394368af95a5804810f980b2c7fa"
+    },
+    "AgentVaultFactory": {
+      "address": "0x7bd09635fa031bbedd024d1cf72079a2567995cc",
+      "contractId": "0.0.11735612",
+      "deployTx": "0x2fc1b825c957c10f682a7f587372d1776e4f80a1bb56b760f6e8a072dfc72190"
+    }
+  },
+  "external": {
+    "usdc": {
+      "tokenId": "0.0.429274",
+      "address": "0x0000000000000000000000000000000000068cda",
+      "decimals": 6
+    },
+    "saucerUsdc": {
+      "tokenId": "0.0.5449",
+      "address": "0x0000000000000000000000000000000000001549",
+      "decimals": 6
+    },
+    "erc8004": {
+      "identity": "0x8004A818BFB912233c491871b3d84c89A494BD9e",
+      "reputation": "0x8004B663056A597Dffe9eCcC1965A193B7388713",
+      "validation": "0x8004Cb1BF31DAf7788923b405b754f57acEB4272"
+    },
+    "saucerswap": {
+      "swapRouterV2": {
+        "contractId": "0.0.1414040",
+        "address": "0x0000000000000000000000000000000000159398"
+      },
+      "quoterV2": {
+        "contractId": "0.0.1390002",
+        "address": "0x00000000000000000000000000000000001535b2"
+      },
+      "routerV1": {
+        "contractId": "0.0.19264",
+        "address": "0x0000000000000000000000000000000000004b40"
+      }
+    },
+    "oracles": {
+      "chainlinkHbarUsd": "0x59bC155EB6c6C415fE43255aF66EcF0523c92B4a",
+      "supraPush": "0x6Cd59830AAD978446e6cc7f6cc173aF7656Fb917"
+    },
+    "daimoP256Verifier": "0xc2b78104907F722DABAc4C69f826a522B2754De4"
+  },
+  "topics": {
+    "machines": "0.0.11735627",
+    "skills": "0.0.11735631",
+    "verify": "0.0.11735632"
+  }
+}
