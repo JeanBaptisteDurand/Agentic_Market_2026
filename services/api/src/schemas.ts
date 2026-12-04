@@ -405,7 +405,8 @@ export const SkillDetailSchema = SkillListItemSchema.extend({
       at: IsoDateTimeSchema,
       link: HashscanUrlSchema,
     })
-    .nullable(),
+    .nullable()
+    .optional(),
 });
 export type SkillDetail = z.infer<typeof SkillDetailSchema>;
 

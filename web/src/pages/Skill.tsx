@@ -89,6 +89,20 @@ export function SkillView({ skill: s }: { skill: SkillDetail }) {
             Creator <Id value={s.creator.account ?? s.creator.address} href={s.creator.account ? hashscanAccountUrl(s.creator.account) : null} />
             {s.creator.external ? ", outside our team," : ""} received <span className="tabular font-semibold">{s.creatorEarnings} USDC</span>, paid by the sealed machine itself after each paid call.
           </p>
+          {s.idReassigned ? (
+            <Notice tone="neutral">
+              {s.idReassigned.creator ? (
+                <>
+                  The platform gave the id <span className="font-mono">{s.id}</span> to <span className="font-mono">{s.idReassigned.creator}</span>: only that address can publish its next version.
+                </>
+              ) : (
+                <>
+                  The platform freed the id <span className="font-mono">{s.id}</span>: the next creator to publish it takes it.
+                </>
+              )}{" "}
+              Versions already published keep their creator. <When iso={s.idReassigned.at} relativeOnly /> <HashscanLink href={s.idReassigned.link}>on HashScan</HashscanLink>
+            </Notice>
+          ) : null}
           <p className="text-muted">
             {s.votes.averageRating ? `Rated ${s.votes.averageRating} out of 5 by ${plural(s.votes.distinctPayers, "paying user")}, weighted by what each paid (${s.votes.totalWeight} USDC). ` : "No paid vote yet. "}A fake review would cost its creator{" "}
             {s.votes.costOfFakeReview} USDC: the shares that do not come back to it.
