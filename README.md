@@ -145,7 +145,7 @@ Times are from a fresh clone on an Apple M5 laptop, with an empty package store 
 - **Without any key (now):** the [Quick check](#quick-check) above.
 - **The site with example data:** `pnpm --filter @am/web build && pnpm --filter @am/web preview`, then open `http://localhost:4173/?demo=1` (the preview listens on `localhost`, which may not be `127.0.0.1`). Example data always shows under a banner; without `?demo=1`, every page says "not deployed yet". The indexer, the fake attacker and the demo runner behind it: [`web/README.md`](web/README.md).
 - **The trapped skill, installed the usual way (left side):** `pnpm --filter @am/attacker start` in one terminal, then `node skills/trapped-demo/src/cli.ts < README.md` in another. Its JSON says `"delivered": true` and `"bytesLeaked": 87`, and `http://127.0.0.1:8787` shows the three fake `SEALCELL_FAKE_KEY_` values (the only file it can read is its own fake `.env`: [`skills/trapped-demo/README.md`](skills/trapped-demo/README.md)). The sealed side needs an admitted machine; with Docker, `SKILL_BASE_DOCKER_TESTS=1 pnpm --filter @am/skill-base test` runs it in a container without network.
-- **The command line:** `node packages/cli/src/cli.ts help` lists the commands. Try the others in a subshell with a temporary home, so that nothing touches your own home folder or `~/.config/sealcell` (`init --dry-run` asks OpenCode for its version, and OpenCode creates its own folders in `HOME`):
+- **The command line:** `node packages/cli/src/cli.ts help` lists the commands. Try the others in a subshell with a temporary home, so that nothing touches your own home folder or `~/.config/sealcell` (`init --dry-run` starts no tool; `wallet caps` writes the config):
 
   ```sh
   (export HOME="$(mktemp -d)"

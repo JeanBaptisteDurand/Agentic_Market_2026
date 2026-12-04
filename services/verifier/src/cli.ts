@@ -15,13 +15,14 @@
  * VERIFIER_REPORT_BASE_URL, VERIFIER_DEMO_SKILLS, VERIFIER_DEPLOYMENTS_FILE,
  * HEDERA_JSON_RPC_BACKUP_URL; live only: VERIFIER_ACCOUNT_ID, VERIFIER_PRIVATE_KEY (never printed).
  *
- * Exit codes: 0 a status was given (any status), 1 the verifier failed (nothing set), 2 bad usage.
+ * Exit codes: 0 a status was given (any status), 1 the verifier failed (nothing set), 2 bad usage
+ * or no Docker 23+ with buildx (checked first: no report, nothing set).
  */
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { DeploymentsSchema, requireContract } from "@am/sdk";
-import { dockerCli } from "./docker.ts";
+import { DOCKER_MISSING, dockerCli, dockerMissing } from "./docker.ts";
 import { parseMachineTemplate, type MachineTemplate } from "./hashes.ts";
 import { hederaChainWriter, publishVerification, type ChainWriter } from "./onchain.ts";
 import { readPublished } from "./published.ts";
@@ -61,6 +62,11 @@ async function main(): Promise<void> {
   const packageDir = resolve(args[0] as string);
   const env = process.env;
   const dryRun = values["dry-run"] === true;
+
+  // Docker first: without it the build would fail and read as a rejected skill. Exit 2, no report,
+  // nothing read from or written to Hedera.
+  const missing = await dockerMissing(env.DOCKER_BINARY ? { binary: env.DOCKER_BINARY } : {});
+  if (missing !== null) throw new UsageError(`${DOCKER_MISSING} (${missing})`);
 
   const templatePath = values["machine-template"] ?? env.VERIFIER_MACHINE_TEMPLATE;
   const machineTemplate: MachineTemplate | null = templatePath ? parseMachineTemplate(JSON.parse(await readFile(templatePath, "utf8"))) : null;

@@ -31,7 +31,7 @@
  * (I3) behind the supervisor, an allowlist of its settings, the manifest bound to the role.
  */
 import { createHash } from "node:crypto";
-import { isScalar, parseDocument, visit } from "yaml";
+import { readCompose } from "./composeRead.ts";
 import { checkSkillCompose, checkSkillComposeBinding } from "./skillComposeCheck.ts";
 
 export type ComposeCheck = { ok: boolean; errors: string[]; warnings: string[] };
@@ -64,38 +64,6 @@ function allowedPorts(ports: unknown): boolean {
     const [published, target] = [Number(m[1]), Number(m[2])];
     return published <= 65535 && target <= 65535 && published !== 22 && target !== 22;
   });
-}
-
-/**
- * Reads the compose text the way Docker Compose would, or says why it cannot be trusted to (H1,
- * review): a parse error ends the check; an explicit tag (`!reset`, `!override`, `!!str`…), a
- * directive (`%YAML 1.1` changes how scalars read), a parser warning or a `<<` merge key anywhere
- * is an error, since Docker and our parser would see different files.
- */
-function readCompose(text: string): { doc: unknown; errors: string[] } | null {
-  const parsed = parseDocument(text);
-  if (parsed.errors.length > 0) return null;
-  const errors: string[] = [];
-  if (parsed.directives?.yaml.explicit === true) errors.push("a %YAML directive is not allowed (the file must read as YAML 1.2)");
-  if (Object.keys(parsed.directives?.tags ?? {}).some((handle) => handle !== "!!")) errors.push("a %TAG directive is not allowed");
-  for (const w of parsed.warnings) errors.push(`YAML warning: ${w.code} (Docker may read this file differently)`);
-  const tags = new Set<string>();
-  let merge = false;
-  visit(parsed, {
-    Node(_key, node) {
-      if (typeof node.tag === "string") tags.add(node.tag);
-    },
-    Pair(_key, pair) {
-      if (isScalar(pair.key) && pair.key.value === "<<") merge = true;
-    },
-  });
-  for (const tag of tags) errors.push(`an explicit YAML tag (${tag}) is not allowed (Docker gives !reset and !override their own meaning)`);
-  if (merge) errors.push("a YAML merge key (<<) is not allowed at any depth (Docker merges it, our parser does not)");
-  try {
-    return { doc: parsed.toJS(), errors };
-  } catch {
-    return null;
-  }
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -195,7 +163,8 @@ export function checkDockerCompose(text: string, options: { role?: string } = {}
     if (!isObject(worker)) errors.push("a skill machine needs a worker service");
     else if (worker["network_mode"] !== "none") errors.push("service worker: network_mode must be none (I3)");
     if (options.role !== undefined && !options.role.startsWith("skill:")) errors.push(`a compose with a gate or worker service is a skill machine, not ${options.role}`);
-    errors.push(...checkSkillCompose(text).errors);
+    // the same reader: its tag and merge-key refusals are already in `errors` once
+    for (const e of checkSkillCompose(text).errors) if (!errors.includes(e)) errors.push(e);
     const binding = checkSkillComposeBinding(text, options.role);
     errors.push(...binding.errors);
     warnings.push(...binding.warnings);

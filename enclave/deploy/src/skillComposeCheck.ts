@@ -13,7 +13,7 @@
  *   names the role's skill, agrees with the gate config, and names the worker image the compose
  *   runs (unless the manifest still has a placeholder image: a warning).
  */
-import { parse } from "yaml";
+import { readCompose } from "./composeRead.ts";
 
 /** The gate's user (the image's `node`). */
 export const GATE_UID = 1000;
@@ -88,13 +88,11 @@ function checkWorkerEnv(env: unknown, errors: string[]): void {
  * seccomp or AppArmor; no `shm_size`, `ipc`, `runtime`, `group_add`…). Errors name the rule broken.
  */
 export function checkSkillCompose(text: string): { ok: boolean; errors: string[] } {
-  const errors: string[] = [];
-  let doc: unknown;
-  try {
-    doc = parse(text);
-  } catch {
-    return { ok: false, errors: ["not valid YAML"] };
-  }
+  const read = readCompose(text);
+  if (read === null) return { ok: false, errors: ["not valid YAML"] };
+  // an explicit tag (`!reset`), a directive, a parser warning or a merge key: refused, as for I14
+  const errors: string[] = [...read.errors];
+  const doc = read.doc;
   if (!isObject(doc) || !isObject(doc["services"])) return { ok: false, errors: ["no services"] };
   for (const key of Object.keys(doc)) if (key !== "services" && key !== "volumes") errors.push(`top level: ${key} is not allowed`);
   const services = doc["services"];
@@ -161,12 +159,10 @@ export const PLACEHOLDER_IMAGE = /\.invalid\/|@sha256:0{64}$/;
 export function checkSkillComposeBinding(text: string, role?: string): { ok: boolean; errors: string[]; warnings: string[] } {
   const errors: string[] = [];
   const warnings: string[] = [];
-  let doc: unknown;
-  try {
-    doc = parse(text);
-  } catch {
-    return { ok: false, errors: ["not valid YAML"], warnings };
-  }
+  // the tag refusals are checkSkillCompose's (this one only reads the binding)
+  const read = readCompose(text);
+  if (read === null) return { ok: false, errors: ["not valid YAML"], warnings };
+  const doc = read.doc;
   const services = isObject(doc) && isObject(doc["services"]) ? doc["services"] : {};
   const gate = services["gate"];
   const worker = services["worker"];

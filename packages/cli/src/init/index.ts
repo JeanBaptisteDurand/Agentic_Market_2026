@@ -9,7 +9,9 @@
  * 4. The Circle faucet instructions, with the `0.0.x` (external USDC).
  * 5. The caps; OpenCode in the format of its version (backup, idempotent); the panel module.
  * 6. The proofs: the gateway verified on Hedera, the GPU link, the balance and its provenance.
- * `--dry-run` prints the plan, with both OpenCode formats, and writes or sends nothing.
+ * `--dry-run` prints the plan, with both OpenCode formats, and writes or sends nothing; it does not
+ * run `opencode --version` nor the coding assistant's (those tools create their own folders in the
+ * home when they start), and says so.
  */
 import { BRAND, HEDERA_TESTNET_EXTERNAL, formatUsdc, hashscanAccountUrl, hashscanTransactionUrl, isTransactionId } from "@am/sdk";
 import { configPath, envName, type ResolvedConfig } from "../config.ts";
@@ -101,6 +103,8 @@ async function dryRun(deps: InitDeps, options: InitOptions, tools: { opencode: V
   if (options.configureOpenCode !== false && tools.opencode) {
     const plan = await planOpenCode({ dir: openCodeConfigDir(deps.env, config.home), format: formatFor(tools.opencode), entries });
     log(`  OpenCode ${tools.opencode.text}: ${plan.action} ${plan.path}${plan.action === "update" && plan.backupPath ? ` (backup ${plan.backupPath})` : ""}`);
+  } else if (options.configureOpenCode !== false) {
+    log(`  OpenCode (if found): its config in ${openCodeConfigDir(deps.env, config.home)}, in the format of its version (both below), with a backup`);
   }
   log("  OpenCode 2.x format:");
   for (const line of JSON.stringify(applyEntries({}, "2.x", entries), null, 2).split("\n")) log(`    ${line}`);
@@ -124,8 +128,14 @@ export async function runInit(deps: InitDeps, options: InitOptions = {}): Promis
   const now = deps.now ?? (() => new Date());
   log(`${BRAND.name} init · Hedera testnet only`);
   log("");
+  if (options.dryRun) {
+    // No version probe in a dry run: `opencode --version` (and the coding assistant's) creates that
+    // tool's own folders in the home, and a dry run must leave the home as it was.
+    log("Tools");
+    log("  Not probed in a dry run (OpenCode and Claude Code create their own folders in your home when they start)");
+    return dryRun(deps, options, { opencode: null, claude: null });
+  }
   const tools = await detectTools(deps);
-  if (options.dryRun) return dryRun(deps, options, tools);
 
   // Wallets.
   log("");

@@ -179,9 +179,13 @@ describe("init", () => {
     await expect(readdir(s.openCodeDir)).rejects.toThrow();
     expect(s.faucet).not.toHaveBeenCalled();
     expect(s.completeAccount).not.toHaveBeenCalled();
-    expect(await s.callLog()).toEqual(expect.arrayContaining(["opencode --version", "claude --version"]));
-    expect((await s.callLog()).filter((c) => c.includes("plugin"))).toEqual([]);
+    // no tool is started at all: their version probe creates their folders in the home
+    expect(await s.callLog()).toEqual([]);
+    expect(report.opencode.version).toBeNull();
+    expect(report.claude.version).toBeNull();
     const log = s.lines.join("\n");
+    expect(log).toContain("Not probed in a dry run");
+    expect(log).toContain(`OpenCode (if found): its config in ${s.openCodeDir}`);
     expect(log).toContain("OpenCode 2.x format");
     expect(log).toContain('"providers"');
     expect(log).toContain("@opencode/ai/providers/openai-compatible");
