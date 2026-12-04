@@ -34,7 +34,8 @@ contract DeployPlatform is Script {
         // A redeploy names the ReceiptVotes it replaces, so a receipt never votes twice across deployments.
         receiptVotes = new ReceiptVotes(enclaveRegistry, ReceiptVotes(vm.envOr("PREVIOUS_RECEIPT_VOTES_ADDRESS", address(0))));
         enclaveRegistry.setSkillRegistry(address(skillRegistry));
-        enclaveRegistry.setErc8004Registries(HederaTestnet.ERC8004_IDENTITY, HederaTestnet.ERC8004_VALIDATION);
+        (address identity, address validation) = HederaTestnet.erc8004Registries();
+        enclaveRegistry.setErc8004Registries(identity, validation);
 
         address dcapVerifier = vm.envOr("DCAP_VERIFIER_ADDRESS", address(0));
         if (dcapVerifier != address(0)) enclaveRegistry.setDcapVerifier(dcapVerifier);

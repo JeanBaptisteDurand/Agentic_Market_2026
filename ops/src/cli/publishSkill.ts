@@ -27,9 +27,11 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { HEDERA_TESTNET, SkillsTopicMessageSchema, VerifyReportMessageSchema, createJsonRpcClient, createMirrorNodeClient, decodeHcsMessage, hashscanTopicUrl, hashscanTransactionUrl, toDashTransactionId, type RelayEndpoint } from "@am/sdk";
 import { decodeFunctionResult, encodeFunctionData, type Hex } from "viem";
-import { DEFAULT_DEPLOYMENTS_FILE, readDeployments } from "../deploymentsFile.ts";
-import { Redactor, assertTestnet, assertTestnetChainId, loadEnv, mirrorNodeUrl, redactingPrinter, setting, type Env, type Printer } from "../env.ts";
-import { executeContract, submitTopicMessage, testnetClient } from "../hiero.ts";
+import { defaultDeploymentsFile, readDeployments } from "../deploymentsFile.ts";
+import { Redactor, assertNetwork, assertNetworkChainId, loadEnv, mirrorNodeUrl, redactingPrinter, setting, type Env, type Printer } from "../env.ts";
+import { executeContract, networkClient, submitTopicMessage } from "../hiero.ts";
+import { assertLocalNetworkLive, type LocalLiveDeps } from "../localLive.ts";
+import { localRehearsal } from "../localRehearsal.ts";
 import { readAccountId, readPrivateKey, requireAccountId, requirePrivateKey } from "../keys.ts";
 import {
   SKILL_REGISTRY_ABI,
@@ -68,11 +70,31 @@ export type PublishSkillDeps = {
   reads?: (env: Env, skillRegistry: string) => SkillReads;
   writer?: (env: Env) => SkillWriter;
   topicMessages?: (env: Env) => TopicMessages;
+  /**
+   * How long the check after the publish waits for the relay to see it: the transaction's receipt
+   * comes from the consensus node, the relay's `eth_call` reads the mirror node, a few seconds behind.
+   */
+  readBack?: { attempts: number; delayMs: number };
+  /** The live check of the local mode (relay chain id 298, mirror node): its network edges. */
+  local?: LocalLiveDeps;
 };
+
+/** The version as the relay sees it, read again while the relay still answers `none` (its lag behind consensus). */
+async function readPublished(reads: SkillReads, id: string, version: string, retry: { attempts: number; delayMs: number }): Promise<OnChainSkill> {
+  let onChain = await reads.get(id, version);
+  for (let i = 1; i < retry.attempts && onChain.status === "none"; i++) {
+    await new Promise((r) => setTimeout(r, retry.delayMs));
+    onChain = await reads.get(id, version);
+  }
+  return onChain;
+}
 
 const USAGE = "usage: publish-skill <skill dir | manifest.json> (--report <file> | --image-id 0x...) [--dry-run] [--offline] [--no-register | --publish-tx <id>] [--deployments <file>] [--dotenv <file>]\n       publish-skill <skill dir | manifest.json> --update [--uid <n>] [--status-tx <id>] [--t-id 0.0.x]";
 
 function relaysOf(env: Env): RelayEndpoint[] {
+  // the guarded local mode: the local relay only, never a remote fallback
+  const local = localRehearsal(env);
+  if (local !== null) return [{ url: local.jsonRpcUrl, label: "local relay" }];
   const relays: RelayEndpoint[] = [{ url: setting(env, "HEDERA_JSON_RPC_URL") ?? HEDERA_TESTNET.hashioUrl, label: "primary relay" }];
   const backup = setting(env, "HEDERA_JSON_RPC_BACKUP_URL");
   if (backup) relays.push({ url: backup, label: "backup relay" });
@@ -110,15 +132,15 @@ function creatorOnly(writer: SkillWriter): SkillWriter {
 }
 
 function hieroSkillWriter(env: Env, contractId: string, gas: number): SkillWriter {
-  let creator: ReturnType<typeof testnetClient> | null = null;
-  let platform: ReturnType<typeof testnetClient> | null = null;
+  let creator: ReturnType<typeof networkClient> | null = null;
+  let platform: ReturnType<typeof networkClient> | null = null;
   return {
     publish: (data) => {
-      creator ??= testnetClient(requireAccountId(env, "SKILL_CREATOR_ACCOUNT_ID"), requirePrivateKey(env, "SKILL_CREATOR_PRIVATE_KEY"));
+      creator ??= networkClient(env, requireAccountId(env, "SKILL_CREATOR_ACCOUNT_ID"), requirePrivateKey(env, "SKILL_CREATOR_PRIVATE_KEY"));
       return executeContract(creator, contractId, data, gas);
     },
     submit: (topicId, bytes) => {
-      platform ??= testnetClient(requireAccountId(env, "PLATFORM_ACCOUNT_ID"), requirePrivateKey(env, "PLATFORM_PRIVATE_KEY"));
+      platform ??= networkClient(env, requireAccountId(env, "PLATFORM_ACCOUNT_ID"), requirePrivateKey(env, "PLATFORM_PRIVATE_KEY"));
       return submitTopicMessage(platform, topicId, bytes);
     },
     close: () => {
@@ -169,7 +191,7 @@ export async function publishSkillCli(argv: string[], io: CliIo = {}, deps: Publ
         "no-register": { type: "boolean", default: false },
         "t-id": { type: "string" },
         gas: { type: "string", default: "800000" },
-        deployments: { type: "string", default: DEFAULT_DEPLOYMENTS_FILE },
+        deployments: { type: "string" },
         "dotenv": { type: "string" },
       },
     });
@@ -186,14 +208,20 @@ export async function publishSkillCli(argv: string[], io: CliIo = {}, deps: Publ
   const { env } = loadEnv({ envFile: values["dotenv"], ...(io.env ? { shell: io.env } : {}) });
   const print = redactingPrinter(new Redactor(env), io.out, io.err);
   try {
-    assertTestnet(env);
-    const { deployments } = readDeployments(values.deployments);
-    assertTestnet(env, deployments);
+    assertNetwork(env);
+    const deploymentsPath = values.deployments ?? defaultDeploymentsFile(env);
+    const { raw, deployments } = readDeployments(deploymentsPath, env);
+    assertNetwork(env, raw);
+    if (localRehearsal(env) !== null && !values.offline) {
+      // localhost addresses are not enough (a port forward): the relay must answer 298 and the
+      // mirror node must list the local node, before any key signs anything
+      await assertLocalNetworkLive(env, deps.local);
+    }
     const targets = publishTargets(deployments);
     const manifest = readManifest(positionals[0] as string);
-    print.line(`Hedera testnet, manifest ${manifest.path}, deployments file ${values.deployments}`);
+    print.line(`${localRehearsal(env) !== null ? "LOCAL Hedera network (rehearsal)" : "Hedera testnet"}, manifest ${manifest.path}, deployments file ${deploymentsPath}`);
     const reads = targets.skillRegistry && !values.offline ? (deps.reads ?? jsonRpcSkillReads)(env, targets.skillRegistry.address) : null;
-    if (reads) assertTestnetChainId(await reads.chainId());
+    if (reads) assertNetworkChainId(env, await reads.chainId());
     if (values.update) return await runUpdate({ values, env, print, deps, targets, manifestBytes: manifest.bytes, reads });
     return await runPublish({ values, env, print, deps, targets, manifestBytes: manifest.bytes, reads });
   } catch (error) {
@@ -312,7 +340,7 @@ async function runPublish(ctx: RunContext): Promise<number> {
       ({ txId } = await writer.publish(plan.data));
       print.line(`published: ${hashscanTransactionUrl(txId)}`);
     }
-    const after = checkPublished(await ctx.reads.get(p.id, p.version), p, creator);
+    const after = checkPublished(await readPublished(ctx.reads, p.id, p.version, ctx.deps.readBack ?? { attempts: 15, delayMs: 2000 }), p, creator);
     printChecks(print, [after]);
     if (!after.ok) return 1;
     if (noRegister) {

@@ -80,6 +80,11 @@ export function createRelayEvm(options: {
   sleep?: (ms: number) => Promise<void>;
   /** How long to wait for the receipt and the mirror node; default 60 s. */
   timeoutMs?: number;
+  /**
+   * The EIP-155 chain id the agent signs for: Hedera testnet (296) by default and in the image.
+   * Only the local rehearsal (docs/rehearsal.md, chain 298) passes another one.
+   */
+  chainId?: number;
 }): AgentEvm {
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const timeoutMs = options.timeoutMs ?? 60_000;
@@ -102,7 +107,7 @@ export function createRelayEvm(options: {
       ]);
       const serialized = await agent.account.signTransaction({
         type: "legacy",
-        chainId: HEDERA_TESTNET_CHAIN_ID,
+        chainId: options.chainId ?? HEDERA_TESTNET_CHAIN_ID,
         nonce: Number(BigInt(nonce)),
         gasPrice: BigInt(gasPrice),
         gas: call.gas,

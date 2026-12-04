@@ -27,3 +27,4 @@ export * from "./machine.ts";
 export * from "./costs.ts";
 export * from "./runtime.ts";
 export * from "./hostKit.ts";
+export * from "./gas.ts";

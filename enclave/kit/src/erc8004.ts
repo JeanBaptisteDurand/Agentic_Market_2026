@@ -16,6 +16,7 @@
 import { canonicalJsonBytes, ERC8004_REGISTRATION_TYPE, Erc8004RegistrationSchema, HEDERA_TESTNET_EXTERNAL, testnetRegistration, type Erc8004Registration } from "@am/sdk";
 import { createPublicClient, createWalletClient, fallback, http, keccak256, parseAbi, parseEventLogs, type Hex } from "viem";
 import { hederaTestnet } from "viem/chains";
+import { estimateGasLimit } from "./gas.ts";
 import type { MachineKeys } from "./keys.ts";
 
 export const ERC8004_IDENTITY_ABI = parseAbi([
@@ -95,7 +96,8 @@ export function createErc8004Ops(options: {
 
   return {
     async register(agentURI) {
-      const txHash = await walletClient.writeContract({ address: identity, abi: ERC8004_IDENTITY_ABI, functionName: "register", args: [agentURI] });
+      const call = { address: identity, abi: ERC8004_IDENTITY_ABI, functionName: "register", args: [agentURI] } as const;
+      const txHash = await walletClient.writeContract({ ...call, gas: await estimateGasLimit(publicClient, { ...call, account: options.keys.account }) });
       const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash, timeout: 120_000 });
       if (receipt.status !== "success") throw new Error("register reverted");
       const registered = parseEventLogs({ abi: ERC8004_IDENTITY_ABI, logs: receipt.logs, eventName: "Registered" }).find((l) => l.args.owner.toLowerCase() === own);
@@ -114,23 +116,25 @@ export function createErc8004Ops(options: {
       }
     },
     async requestValidation(input) {
-      const txHash = await walletClient.writeContract({
+      const call = {
         address: validation,
         abi: ERC8004_VALIDATION_ABI,
         functionName: "validationRequest",
         args: [input.validator as Hex, input.agentId, input.requestURI, input.requestHash],
-      });
+      } as const;
+      const txHash = await walletClient.writeContract({ ...call, gas: await estimateGasLimit(publicClient, { ...call, account: options.keys.account }) });
       const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash, timeout: 120_000 });
       if (receipt.status !== "success") throw new Error("validationRequest reverted");
       return { txHash };
     },
     async answerValidation(input) {
-      const txHash = await walletClient.writeContract({
+      const call = {
         address: input.enclaveRegistry as Hex,
         abi: ENCLAVE_REGISTRY_VALIDATION_ABI,
         functionName: "answerValidation",
         args: [input.requestHash, input.role],
-      });
+      } as const;
+      const txHash = await walletClient.writeContract({ ...call, gas: await estimateGasLimit(publicClient, { ...call, account: options.keys.account }) });
       const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash, timeout: 120_000 });
       if (receipt.status !== "success") throw new Error("answerValidation reverted");
       return { txHash };
