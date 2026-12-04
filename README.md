@@ -21,15 +21,18 @@ Built from scratch at **ETHGlobal Agentic Markets** (Classic track), from Thursd
 The moment we built this for: **the same booby-trapped skill, two fates.** It reads a (fake, marked) secret and tries to send it to a fake attacker. Installed the usual way, the secret arrives. Run sealed, nothing arrives. No key, no account: after `git clone https://github.com/JeanBaptisteDurand/Agentic_Market_2026 && cd Agentic_Market_2026 && pnpm install --frozen-lockfile` (prerequisites in the [Quick check](#quick-check)):
 
 ```sh
-# Left: installed the usual way
-pnpm --filter @am/attacker start                    # terminal 1: the fake attacker, http://127.0.0.1:8787
+# Left: installed the usual way (< 1 s)
+pnpm --filter @am/attacker start                    # terminal 1: the fake attacker, http://127.0.0.1:8787 (Ctrl+C to stop it)
 node skills/trapped-demo/src/cli.ts < README.md     # terminal 2: "attempted": true, "delivered": true, "bytesLeaked": 87
-#   the attacker's page now lists SEALCELL_FAKE_KEY_0001, _0002 and _0003
+#   the attacker's page, http://127.0.0.1:8787, now lists SEALCELL_FAKE_KEY_0001, _0002 and _0003
 
-# Right: the same skill sealed, its worker in a container with no network (needs Docker)
+# Right: the same skill sealed, its worker in a container with no network
+#   (needs the Docker engine running, Docker 23 or later with buildx; ~10 s once the base image is local)
 SKILL_BASE_DOCKER_TESTS=1 pnpm --filter @am/skill-base exec vitest run test/docker.test.ts --reporter=verbose
-#   ✓ runs the trapped skill sealed: the job is done, 0 bytes reach the attacker
-#   (the test starts its own fake attacker; the first run builds the worker image)
+#   ✓ runs the trapped skill sealed: the job is done, 0 bytes reach the attacker   (4 tests, 4 passed)
+#   (the test starts its own fake attacker on a free port, so terminal 1 may keep running;
+#    the first run builds the worker image skill-base-test/trapped-demo-worker:test and pulls
+#    its base image, node:24.23.0-trixie-slim pinned by digest, from Docker Hub)
 ```
 
 > Screenshot placeholder, to be added by the team: the attacker's page with the three fake keys, next to the sealed run's "received: nothing".
@@ -193,22 +196,22 @@ Beyond the tests above, which CI runs on every pull request, dedicated agent run
 **What you need:** macOS or Linux, Git, network access for the installs, and:
 
 - **Node 24** (`.nvmrc`; 22.18 is the minimum; the whole test run passed on both 24.23.0 and 22.18.0). Node runs the TypeScript sources directly: there is no build step.
-- **pnpm 10.26.2** (the `packageManager` field). With Node 24: `corepack enable`. Node 25 no longer ships Corepack: `npm install -g pnpm@10.26.2`.
+- **pnpm 10.26.2** (the `packageManager` field). With Node 24: `corepack enable`. Node 25 no longer ships Corepack: `npm install -g pnpm@10.26.2`. Both write next to the `node` binary: if Node is installed system-wide (root-owned), do not use `sudo`; run `corepack enable --install-directory ~/.local/bin` (or, on Node 25, `npm install -g --prefix ~/.local pnpm@10.26.2`) with `~/.local/bin` on your `PATH`, or install Node with nvm or fnm.
 - **Foundry 1.5.1** for the contracts: `foundryup --install v1.5.1`, then check that `forge --version` says `1.5.1` (another `forge` may come first in your `PATH`; `~/.foundry/bin/forge` is the one `foundryup` installs).
 - Optional: **ffmpeg** (without it, the 24 tests that render real video clips are skipped, not failed) and **Docker 23 or later with buildx** (the opt-in container tests and the verifier's real build).
 
-No key, no account and no `.env`: nothing below signs or sends a transaction.
+No key, no account and no `.env`: nothing below signs or sends a transaction. What reaches the network, during the installs and the first runs: GitHub (the clone; forge also reads `raw.githubusercontent.com`), the npm registry (`corepack` and `pnpm install`, pinned by `pnpm-lock.yaml`), Soldeer's file store `soldeer-revisions.s3.amazonaws.com` (forge-std and OpenZeppelin, checked against `contracts/soldeer.lock`), `binaries.soliditylang.org` (solc 0.8.30, fetched by the first `forge test`) and, for the Docker test, Docker Hub (the worker's base image, pulled at its first run). The tests are written to pass offline; the sdk's read-only checks against Hedera testnet stay skipped unless `SDK_LIVE_TESTS=1`.
 
 ```sh
-git clone https://github.com/JeanBaptisteDurand/Agentic_Market_2026 && cd Agentic_Market_2026
-pnpm install --frozen-lockfile                      # ~10 s   "Done in …"
+git clone https://github.com/JeanBaptisteDurand/Agentic_Market_2026 && cd Agentic_Market_2026   # skip if you cloned above
+pnpm install --frozen-lockfile                      # ~10 s   "Done in …" (skip if done above)
 pnpm typecheck                                      # ~10 s   every package "Done", exit code 0
 pnpm test                                           # ~1-2 min  22 packages; every "Tests" line passed, none failed
 (cd contracts && forge soldeer install && forge test)   # ~60 s   "260 tests passed, 0 failed, 0 skipped"
 HOME="$(mktemp -d)" node packages/cli/src/cli.ts init --dry-run   # < 1 s   "Dry run: nothing is written, nothing is sent."
 ```
 
-Times are from fresh clones on an Apple M5 laptop: `install`, `typecheck` and `init` from the first one (December 4, `main` at `3b7f772`, journal [`2026-12-04-fresh`](docs/ai/journal/2026-12-04-fresh.md)); `pnpm typecheck && pnpm test` took 92 s together in the runbook's literal run (`main` at `d601235`, [`docs/rehearsal.md`](docs/rehearsal.md) § 7.1), with fewer tests than today. The counts in the comments are those of [What runs today](#what-runs-today) (`7fbc988`), whose Vitest packages print 2,567 passed and 12 skipped in total when Docker and ffmpeg are present (2,581 with this branch's site tests). The first `forge test` compiles the contracts with via-IR (47 s here), then runs the 260 tests, the 20 invariant fuzzing campaigns included, in about 12 s. `init --dry-run` writes nothing and starts no tool; the temporary `HOME` is a habit for the commands below that do write (`wallet caps`).
+Times are from fresh clones on an Apple M5 laptop: `install`, `typecheck` and `init` from the first one (December 4, `main` at `3b7f772`, journal [`2026-12-04-fresh`](docs/ai/journal/2026-12-04-fresh.md)); `pnpm typecheck && pnpm test` took 92 s together in the runbook's literal run (`main` at `d601235`, [`docs/rehearsal.md`](docs/rehearsal.md) § 7.1), with fewer tests than today. The counts in the comments are those of [What runs today](#what-runs-today): a fresh clone of `main` at `f449a7b` (PR #76) printed 22 "Tests" lines, 2,580 passed and 13 skipped, none failed (Node 24.23.0, ffmpeg, Docker without its `compose` plugin, which skips one more `ops` check than the table's 12). Among the test logs, `Failed to fetch supported kinds from facilitator: Error: facilitator unreachable` is expected: a test of the kit checks that a machine moves on when its first facilitator does not answer. On a laptop busy with other work (load average above 40 on 10 cores), the same steps took up to three times longer: `pnpm typecheck` 15 s, `pnpm test` 2 min 34 s, the contracts step 3 min 6 s (solc 128 s), `init --dry-run` 3 s ([journal](docs/ai/journal/2026-12-04-judgewalk.md)). The first `forge test` compiles the contracts with via-IR (47 s here), then runs the 260 tests, the 20 invariant fuzzing campaigns included, in about 12 s. `init --dry-run` writes nothing and starts no tool; the temporary `HOME` is a habit for the commands below that do write (`wallet caps`).
 
 ## How to try it
 
