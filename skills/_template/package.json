@@ -1,0 +1,22 @@
+{
+  "name": "@am/skill-template",
+  "version": "0.0.1",
+  "private": true,
+  "description": "The template of a sealed skill: a word counter that reads /in and writes /out, with no network and no dependency beyond Node. Copy it, change the logic, run the tests.",
+  "type": "module",
+  "exports": {
+    ".": "./src/count.ts"
+  },
+  "scripts": {
+    "start": "node src/cli.ts",
+    "new-skill": "node scripts/new-skill.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@am/ops": "workspace:*",
+    "@am/sdk": "workspace:*",
+    "@am/skill-base": "workspace:*",
+    "@am/verifier": "workspace:*"
+  }
+}
