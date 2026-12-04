@@ -138,11 +138,14 @@ skill's split); the hook never changes the answer.
     body; the client pays with `PAYMENT-SIGNATURE` (or `X-PAYMENT`) **on the same outer request**
     and retries, with the same sealed bytes or new ones (a 402 does not count as served);
     `X-Credit-Refused` says why a credit token was not used;
+  - `408`: the body arrived slower than the machine's least pace (`MachineConfig.sealedBodyPace`,
+    default 10 s of grace then 256 KiB/s: a 45 MB body may take ≈ 3 min at most); the read is cut
+    off and its `maxConcurrentSealed` slot freed, so a few trickling connections cannot hold them all;
   - `413`: over the machine's limit (`{ "error": "request too large (<n> bytes at most)" }`);
   - `503`: the machine refuses to serve: not admitted yet, the gateway's model provider not
     verified now (I2), payments unavailable, or busy (`MachineConfig.maxConcurrentSealed`: more
     sealed requests held at once than it allows, refused before the body is read, `Retry-After: 5`;
-    a skill machine allows its worker's queue plus 3).
+    a skill machine with a limit above 1 MB allows its worker's queue plus 3; a 1 MB one, no bound).
 - No streaming through the seal in v1: the bridge asks for a complete answer and re-emits SSE.
 
 ### Receipts (I9)

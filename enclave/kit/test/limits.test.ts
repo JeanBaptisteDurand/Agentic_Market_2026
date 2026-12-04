@@ -4,6 +4,7 @@
  */
 import { verifyReceipt } from "@am/sdk";
 import { afterEach, describe, expect, it } from "vitest";
+import { BodyTooSlowError, readBodyLimited } from "../src/body.ts";
 import type { Machine, SealedRoute, SettledPayment } from "../src/machine.ts";
 import { MAX_SEALED_BYTES, MAX_SEALED_BYTES_CEILING, openSealedRequest, sealInnerRequest } from "../src/sealed.ts";
 import { createTestMachine, payFor } from "../src/testing.ts";
@@ -129,6 +130,52 @@ describe("sealed requests held at once (a large limit's memory bound)", () => {
     expect((await second).status).toBe(200);
     // the refused message was never read nor served: it can be sent again
     expect((await post(t.machine, calls[2]!.message)).status).toBe(200);
+  });
+});
+
+/** A body that sends `first`, then nothing until `stop` is called (a sender who trickles). */
+function trickle(first: Uint8Array) {
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const body = new ReadableStream<Uint8Array>({
+    start(c) {
+      controller = c;
+      c.enqueue(first);
+    },
+  });
+  return { body, stop: () => controller.close() };
+}
+
+describe("the least pace of a sealed body (a trickling sender cannot hold a slot)", () => {
+  it("readBodyLimited cuts off a body slower than its pace, and reads a body at pace in full", async () => {
+    const slow = trickle(new Uint8Array(10));
+    const started = Date.now();
+    await expect(readBodyLimited(new Request("http://x/", { method: "POST", body: slow.body, duplex: "half" } as RequestInit), 1024, { graceMs: 50, minBytesPerSecond: 1000 })).rejects.toBeInstanceOf(BodyTooSlowError);
+    // 50 ms of grace + 10 bytes at 1000 B/s = 60 ms
+    expect(Date.now() - started).toBeLessThan(1000);
+    const fast = await readBodyLimited(new Request("http://x/", { method: "POST", body: new Uint8Array(500) }), 1024, { graceMs: 50, minBytesPerSecond: 1000 });
+    expect(fast?.length).toBe(500);
+    // no pace: no deadline (the gateway's plain bodies), the size limit still holds
+    expect(await readBodyLimited(new Request("http://x/", { method: "POST", body: new Uint8Array(2000) }), 1024)).toBeNull();
+  });
+
+  it("a machine answers 408 to a trickling body and frees its slot for the next caller", async () => {
+    const t = await createTestMachine({ role: "skill:video-cut", config: { skillVersion: "1.0.0", maxSealedBytes: 8 * 1024 * 1024, maxConcurrentSealed: 1, sealedBodyPace: { graceMs: 50, minBytesPerSecond: 1000 } } });
+    machines.push(t.machine);
+    t.machine.sealedRoute("/run", { async handle() { return { status: 200, body: { ok: true } }; } });
+    const slow = trickle(new Uint8Array(10));
+    const held = t.machine.app.request("/sealed/v1", { method: "POST", body: slow.body, headers: { "content-type": "application/octet-stream" }, duplex: "half" } as RequestInit);
+    await new Promise((r) => setTimeout(r, 10));
+    const call = await sealInnerRequest(t.machine.keys.hpke.publicKey, { path: "/run", body: { n: 1 } });
+    // while the trickler holds the only slot, the next caller is told the machine is busy
+    expect((await post(t.machine, call.message)).status).toBe(503);
+    const cut = await held;
+    expect(cut.status).toBe(408);
+    // its slot is free again: the same message is now read and served
+    expect((await post(t.machine, call.message)).status).toBe(200);
+  });
+
+  it("refuses a pace that would never cut anyone off", async () => {
+    await expect(createTestMachine({ role: "skill:video-cut", config: { skillVersion: "1.0.0", sealedBodyPace: { graceMs: 10, minBytesPerSecond: 0 } } })).rejects.toThrow(RangeError);
   });
 });
 

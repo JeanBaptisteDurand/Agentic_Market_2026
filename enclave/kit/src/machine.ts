@@ -29,7 +29,7 @@ import { keccak256, type Hex } from "viem";
 import { AdmissionWatch, type AdmissionReader, type RegistryOperatorOps } from "./admission.ts";
 import { attestationDocument, ProofError, proveMachine, type MachineProof } from "./attestation/document.ts";
 import type { TeeAttester } from "./attestation/evidence.ts";
-import { readBodyLimited } from "./body.ts";
+import { BodyTooSlowError, readBodyLimited, type BodyPace } from "./body.ts";
 import { registrationFile, validationRequestHash, type Erc8004Ops } from "./erc8004.ts";
 import type { HederaOps } from "./hedera.ts";
 import { normalizeTransactionId } from "./ids.ts";
@@ -120,6 +120,12 @@ export type MachineConfig = {
    * calls nobody paid yet. Default: no bound (1 MB bodies).
    */
   maxConcurrentSealed?: number;
+  /**
+   * The least pace of a sealed body being read (`DEFAULT_SEALED_BODY_PACE`: 10 s of grace, then
+   * 256 KiB/s): a slower sender gets 408 and frees its `maxConcurrentSealed` slot, so a few
+   * connections that trickle bytes cannot hold every slot of the machine.
+   */
+  sealedBodyPace?: BodyPace;
   /** Poll periods (ms). */
   pollMs?: { funding?: number; admission?: number; retry?: number };
   /** Run the ERC-8004 steps (P0 identity, P1 verdict); default true when `publicUrl` is set. */
@@ -153,6 +159,9 @@ export type MachineState = {
   /** The operator named on `EnclaveRegistry` by this machine (null until done). */
   operatorNamed: string | null;
 };
+
+/** The default least pace of a sealed body: 10 s of grace, then 256 KiB/s (a 45 MB body in ≈ 3 min at most). */
+export const DEFAULT_SEALED_BODY_PACE: BodyPace = { graceMs: 10_000, minBytesPerSecond: 256 * 1024 };
 
 const json = (status: number, body: unknown, headers: Record<string, string> = {}): Response =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
@@ -224,6 +233,8 @@ export class Machine {
   /** Steps 1 and 2: the proof is asked and checked before anything is served. */
   static async create(config: MachineConfig, deps: MachineDeps): Promise<Machine> {
     if (config.maxSealedBytes !== undefined) checkSealedLimit(config.maxSealedBytes);
+    const pace = config.sealedBodyPace;
+    if (pace !== undefined && !(Number.isFinite(pace.graceMs) && pace.graceMs >= 0 && Number.isFinite(pace.minBytesPerSecond) && pace.minBytesPerSecond > 0)) throw new RangeError("sealedBodyPace needs graceMs >= 0 and minBytesPerSecond > 0");
     const proof = await proveMachine(deps.keys, config.role, deps.attester);
     deps.log.info("machine.proved", { role: config.role, address: deps.keys.address, composeHash: proof.info.composeHash, dstack: proof.info.dstackVersion });
     return new Machine(config, deps, proof);
@@ -438,8 +449,16 @@ export class Machine {
   }
 
   async #readBody(c: Context): Promise<Uint8Array | Response> {
-    // read as a stream under the limit: a chunked body without content-length stops at the limit too
-    const body = await readBodyLimited(c.req.raw, this.#maxSealedBytes);
+    // read as a stream under the limit: a chunked body without content-length stops at the limit too;
+    // and at a least pace: a sender who trickles bytes is cut off (its slot is freed)
+    let body: Uint8Array | null;
+    try {
+      body = await readBodyLimited(c.req.raw, this.#maxSealedBytes, this.config.sealedBodyPace ?? DEFAULT_SEALED_BODY_PACE);
+    } catch (error) {
+      if (!(error instanceof BodyTooSlowError)) throw error;
+      this.#deps.log.info("sealed.refused", { status: 408, reason: "body too slow", bytes: error.received });
+      return json(408, { error: "the request body arrived too slowly" }, { connection: "close" });
+    }
     if (body === null) return json(413, { error: `request too large (${this.#maxSealedBytes} bytes at most)` });
     return body;
   }

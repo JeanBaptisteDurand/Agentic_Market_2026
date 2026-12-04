@@ -12,7 +12,7 @@
  * | `GATEWAY_URL` | the inference gateway (video-cut's plan purchase) |
  * | `SKILL_IN_DIR`, `SKILL_OUT_DIR`, `SKILL_CTL_DIR` | the shared folders (`/in`, `/out`, `/ctl`) |
  */
-import { createMachineFromEnv, machineRpcUrls, type Logger, type Machine, type MachineEnv } from "@am/enclave-kit";
+import { createMachineFromEnv, MAX_SEALED_BYTES, machineRpcUrls, type Logger, type Machine, type MachineEnv } from "@am/enclave-kit";
 import { HEDERA_TESTNET_EXTERNAL } from "@am/sdk";
 import { createClientHederaSigner, PrivateKey } from "@x402/hedera";
 import { ExactHederaScheme } from "@x402/hedera/exact/client";
@@ -73,7 +73,8 @@ export async function createSkillMachineFromEnv(env: MachineEnv, skillEnv: Skill
       // the manifest's inputs in one sealed call (video-cut: ≈ 42 MB); 1 MB for a small skill
       maxSealedBytes: skill.maxSealedBytes,
       // the call on the worker, those waiting for it, and two being read or refused: the memory bound
-      maxConcurrentSealed: skill.config.maxWaiting + 3,
+      // of a large limit (a 1 MB skill needs none); a slow sender is cut off by the kit's body pace
+      ...(skill.maxSealedBytes > MAX_SEALED_BYTES ? { maxConcurrentSealed: skill.config.maxWaiting + 3 } : {}),
     },
     env,
     log,
