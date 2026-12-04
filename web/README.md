@@ -57,6 +57,8 @@ SITE_CHECK_TOOLS=/tmp/site-check node web/scripts/check-site.ts /tmp/site-shots
 SITE_CHECK_TOOLS=/tmp/site-check STRICT=1 node web/scripts/check-site.ts /tmp/site-shots
 ```
 
+On testnet, `SITE_CHECK_OWNER=<an owner account with a dca-1 agent>` makes the non-demo agent page show that owner's agent (the demo pages keep the example owner).
+
 When another program holds 8788, 8787 or 8789, start the services and `vite preview` with the same
 `API_PORT`, `ATTACKER_PORT` and `DEMO_RUNNER_PORT` (the proxies of `vite.config.ts` read them).
 

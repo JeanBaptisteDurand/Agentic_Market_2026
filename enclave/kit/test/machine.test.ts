@@ -1,6 +1,6 @@
 import { DEFAULT_HPKE_INFO, decodeHcsMessage, hashBody, LedgerLineMessageSchema, receiptHash, sealRequest, verifyReceipt } from "@am/sdk";
 import { decodePaymentRequiredHeader } from "@x402/core/http";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { keccak256, recoverAddress } from "viem";
 import { hostKitOf } from "../src/hostKit.ts";
 import { createMachineKeys } from "../src/keys.ts";
@@ -315,15 +315,23 @@ describe("x402 on a sealed call", () => {
   });
 
   it("uses the next facilitator when the first one does not answer", async () => {
-    const down = createMockFacilitator({ feePayer: "0.0.7100" });
-    down.down = true;
-    const up = createMockFacilitator({ feePayer: "0.0.7200" });
-    const { routes } = echoRoutes();
-    const t = await machineWith(routes, { facilitators: [down, up] });
-    await t.boot();
-    const sealed = await sealInnerRequest(t.machine.keys.hpke.publicKey, { path: "/paid-echo", body: {} });
-    const required = await post(t.machine, sealed.message);
-    expect(decodePaymentRequiredHeader(required.headers.get("payment-required")!).accepts[0]!.extra["feePayer"]).toBe("0.0.7200");
+    // @x402/core 2.33.0 warns on the console when a facilitator does not answer: expected here,
+    // so it is checked and kept out of the test logs
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const down = createMockFacilitator({ feePayer: "0.0.7100" });
+      down.down = true;
+      const up = createMockFacilitator({ feePayer: "0.0.7200" });
+      const { routes } = echoRoutes();
+      const t = await machineWith(routes, { facilitators: [down, up] });
+      await t.boot();
+      const sealed = await sealInnerRequest(t.machine.keys.hpke.publicKey, { path: "/paid-echo", body: {} });
+      const required = await post(t.machine, sealed.message);
+      expect(decodePaymentRequiredHeader(required.headers.get("payment-required")!).accepts[0]!.extra["feePayer"]).toBe("0.0.7200");
+      expect(warn.mock.calls.map((args) => args.map(String).join(" "))).toContainEqual(expect.stringMatching(/^Failed to fetch supported kinds from facilitator: .*facilitator unreachable/));
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 
