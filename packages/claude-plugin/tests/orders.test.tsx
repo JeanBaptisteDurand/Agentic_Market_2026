@@ -184,7 +184,7 @@ test("the draft card names the host's AI model, or says the agent has none", asy
     ok: true,
     draft: {
       draftId: 'draft-7f3a9c',
-      summary: 'Draft: Smart DCA+ · 0.50/trade · 2.00/day · 7 days · total budget 14 USDC + 2.80 USDC AI + 25 HBAR',
+      summary: 'Draft: Smart DCA+ · 0.50/trade · 2.00/day · 7 days · total budget 14 USDC + 2.80 USDC AI (24/day × 0.015) + 25 HBAR',
       template: 'Smart DCA+',
       aiModel: 'GLM-5.3',
       maxPerOperation: '0.50',
@@ -199,7 +199,7 @@ test("the draft card names the host's AI model, or says the agent has none", asy
   for (const surface of SURFACES) {
     const ui = await mountPane($, surface)
     expect((await ui.find({ type: 'Text', text: /^Draft: / }))?.text).toBe(
-      'Draft: Smart DCA+ · 0.50/trade · 2.00/day · 7 days · total budget 14 USDC + 2.80 USDC AI + 25 HBAR',
+      'Draft: Smart DCA+ · 0.50/trade · 2.00/day · 7 days · total budget 14 USDC + 2.80 USDC AI (24/day × 0.015) + 25 HBAR',
     )
     expect(await ui.find({ type: 'Text', text: 'AI model: GLM-5.3' })).toBeDefined()
     await ui.unmount()

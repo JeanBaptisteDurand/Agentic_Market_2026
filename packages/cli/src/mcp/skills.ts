@@ -13,7 +13,10 @@
  *   agent knows the inputs as `file_1`, `text_1`… and the outputs as `output_1`…
  *   (`neutralNames.ts`); `skill_run` maps them to the names of the installed manifest, whose
  *   keccak256 is checked against `SkillRegistry` first (I5), and back.
- * - `skill_rate` votes with a receipt of ours (`ReceiptVotes`, one vote per receipt).
+ * - `skill_rate` votes with a receipt of ours (`ReceiptVotes`, one vote per receipt). When the
+ *   deployment in the deployments file was retired, it votes on its successor, one step only, and
+ *   only if that successor names it as the deployment it replaces (`previous`) and is not retired
+ *   itself; otherwise it sends nothing and says why.
  */
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
@@ -38,7 +41,7 @@ import {
   type SkillManifest,
   type SkillStatus,
 } from "@am/sdk";
-import { keccak256, type Hex } from "viem";
+import { BaseError, ContractFunctionRevertedError, keccak256, type Hex } from "viem";
 import { z } from "zod";
 import type { ChainReads, SkillOnChain } from "../chain.ts";
 import { configPath, type ResolvedConfig } from "../config.ts";
@@ -516,8 +519,11 @@ export async function skillRate(deps: SkillToolDeps, input: { id: string; rating
   const id = SkillIdSchema.safeParse(input.id);
   if (!id.success) return failure("invalid-input", "id must be a skill id like video-cut");
   if (!Number.isInteger(input.rating) || input.rating < 1 || input.rating > 5) return failure("invalid-input", "rating is 1 to 5");
-  const receiptVotes = deps.config.contracts.receiptVotes;
-  if (receiptVotes === null) return failure("not-deployed", "ReceiptVotes is not deployed yet");
+  const configured = deps.config.contracts.receiptVotes;
+  if (configured === null) return failure("not-deployed", "ReceiptVotes is not deployed yet");
+  const target = await voteTarget(deps.reads, configured);
+  if (!target.ok) return target.failure;
+  const receiptVotes = target.address;
   let payer: string;
   try {
     payer = (await deps.getPayer()).address;
@@ -529,7 +535,9 @@ export async function skillRate(deps: SkillToolDeps, input: { id: string; rating
   let chosen: SignedReceipt | null = null;
   for (const signed of mine) {
     try {
-      if (!(await deps.reads.receiptUsed(receiptHash(signed.receipt)))) {
+      // The newest deployment's `isUsed` also asks the ones it replaces: a receipt votes once overall.
+      const used = target.replaced === null ? await deps.reads.receiptUsed(receiptHash(signed.receipt)) : await deps.reads.receiptUsed(receiptHash(signed.receipt), receiptVotes);
+      if (!used) {
         chosen = signed;
         break;
       }
@@ -542,15 +550,91 @@ export async function skillRate(deps: SkillToolDeps, input: { id: string; rating
   try {
     hash = (await deps.sendVote({ receiptVotes, signed: chosen, rating: input.rating })).hash;
   } catch (error) {
-    return failure("chain-error", `the vote was not accepted: ${error instanceof Error ? error.message.split("\n")[0] : "transaction failed"}`);
+    const said = voteRefusal(error);
+    if (said.includes(RETIRED_REVERT)) return failure("retired", `ReceiptVotes ${receiptVotes} was retired just before the vote, which was refused (nothing counted, only gas spent): run skill_rate again to vote on its successor.`);
+    return failure("chain-error", `the vote was not accepted: ${said || "transaction failed"}`);
   }
   const timestamp = deps.timestampOfEvmTx ? await deps.timestampOfEvmTx(hash).catch(() => null) : null;
+  const moved = target.replaced === null ? "" : ` The ReceiptVotes deployment ${target.replaced} of the deployments file was replaced: the vote went to its successor ${receiptVotes}, which counts each receipt once across both.`;
   return {
     ok: true,
     vote: { skill: id.data, rating: input.rating, weight: formatUsdc(BigInt(chosen.receipt.amount)), receiptHash: receiptHash(chosen.receipt) },
     transaction: hash,
     link: timestamp ? hashscanTransactionUrl(timestamp) : null,
-    message: `Voted ${input.rating}/5 for ${id.data}, weighted by the ${formatUsdc(BigInt(chosen.receipt.amount))} USDC paid.`,
+    deployment: { address: receiptVotes, replaced: target.replaced },
+    message: `Voted ${input.rating}/5 for ${id.data}, weighted by the ${formatUsdc(BigInt(chosen.receipt.amount))} USDC paid.${moved}`,
   };
+}
+
+/** The revert of `vote` on a retired deployment (contracts/src/ReceiptVotes.sol). */
+const RETIRED_REVERT = "ReceiptVotes: retired";
+
+/**
+ * Why a vote transaction failed, in one line. viem puts the revert reason on its own line below a
+ * generic first line ("The contract function \"vote\" reverted with the following reason:"), so
+ * the reason is taken from the `ContractFunctionRevertedError` in the cause chain; failing that,
+ * the line of the message that names `ReceiptVotes`, then viem's short message, then the first line.
+ */
+export function voteRefusal(error: unknown): string {
+  if (error instanceof BaseError) {
+    const reverted = error.walk((e) => e instanceof ContractFunctionRevertedError);
+    if (reverted instanceof ContractFunctionRevertedError && reverted.reason) return reverted.reason;
+  }
+  if (!(error instanceof Error)) return "";
+  const lines = error.message.split("\n").map((line) => line.trim());
+  const named = lines.find((line) => line.includes("ReceiptVotes:"));
+  if (named) return named;
+  const short = (error as { shortMessage?: unknown }).shortMessage;
+  if (typeof short === "string" && short.length > 0) return short.split("\n")[0] ?? "";
+  return lines[0] ?? "";
+}
+
+const sameAddress = (a: string | null, b: string): boolean => a !== null && a.toLowerCase() === b.toLowerCase();
+
+/**
+ * Where to vote: the configured `ReceiptVotes`, or, when it was retired, its successor, one step
+ * only. The successor is used only if the chain names it both ways: `successor()` of the configured
+ * one, and `previous()` of the successor equal to the configured one; and only if the successor is
+ * not retired too (then the deployments file is more than one redeploy behind: no guess). Reads
+ * that fail send nothing.
+ */
+export async function voteTarget(
+  reads: Pick<ChainReads, "receiptVotesLinks">,
+  configured: string,
+): Promise<{ ok: true; address: string; replaced: string | null } | { ok: false; failure: ToolResult }> {
+  if (reads.receiptVotesLinks === undefined) return { ok: true, address: configured, replaced: null };
+  const unreadable = { ok: false as const, failure: failure("chain-error", "ReceiptVotes could not be read: no vote was sent") };
+  let successor: string | null;
+  try {
+    successor = (await reads.receiptVotesLinks(configured)).successor;
+  } catch {
+    return unreadable;
+  }
+  if (successor === null) return { ok: true, address: configured, replaced: null };
+  let next: { successor: string | null; previous: string | null };
+  try {
+    next = await reads.receiptVotesLinks(successor);
+  } catch {
+    return unreadable;
+  }
+  if (!sameAddress(next.previous, configured)) {
+    return {
+      ok: false,
+      failure: failure(
+        "retired",
+        `ReceiptVotes ${configured} (deployments file) is retired, but its successor ${successor} does not name it as the deployment it replaces: no vote was sent. Check deployments/hedera-testnet.json.`,
+      ),
+    };
+  }
+  if (next.successor !== null) {
+    return {
+      ok: false,
+      failure: failure(
+        "retired",
+        `ReceiptVotes ${configured} (deployments file) was replaced by ${successor}, which was replaced too: no vote was sent. Update deployments/hedera-testnet.json to the newest ReceiptVotes.`,
+      ),
+    };
+  }
+  return { ok: true, address: successor.toLowerCase(), replaced: configured };
 }
 

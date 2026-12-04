@@ -194,6 +194,13 @@ describe("video-cut on the skill base", () => {
       await t.machine.ledger.flush();
       const costs = ledgerLines(t.hedera).filter((l) => l.kind === "usdc-cost").map((l) => [l.amount, l.counterparty]);
       expect(costs.sort()).toEqual([["15000", g.account], ["35000", CREATOR.account], ["35000", CREATOR.account]].sort());
+      // the first split's line says what it kept, with the fixed code; the plan line and the second split say nothing
+      const splits = ledgerLines(t.hedera).filter((l) => l.kind === "usdc-cost" && l.counterparty === CREATOR.account);
+      expect(splits.map((l) => [l.reason ?? null, l.kept ?? null])).toEqual([
+        ["plan-reserve", "15000"],
+        [null, null],
+      ]);
+      expect(ledgerLines(t.hedera).filter((l) => l.counterparty === g.account).every((l) => l.reason === undefined && l.kept === undefined)).toBe(true);
     });
 
     it("keeps one plan price at most: a second short call shares the whole price; a plan lost on an uncharged call frees room again", async () => {

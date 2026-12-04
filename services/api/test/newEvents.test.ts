@@ -107,6 +107,7 @@ describe("votes across ReceiptVotes deployments (isUsed asks the whole chain)", 
     const s = await start();
     const votes = async () => SkillsResponseSchema.parse((await s.get("/api/skills")).json).skills.find((x) => x.id === "video-cut")!.votes;
     expect((await votes()).count).toBe(2);
+    expect((await votes()).replacedDeployments).toBe(0);
     // An earlier deployment with one new receipt and one receipt the current one also recorded.
     s.world.mirror.addEvent(previous, ABIS.ReceiptVotes, "Voted", vote("receipt old", 3, KEYS.creator.address), ts(1796300000));
     s.world.mirror.addEvent(previous, ABIS.ReceiptVotes, "Voted", vote("receipt 0", 1, KEYS.payer.address), ts(1796300001));
@@ -116,6 +117,8 @@ describe("votes across ReceiptVotes deployments (isUsed asks the whole chain)", 
     await s.indexer.refresh();
     const v = await votes();
     expect(v.count).toBe(3);
+    // the site can say the votes contract was redeployed
+    expect(v.replacedDeployments).toBe(1);
     // 3 (old receipt) + 1 (receipt 0, first voted in the earlier deployment) + 4: average 2.66.
     expect(v.averageRating).toBe("2.66");
   });

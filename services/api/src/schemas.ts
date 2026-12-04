@@ -27,6 +27,7 @@ import {
   SemverSchema,
   ServiceChangeEventSchema,
   ServiceChangeReasonSchema,
+  UsdcCostReasonSchema,
   ServicePathSchema,
   SkillIdSchema,
   SkillSplitSchema,
@@ -235,6 +236,20 @@ export const LedgerRowSchema = z.object({
       reason: ServiceChangeReasonSchema,
     })
     .nullable(),
+  /**
+   * A `usdc-cost` line with a reason code (added 4/12): today `plan-reserve`, a skill machine's split
+   * that kept its next AI plan's price. `amount` (the row's) is what was paid out; `kept.amount` is
+   * what the machine kept: **never added to a sum**, shown as `text` (written by the indexer from the
+   * fixed code, never by the machine). Null (or absent, from an older indexer) for every other line.
+   */
+  kept: z
+    .object({
+      reason: UsdcCostReasonSchema,
+      amount: TokenAmountSchema,
+      text: z.string().max(120),
+    })
+    .nullable()
+    .optional(),
 });
 export type LedgerRow = z.infer<typeof LedgerRowSchema>;
 
@@ -368,6 +383,12 @@ export const SkillVotesSchema = z.object({
   averageRating: z.string().regex(/^\d+\.\d{2}$/).nullable(),
   /** What a creator loses per fake review of its own skill: the shares that are not its own. */
   costOfFakeReview: TokenAmountSchema,
+  /**
+   * The earlier `ReceiptVotes` deployments the current one replaced (`API_PREVIOUS_RECEIPT_VOTES`,
+   * read this time) whose votes count too, each receipt once; 0 without a redeploy (absent from an
+   * older indexer).
+   */
+  replacedDeployments: z.number().int().min(0).optional(),
 });
 
 export const SkillCreatorSchema = z.object({

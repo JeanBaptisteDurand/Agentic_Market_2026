@@ -14,7 +14,8 @@ import { BaseUnitsSchema, Bytes32Schema, EntityIdSchema, TransactionIdSchema, Un
 
 /**
  * - `revenue`: a payment received (the payer is the counterparty);
- * - `usdc-cost`: USDC paid on Hedera (an x402 purchase, a share of the split);
+ * - `usdc-cost`: USDC paid on Hedera (an x402 purchase, a share of the split); since 4/12 it may
+ *   carry a fixed `reason` code and the amount it `kept` (below, backward compatible);
  * - `hbar-fee`: HBAR network fees;
  * - `offchain-cost`: a cost paid outside Hedera (the VM, the model), declared and marked as such;
  * - `service-change` (added 4/12, backward compatible): a paid service changed its price, stopped
@@ -52,6 +53,18 @@ export type ServiceChangeEvent = z.infer<typeof ServiceChangeEventSchema>;
  */
 export const ServiceChangeReasonSchema = z.string().regex(/^[a-z][a-z0-9-]{0,47}$/, "expected a short lowercase reason code");
 
+/**
+ * Why a `usdc-cost` line paid out less than it could, as a fixed code (added 4/12, backward
+ * compatible). A closed list, never free text:
+ * - `plan-reserve`: a skill machine could not buy its AI plan (it held less USDC than one plan),
+ *   so it kept that plan's price out of this call's split, to buy the next one. The line's `amount`
+ *   is what was paid out; `kept` is what the machine kept. `kept` moves nothing: it is never
+ *   added to a sum of costs or revenue (show it as text).
+ */
+export const USDC_COST_REASONS = ["plan-reserve"] as const;
+export const UsdcCostReasonSchema = z.enum(USDC_COST_REASONS);
+export type UsdcCostReason = z.infer<typeof UsdcCostReasonSchema>;
+
 /** The paid route that changed (`/v1/snapshot`), as a path. */
 export const ServicePathSchema = z.string().regex(/^\/[A-Za-z0-9._~/-]{0,63}$/, "expected a route path like /v1/snapshot");
 
@@ -85,20 +98,32 @@ export const LedgerLineSchema = z
     service: ServicePathSchema.optional(),
     /** `service-change` only: the price before the change, base units of `asset`. */
     previousAmount: BaseUnitsSchema.optional(),
-    /** `service-change` only: why, as a short code. */
+    /**
+     * Why, as a short code: on a `service-change` line (required, `ServiceChangeReasonSchema`), or on
+     * a `usdc-cost` line (optional, one of `USDC_COST_REASONS`).
+     */
     reason: ServiceChangeReasonSchema.optional(),
+    /** `usdc-cost` with `reason: "plan-reserve"` only: the USDC the machine kept, base units (never summed). */
+    kept: BaseUnitsSchema.optional(),
   })
   .superRefine((line, ctx) => {
     const fail = (message: string) => ctx.addIssue({ code: "custom", message });
     const onChainTx = isDashTransactionId(line.txId);
     const changeFields = [line.event, line.service, line.previousAmount, line.reason];
-    if (line.kind !== "service-change" && changeFields.some((f) => f !== undefined)) fail("event, service, previousAmount and reason belong to a service-change line");
+    if (line.kind !== "service-change" && [line.event, line.service, line.previousAmount].some((f) => f !== undefined)) fail("event, service and previousAmount belong to a service-change line");
+    if (line.reason !== undefined && line.kind !== "service-change" && line.kind !== "usdc-cost") fail("reason belongs to a service-change or a usdc-cost line");
+    if (line.kept !== undefined && line.kind !== "usdc-cost") fail("kept belongs to a usdc-cost line");
     switch (line.kind) {
       case "revenue":
       case "usdc-cost":
         if (line.asset !== "USDC") fail(`a ${line.kind} line is in USDC`);
         if (!onChainTx) fail(`a ${line.kind} line names its Hedera transaction`);
         if (line.counterparty === null) fail(`a ${line.kind} line names its counterparty account`);
+        if (line.kind === "usdc-cost") {
+          if (line.reason !== undefined && !UsdcCostReasonSchema.safeParse(line.reason).success) fail(`a usdc-cost reason is one of ${USDC_COST_REASONS.join(", ")}`);
+          if ((line.reason === "plan-reserve") !== (line.kept !== undefined)) fail('a usdc-cost line says what it kept (kept) with reason "plan-reserve", and only then');
+          if (line.kept !== undefined && isBaseUnits(line.kept) && BigInt(line.kept) === 0n) fail("kept is above zero");
+        }
         break;
       case "hbar-fee":
         if (line.asset !== "HBAR") fail("an hbar-fee line is in HBAR");

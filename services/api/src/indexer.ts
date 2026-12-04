@@ -235,11 +235,15 @@ export class Indexer implements IndexerView {
     const voteLogs = receiptVotes ? await this.pollLogs(receiptVotes, "ReceiptVotes") : null;
     // Earlier deployments' votes count too (`ReceiptVotes.isUsed` asks the whole chain): each receipt once.
     const previousVotes: ChainEvent[] = [];
+    let replacedVoteDeployments = 0;
     if (receiptVotes) {
       for (const id of this.config.previousReceiptVotes) {
         if (id === receiptVotes.contractId) continue;
         const stream = await this.soft(issues, `previous ReceiptVotes ${id}`, () => this.pollLogs({ name: "ReceiptVotes", address: id as `0x${string}`, contractId: id }, "ReceiptVotes"));
-        if (stream) previousVotes.push(...stream.events);
+        if (stream) {
+          previousVotes.push(...stream.events);
+          replacedVoteDeployments++;
+        }
       }
     }
     const factoryLogs = factory ? await this.pollLogs(factory, "AgentVaultFactory") : null;
@@ -407,6 +411,7 @@ export class Indexer implements IndexerView {
         ours,
         classificationComplete: missing.length === 0,
         manifests: this.manifests,
+        replacedVoteDeployments,
       });
       skills.list.skills = keepValid(skills.list.skills, SkillListItemSchema, issues, "skill");
       for (const [id, detail] of skills.details) if (!SkillDetailSchema.safeParse(detail).success) skills.details.delete(id);

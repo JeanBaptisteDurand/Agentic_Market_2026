@@ -113,6 +113,7 @@ export function SkillView({ skill: s }: { skill: SkillDetail }) {
           <p className="text-muted">
             {s.votes.averageRating ? `Rated ${s.votes.averageRating} out of 5 by ${plural(s.votes.distinctPayers, "paying user")}, weighted by what each paid (${s.votes.totalWeight} USDC). ` : "No paid vote yet. "}A fake review would cost its creator{" "}
             {s.votes.costOfFakeReview} USDC: the shares that do not come back to it.
+            {s.votes.replacedDeployments ? ` The votes contract was redeployed: the votes cast on the ${s.votes.replacedDeployments === 1 ? "deployment" : `${s.votes.replacedDeployments} deployments`} it replaced count too, each receipt once.` : null}
           </p>
         </div>
       </Section>

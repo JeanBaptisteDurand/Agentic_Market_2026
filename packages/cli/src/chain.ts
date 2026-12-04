@@ -41,6 +41,9 @@ export const RECEIPT_VOTES_ABI = parseAbi([
   // `isUsed` also asks the deployments this one replaces (`previous`), so a receipt votes once overall.
   "function isUsed(bytes32 receiptHash) view returns (bool)",
   "function averageRatingX100(string skillId) view returns (uint256)",
+  // A redeploy retires the older deployment to the newer one, which names it as `previous`.
+  "function successor() view returns (address)",
+  "function previous() view returns (address)",
 ]);
 
 /** `SkillRegistry.Status` in the contract's order (None = 0). */
@@ -73,9 +76,21 @@ export type ChainReads = PayToReads & {
   /** The latest version of a skill; null when the id was never published. */
   skillLatest(id: string): Promise<SkillOnChain | null>;
   skillGet(id: string, version: string): Promise<SkillOnChain | null>;
-  receiptUsed(receiptHash: `0x${string}`): Promise<boolean>;
+  /** `ReceiptVotes.isUsed`, on the configured deployment, or on `at` (another deployment of its chain). */
+  receiptUsed(receiptHash: `0x${string}`, at?: string): Promise<boolean>;
   averageRatingX100(skillId: string): Promise<bigint>;
+  /**
+   * A `ReceiptVotes` deployment's links: the one that replaced it (`successor`, set once by
+   * `retire`) and the one it replaces (`previous`); null for none. Optional, so a hand-made
+   * `ChainReads` still type-checks; `skill_rate` then votes on the configured deployment as is.
+   */
+  receiptVotesLinks?(address: string): Promise<ReceiptVotesLinks>;
 };
+
+export type ReceiptVotesLinks = { successor: `0x${string}` | null; previous: `0x${string}` | null };
+
+const ZERO_ADDRESS = `0x${"00".repeat(20)}`;
+const linkOf = (address: string): `0x${string}` | null => (address.toLowerCase() === ZERO_ADDRESS ? null : (address.toLowerCase() as `0x${string}`));
 
 export class NotDeployedError extends Error {
   override name = "NotDeployedError";
@@ -158,8 +173,8 @@ export function chainReadsFrom(options: {
       const data = encodeFunctionData({ abi: SKILL_REGISTRY_ABI, functionName: "get", args: [id, version] });
       return toSkill(version, decodeFunctionResult({ abi: SKILL_REGISTRY_ABI, functionName: "get", data: await rpc.ethCall({ to, data }) }));
     },
-    async receiptUsed(receiptHash) {
-      const to = need(contracts.receiptVotes, "ReceiptVotes");
+    async receiptUsed(receiptHash, at) {
+      const to = at === undefined ? need(contracts.receiptVotes, "ReceiptVotes") : (at as Hex);
       const data = encodeFunctionData({ abi: RECEIPT_VOTES_ABI, functionName: "isUsed", args: [receiptHash] });
       return decodeFunctionResult({ abi: RECEIPT_VOTES_ABI, functionName: "isUsed", data: await rpc.ethCall({ to, data }) });
     },
@@ -167,6 +182,13 @@ export function chainReadsFrom(options: {
       const to = need(contracts.receiptVotes, "ReceiptVotes");
       const data = encodeFunctionData({ abi: RECEIPT_VOTES_ABI, functionName: "averageRatingX100", args: [skillId] });
       return decodeFunctionResult({ abi: RECEIPT_VOTES_ABI, functionName: "averageRatingX100", data: await rpc.ethCall({ to, data }) });
+    },
+    async receiptVotesLinks(address) {
+      const to = address as Hex;
+      const read = async (functionName: "successor" | "previous") =>
+        linkOf(decodeFunctionResult({ abi: RECEIPT_VOTES_ABI, functionName, data: await rpc.ethCall({ to, data: encodeFunctionData({ abi: RECEIPT_VOTES_ABI, functionName }) }) }));
+      const [successor, previous] = await Promise.all([read("successor"), read("previous")]);
+      return { successor, previous };
     },
   };
 }

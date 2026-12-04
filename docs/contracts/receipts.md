@@ -84,7 +84,10 @@ knows this deployment); the deploy script then retires the old one (`retire(succ
 refuses every vote from then on (`successor()` is non-zero; its reads keep working). The new one
 refuses every vote until that retirement ("not open until the previous one is retired to it"), so
 one deployment takes votes at a time. Vote on the deployment named in
-`deployments/hedera-testnet.json`, the newest.
+`deployments/hedera-testnet.json`, the newest. When that one was retired (a file one redeploy
+behind), the MCP tool `skill_rate` votes on its `successor()`, one step only, and only if that
+successor's `previous()` is the deployment of the file and it is not retired itself; otherwise
+it sends nothing and says why (`retired`).
 
 **Test vector** (the digest changes with the product name; today `sealcell`):
 

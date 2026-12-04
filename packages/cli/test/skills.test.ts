@@ -2,12 +2,13 @@ import { createHash } from "node:crypto";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { SKILL_FILE_MEDIA_TYPES, parseUsdc, receiptHash } from "@am/sdk";
-import { keccak256, toBytes } from "viem";
+import { ContractFunctionExecutionError, ContractFunctionRevertedError, encodeErrorResult, keccak256, parseAbi, toBytes } from "viem";
 import { describe, expect, it, vi } from "vitest";
 import type { SkillOnChain } from "../src/chain.ts";
 import { configPath, envName, resolveConfig } from "../src/config.ts";
 import { createLeakCounter, createReceiptStore } from "../src/ledger.ts";
 import { generateSkillMd } from "../src/mcp/skillMd.ts";
+import { voteRefusal } from "../src/mcp/skills.ts";
 import type { McpDeps } from "../src/mcp/server.ts";
 import { createX402Payer } from "../src/payments.ts";
 import { createFileSpendGuard } from "../src/spend.ts";
@@ -26,6 +27,14 @@ import {
 } from "./fakes.ts";
 import { tempDir, testAccount } from "./helpers.ts";
 import { call, connect } from "./mcpHarness.ts";
+
+/** The error viem's `writeContract` throws when `vote` reverts with `Error(string)`: the reason sits below a generic first line. */
+function viemRevert(reason: string): ContractFunctionExecutionError {
+  const abi = parseAbi(["function vote(uint8 rating)"]);
+  const data = encodeErrorResult({ abi: parseAbi(["error Error(string)"]), errorName: "Error", args: [reason] });
+  const cause = new ContractFunctionRevertedError({ abi, data, functionName: "vote" });
+  return new ContractFunctionExecutionError(cause, { abi, functionName: "vote", args: [5], contractAddress: "0x0000000000000000000000000000000000000001" });
+}
 
 const API = "https://api.test";
 const SKILL_URL = "https://skill.test";
@@ -824,6 +833,97 @@ describe("skill_rate and skill_search", () => {
     t.world.usedReceipts.add(receiptHash((first as NonNullable<typeof first>).receipt));
     expect((await call(t.session.client, "skill_rate", { id: "video-cut", rating: 4 })).structured.error?.code).toBe("no-receipt");
     await t.session.close();
+  });
+
+  // The configured deployment (deployments file), its successor, and a third one.
+  const OLD = "0x00000000000000000000000000000000006b1a03";
+  const NEW = "0x00000000000000000000000000000000006b1a04";
+  const NEWEST = "0x00000000000000000000000000000000006b1a05";
+  const STRANGER = "0x00000000000000000000000000000000006b1a99";
+
+  it("votes on the successor when the configured ReceiptVotes is retired and the successor names it", async () => {
+    const t = await installed();
+    await call(t.session.client, "skill_run", { id: "video-cut", files: [t.clip] });
+    t.world.voteLinks.set(OLD, { successor: NEW, previous: null });
+    t.world.voteLinks.set(NEW, { successor: null, previous: OLD });
+    const voted = await call(t.session.client, "skill_rate", { id: "video-cut", rating: 4 });
+    expect(voted.structured.ok).toBe(true);
+    expect(t.sendVote).toHaveBeenCalledTimes(1);
+    expect(t.sendVote).toHaveBeenCalledWith(expect.objectContaining({ receiptVotes: NEW, rating: 4 }));
+    expect(voted.structured.deployment).toEqual({ address: NEW, replaced: OLD });
+    expect(voted.structured.message).toContain(`was replaced: the vote went to its successor ${NEW}`);
+    // "used?" is asked of the successor, whose isUsed also asks the deployment it replaces
+    expect(t.world.calls.filter((c) => c.startsWith("receiptUsed"))).toEqual([expect.stringMatching(new RegExp(` at ${NEW}$`))]);
+    await t.session.close();
+  });
+
+  it("never votes on a successor the chain does not name both ways, nor two steps away", async () => {
+    for (const [links, said] of [
+      // the successor names another deployment as the one it replaces (a squatter)
+      [[[OLD, { successor: STRANGER, previous: null }], [STRANGER, { successor: null, previous: NEWEST }]], "does not name it"],
+      // the successor names no previous deployment at all
+      [[[OLD, { successor: STRANGER, previous: null }]], "does not name it"],
+      // the successor was retired too: the deployments file is two redeploys behind
+      [[[OLD, { successor: NEW, previous: null }], [NEW, { successor: NEWEST, previous: OLD }], [NEWEST, { successor: null, previous: NEW }]], "was replaced too"],
+    ] as const) {
+      const t = await installed();
+      await call(t.session.client, "skill_run", { id: "video-cut", files: [t.clip] });
+      for (const [address, link] of links) t.world.voteLinks.set(address, link);
+      const refused = await call(t.session.client, "skill_rate", { id: "video-cut", rating: 5 });
+      expect(refused.structured.ok).toBe(false);
+      expect(refused.structured.error?.code).toBe("retired");
+      expect(refused.structured.error?.message).toContain(said);
+      expect(refused.structured.error?.message).toContain("no vote was sent");
+      expect(t.sendVote).not.toHaveBeenCalled();
+      await t.session.close();
+    }
+  });
+
+  it("sends nothing when the links cannot be read", async () => {
+    const t = await installed();
+    await call(t.session.client, "skill_run", { id: "video-cut", files: [t.clip] });
+    t.deps.reads.receiptVotesLinks = async () => {
+      throw new Error("relay down");
+    };
+    const refused = await call(t.session.client, "skill_rate", { id: "video-cut", rating: 3 });
+    expect(refused.structured.error?.code).toBe("chain-error");
+    expect(t.sendVote).not.toHaveBeenCalled();
+    await t.session.close();
+  });
+
+  it("votes on the configured deployment when it is not retired, and says so when it is retired under the vote", async () => {
+    const t = await installed();
+    await call(t.session.client, "skill_run", { id: "video-cut", files: [t.clip] });
+    t.world.voteLinks.set(OLD, { successor: null, previous: null });
+    t.sendVote.mockRejectedValueOnce(viemRevert("ReceiptVotes: retired, vote on the newest deployment"));
+    const raced = await call(t.session.client, "skill_rate", { id: "video-cut", rating: 2 });
+    expect(raced.structured.error?.code).toBe("retired");
+    expect(raced.structured.error?.message).toContain("run skill_rate again");
+    expect(t.sendVote).toHaveBeenCalledWith(expect.objectContaining({ receiptVotes: OLD }));
+    const voted = await call(t.session.client, "skill_rate", { id: "video-cut", rating: 2 });
+    expect(voted.structured.deployment).toEqual({ address: OLD, replaced: null });
+    expect(voted.structured.message).not.toContain("replaced");
+    await t.session.close();
+  });
+
+  it("keeps the revert reason viem puts below its first line when a vote is refused", async () => {
+    const t = await installed();
+    await call(t.session.client, "skill_run", { id: "video-cut", files: [t.clip] });
+    t.world.voteLinks.set(OLD, { successor: null, previous: null });
+    t.sendVote.mockRejectedValueOnce(viemRevert("ReceiptVotes: bad signature"));
+    const refused = await call(t.session.client, "skill_rate", { id: "video-cut", rating: 4 });
+    expect(refused.structured.error?.code).toBe("chain-error");
+    expect(refused.structured.error?.message).toBe("the vote was not accepted: ReceiptVotes: bad signature");
+    await t.session.close();
+  });
+
+  it("reads the reason of a viem revert, and of a plain error that names it on a later line", () => {
+    const error = viemRevert("ReceiptVotes: retired, vote on the newest deployment");
+    expect(error.message.split("\n")[0]).not.toContain("ReceiptVotes");
+    expect(voteRefusal(error)).toBe("ReceiptVotes: retired, vote on the newest deployment");
+    expect(voteRefusal(new Error('reverted:\n  ReceiptVotes: retired, vote on the newest deployment'))).toBe("ReceiptVotes: retired, vote on the newest deployment");
+    expect(voteRefusal(new Error("relay down\ndetails"))).toBe("relay down");
+    expect(voteRefusal("nope")).toBe("");
   });
 
   it("lists skills with filtered summaries only", async () => {

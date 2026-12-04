@@ -3,7 +3,8 @@
  * the revenue split into external, funded by us and ours (I12), and the three kinds of cost
  * (USDC paid on Hedera, HBAR fees, declared off-chain costs, marked as such). A `service-change`
  * line (the data seller's new price, stop or resume) moves no money: it is listed with what
- * changed, and never added to a sum.
+ * changed, and never added to a sum. Nor is the `kept` of a skill's split line (`plan-reserve`):
+ * the line's amount is what was paid out, and what the machine kept is shown as text.
  */
 import { LEDGER_MONEY_KINDS, LedgerLineMessageSchema, hashscanTopicUrl, hashscanTransactionUrl, isDashTransactionId, type LedgerLine } from "@am/sdk";
 import type { TopicMessage } from "../chain.ts";
@@ -113,6 +114,7 @@ export function buildLedgers(sealed: readonly SealedAgentInput[], rules: PayerRu
       period: line.period ? { from: unixToIso(line.period.from), to: unixToIso(line.period.to) } : null,
       messageLink: hashscanTransactionUrl(p.consensusTimestamp),
       change: changeOf(line),
+      kept: keptOf(line),
     };
   });
   rows.sort((a, b) => b.at.localeCompare(a.at) || b.sequence - a.sequence);
@@ -179,6 +181,16 @@ export function buildLedgers(sealed: readonly SealedAgentInput[], rules: PayerRu
 function changeOf(line: LedgerLine): LedgerRow["change"] {
   if (line.kind !== "service-change" || !line.event || !line.service || line.previousAmount === undefined || !line.reason) return null;
   return { event: line.event, service: line.service, previousAmount: fmtAmount(BigInt(line.previousAmount), USDC_DECIMALS), reason: line.reason };
+}
+
+/**
+ * What a `usdc-cost` line kept (the fixed code `plan-reserve` and its `kept`, schema-checked), said
+ * as text written here from the code: never the machine's words, never added to a sum.
+ */
+function keptOf(line: LedgerLine): LedgerRow["kept"] {
+  if (line.kind !== "usdc-cost" || line.reason !== "plan-reserve" || line.kept === undefined) return null;
+  const amount = fmtAmount(BigInt(line.kept), USDC_DECIMALS);
+  return { reason: "plan-reserve", amount, text: `${amount} USDC kept by the machine for its next AI plan (not paid out, not a cost)` };
 }
 
 /** In time order: the line's own time, then its place on the topic. */

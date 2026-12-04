@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LEDGER_ASSETS, LEDGER_LINE_KINDS, LEDGER_MONEY_KINDS, LedgerLineSchema, SERVICE_CHANGE_EVENTS } from "../../src/contracts/ledgerLine.ts";
+import { LEDGER_ASSETS, LEDGER_LINE_KINDS, LEDGER_MONEY_KINDS, LedgerLineSchema, SERVICE_CHANGE_EVENTS, USDC_COST_REASONS } from "../../src/contracts/ledgerLine.ts";
 import { LedgerLineMessageSchema } from "../../src/contracts/hcsMessages.ts";
 import { encodeHcsMessage } from "../../src/hcs.ts";
 import { serviceChangeLine } from "../../src/ledger.ts";
@@ -111,5 +111,60 @@ describe("service-change lines (no money moves)", () => {
     expect(() => encodeHcsMessage(LedgerLineMessageSchema, { v: 1, type: "ledger-line", line: longest as never }, { singleChunk: true })).not.toThrow();
     const old = { v: 1, type: "ledger-line", line: { kind: "hbar-fee", amount: "2500000000", asset: "HBAR", counterparty: null, txId: "0.0.6514537-1796900000-123456789", receiptHash: null, at: 1796900000 } };
     expect(LedgerLineMessageSchema.safeParse(old).success).toBe(true);
+  });
+});
+
+describe("usdc-cost lines with a reason code (added 4/12, backward compatible)", () => {
+  const split = {
+    kind: "usdc-cost",
+    amount: "35000",
+    asset: "USDC",
+    counterparty: "0.0.7019300",
+    txId: "0.0.6514537-1796900000-123456789",
+    receiptHash: null,
+    at: 1796900000,
+  };
+  const reserved = { ...split, reason: "plan-reserve", kept: "15000" };
+
+  it("has one fixed code, plan-reserve, and a plain usdc-cost line still parses", () => {
+    expect(USDC_COST_REASONS).toEqual(["plan-reserve"]);
+    expect(LedgerLineSchema.safeParse(split).success).toBe(true);
+    expect(LedgerLineSchema.safeParse(reserved).success).toBe(true);
+    expect(LedgerLineMessageSchema.safeParse({ v: 1, type: "ledger-line", line: reserved }).success).toBe(true);
+    expect(() => encodeHcsMessage(LedgerLineMessageSchema, { v: 1, type: "ledger-line", line: { ...reserved, amount: "99999999999999999", kept: "99999999999999999" } as never }, { singleChunk: true })).not.toThrow();
+  });
+
+  it("refuses free text, another code, a kept amount without its code or the code without it, and zero", () => {
+    for (const bad of [
+      { ...reserved, reason: "Kept for the next plan because the balance was low" },
+      { ...reserved, reason: "balance-under-floor" },
+      { ...reserved, reason: "operator" },
+      { ...reserved, reason: "plan-reserve " },
+      { ...reserved, reason: undefined },
+      { ...reserved, kept: undefined },
+      { ...reserved, kept: "0" },
+      { ...reserved, kept: "0.015" },
+      { ...reserved, kept: "-1" },
+      { ...split, kept: "15000" },
+    ]) {
+      expect(LedgerLineSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  it("keeps reason and kept off the other money kinds, and kept off service-change", () => {
+    const revenue = { ...split, kind: "revenue" };
+    for (const extra of [{ reason: "plan-reserve" }, { reason: "plan-reserve", kept: "15000" }, { kept: "15000" }]) {
+      expect(LedgerLineSchema.safeParse({ ...revenue, ...extra }).success, JSON.stringify(extra)).toBe(false);
+    }
+    const fee = { kind: "hbar-fee", amount: "2500000000", asset: "HBAR", counterparty: null, txId: "0.0.6514537-1796900000-123456789", receiptHash: null, at: 1796900000 };
+    expect(LedgerLineSchema.safeParse({ ...fee, reason: "plan-reserve", kept: "1" }).success).toBe(false);
+    const change = serviceChangeLine({ event: "price-raised", service: "/v1/snapshot", amount: 25_000n, previousAmount: 20_000n, reason: "balance-under-floor", at: 1796900000 });
+    expect(LedgerLineSchema.safeParse({ ...change, kept: "15000" }).success).toBe(false);
+  });
+
+  it("never lets a usdc-cost line carry the service-change fields", () => {
+    for (const extra of [{ event: "price-raised" }, { service: "/v1/snapshot" }, { previousAmount: "1" }]) {
+      expect(LedgerLineSchema.safeParse({ ...reserved, ...extra }).success, JSON.stringify(extra)).toBe(false);
+    }
   });
 });
