@@ -1,20 +1,20 @@
 # Status, lane by lane
 
-Updated at each checkpoint. Last update: Thursday, December 3, 2026, 23:55 Paris.
+Updated at each checkpoint. Last update: Friday, December 4, 2026, 01:30 Paris.
 
-Every package below was written by coding agents from our specs, reviewed and merged by the team (see [`ai/README.md`](ai/README.md) and the journals in [`ai/journal/`](ai/journal/)). Nothing has run on Hedera testnet yet: the accounts and keys are not set up.
+Every package below was written by coding agents from our specs, reviewed by a second agent, fixed, and merged by the team (see [`ai/README.md`](ai/README.md) and the journals in [`ai/journal/`](ai/journal/)). **Nothing has run on Hedera testnet yet: the accounts and keys are not set up.**
 
 | Lane | Scope | State |
 |---|---|---|
-| A | machines and trust: `contracts/EnclaveRegistry*`, `enclave/kit`, `enclave/gateway`, `enclave/deploy`, `deployments/` | contracts merged (#9); 17 audit fixes being integrated (`fix/contracts-review`); enclave kit, private inference gateway and Phala deploy being finished (`feat/enclave-kit-gateway`) |
-| B | `web/`, `services/api/`, `demo/`, the video | indexer written; website being finished (`feat/site-api`) |
-| C | `contracts/AgentVault*`, `enclave/fleet-host/` (and `recipes/`), `packages/cli/src/mcp/fleet*` | vault and factory merged (#9); fleet host, Smart DCA+, the Sentinel and the `fleet_*` tools merged (#15); the AI decision transport waits for the gateway; the threshold order not started |
-| D | `packages/cli/`, `packages/sdk/`, `packages/claude-plugin/` (the panel) | panel module (#7), sdk and data contracts (#11), `init`, the bridge and the MCP server (#14) merged |
-| E | `skills/`, `enclave/skill-base/`, `contracts/SkillRegistry*`, `contracts/ReceiptVotes*`, `services/verifier`, `attacker`, `demo-runner`, `faucet` | registries merged (#9); trapped demo and fake attacker (#12) and the video-cut worker (#13) merged; skill base (gate and network-less worker), verifier, demo runner and faucet not started |
+| A | machines and trust: `contracts/EnclaveRegistry*`, `enclave/kit`, `enclave/gateway`, `enclave/deploy`, `deployments/` | contracts merged (#9) with 17 audit fixes and a recheck (#19); enclave kit, private inference gateway, Phala deploy and admission merged (#18) |
+| B | `web/`, `services/api/`, `demo/`, the video | website and indexer merged (#17); follow-up for the new contract events, the Sentinel and the accounts list in progress (`feat/indexer-followup`) |
+| C | `contracts/AgentVault*`, `enclave/fleet-host/` (and `recipes/`), `packages/cli/src/mcp/fleet*` | vault and factory merged (#9, #19); fleet host, Smart DCA+, the Sentinel and the `fleet_*` tools merged (#15, #19); the fleet host on the enclave kit and the AI decision in progress (`feat/integration-1`); the threshold order not started |
+| D | `packages/cli/`, `packages/sdk/`, `packages/claude-plugin/` (the panel) | panel module (#7), sdk (#11), `init`, the bridge and the MCP server (#14) merged; security review in progress (`feat/integration-1`) |
+| E | `skills/`, `enclave/skill-base/`, `contracts/SkillRegistry*`, `contracts/ReceiptVotes*`, `services/verifier`, `attacker`, `demo-runner`, `faucet` | registries merged (#9, #19); trapped demo and fake attacker (#12), the video-cut worker (#13), the verifier, the demo runner, the faucet and the discovery files (#20) merged; the skill base (gate and network-less worker, the 85/10/5 split) in progress (`feat/skill-base`) |
 
 ## Next
 
-1. Merge the enclave kit and gateway, the site, and the contracts integration once reviewed.
-2. The skill base, the verifier, the demo runner and the faucet.
-3. Wiring: the fleet host and the skill machines on the enclave kit, the AI decision through the gateway.
-4. Testnet: accounts and keys (`.env`, filled locally by the team), contracts deployed, machines admitted, the demo agent launched.
+1. Merge the skill base, the wiring (with the testnet runbook) and the indexer follow-up.
+2. I13 end to end: the verifier measures exactly the worker image the skill machine runs.
+3. Testnet: accounts and keys (`.env`, filled locally by the team), contracts deployed, machines admitted, skills verified, the demo agent launched.
+4. P1: the data seller agent, the measurement; then P2.

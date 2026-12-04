@@ -1,0 +1,22 @@
+{
+  "name": "@am/faucet",
+  "version": "0.0.1",
+  "private": true,
+  "description": "The demo credit (spec S4 § 3): about 1 HBAR and 0.50 test USDC, once per device and per IP per 24 h, a global daily cap, every served address recorded (I12).",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@am/sdk": "workspace:*",
+    "@hiero-ledger/sdk": "2.91.0",
+    "@hono/node-server": "2.1.11",
+    "hono": "4.13.23",
+    "zod": "4.6.7"
+  }
+}

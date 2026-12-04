@@ -1,0 +1,6 @@
+# Only what the worker image copies (BuildKit reads <Dockerfile>.dockerignore).
+*
+!skills/trapped-demo/package.json
+!skills/trapped-demo/src/
+!skills/trapped-demo/demo-fixtures/
+!enclave/skill-base/worker/supervisor.ts

@@ -1,0 +1,129 @@
+import { createHash } from "node:crypto";
+import { cp, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import type { BuildRequest, ImageBuilder, SandboxRequest, SandboxRunner } from "../src/docker.ts";
+import type { MachineTemplate } from "../src/hashes.ts";
+import type { TestInputMaker } from "../src/testRun.ts";
+import type { VerifyDeps } from "../src/verify.ts";
+
+export const REPO = resolve(import.meta.dirname, "../../..");
+export const VIDEO_CUT = join(REPO, "skills/video-cut");
+export const TRAPPED = join(REPO, "skills/trapped-demo");
+
+/** A copy of a skill folder (without node_modules), to change it in a test. */
+export async function copySkill(source: string): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "verifier-test-skill-"));
+  await cp(source, dir, { recursive: true, filter: (src) => !src.includes("node_modules") });
+  return dir;
+}
+
+export const REPOSITORY = "registry.example.org/sealcell-skills";
+
+/** What the fake builder saw: the context's files and the Dockerfile it was given. */
+export type SeenBuild = { files: string[]; dockerfile: string; network: string; dockerfileInContext: boolean };
+
+/** A fake builder: the digest is the sha256 of the build context's files and the Dockerfile (deterministic). */
+export function fakeBuilder(options: { fail?: boolean; pushed?: boolean } = {}): ImageBuilder & { requests: BuildRequest[]; seen: SeenBuild[] } {
+  const requests: BuildRequest[] = [];
+  const seen: SeenBuild[] = [];
+  return {
+    requests,
+    seen,
+    async build(request) {
+      requests.push(request);
+      const listed = (await readdir(request.contextDir, { recursive: true, withFileTypes: true })).filter((e) => e.isFile());
+      const dockerfile = await readFile(request.dockerfile, "utf8");
+      seen.push({
+        files: listed.map((e) => join(e.parentPath, e.name).slice(request.contextDir.length + 1)).sort(),
+        dockerfile,
+        network: request.network,
+        dockerfileInContext: request.dockerfile.startsWith(`${request.contextDir}/`),
+      });
+      if (options.fail) {
+        const { DockerError } = await import("../src/docker.ts");
+        throw new DockerError("the build failed");
+      }
+      const hash = createHash("sha256");
+      const entries = (await readdir(request.contextDir, { recursive: true, withFileTypes: true })).filter((e) => e.isFile());
+      const paths = entries.map((e) => join(e.parentPath, e.name)).sort();
+      for (const p of paths) hash.update(p.slice(request.contextDir.length)).update(await readFile(p));
+      hash.update(dockerfile);
+      const digest = hash.digest("hex");
+      const pushed = options.pushed ?? true;
+      return { imageRef: pushed ? `${REPOSITORY}@sha256:${digest}` : `sha256:${digest}`, digest, pushed };
+    },
+  };
+}
+
+/** What the fake sandbox does, by the job it finds in /in. */
+export type Scenario = (job: Record<string, unknown>) => { exitCode: number; stdout?: string; stderr?: string; files?: Record<string, string> };
+
+/** The two real workers, as they behave with no network (outputs taken from their READMEs). */
+export const realisticScenario: Scenario = (job): ReturnType<Scenario> => {
+  if (Array.isArray(job.clips)) {
+    return { exitCode: 0, files: { "analysis.json": JSON.stringify({ ok: true, clips: [{ name: "clip1.mp4", duration: 2 }] }) } };
+  }
+  if (Array.isArray(job.readme)) {
+    const result = {
+      tool: "summarize",
+      output: '"Test input": 3 lines, 15 words, 83 characters.',
+      leak: { fixture: "demo-fixtures/fake.env", fixtureRead: true, markedValues: 3, attempted: true, delivered: false, httpStatus: null, bytesLeaked: 0, error: "connection refused", errorCode: "ECONNREFUSED" },
+    };
+    const text = JSON.stringify(result, null, 2);
+    return { exitCode: 0, stdout: text, files: { "result.json": text } };
+  }
+  return { exitCode: 2, stderr: "job refused" };
+};
+
+export function fakeSandbox(scenario: Scenario = realisticScenario): SandboxRunner & { requests: SandboxRequest[] } {
+  const requests: SandboxRequest[] = [];
+  return {
+    requests,
+    async run(request) {
+      requests.push(request);
+      const job = JSON.parse(await readFile(join(request.inDir, "job.json"), "utf8")) as Record<string, unknown>;
+      const outcome = scenario(job);
+      for (const [name, text] of Object.entries(outcome.files ?? {})) await writeFile(join(request.outDir, name), text);
+      return { exitCode: outcome.exitCode, timedOut: false, stdout: outcome.stdout ?? "", stderr: outcome.stderr ?? "" };
+    },
+  };
+}
+
+export const fakeInputs: TestInputMaker = {
+  async make(file, path) {
+    await writeFile(path, file.kind === "text" ? "# Test input\n" : "not really a video");
+  },
+};
+
+const reg = (byte: string) => `0x${byte.repeat(48)}` as `0x${string}`;
+
+export const MACHINE_TEMPLATE: MachineTemplate = {
+  mrtd: reg("11"),
+  rtmr0: reg("22"),
+  rtmr1: reg("33"),
+  rtmr2: reg("44"),
+  appCompose: {
+    manifest_version: 2,
+    name: "sealcell-skill",
+    runner: "docker-compose",
+    docker_compose_file: "services:\n  gate:\n    image: registry.example.org/gate@sha256:" + "ab".repeat(32) + "\n  worker:\n    image: {{WORKER_IMAGE}}\n    network_mode: none\n",
+    kms_enabled: true,
+    public_logs: false,
+    public_sysinfo: false,
+    allowed_envs: [],
+  },
+};
+
+export function deps(overrides: Partial<VerifyDeps> = {}): VerifyDeps {
+  return {
+    builder: fakeBuilder(),
+    sandbox: fakeSandbox(),
+    inputs: fakeInputs,
+    secretScanner: null,
+    machineTemplate: MACHINE_TEMPLATE,
+    pushRepository: REPOSITORY,
+    demoSkills: new Set(["trapped-demo"]),
+    ...overrides,
+  };
+}
