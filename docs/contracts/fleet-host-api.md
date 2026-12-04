@@ -233,7 +233,7 @@ of `fleet_launch`); it gives up after 2 hours.
 | `not-admitted` | 503 | the host is not admitted on `EnclaveRegistry` now |
 | `unauthorized` | 401, 403 | 401: no `auth`, signed for another host, expired or valid too long, used before, not signed by the key the mirror node shows for `ownerAccount` (or that account has a key list), or the vault is another account's; 403: the owner is not on the host's allowlist |
 | `owner-limit` | 409 | this owner already has 3 live agents on this host (`MAX_AGENTS_PER_OWNER`) |
-| `busy` | 503 | more than 4 launches in flight or 20 counted in the minute, or more than 30 reads a minute of owner keys not in the cache; `fleet_launch` waits 15 s and tries again (signing again), 4 times |
+| `busy` | 503 | more than 4 launches in flight or 20 counted in the minute, one owner's launches past `perOwnerPerMinute` in the minute (default: that owner's live-agent cap + 2), or more than 30 reads a minute of owner keys not in the cache; `fleet_launch` waits 15 s and tries again (signing again), 4 times |
 | `chain-error` | 502 | a Hedera write of the activation failed |
 | `internal` | 500 | anything else (no detail) |
 

@@ -30,6 +30,8 @@ No attack reached a person's funds past their caps, and no attack read a person'
 goal's "What remains" also lists the gaps that are not attacks we could run offline (for example, the
 coding assistant's own shell can read the person's key files).
 
+**Second round:** [`security-review-2.md`](security-review-2.md) (PR #79) attacked the code added by PRs 67 to 75: 146 attacks in six goals, 126 held, 20 found and fixed (5 medium, 15 low, none critical or high), and its review found 2 more low defects in two of its own fixes, both fixed.
+
 ## The attacker goals
 
 1. A web page (or another local process) against the services on the user's machine: the bridge of

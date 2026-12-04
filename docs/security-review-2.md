@@ -17,7 +17,7 @@ the real store; a skill call that held the machine's only worker for free; a fau
 fees) and **15 low**. **None is critical or high**: no attack reached a user's funds, a key, or the
 content of a sealed call. The review of the round found two more low defects, in two of the round's
 own fixes, and one gap in this report; all three are fixed below. What is left is written down as
-limits of the design, each with its exact fix.
+limits of the design, with the exact fix where there is one.
 
 ## The attacker goals
 
@@ -416,7 +416,7 @@ every ledger, in consensus order; each machine's credit and each payer's debit c
 
 ### What remains
 
-Limits of the design, each with its exact fix:
+Limits of the design, with the exact fix where there is one:
 
 - **Past 3 hops the taint is lost.** Four moves after the grant make its money external. The accounts
   at the last hop are read, so the taint they move on is known: exact fix, subtract that escaped amount
@@ -506,7 +506,7 @@ other account before the count.
 
 ### What remains
 
-Limits of the design, each with its exact fix:
+Limits of the design, with the exact fix where there is one:
 
 - **The floor is half the pool's rate at the launch** (first round, limit 1): a hacked host can still
   sell at it, and a pool moved at the moment of the launch sets it from the moved rate. Each route is

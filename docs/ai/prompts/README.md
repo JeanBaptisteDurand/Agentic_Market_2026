@@ -11,6 +11,7 @@ Published because ETHGlobal asks teams who build with coding agents from specs t
 | [`contracts-adversarial-review.js.txt`](contracts-adversarial-review.js.txt), [`contracts-integrate.js.txt`](contracts-integrate.js.txt) | The contracts audit (three auditors, a skeptic per finding, fixes) and the integration of its fixes with an independent recheck. |
 | [`review-fix-workflow.js.txt`](review-fix-workflow.js.txt) | Reviews code already merged on `main` and fixes the confirmed findings on a branch. |
 | [`wf-redteam.js.txt`](wf-redteam.js.txt) | The red team (PR #66): eight attackers **one after the other** on one branch, each with one goal across components and a test that fails before each fix; then one reviewer who also attacks the fixes; then the lead attacker fixes what the reviewer found. |
+| [`wf-redteam2.js.txt`](wf-redteam2.js.txt) | The second red team (PR #79): the same sequential workflow, run on six goals over the code added by PRs 67 to 75, with its report in its own file (`docs/security-review-2.md`). |
 
 The briefs added after PR #60, in the order the lanes ran (each brief's journal is in [`../journal/`](../journal/README.md), named `2026-12-04-<lane>.md`):
 
@@ -30,8 +31,12 @@ The briefs added after PR #60, in the order the lanes ran (each brief's journal 
 | [`brief-hardlocal.md`](brief-hardlocal.md) | the red team's goals 1 and 2: the bridge's local token, the site's policy, token ids, look-alike skill ids | #73 |
 | [`brief-flaky2.md`](brief-flaky2.md) | the kit's timing tests that failed under load | #74 |
 | [`brief-polish8.md`](brief-polish8.md) | one look-alike rule and one token naming rule in the sdk | #75 |
-| [`brief-rehearsal4.md`](brief-rehearsal4.md) | the last full regression on a local Hedera network | running at the time of writing |
-| [`brief-docs3.md`](brief-docs3.md) | the judges' documents after the simulated jury (this pass) | this pass |
+| [`brief-docs3.md`](brief-docs3.md) | the judges' documents after the simulated jury | #76 |
+| [`brief-judgewalk.md`](brief-judgewalk.md) | the README's judge commands typed on a fresh public clone | #77 |
+| [`brief-rehearsal4.md`](brief-rehearsal4.md) | the last full regression on a local Hedera network | #78 |
+| [`brief-redteam2.md`](brief-redteam2.md) | the second red team's goals (run by `wf-redteam2.js.txt`) | #79 |
+| [`brief-polish9.md`](brief-polish9.md) | the walkthrough's requests: a control case for the sealed side's Docker test, the payment-window test | #80 |
+| [`brief-docs4.md`](brief-docs4.md) | the judges' documents brought to PR #80 (this pass) | this pass |
 
 The step that resumed a lane's builder after a merge broke its tests (for example the fleet hardening after the load tests, [`../journal/2026-12-04-hardfleet.md`](../journal/2026-12-04-hardfleet.md), last section) was a one-off prompt, not a saved file. The simulated jury that `brief-docs3.md` cites read the repository outside it; its synthesis is not copied here, and the brief lists what it asked to fix.
 
