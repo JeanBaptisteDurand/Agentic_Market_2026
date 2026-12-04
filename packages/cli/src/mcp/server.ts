@@ -115,7 +115,7 @@ export function createMcpServer(deps: McpDeps): { server: McpServer; confirmer: 
     "skill_rate",
     {
       title: "Rate a skill with a receipt",
-      description: "Vote 1 to 5 for a skill in ReceiptVotes on Hedera, with an unused signed receipt of a call you paid. One vote per receipt, weighted by the amount paid. Costs a little HBAR for gas, no USDC.",
+      description: "Vote 1 to 5 for a skill in ReceiptVotes on Hedera, with an unused signed receipt of a call you paid. One vote per receipt, weighted by the amount paid. If the ReceiptVotes of the deployments file was retired, votes on the successor that Hedera names for it (one step only), else sends nothing. Costs a little HBAR for gas, no USDC.",
       inputSchema: { id: z.string().max(64).describe("The skill id"), rating: z.number().int().min(1).max(5).describe("1 to 5") },
       annotations: { openWorldHint: true },
     },

@@ -43,6 +43,8 @@ export type SkillsInput = {
   /** Our list of our accounts is complete (I12): until it is, no creator is called external. */
   classificationComplete: boolean;
   manifests: ManifestStore;
+  /** The earlier `ReceiptVotes` deployments whose votes are in `voteEvents` (0 without a redeploy). */
+  replacedVoteDeployments?: number;
 };
 
 type Version = {
@@ -179,7 +181,7 @@ export function buildSkills(input: SkillsInput): SkillsBuild {
         : null,
       receipts: { count: receiptRows.length, revenue: fmtAmount(receiptRows.reduce((n, r) => n + units(r.amount), 0n), USDC_DECIMALS) },
       creatorEarnings: fmtAmount(earnings, USDC_DECIMALS),
-      votes: votesOf(input.voteEvents, id, latest),
+      votes: { ...votesOf(input.voteEvents, id, latest), replacedDeployments: input.replacedVoteDeployments ?? 0 },
       manifestAvailable: bytes !== undefined,
       listedOnHcs2: listed.has(`${id}@${latest.version}`),
     };

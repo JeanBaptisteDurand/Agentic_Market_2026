@@ -19,9 +19,10 @@ An online agent runs in a sealed machine and spends from its owner's account onl
 1. **Plan.** Call `fleet_plan` with the person's sentence, word for word. It signs nothing.
    - Do not add an asset, an amount, a limit or a duration the person did not say. If something the plan needs is missing (a daily cap, a duration), ask the person for it, then plan again.
    - You never recommend what to buy, when or how much. If asked "what should I buy?", say that the agent executes the person's own rule and that you do not recommend trades, then offer to transcribe their rule.
-2. **Show the draft card in the chat**, even when the pane shows it too. One line:
-   `Draft: <template> · <max>/trade · <cap>/day · <days> days · total budget <USDC> USDC + <AI USDC> USDC AI + <HBAR> HBAR`.
-   Then say what each part means in plain words: the most per trade, the most per day, how long, and the most it can ever spend in total.
+2. **Show the draft card in the chat**, even when the pane shows it too. One line: the draft's `summary` exactly as `fleet_plan` returns it, for example
+   `Draft: Smart DCA+ · 0.50/trade · 2.00/day · 7 days · total budget 14 USDC + 2.80 USDC AI (24/day × 0.015) + 25 HBAR`.
+   For Smart DCA+ the form is `Draft: <template> · <max>/trade · <cap>/day · <days> days · total budget <USDC> USDC + <AI USDC> USDC AI (<decisions>/day × <price>) + <HBAR> HBAR`; `(no AI)` replaces the AI part when the agent has none, and a long line may drop the `(<decisions>/day × <price>)` part. The threshold order and the Sentinel have their own lines (no AI part): copy them as they come.
+   Then say what each part means in plain words: the most per trade, the most per day, how long, the most it can ever spend in total, and for the AI part how many AI decisions a day at most, at what price each.
 3. **Ask** whether to launch it, change it, or drop it. Launch only after the person says so in the chat.
    - To change it: call `fleet_plan` again with the corrected sentence.
 4. **Launch.** Call `fleet_launch` with the draft's `draftId`.

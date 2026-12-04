@@ -10,7 +10,7 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run --testTimeout=30000"
+    "test": "vitest run"
   },
   "dependencies": {
     "@am/sdk": "workspace:*",

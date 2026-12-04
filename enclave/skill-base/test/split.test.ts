@@ -1,7 +1,7 @@
 import { isHashscanUrl, hashscanTransactionUrl, type LedgerLine } from "@am/sdk";
 import { silentLogger } from "@am/enclave-kit";
 import { describe, expect, it } from "vitest";
-import { RecipientBook, splitAmounts, splitBase, splitLegs, Splitter, SplitError } from "../src/split.ts";
+import { RecipientBook, splitAmounts, splitBase, splitLedgerLine, splitLegs, Splitter, SplitError } from "../src/split.ts";
 import { CREATOR, fakeReads, fakeTransfers, MACHINE_ACCOUNT, OPERATOR, PLATFORM } from "./helpers.ts";
 
 const BPS = { creator: 8500, operator: 1000, platform: 500 };
@@ -72,6 +72,25 @@ describe("the splitter", () => {
     expect(isHashscanUrl(link)).toBe(true);
     expect(link).not.toContain("@");
     expect(s.history[0]!.link).toBe(link);
+  });
+
+  it("says the kept plan price on the split line with the fixed code plan-reserve, on a net split only", async () => {
+    const { s, lines, transfers } = splitter();
+    s.enqueue({ paymentTx: "0.0.7000-1796900001-000000050", gross: 50_000n, costs: 0n, kept: 15_000n, creatorAddress: CREATOR.address, bps: BPS });
+    await s.flush();
+    expect(transfers.sent[0]!.legs.reduce((a, l) => a + l.amount, 0n)).toBe(35_000n);
+    // amount = what was paid out; kept is said beside it, never added to it
+    expect(lines).toEqual([
+      { kind: "usdc-cost", amount: "35000", asset: "USDC", counterparty: CREATOR.account, txId: transfers.sent[0]!.txId, receiptHash: null, at: expect.any(Number), reason: "plan-reserve", kept: "15000" },
+    ]);
+    // a gross split ignores kept: its line has no code
+    const gross = splitter({ base: "gross" });
+    gross.s.enqueue({ paymentTx: "0.0.7000-1796900001-000000051", gross: 50_000n, costs: 0n, kept: 15_000n, creatorAddress: CREATOR.address, bps: BPS });
+    await gross.s.flush();
+    expect(gross.lines).toEqual([expect.not.objectContaining({ reason: expect.anything() })]);
+    expect(gross.lines[0]!.kept).toBeUndefined();
+    // nothing kept: no code
+    expect(splitLedgerLine({ txId: transfers.sent[0]!.txId, total: 1n, counterparty: CREATOR.account, at: 1796900000, kept: 0n })).not.toHaveProperty("reason");
   });
 
   it("splits a payment once, even when it is queued twice", async () => {

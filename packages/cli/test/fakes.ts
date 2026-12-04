@@ -107,11 +107,13 @@ export type World = {
   agentWallets: Map<string, string>;
   skills: Map<string, SkillOnChain>;
   usedReceipts: Set<string>;
+  /** `ReceiptVotes` deployments' links (`successor`, `previous`) by lowercase address; absent: none. */
+  voteLinks: Map<string, { successor: `0x${string}` | null; previous: `0x${string}` | null }>;
   calls: string[];
 };
 
 export function emptyWorld(): World {
-  return { admitted: new Map(), accounts: new Map(), agentWallets: new Map(), skills: new Map(), usedReceipts: new Set(), calls: [] };
+  return { admitted: new Map(), accounts: new Map(), agentWallets: new Map(), skills: new Map(), usedReceipts: new Set(), voteLinks: new Map(), calls: [] };
 }
 
 /** Registers a machine: its account, its ERC-8004 agent wallet, and (unless `admitted: false`) its admission. */
@@ -145,8 +147,15 @@ export function fakeChain(world: World): ChainReads {
       const s = world.skills.get(id);
       return s !== undefined && s.version === version ? s : null;
     },
-    receiptUsed: async (hash) => world.usedReceipts.has(hash),
+    receiptUsed: async (hash, at) => {
+      world.calls.push(`receiptUsed ${hash}${at === undefined ? "" : ` at ${at.toLowerCase()}`}`);
+      return world.usedReceipts.has(hash);
+    },
     averageRatingX100: async () => 0n,
+    receiptVotesLinks: async (address) => {
+      world.calls.push(`receiptVotesLinks ${address.toLowerCase()}`);
+      return world.voteLinks.get(address.toLowerCase()) ?? { successor: null, previous: null };
+    },
   };
 }
 

@@ -211,8 +211,10 @@ the platform, atomic:
   for calls that were then not charged (an answer of 400 or more; or a 200 whose caller had gone or
   whose settlement failed: the kit's `unsettled` route hook); a short call beyond that keeps nothing and shares its whole
   net, as before (log `plan.price.not.kept`). The split's ledger line carries the smaller amount
-  (`usdc-cost`, 35 000 against a `revenue` of 50 000 with no plan line): the 15 000 the machine kept
-  is the difference (log `plan.price.kept`; `kept` of the split in `GET /skill`). The operator who
+  (`usdc-cost`, 35 000 against a `revenue` of 50 000 with no plan line) and says what it kept with
+  the fixed code `"reason": "plan-reserve"` and `"kept": "15000"` (hcs-messages.md; never added to a
+  sum: the indexer shows it as text); also the log `plan.price.kept` and `kept` of the split in
+  `GET /skill`. A split with nothing to share (a price at or under one plan) writes no line. The operator who
   funds the machine with 0.10 USDC after its admission (runbook, step 8) never meets this case;
 - a transfer is signed once; one whose outcome is unknown is looked up on the mirror node before
   any new one is made (for as long as it may still answer, 15 minutes at most), so a part is never

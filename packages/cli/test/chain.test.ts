@@ -41,6 +41,9 @@ const VOTES = "0x00000000000000000000000000000000006b1a03";
 const MACHINE = "0x1f9840a85d5af5bf1d1762f925bdaddc4201f984";
 const HPKE = `0x${"ab".repeat(32)}` as const;
 const USED_RECEIPT = `0x${"9a".repeat(32)}` as const;
+const NEXT_VOTES = "0x00000000000000000000000000000000006b1a04";
+const USED_ON_NEXT = `0x${"9b".repeat(32)}` as const;
+const ZERO_ADDRESS = `0x${"00".repeat(20)}` as const;
 
 /** A relay that answers eth_call from a table of (to, function) → result. */
 function fakeRelay(handler: (to: string, data: Hex) => Hex | null): FetchLike {
@@ -112,11 +115,15 @@ describe("chain reads over JSON-RPC", () => {
       }
       return encodeFunctionResult({ abi: SKILL_REGISTRY_ABI, functionName: "get", result: skillStruct(2) });
     }
-    if (to === VOTES) {
+    if (to === VOTES || to === NEXT_VOTES) {
       // Only `isUsed` answers (it also asks the deployments this one replaces): `used` would revert here.
       const call = decodeFunctionData({ abi: RECEIPT_VOTES_ABI, data });
+      // VOTES was retired to NEXT_VOTES, which names it as the one it replaces.
+      if (call.functionName === "successor") return encodeFunctionResult({ abi: RECEIPT_VOTES_ABI, functionName: "successor", result: to === VOTES ? NEXT_VOTES : ZERO_ADDRESS });
+      if (call.functionName === "previous") return encodeFunctionResult({ abi: RECEIPT_VOTES_ABI, functionName: "previous", result: to === VOTES ? ZERO_ADDRESS : VOTES });
       if (call.functionName !== "isUsed") return null;
-      return encodeFunctionResult({ abi: RECEIPT_VOTES_ABI, functionName: "isUsed", result: call.args[0] === USED_RECEIPT });
+      // the receipt voted on the newer deployment: only its isUsed knows
+      return encodeFunctionResult({ abi: RECEIPT_VOTES_ABI, functionName: "isUsed", result: call.args[0] === USED_RECEIPT || (to === NEXT_VOTES && call.args[0] === USED_ON_NEXT) });
     }
     return null;
   });
@@ -125,6 +132,17 @@ describe("chain reads over JSON-RPC", () => {
     const r = reads(relay);
     expect(await r.receiptUsed(USED_RECEIPT)).toBe(true);
     expect(await r.receiptUsed(`0x${"cd".repeat(32)}`)).toBe(false);
+    // on another deployment of the chain, when asked
+    expect(await r.receiptUsed(USED_ON_NEXT)).toBe(false);
+    expect(await r.receiptUsed(USED_ON_NEXT, NEXT_VOTES)).toBe(true);
+  });
+
+  it("reads a ReceiptVotes deployment's successor and previous (zero is none)", async () => {
+    const r = reads(relay);
+    expect(await r.receiptVotesLinks?.(VOTES)).toEqual({ successor: NEXT_VOTES, previous: null });
+    expect(await r.receiptVotesLinks?.(NEXT_VOTES)).toEqual({ successor: null, previous: VOTES });
+    // a contract that cannot answer (an older ReceiptVotes, not a ReceiptVotes): the read throws, never a guess
+    await expect(r.receiptVotesLinks?.(REGISTRY)).rejects.toThrow();
   });
 
   it("reads admissions and the admitted HPKE key", async () => {

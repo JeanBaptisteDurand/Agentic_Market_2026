@@ -153,7 +153,8 @@ here, so a line carries no second signature.
 | `receiptHash` | the receipt's EIP-712 hash (receipts.md), or null |
 | `at` | unix seconds (the receipt's timestamp for a receipt line) |
 | `period` | optional `{ from, to }` (unix seconds) for aggregates and daily off-chain costs |
-| `event`, `service`, `previousAmount`, `reason` | `service-change` only (below) |
+| `event`, `service`, `previousAmount`, `reason` | `service-change` only (below); `reason` also on a `usdc-cost` line, as a fixed code |
+| `kept` | `usdc-cost` with `reason: "plan-reserve"` only (below): base units the machine kept, never summed |
 
 The schema checks coherence: a revenue or a USDC cost is in USDC, names its transaction and its
 counterparty; an `hbar-fee` is in HBAR; an `offchain-cost` is in USD, with `txId: "offchain"` and
@@ -191,6 +192,39 @@ a vendor. Helpers: `ledgerLineFromReceipt`, `offchainCostLine`, `hbarFeeLine`, `
     "receiptHash": null,
     "at": 1796947199,
     "period": { "from": 1796860800, "to": 1796947199 }
+  }
+}
+```
+
+### `usdc-cost` with a reason code (added 4/12, backward compatible)
+
+A `usdc-cost` line may carry a `reason`, one of a closed list of codes (`USDC_COST_REASONS`), never
+free text. Today one code:
+
+- `plan-reserve`: a skill machine's split line (skill-machine.md, B15). The machine held less USDC
+  than one AI plan, so it could not buy it, and it kept that plan's price out of this call's split
+  to buy the next one. `amount` is what the split paid out; `kept` (required with this code, above
+  zero, refused anywhere else) is what the machine kept. `kept` moves no money: a reader never adds
+  it to a sum of costs or revenue, and shows it as text.
+
+Old lines parse as before; a reader built before this change counts such a line as invalid until it
+updates its sdk.
+
+<!-- schema: LedgerLineMessageSchema -->
+```json
+{
+  "v": 1,
+  "type": "ledger-line",
+  "line": {
+    "kind": "usdc-cost",
+    "amount": "35000",
+    "asset": "USDC",
+    "counterparty": "0.0.7019300",
+    "txId": "0.0.7019029-1796900500-000000001",
+    "receiptHash": null,
+    "at": 1796900500,
+    "reason": "plan-reserve",
+    "kept": "15000"
   }
 }
 ```

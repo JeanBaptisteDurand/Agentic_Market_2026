@@ -14,7 +14,9 @@
  * - **Kept plan price** (`net` only, B15): when the machine could not buy its plan because it held
  *   less USDC than one plan, the gate keeps that plan's price out of the call's split, so the next
  *   call can buy it. The gate bounds it (at most one plan price held this way, see `SkillGate`);
- *   the split line's amount is then the price less the kept amount, and `GET /skill` shows it.
+ *   the split line's amount is then the price less the kept amount, and the line says so with
+ *   the fixed code `reason: "plan-reserve"` and the amount it `kept` (never summed); `GET /skill`
+ *   shows it too.
  * - Exact sums: creator and operator parts are rounded down, the platform takes the remainder;
  *   the parts always add up to the base.
  * - One `usdc-cost` line on `ledger-<agent>` per split (its transaction, the creator as the
@@ -29,7 +31,7 @@
  * - The queue is in memory: a restart loses the pending splits (the ledger keeps the revenue
  *   lines, so they can be found again).
  */
-import { formatUsdc, hashscanTransactionUrl, HEDERA_TESTNET_EXTERNAL, LedgerLineSchema, type LedgerLine } from "@am/sdk";
+import { formatUsdc, hashscanTransactionUrl, HEDERA_TESTNET_EXTERNAL, LedgerLineSchema, type LedgerLine, type UsdcCostReason } from "@am/sdk";
 import type { Ledger, Logger } from "@am/enclave-kit";
 import type { GateChainReads } from "./chain.ts";
 
@@ -331,21 +333,26 @@ export class Splitter {
     this.#done.add(job.paymentTx);
     const at = Math.floor(this.#now() / 1000);
     const creatorLeg = legs.find((l) => l.role === "creator") ?? legs[0];
+    const kept = this.#base === "net" && job.kept !== undefined && job.kept > 0n ? job.kept : 0n;
     try {
-      this.#ledger.append(splitLedgerLine({ txId, total, counterparty: creatorLeg?.account ?? null, at }));
+      this.#ledger.append(splitLedgerLine({ txId, total, counterparty: creatorLeg?.account ?? null, at, kept }));
     } catch {
       this.#log.error("ledger.line.invalid", { kind: "split" });
     }
-    const kept = this.#base === "net" && job.kept !== undefined && job.kept > 0n ? job.kept : 0n;
     this.#history.push({ paymentTx: job.paymentTx, txId, legs, total, kept, link: hashscanTransactionUrl(txId) });
     if (this.#history.length > 50) this.#history.shift();
     this.#log.info("split.done", { tx: txId, total: formatUsdc(total), legs: legs.length, ...(kept > 0n ? { keptForPlan: formatUsdc(kept) } : {}) });
   }
 }
 
-/** The ledger line of a split: USDC paid out by the machine, in one transaction. */
-export function splitLedgerLine(input: { txId: string; total: bigint; counterparty: string | null; at: number }): LedgerLine {
+/**
+ * The ledger line of a split: USDC paid out by the machine, in one transaction. When the gate kept
+ * the plan price out of this split (`kept` > 0), the line says it with the fixed code
+ * `plan-reserve` and the amount kept (sdk `USDC_COST_REASONS`); `amount` stays what was paid out.
+ */
+export function splitLedgerLine(input: { txId: string; total: bigint; counterparty: string | null; at: number; kept?: bigint }): LedgerLine {
   if (input.counterparty === null) throw new SplitError("a split line names the creator's account");
+  const kept = input.kept !== undefined && input.kept > 0n ? input.kept : 0n;
   return LedgerLineSchema.parse({
     kind: "usdc-cost",
     amount: input.total.toString(),
@@ -354,6 +361,7 @@ export function splitLedgerLine(input: { txId: string; total: bigint; counterpar
     txId: input.txId,
     receiptHash: null,
     at: input.at,
+    ...(kept > 0n ? { reason: "plan-reserve" satisfies UsdcCostReason, kept: kept.toString() } : {}),
   });
 }
 
