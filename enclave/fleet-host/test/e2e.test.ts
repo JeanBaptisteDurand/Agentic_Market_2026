@@ -8,7 +8,9 @@ import type { AddressInfo } from "node:net";
 import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createFleetHostClient, createFleetTools, type ConfirmRequest, type FleetReads, type OwnerChain } from "@am/cli/mcp/fleet";
+import { createFleetHostClient, createFleetTools, transcribe, type ConfirmRequest, type FleetReads, type OwnerChain } from "@am/cli/mcp/fleet";
+import { DEFAULT_DECISION_MODEL } from "../src/host/gatewayAi.ts";
+import { getRecipe } from "../recipes/index.ts";
 import { decodeHcsMessage, deriveHpkeKeyPair, JournalMessageSchema, verifyBirthCertificate, type JournalMessage } from "@am/sdk";
 import { decodeFunctionData, encodeAbiParameters, keccak256, parseAbi, toBytes, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -368,5 +370,24 @@ describe("MCP fleet tools ↔ fleet host, end to end", () => {
       expect(await tools.call("fleet_approve", { agent: "order-1", id: "1" })).toMatchObject({ ok: false, error: { code: "invalid-input" } });
       expect(ops).not.toContain("approve");
     });
+  });
+  it("fleet_plan's drafts match what the host accepts: its own AI model, or null for no AI", () => {
+    const ctx = { nowMs: Date.parse("2026-12-03T17:40:00Z"), takenNames: [], vaultAgents: ["dca-1"], randomHex: "abcdef" };
+    const cases: Array<[string, string | null]> = [
+      ["buy HBAR every hour when it's cheap, max 2 USDC a day, for a week", DEFAULT_DECISION_MODEL],
+      ["buy HBAR every hour when it's cheap, max 2 USDC a day, for a week, without AI", null],
+      ["Buy 1 USDC of HBAR if it drops 1 % below now, until Sunday.", null],
+      ["Watch my agents: if prices look wrong, pause them", null],
+    ];
+    for (const [sentence, model] of cases) {
+      const out = transcribe(sentence, ctx);
+      if (!out.ok) throw new Error(`${sentence}: ${out.error.message}`);
+      expect(out.stored.aiModelId, sentence).toBe(model);
+      const recipe = getRecipe(out.stored.templateId);
+      expect(recipe, sentence).not.toBeNull();
+      // A recipe without AI never gets a model; params pass the recipe's strict schema.
+      if (!recipe!.usesAi) expect(out.stored.aiModelId).toBeNull();
+      expect(recipe!.paramsSchema.safeParse(out.stored.params).success, sentence).toBe(true);
+    }
   });
 });
