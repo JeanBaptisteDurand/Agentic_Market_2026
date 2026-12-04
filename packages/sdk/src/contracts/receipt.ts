@@ -41,9 +41,9 @@ export const ReceiptSchema = z
   .strictObject({
     /** Receipt format version: 1. */
     version: z.literal(RECEIPT_VERSION),
-    /** The `EnclaveRegistry` role of the signing machine: `inference` or `skill:<id>` (the skill id follows `skill:`). */
+    /** The `EnclaveRegistry` role of the signing machine: `inference`, `data-seller` or `skill:<id>` (the skill id follows `skill:`). */
     role: PaidRoleSchema,
-    /** The version of the skill that served the call (`1.0.0`); `""` for `inference`. */
+    /** The version of the skill that served the call (`1.0.0`); `""` for a role that is not a skill. */
     skillVersion: z.string().max(40),
     /** The payer's EVM address (lowercase); `ReceiptVotes` requires it to be the voter. */
     payer: LowercaseAddressSchema,
@@ -62,8 +62,8 @@ export const ReceiptSchema = z
     nonce: Bytes32Schema,
   })
   .superRefine((r, ctx) => {
-    if (r.role === "inference" ? r.skillVersion !== "" : !SEMVER_RE.test(r.skillVersion)) {
-      ctx.addIssue({ code: "custom", path: ["skillVersion"], message: 'skillVersion is the skill\'s version (1.0.0), or "" for inference' });
+    if (r.role.startsWith("skill:") ? !SEMVER_RE.test(r.skillVersion) : r.skillVersion !== "") {
+      ctx.addIssue({ code: "custom", path: ["skillVersion"], message: 'skillVersion is the skill\'s version (1.0.0), or "" for a role that is not a skill' });
     }
   });
 export type Receipt = z.infer<typeof ReceiptSchema>;

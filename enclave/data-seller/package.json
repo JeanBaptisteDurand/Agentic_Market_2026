@@ -1,0 +1,33 @@
+{
+  "name": "@am/data-seller",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "The data seller (spec S6 § 2 ter): a sealed machine, role data-seller, that sells a Hedera DeFi snapshot in x402 and pays for its own AI summaries.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./compose": "./src/compose.ts"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "compose": "node src/cli/compose.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@am/enclave-kit": "workspace:*",
+    "@am/fleet-host": "workspace:*",
+    "@am/sdk": "workspace:*",
+    "@am/skill-base": "workspace:*",
+    "@x402/hedera": "2.33.0",
+    "hono": "4.13.23",
+    "viem": "2.58.8",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@am/enclave-deploy": "workspace:*",
+    "@phala/dstack-sdk": "0.6.0",
+    "@x402/core": "2.33.0",
+    "yaml": "2.9.1"
+  }
+}

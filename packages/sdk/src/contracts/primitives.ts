@@ -87,18 +87,20 @@ export const SemverSchema = z.string().regex(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1
 /** An AI model id as the gateway names it (`deepseek/deepseek-v4.1-flash-1017`). */
 export const AiModelIdSchema = z.string().regex(/^[a-z0-9][a-z0-9._/-]{0,79}$/, "expected a model id like deepseek/deepseek-v4.1-flash-1017");
 
-/** The machine roles of `EnclaveRegistry` (spec S1 § 1). */
+/** The machine roles of `EnclaveRegistry` (spec S1 § 1; `data-seller`: spec S6 § 2 ter, its own machine). */
 export const MachineRoleSchema = z.union([
   z.literal("inference"),
   z.literal("fleet-host"),
   z.literal("verifier"),
+  z.literal("data-seller"),
   z.string().regex(/^skill:[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/, "expected skill:<skill id>").max(46),
 ]);
 export type MachineRole = z.infer<typeof MachineRoleSchema>;
 
-/** The roles a payer pays (`inference` or `skill:<id>`): the roles of receipts and of the payTo check. */
+/** The roles a payer pays (`inference`, `data-seller` or `skill:<id>`): the roles of receipts and of the payTo check. */
 export const PaidRoleSchema = z.union([
   z.literal("inference"),
+  z.literal("data-seller"),
   z.string().regex(/^skill:[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/, "expected skill:<skill id>").max(46),
 ]);
 export type PaidRole = z.infer<typeof PaidRoleSchema>;

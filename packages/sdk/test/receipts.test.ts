@@ -115,6 +115,9 @@ describe("building a receipt", () => {
     expect(() => buildReceipt({ ...base, payment: "credit:short" })).toThrow();
     expect(() => buildReceipt({ ...base, skillVersion: "" })).toThrow();
     expect(() => buildReceipt({ ...base, role: "inference" })).toThrow();
+    // the data seller (spec S6 § 2 ter) is a paid role that is not a skill: no skill version
+    expect(() => buildReceipt({ ...base, role: "data-seller" })).toThrow();
+    expect(buildReceipt({ ...base, role: "data-seller", skillVersion: "" }).role).toBe("data-seller");
   });
 
   it("hashes bodies with sha256", () => {
