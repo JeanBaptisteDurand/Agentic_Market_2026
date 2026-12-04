@@ -22,11 +22,11 @@ unknown or repeated one is a `400`. Errors are `{ error, message, missing?, retr
 | `/api/skills` | the store: status (`flagged` included), price, split, receipts, votes, cost of a fake review, the creator and its earnings (`SkillsResponseSchema`) |
 | `/api/skills/<id>` | one skill: fingerprints published and measured (I13), the manifest, the machine, the newest receipts (`SkillDetailSchema`) |
 | `/api/skills/<id>/manifest[?version=]` | **the exact manifest bytes** whose keccak256 is the hash in `SkillRegistry` (I5), else `404`; header `x-manifest-hash` |
-| `/api/ledger[?agent=&kind=&limit=]` | the books of the sealed agents (`ledger-<agent>` topics): each line, its payer's class, the three kinds of cost (`LedgerResponseSchema`) |
+| `/api/ledger[?agent=&kind=&limit=]` | the books of the sealed agents (`ledger-<agent>` topics of the gateway, the data seller and each skill): each line, its payer's class, the three kinds of cost, each agent's `sales` and, for the data seller, `service` (its price now, stopped or not, its number of changes); a `service-change` line carries `change` (`event`, `service`, `previousAmount`, `reason`) and moves no money (`LedgerResponseSchema`). `agent` is a ledger topic, an account or a name (`gateway`, `data-seller`, a skill id); `kind` is one of the five kinds |
 | `/api/revenue` | revenue split into external, funded by us and ours (I12), the faucet's grants, and whether the classification is complete (`RevenueResponseSchema`) |
 | `/api/fleet?owner=<0.0.x>` | **exactly** `FleetResponseSchema` of `@am/sdk` (docs/contracts/fleet-api.md); an owner without agents gets `agents: []` |
 | `/api/agents/<name>?owner=<0.0.x>` | **exactly** `AgentDetailSchema` |
-| `/api/templates` | **exactly** `TemplatesResponseSchema`: only templates an agent really ran (plus `priceSource`, ignored by readers) |
+| `/api/templates` | **exactly** `TemplatesResponseSchema`: only templates an agent really ran, and the data seller once it has sold (plus `priceSource`, ignored by readers) |
 | `/api/owners` | the owners that have agents (`OwnersResponseSchema`) |
 
 **Not deployed yet.** While `deployments/hedera-testnet.json` is absent, every data route answers
@@ -57,8 +57,18 @@ last snapshot (its `updatedAt` ages) and `/api/health` says `degraded`.
   `action: "swap"` and `swap` (venue, path, tokens, minimum output) exactly as `LargeSwapRequested`
   recorded them (fleet-api.md).
 - **Ledgers:** a sealed machine's `ledger-<agent>` topic is the first topic its account created
-  (spec S2 § 1: its first transaction). Lines that are not valid `ledger-line` messages, or that
-  another account than the machine's paid for, are counted and skipped.
+  (spec S2 § 1: its first transaction), for the roles `inference`, `data-seller` and `skill:<id>`.
+  Lines that are not valid `ledger-line` messages, or that another account than the machine's paid
+  for, are counted and skipped. Only the four money kinds are summed; a `service-change` line (the
+  data seller's new price, stop or resume) is listed with what changed and its `amount` is the
+  price after it, never added to revenue or costs. The data seller's `service` is its newest change
+  or sale, whichever is newer (stopped when its newest change is a stop with no sale after it).
+- **Data seller in `/api/templates`:** listed once one of its machines has a `revenue` line, with
+  the price it asks now; `liveAgentUrl` is `<API_SITE_URL>/data-seller` while one of its machines
+  is verified and not stopped.
+- **Threshold order's last action:** its host's own words (the `text` of its decisions, the
+  `reason` of its final `stop`), filtered again and cut to 60 characters; it uses no AI. Every
+  other agent's lines are written by the indexer from the structured fields.
 - **Revenue classes (I12):** `config/accounts.hedera-testnet.json` lists our public accounts by
   role (`team` (5), `platform`, `operators`, `verifier`, `faucet`, `demoRunner`, `testAgents`; shape
   and meaning in `config/accounts.hedera-testnet.example.json`). Every role must be present (`[]`

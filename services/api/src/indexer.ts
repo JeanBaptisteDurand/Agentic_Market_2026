@@ -68,8 +68,8 @@ import {
   type RevenueResponse,
 } from "./schemas.ts";
 import { mapLimit, messageOf } from "./util.ts";
-import { buildFleet, isVerifiedFleetHost, sentinelOwner, vaultState, type AgentInput, type FleetBuild, type SentinelInput, type VaultInput } from "./views/fleet.ts";
-import { buildFaucetGrants, buildLedgers, classificationSummary, type LedgerBuild } from "./views/ledger.ts";
+import { buildFleet, dataSellerTemplate, isVerifiedFleetHost, sentinelOwner, vaultState, type AgentInput, type FleetBuild, type SentinelInput, type VaultInput } from "./views/fleet.ts";
+import { buildFaucetGrants, buildLedgers, classificationSummary, keepsLedger, type LedgerBuild } from "./views/ledger.ts";
 import { approvedSkillImages, buildMachines } from "./views/machines.ts";
 import { buildSkills, type SkillsBuild } from "./views/skills.ts";
 
@@ -266,7 +266,7 @@ export class Indexer implements IndexerView {
       if (!info) return;
       if (slow) await this.soft(issues, `machine ${key}`, () => this.refreshBalance(info.account));
       const roles = admitted.get(key)!;
-      if ([...roles].some((r) => r === "inference" || r.startsWith("skill:"))) {
+      if ([...roles].some(keepsLedger)) {
         const topics = await this.soft(issues, `machine ${key}`, () => this.firstTopics(info, now));
         const first = topics?.[0];
         if (first) ledgerTopics.set(key, first.topicId);
@@ -345,7 +345,7 @@ export class Indexer implements IndexerView {
     let ledger: Snapshot["ledger"] = null;
     if (machines) {
       const sealed = machines.machines.flatMap((m) => {
-        if (!m.ledgerTopic || !(m.role === "inference" || m.role.startsWith("skill:"))) return [];
+        if (!m.ledgerTopic || !keepsLedger(m.role)) return [];
         return [{ machine: m, ledgerTopic: m.ledgerTopic, messages: this.topicStreams.get(m.ledgerTopic)?.messages ?? [] }];
       });
       const build = buildLedgers(sealed, rules, missing.length === 0);
@@ -431,6 +431,7 @@ export class Indexer implements IndexerView {
         identityRegistryId: this.identityRegistryId.value,
         siteUrl: this.config.siteUrl,
         gatewayRows: gateway?.ledgerTopic ? (rowsByTopic.get(gateway.ledgerTopic) ?? []) : [],
+        dataSeller: dataSellerTemplate(ledger?.build.agents ?? []),
       });
       issues.push(...fleet.issues);
       for (const f of fleet.fleets.values()) {

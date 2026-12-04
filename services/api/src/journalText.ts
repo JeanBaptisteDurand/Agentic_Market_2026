@@ -96,6 +96,31 @@ function rawLine(m: JournalMessage, tokens: TokenLookup): string {
   }
 }
 
+const THRESHOLD_ORDER = "threshold-order";
+
+/**
+ * The threshold order's own words (recipes2 journal; panel2 journal, request 2). The order uses no
+ * AI, so its host's code writes every word of its decisions: the `text` of its watch line
+ * ("Watching: buys 1.00 USDC of HBAR at 0.04986186 USD or under") and why its final stop closed it
+ * (the `reason` of that `stop`: "Order filled once: closed."). Those words are shown as the line,
+ * filtered again (no link, code or instruction word) and cut to 60 characters. Null for any other
+ * template, for a decision that names an AI model, and for anything else: the caller then writes
+ * our own line from the structured fields (`journalLine`).
+ */
+export function orderHostLine(message: JournalMessage, templateId: string): string | null {
+  if (templateId !== THRESHOLD_ORDER || message.type !== "decision" || message.aiModel !== null) return null;
+  const words = message.decision === "stop" && message.reason.trim() !== "" ? message.reason : message.text;
+  if (words === undefined) return null;
+  const filtered = filterReason(words);
+  if (filtered.withheld || filtered.text === "") return null;
+  return fitText(filtered.text, 60);
+}
+
+/** The line of an agent's journal message: the threshold order's own words when it wrote them, else ours. */
+export function agentLine(message: JournalMessage, templateId: string, tokens: TokenLookup): string {
+  return orderHostLine(message, templateId) ?? journalLine(message, tokens);
+}
+
 /** "Refused by vault: 200 > daily cap" (80 characters at most). */
 export function refusalText(m: Extract<JournalMessage, { type: "refusal" }>, tokens: TokenLookup): string {
   const cause = refusalCause(m.reason);

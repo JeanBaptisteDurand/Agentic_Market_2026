@@ -1,13 +1,15 @@
 /**
  * The books of our sealed agents (spec S4 § 1, "Agents' ledgers"): each `ledger-<agent>` line,
  * the revenue split into external, funded by us and ours (I12), and the three kinds of cost
- * (USDC paid on Hedera, HBAR fees, declared off-chain costs, marked as such).
+ * (USDC paid on Hedera, HBAR fees, declared off-chain costs, marked as such). A `service-change`
+ * line (the data seller's new price, stop or resume) moves no money: it is listed with what
+ * changed, and never added to a sum.
  */
-import { LedgerLineMessageSchema, hashscanTopicUrl, hashscanTransactionUrl, isDashTransactionId, type LedgerLine } from "@am/sdk";
+import { LEDGER_MONEY_KINDS, LedgerLineMessageSchema, hashscanTopicUrl, hashscanTransactionUrl, isDashTransactionId, type LedgerLine } from "@am/sdk";
 import type { TopicMessage } from "../chain.ts";
 import { classifyRevenue, totals, type ClassifiedRevenue, type PayerRules } from "../classify.ts";
 import { HBAR_DECIMALS, USDC_DECIMALS, fmtAmount, fmtSignedAmount, unixToIso } from "../format.ts";
-import type { Classification, LedgerAgent, LedgerRow, Machine, PayerClass, RevenueResponse } from "../schemas.ts";
+import type { Classification, LedgerAgent, LedgerRow, Machine, PayerClass, RevenueResponse, ServiceState } from "../schemas.ts";
 
 export type SealedAgentInput = {
   machine: Machine;
@@ -26,10 +28,25 @@ export type LedgerBuild = {
   revenue: Omit<RevenueResponse, "updatedAt" | "source" | "classification" | "tokenId" | "faucetGrants">;
 };
 
-/** `gateway` for the inference machine, the skill id for `skill:<id>`, else the role. */
+/** The roles whose machine keeps a `ledger-<agent>` topic (its first created topic): the gateway, the data seller, each skill. */
+export function keepsLedger(role: string): boolean {
+  return role === "inference" || role === "data-seller" || role.startsWith("skill:");
+}
+
+/** The names of our own sealed agents: a skill never takes one (`?agent=` matches by name). */
+const RESERVED_NAMES: ReadonlySet<string> = new Set(["gateway", "data-seller"]);
+
+/**
+ * `gateway` for the inference machine, the skill id for `skill:<id>`, `data-seller` for the data
+ * seller, else the role. A skill whose id is one of our names (`gateway`, `data-seller`) keeps its
+ * full role (`skill:data-seller`): its lines never mix with ours under one name.
+ */
 export function sealedAgentName(role: string): string {
   if (role === "inference") return "gateway";
-  if (role.startsWith("skill:")) return role.slice("skill:".length);
+  if (role.startsWith("skill:")) {
+    const id = role.slice("skill:".length);
+    return RESERVED_NAMES.has(id) ? role : id;
+  }
   return role;
 }
 
@@ -95,6 +112,7 @@ export function buildLedgers(sealed: readonly SealedAgentInput[], rules: PayerRu
       at: unixToIso(line.at),
       period: line.period ? { from: unixToIso(line.period.from), to: unixToIso(line.period.to) } : null,
       messageLink: hashscanTransactionUrl(p.consensusTimestamp),
+      change: changeOf(line),
     };
   });
   rows.sort((a, b) => b.at.localeCompare(a.at) || b.sequence - a.sequence);
@@ -102,8 +120,10 @@ export function buildLedgers(sealed: readonly SealedAgentInput[], rules: PayerRu
   const agents: LedgerAgent[] = sealed.map((s) => {
     const mine = parsed.filter((p) => p.ledgerTopic === s.ledgerTopic);
     const revenue = totals([...classified.values()].filter((c) => c.key.startsWith(`${s.ledgerTopic}/`)));
-    const sum = (kind: LedgerLine["kind"]) => mine.filter((p) => p.line.kind === kind).reduce((n, p) => n + BigInt(p.line.amount), 0n);
+    // Money kinds only: a service-change line's amount is a price, never added to anything.
+    const sum = (kind: (typeof LEDGER_MONEY_KINDS)[number]) => mine.filter((p) => p.line.kind === kind).reduce((n, p) => n + BigInt(p.line.amount), 0n);
     const usdcCost = sum("usdc-cost");
+    const sales = mine.filter((p) => p.line.kind === "revenue");
     return {
       ledgerTopic: s.ledgerTopic,
       ledgerLink: hashscanTopicUrl(s.ledgerTopic),
@@ -125,6 +145,8 @@ export function buildLedgers(sealed: readonly SealedAgentInput[], rules: PayerRu
       },
       netUsdc: fmtSignedAmount(revenue.total - usdcCost, USDC_DECIMALS),
       lines: mine.length,
+      sales: sales.length,
+      service: serviceState(s.machine.role, mine),
       invalidMessages: invalid.get(s.ledgerTopic) ?? 0,
     };
   });
@@ -150,6 +172,42 @@ export function buildLedgers(sealed: readonly SealedAgentInput[], rules: PayerRu
       },
       agents: agents.map((a) => ({ ledgerTopic: a.ledgerTopic, name: a.name, role: a.role, revenue: a.revenue })),
     },
+  };
+}
+
+/** What a `service-change` line changed (the schema guarantees its four fields on that kind only). */
+function changeOf(line: LedgerLine): LedgerRow["change"] {
+  if (line.kind !== "service-change" || !line.event || !line.service || line.previousAmount === undefined || !line.reason) return null;
+  return { event: line.event, service: line.service, previousAmount: fmtAmount(BigInt(line.previousAmount), USDC_DECIMALS), reason: line.reason };
+}
+
+/** In time order: the line's own time, then its place on the topic. */
+const newer = (a: ParsedLine, b: ParsedLine): boolean => a.line.at > b.line.at || (a.line.at === b.line.at && a.sequence > b.sequence);
+
+function newest(lines: readonly ParsedLine[]): ParsedLine | null {
+  let best: ParsedLine | null = null;
+  for (const p of lines) if (best === null || newer(p, best)) best = p;
+  return best;
+}
+
+/**
+ * The price a seller asks now (the data seller, or any agent that wrote a `service-change`). Once
+ * it wrote a change, its newest change says it all: its price, and stopped when that change is a
+ * stop. A sale never overrides a change: a sale paid before a change can finish (and be signed)
+ * after it, at the old price, and the seller always writes `resumed` before it sells again. With
+ * no change yet, the price of its newest sale. Null for the other agents, and for a data seller
+ * that has neither sold nor changed its price yet.
+ */
+export function serviceState(role: string, lines: readonly ParsedLine[]): ServiceState | null {
+  const changes = lines.filter((p) => p.line.kind === "service-change");
+  if (role !== "data-seller" && changes.length === 0) return null;
+  const latest = newest(changes) ?? newest(lines.filter((p) => p.line.kind === "revenue"));
+  if (!latest) return null;
+  return {
+    price: fmtAmount(BigInt(latest.line.amount), USDC_DECIMALS),
+    since: unixToIso(latest.line.at),
+    stopped: latest.line.kind === "service-change" && latest.line.event === "stopped",
+    changes: changes.length,
   };
 }
 

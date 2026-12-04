@@ -43,8 +43,8 @@ import {
 import { tsIso, tsSeconds, type TopicMessage } from "../chain.ts";
 import { argAddress, argBigint, argBool, argBytes, argBytes32, argNumber, type ChainEvent } from "../events.ts";
 import { HBAR_DECIMALS, fitText, fmtAmount, textAmount, tokenIdOfAddress, unixToIso } from "../format.ts";
-import { decisionModel, journalLine, refusalText, shownReason, type TokenLookup } from "../journalText.ts";
-import type { LedgerRow, Machine, OwnersResponse } from "../schemas.ts";
+import { agentLine, decisionModel, journalLine, refusalText, shownReason, type TokenLookup } from "../journalText.ts";
+import type { LedgerAgent, LedgerRow, Machine, OwnersResponse } from "../schemas.ts";
 import { TEMPLATE_CATALOG } from "../templates.ts";
 
 // ---------------------------------------------------------------- inputs
@@ -107,7 +107,15 @@ export type FleetInput = {
   siteUrl: string | null;
   /** The gateway's ledger rows (the price agents paid for their AI decisions). */
   gatewayRows: readonly LedgerRow[];
+  /** The data seller, once it has sold (`dataSellerTemplate`); null or absent before. */
+  dataSeller?: DataSellerTemplateInput | null;
 };
+
+/** The data seller as a template: its price now (null if unknown), and whether it sells now. */
+export type DataSellerTemplateInput = { price: string | null; live: boolean };
+
+/** The site's page of the data seller (its books, its price history). */
+export const DATA_SELLER_PAGE = "/data-seller";
 
 export type FleetBuild = {
   fleets: Map<string, FleetResponse>;
@@ -333,11 +341,12 @@ function rowLink(e: Entry): string {
   return hashscanTransactionUrl(e.m.consensusTimestamp);
 }
 
-function journalRow(e: Entry, tokens: TokenLookup): JournalRow {
+/** One row of the agent's journal; `templateId` lets a threshold order show its host's own words. */
+function journalRow(e: Entry, tokens: TokenLookup, templateId = ""): JournalRow {
   const msg = e.msg;
   const row: JournalRow = {
     at: tsIso(e.m.consensusTimestamp),
-    decision: journalLine(msg, tokens),
+    decision: agentLine(msg, templateId, tokens),
     reason: shownReason(msg),
     aiModel: decisionModel(msg),
     link: rowLink(e),
@@ -544,7 +553,7 @@ function buildAgent(
   const lastEntry = [...entries].reverse().find((e) => LAST_ACTION_TYPES.has(e.msg.type));
   const lastAction = lastEntry
     ? {
-        text: fitText(lastEntry.msg.type === "refusal" ? refusalText(lastEntry.msg, tokens) : journalLine(lastEntry.msg, tokens), 60),
+        text: fitText(lastEntry.msg.type === "refusal" ? refusalText(lastEntry.msg, tokens) : agentLine(lastEntry.msg, born.template, tokens), 60),
         at: tsIso(lastEntry.m.consensusTimestamp),
         link: rowLink(lastEntry),
         ...(lastEntry.msg.type === "refusal" ? { isRefusal: true, ...(lastEntry.msg.test ? { isTest: true } : {}) } : {}),
@@ -591,7 +600,7 @@ function buildAgent(
 
   // The detail.
   const rules = rulesOf(a.orders, state.rulesHash);
-  const journal = [...entries].reverse().slice(0, 20).map((e) => journalRow(e, tokens));
+  const journal = [...entries].reverse().slice(0, 20).map((e) => journalRow(e, tokens, born.template));
   const refusalRows: RefusalRow[] = [...refusals]
     .reverse()
     .slice(0, 50)
@@ -969,8 +978,22 @@ function hasSoftLimit(detail: AgentDetail): boolean {
   return detail.rules?.tokens.some((t) => (t.softLimit ?? 0) > 0) ?? false;
 }
 
+/**
+ * The data seller in `/api/templates` (dataseller journal, request 7; panel2 journal, request 1):
+ * it is a machine of its own, not a fleet agent, so it is listed from its books, once one of its
+ * machines has sold once (a `revenue` line), never before. Its price is what it asks now (its
+ * newest change or sale); it is live while one of its machines is verified and not stopped.
+ */
+export function dataSellerTemplate(agents: readonly LedgerAgent[]): DataSellerTemplateInput | null {
+  const sold = agents.filter((a) => a.role === "data-seller" && a.sales > 0);
+  if (sold.length === 0) return null;
+  const live = sold.filter((a) => a.machineVerified && a.service !== null && !a.service.stopped);
+  const shown = live[0] ?? sold[0]!;
+  return { price: shown.service?.price ?? null, live: live.length > 0 };
+}
+
 export function buildTemplates(
-  input: Pick<FleetInput, "gatewayRows" | "siteUrl" | "updatedAt">,
+  input: Pick<FleetInput, "gatewayRows" | "siteUrl" | "updatedAt" | "dataSeller">,
   rows: ReadonlyArray<{ owner: string; row: FleetAgent; detail: AgentDetail; templateId: string; ran: boolean }>,
 ): TemplatesResponse {
   const templates: Array<Template & { priceSource: "observed" | "list" | null }> = [];
@@ -1000,6 +1023,22 @@ export function buildTemplates(
       liveAgentUrl:
         input.siteUrl && live ? `${input.siteUrl}/agents/${encodeURIComponent(live.row.name)}?owner=${encodeURIComponent(live.owner)}` : null,
       priceSource: paid ? "observed" : entry.listPrice ? "list" : null,
+    });
+  }
+  // The data seller: its sale price, observed on its books (else the catalog's), and its page on the site.
+  const seller = input.dataSeller;
+  const sellerEntry = TEMPLATE_CATALOG["data-seller"];
+  if (seller && sellerEntry && !templates.some((t) => t.id === "data-seller")) {
+    templates.push({
+      id: "data-seller",
+      name: fitText(templateLabel("data-seller"), 40),
+      sentence: sellerEntry.sentence,
+      paysFor: sellerEntry.paysFor,
+      protections: sellerEntry.protections,
+      pricePerAction: seller.price ?? sellerEntry.listPrice,
+      aiModel: null,
+      liveAgentUrl: input.siteUrl && seller.live ? `${input.siteUrl}${DATA_SELLER_PAGE}` : null,
+      priceSource: seller.price ? "observed" : sellerEntry.listPrice ? "list" : null,
     });
   }
   return { updatedAt: input.updatedAt, templates: templates.slice(0, 16) };

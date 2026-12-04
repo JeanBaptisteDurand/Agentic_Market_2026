@@ -8,7 +8,7 @@
  * - The fleet routes answer exactly the `@am/sdk` formats of docs/contracts/fleet-api.md.
  */
 import { Hono, type Context } from "hono";
-import { AgentNameSchema, EntityIdSchema, LedgerLineKindSchema, SemverSchema, SkillIdSchema } from "@am/sdk";
+import { AgentNameSchema, EntityIdSchema, LEDGER_LINE_KINDS, LedgerLineKindSchema, SemverSchema, SkillIdSchema } from "@am/sdk";
 import { readyContract } from "./deployments.ts";
 import type { IndexerView, Snapshot } from "./indexer.ts";
 import type { ApiError, LedgerResponse, OwnersResponse } from "./schemas.ts";
@@ -171,10 +171,10 @@ export function createApp(view: IndexerView): Hono {
       limit = Number(q.limit);
     }
     if (q.kind !== undefined && !LedgerLineKindSchema.safeParse(q.kind).success) {
-      return badRequest(c, "kind must be revenue, usdc-cost, hbar-fee or offchain-cost");
+      return badRequest(c, `kind must be one of ${LEDGER_LINE_KINDS.join(", ")}`);
     }
     if (q.agent !== undefined && !EntityIdSchema.safeParse(q.agent).success && !/^[a-z][a-z0-9-]{0,45}$/.test(q.agent)) {
-      return badRequest(c, "agent must be a ledger topic or an account (0.0.x), or a name like video-cut or gateway");
+      return badRequest(c, "agent must be a ledger topic or an account (0.0.x), or a name like video-cut, gateway or data-seller");
     }
     const snap = ready(c, view, ["EnclaveRegistry"]);
     if (snap instanceof Response) return snap;

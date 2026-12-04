@@ -44,7 +44,7 @@ Served by the indexer (lane B, `services/api`), read by the panel in Claude Code
 | `budget` | object or null | `tokens[]` (the trading token first): `tokenId`, `symbol` (`USDC`), `spentToday`, `dailyCap`, `maxPerOperation`, `allowanceLeft` (what remains of the HIP-336 allowance to the vault, or null); `aiSpentToday` and `topUpDailyCap` (Circle USDC, or null); `hbarBalance` | vault, mirror node `/accounts/<id>`, `/accounts/<owner>/allowances/tokens` |
 | `policyHash` | 32 bytes, optional | the vault's `policyOf()` | vault |
 | `isStopped` | bool, optional | the vault's `isStopped()` | vault |
-| `lastAction` | object or null | `text` (60 characters at most, written by the indexer from structured journal data, never an AI's words), `at`, `link` (HashScan or null), `isRefusal?`, `isTest?` | journal |
+| `lastAction` | object or null | `text` (60 characters at most, written by the indexer from structured journal data, never an AI's words; for a threshold order, its host's own words: the `text` of its decisions, "Watching: buys 1.00 USDC of HBAR at 0.04986186 USD or under", and the `reason` of its final `stop`, "Order filled once: closed.", filtered again, since that order uses no AI), `at`, `link` (HashScan or null), `isRefusal?`, `isTest?` | journal |
 | `nextTurn` | ISO date-time or null | when the next turn is due | journal, rules |
 | `alerts[]` | array, 16 at most | `kind`, `text` (English, our words), `at?`, `link?`, `isTest?` | computed |
 | `pausedBy` | `"owner"` \| `"sentinel"`, optional | who paused it (`paused` only) | vault event, journal |
@@ -133,7 +133,7 @@ asks. The answer is the agent row above, plus:
 | `updatedAt`, `source`, `owner` | as in `/api/fleet` | |
 | `rules` | object or null | the rules published in `set-rules`, parsed from its `rulesJson` (hcs-messages.md) |
 | `rulesHash` | 32 bytes or null | keccak256 of the published rules text; the panel compares it with `policyHash` |
-| `journal` | array, 20 at most, newest first | `at`, `decision` (the line: a decision or our summary of an action, 60 characters at most), `reason` (filtered, 200 at most, or null), `aiModel` (display name, shown as "AI decision (…)", or null), `link`, `isRefusal?`, `isTest?`, `type?` (the journal message type), `sequence?` |
+| `journal` | array, 20 at most, newest first | `at`, `decision` (the line: a decision or our summary of an action, 60 characters at most; for a threshold order, as in `lastAction.text`, its host's own words, filtered again and cut to 60 characters), `reason` (filtered, 200 at most, or null), `aiModel` (display name, shown as "AI decision (…)", or null), `link`, `isRefusal?`, `isTest?`, `type?` (the journal message type), `sequence?` |
 | `refusals` | array, 50 at most | `at`, `text` (`Refused by vault: 200 > daily cap`), `link`, `isTest?` (the demo's refusal), `refusedBy?` (`vault`, `allowance`, `host`) |
 | `approvals` | array (P2; empty otherwise) | the green light: `id` (what `fleet_approve` takes), `amount`, `symbol`, `expiresAt`, `status?`, `tokenId?`, `action?`, `swap?` (below). Only the latest request of each action (`pendingRequestOf(action)`), from the current agent, can be approved: `expiresAt` = `requestedAt` + 1 h (`REQUEST_TTL`) while pending, then `approvedUntil` (30 min) once approved; a replaced or too old request is `expired` |
 | `links` | object | `vault`, `identity`, `hostAdmission` (each a link or null), `orders` (the orders topic), `journal?` |
@@ -274,6 +274,21 @@ The panel shows `reason` to the person only, and cleans it again before showing 
 The agent templates that really ran end to end (never a P3 one): the "Agent templates" page
 and the panel's empty state (the panel reads `name` and `sentence`).
 
+- A fleet template is listed once an agent of it made a transaction; the green light once a
+  threshold order with a soft limit ran.
+- **The data seller** (`data-seller`, "Hedera DeFi snapshot") is its own admitted machine, not a
+  fleet agent: it is listed once one of its machines has **sold once** (a `revenue` line on its
+  `ledger-<agent>`), never before. Its `pricePerAction` is **the price a buyer pays it per call**,
+  what it asks now (its newest `service-change` line; with no change yet, its newest sale; else
+  `"0.02"`; a sale paid before a change and signed after it never overrides that change);
+  `aiModel` is null; `liveAgentUrl` is the site's `/data-seller` page while one of its machines is
+  verified and not stopped, else null. `fleet_launch` cannot launch it.
+  **Open (lead to decide, indexer3 journal request 2):** the panel offers every template's
+  `sentence` under "Use this example", and `fleet_plan` answers this one with `invalid-input`
+  ("Say what to buy …"), since a data seller is a machine, not a fleet agent. Until `fleet_plan`
+  answers it with `not-supported` and a pointer to the site's `/data-seller` page (lane C), or the
+  panel stops offering it, this example always fails, safely (nothing is signed).
+
 | Field | Type | Meaning |
 |---|---|---|
 | `updatedAt` | ISO date-time | |
@@ -282,7 +297,7 @@ and the panel's empty state (the panel reads `name` and `sentence`).
 | `templates[].sentence` | string, 160 at most | the sentence to type; "Use this example" fills it into Claude Code's input |
 | `templates[].paysFor` | string | what the agent pays for |
 | `templates[].protections` | array of strings | what protects the owner |
-| `templates[].pricePerAction` | decimal (Circle USDC) or null | price of one action (an AI decision: `"0.015"`); null if it buys nothing |
+| `templates[].pricePerAction` | decimal (Circle USDC) or null | price of one action (an AI decision: `"0.015"`; for the data seller, one call sold: `"0.02"`); null if it buys nothing |
 | `templates[].aiModel` | display name or null | |
 | `templates[].liveAgentUrl` | https URL or null | the page of an agent of this template that runs now |
 

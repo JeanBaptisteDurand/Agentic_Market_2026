@@ -9,7 +9,7 @@ import { Badge, Freshness, Gate, HashscanLink, Id, Notice, PageTitle, Section, S
 import { useApi, usePolled } from "../hooks.ts";
 import { navigate, Link } from "../router.tsx";
 
-const CLASS: Record<PayerClass, { label: string; tone: Tone }> = {
+export const CLASS: Record<PayerClass, { label: string; tone: Tone }> = {
   external: { label: "External", tone: "seal" },
   "funded-by-us": { label: "Funded by us", tone: "caution" },
   ours: { label: "Ours", tone: "quiet" },
@@ -265,7 +265,13 @@ export function LedgerView({ ledger }: { ledger: LedgerResponse }) {
             {ledger.agents.map((a) => (
               <tr key={a.ledgerTopic} className="border-b border-rule align-baseline">
                 <td className="py-2 pr-4">
-                  <span className="font-semibold">{a.name}</span>{" "}
+                  {a.role === "data-seller" ? (
+                    <Link to="/data-seller" className="font-semibold">
+                      {a.name}
+                    </Link>
+                  ) : (
+                    <span className="font-semibold">{a.name}</span>
+                  )}{" "}
                   <HashscanLink href={a.ledgerLink} className="text-sm">
                     books
                   </HashscanLink>
@@ -286,23 +292,7 @@ export function LedgerView({ ledger }: { ledger: LedgerResponse }) {
       <h3 className="mt-8 mb-2 font-bold">Newest lines</h3>
       <ul className="m-0 list-none divide-y divide-rule p-0">
         {ledger.lines.map((l) => (
-          <li key={`${l.ledgerTopic}-${l.sequence}`} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2 text-[0.95rem]">
-            <span className="tabular font-semibold">
-              {l.kind === "revenue" ? "+" : l.kind === "service-change" ? "" : "−"}
-              {l.amount} {l.asset}
-            </span>
-            <span>{KIND[l.kind]}</span>
-            {l.payerClass ? <Badge tone={CLASS[l.payerClass].tone}>{CLASS[l.payerClass].label}</Badge> : null}
-            {l.counterparty ? <Id value={l.counterparty} href={hashscanAccountUrl(l.counterparty)} /> : null}
-            {l.vendor ? <span className="text-muted">to {l.vendor}, declared</span> : null}
-            <span className="text-sm text-muted">
-              <When iso={l.at} relativeOnly />
-            </span>
-            {l.link ? <HashscanLink href={l.link} className="text-sm">payment</HashscanLink> : null}
-            <HashscanLink href={l.messageLink} className="text-sm">
-              line on HCS
-            </HashscanLink>
-          </li>
+          <LedgerLineItem key={`${l.ledgerTopic}-${l.sequence}`} line={l} />
         ))}
       </ul>
       {ledger.lines.length === 0 ? <p className="text-muted">No line yet.</p> : null}
@@ -313,10 +303,85 @@ export function LedgerView({ ledger }: { ledger: LedgerResponse }) {
   );
 }
 
-const KIND: Record<LedgerResponse["lines"][number]["kind"], string> = {
+type LedgerLine = LedgerResponse["lines"][number];
+
+const KIND: Record<LedgerLine["kind"], string> = {
   revenue: "revenue",
   "usdc-cost": "paid in USDC on Hedera",
   "hbar-fee": "network fees",
   "offchain-cost": "cost paid off chain",
-  "service-change": "new price or stop/resume (no money moved)",
+  "service-change": "price change (no money moved)",
 };
+
+type ChangeEvent = NonNullable<LedgerLine["change"]>["event"];
+
+export const CHANGE_EVENT: Record<ChangeEvent, string> = {
+  "price-raised": "Price raised",
+  "price-lowered": "Price lowered",
+  stopped: "Stopped selling",
+  resumed: "Resumed selling",
+};
+
+/** The data seller's reason codes in our words; any other code is shown as the code itself. */
+export const CHANGE_REASON: Record<string, string> = {
+  "balance-under-floor": "its USDC fell under the cost of one AI summary",
+  "balance-under-stop": "its USDC fell under its stop level",
+  "balance-at-floor": "its USDC is back above the cost of one AI summary",
+  operator: "set by its operator",
+};
+
+/** What a service-change line changed: "Price raised: 0.02 → 0.025 USDC, balance-under-floor (…)". Every value is shown as text. */
+export function ChangeText({ line }: { line: LedgerLine }) {
+  const change = line.change;
+  if (!change) return <span>{KIND[line.kind]}</span>;
+  const gloss = Object.hasOwn(CHANGE_REASON, change.reason) ? CHANGE_REASON[change.reason] : null;
+  return (
+    <span>
+      {CHANGE_EVENT[change.event]}
+      {change.previousAmount !== line.amount ? (
+        <span className="tabular">
+          : {change.previousAmount} → {line.amount} {line.asset}
+        </span>
+      ) : (
+        <span className="tabular">
+          {" "}
+          at {line.amount} {line.asset}
+        </span>
+      )}
+      <span className="text-muted">
+        {" "}
+        on <span className="font-mono text-sm">{change.service}</span>, reason <span className="font-mono text-sm">{change.reason}</span>
+        {gloss ? ` (${gloss})` : ""}. No money moved.
+      </span>
+    </span>
+  );
+}
+
+/** One line of a sealed agent's books. */
+export function LedgerLineItem({ line: l }: { line: LedgerLine }) {
+  return (
+    <li className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2 text-[0.95rem]">
+      {l.kind === "service-change" ? (
+        <ChangeText line={l} />
+      ) : (
+        <>
+          <span className="tabular font-semibold">
+            {l.kind === "revenue" ? "+" : "−"}
+            {l.amount} {l.asset}
+          </span>
+          <span>{KIND[l.kind]}</span>
+        </>
+      )}
+      {l.payerClass ? <Badge tone={CLASS[l.payerClass].tone}>{CLASS[l.payerClass].label}</Badge> : null}
+      {l.counterparty ? <Id value={l.counterparty} href={hashscanAccountUrl(l.counterparty)} /> : null}
+      {l.vendor ? <span className="text-muted">to {l.vendor}, declared</span> : null}
+      <span className="text-sm text-muted">
+        <When iso={l.at} relativeOnly />
+      </span>
+      {l.link ? <HashscanLink href={l.link} className="text-sm">payment</HashscanLink> : null}
+      <HashscanLink href={l.messageLink} className="text-sm">
+        line on HCS
+      </HashscanLink>
+    </li>
+  );
+}

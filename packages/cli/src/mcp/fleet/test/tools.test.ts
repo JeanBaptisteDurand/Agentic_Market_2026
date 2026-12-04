@@ -261,13 +261,32 @@ describe("fleet_topup", () => {
     expect(f.confirmRequests.at(-1)!.requiredField.kind).toBe("checkbox");
     expect(f.confirmRequests.at(-1)!.message).toMatch(/14\.00 → 16\.00/);
     expect(out).toMatchObject({ ok: true, allowances: [{ tokenId: "0.0.5449", previous: "14.00", current: "16.00" }, { tokenId: "0.0.429274", previous: "2.80", current: "3.20" }], hbarSent: null });
+    // Each allowance names the one transaction that raised both, on HashScan testnet, without @.
+    if (!out.ok || !("hbarLink" in out)) throw new Error("expected a top-up");
+    const link = out.allowances[0]!.link;
+    expect(link).toMatch(/^https:\/\/hashscan\.io\/testnet\/transaction\/[^@]+$/);
+    expect(out.allowances.every((a) => a.link === link)).toBe(true);
+    expect(out.hbarLink).toBeNull();
+    expect(out.message).toBe("Topped up dca-1: 2 changes signed · allowances ✓");
+  });
+
+  it("names the allowance transaction and the HBAR transfer, each with its HashScan link", async () => {
+    const f = fakeFleet();
+    const { tools } = await launched(f);
+    const out = await tools.call("fleet_topup", { agent: "dca-1", saucerUsdc: "1", hbar: "5" });
+    if (!out.ok || !("hbarLink" in out)) throw new Error("expected a top-up");
+    const links = [...out.allowances.map((a) => a.link), out.hbarLink];
+    expect(links).toHaveLength(2);
+    expect(links[0]).not.toBe(links[1]);
+    for (const l of links) expect(l).toMatch(/^https:\/\/hashscan\.io\/testnet\/transaction\/[^@]+$/);
+    expect(out.message).toBe("Topped up dca-1: 2 changes signed · allowances ✓ · HBAR ✓");
   });
 
   it("sends HBAR when asked", async () => {
     const f = fakeFleet();
     const { tools } = await launched(f);
     const out = await tools.call("fleet_topup", { agent: "dca-1", hbar: "5" });
-    expect(out).toMatchObject({ ok: true, allowances: [], hbarSent: "5" });
+    expect(out).toMatchObject({ ok: true, allowances: [], hbarSent: "5", hbarLink: expect.stringMatching(/^https:\/\/hashscan\.io\/testnet\/transaction\//), message: "Topped up dca-1: 1 change signed · HBAR ✓" });
     expect(f.ops.at(-1)).toEqual({ op: "sendHbar", args: [AGENT_ACCOUNT, 500_000_000n] });
   });
 });

@@ -8,7 +8,7 @@ import { useApi, usePolled } from "../hooks.ts";
 import { plural } from "../lib/format.ts";
 
 const ROLE_NAME = (role: string): string =>
-  role === "inference" ? "Private inference gateway" : role === "fleet-host" ? "Host of the online agents" : role === "verifier" ? "Skill verifier" : role.startsWith("skill:") ? `Skill ${role.slice(6)}` : role;
+  role === "inference" ? "Private inference gateway" : role === "fleet-host" ? "Host of the online agents" : role === "data-seller" ? "Data seller (Hedera DeFi snapshot)" : role === "verifier" ? "Skill verifier" : role.startsWith("skill:") ? `Skill ${role.slice(6)}` : role;
 
 const STATUS: Record<Machine["status"], { label: string; tone: Tone }> = {
   verified: { label: "Verified now", tone: "seal" },

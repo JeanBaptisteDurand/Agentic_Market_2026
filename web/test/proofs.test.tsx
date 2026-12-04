@@ -10,11 +10,12 @@ import { fakeClient } from "./fakeClient.ts";
 describe("the proofs page", () => {
   it("counts the machines verified on Hedera, each with its admission, expiry, compose hash and system image", () => {
     const { container } = render(<ProofsView data={MachinesResponseSchema.parse(demoMachines)} />);
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Machines verified on Hedera: 3");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Machines verified on Hedera: 4");
     expect(screen.getByText("Private inference gateway")).toBeTruthy();
     expect(screen.getByText("Host of the online agents")).toBeTruthy();
     expect(screen.getByText("Skill video-cut")).toBeTruthy();
-    expect(screen.getAllByText("dstack-0.6.6")).toHaveLength(3);
+    expect(screen.getByText("Data seller (Hedera DeFi snapshot)")).toBeTruthy();
+    expect(screen.getAllByText("dstack-0.6.6")).toHaveLength(4);
     // The compose hash in full, in groups, copied as one value.
     const compose = screen.getAllByTitle(demoMachines.machines[0]!.composeHash!)[0]!;
     expect(compose.textContent).toBe(demoMachines.machines[0]!.composeHash);
@@ -24,7 +25,7 @@ describe("the proofs page", () => {
     expect(admissions).toEqual(expect.arrayContaining(demoMachines.machines.map((m) => m.admissionLink)));
     for (const a of container.querySelectorAll("a[target=_blank]")) expect(isHashscanUrl(a.getAttribute("href"))).toBe(true);
     // A seal drawn from each image fingerprint.
-    expect(screen.getAllByRole("img", { name: /Seal drawn from the image fingerprint/ })).toHaveLength(3);
+    expect(screen.getAllByRole("img", { name: /Seal drawn from the image fingerprint/ })).toHaveLength(4);
   });
 
   it("explains how to verify it yourself, with the call a browser or a terminal can make", () => {
@@ -37,8 +38,8 @@ describe("the proofs page", () => {
   });
 
   it("uses the route C wording when the machines were admitted on our verifier's word", () => {
-    render(<ProofsView data={{ ...demoMachines, routes: { A: 0, C: 3 }, machines: demoMachines.machines.map((m) => ({ ...m, route: "C" as const })) }} />);
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Machines verified, proofs public on Hedera: 3");
+    render(<ProofsView data={{ ...demoMachines, routes: { A: 0, C: 4 }, machines: demoMachines.machines.map((m) => ({ ...m, route: "C" as const })) }} />);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Machines verified, proofs public on Hedera: 4");
   });
 
   it("says not deployed yet, and what it waits for, before anything is on Hedera", async () => {
