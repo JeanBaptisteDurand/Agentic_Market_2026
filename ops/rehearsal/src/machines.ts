@@ -71,6 +71,13 @@ export const localRpc = () => createJsonRpcClient({ relays: localRelays, timeout
 export const localMirror = () => createMirrorNodeClient({ baseUrl: REHEARSAL_ENV.MIRROR_NODE_URL });
 
 /** Boots a machine (kit `Machine` with its real edges and the mock TEE) and serves it on `port`. */
+/**
+ * The machines' look-up of a payer's transaction after a lost facilitator answer (on, as in the image). Off,
+ * a machine answers as the code before the fix did ("absent": 402, nothing charged), for the chaos run's
+ * before/after (docs/chaos.md § 4, C1).
+ */
+export const settlementLookupSwitch = { on: true };
+
 export async function bootMachine(input: {
   role: string;
   appCompose: string;
@@ -84,7 +91,7 @@ export async function bootMachine(input: {
   /** Start the boot right away (default true). */
   start?: boolean;
   /** More of the kit's `MachineConfig` (the gateway's 12 MB limit, a skill's limits, per-payer bounds). */
-  config?: { maxSealedBytes?: number; maxInFlightPerPayer?: number; requestTimeoutMs?: number; maxConcurrentSealed?: number; services?: Array<{ name: string; endpoint: string }>; name?: string };
+  config?: { maxSealedBytes?: number; maxInFlightPerPayer?: number; requestTimeoutMs?: number; maxConcurrentSealed?: number; billedErrorCoolDownMs?: number; services?: Array<{ name: string; endpoint: string }>; name?: string };
 }): Promise<LocalMachine & { log: ReturnType<Kit["createLogger"]> }> {
   const k = await kit();
   const keys = await k.createMachineKeys();
@@ -92,7 +99,11 @@ export async function bootMachine(input: {
   const log = k.createLogger({ sink: (line) => logs.push(line), base: { role: input.role } });
   const rpcUrls = [REHEARSAL_ENV.HEDERA_JSON_RPC_URL];
   let machine: MachineT | null = null;
-  const payments = new k.PaymentGate({ facilitators: input.facilitators, payTo: () => machine?.payTo ?? null, log });
+  // as the image's runtime: a lost facilitator answer is checked on the mirror node (docs/chaos.md § 4, C1);
+  // the chaos run turns it off for one call (`settlementLookupSwitch`) to show the code before the fix
+  const realLookup = k.mirrorSettlementLookup({ mirror: createMirrorNodeClient({ baseUrl: REHEARSAL_ENV.MIRROR_NODE_URL, timeoutMs: 4_000 }) });
+  const settlementLookup: typeof realLookup = (lookupInput) => (settlementLookupSwitch.on ? realLookup(lookupInput) : Promise.resolve({ verdict: "absent" as const, consensusAt: null }));
+  const payments = new k.PaymentGate({ facilitators: input.facilitators, payTo: () => machine?.payTo ?? null, log, settlementLookup });
   const url = `http://127.0.0.1:${input.port}`;
   machine = await k.Machine.create(
     {
@@ -108,6 +119,7 @@ export async function bootMachine(input: {
       ...(input.config?.maxInFlightPerPayer !== undefined ? { maxInFlightPerPayer: input.config.maxInFlightPerPayer } : {}),
       ...(input.config?.requestTimeoutMs !== undefined ? { requestTimeoutMs: input.config.requestTimeoutMs } : {}),
       ...(input.config?.maxConcurrentSealed !== undefined ? { maxConcurrentSealed: input.config.maxConcurrentSealed } : {}),
+      ...(input.config?.billedErrorCoolDownMs !== undefined ? { billedErrorCoolDownMs: input.config.billedErrorCoolDownMs } : {}),
     },
     {
       keys,

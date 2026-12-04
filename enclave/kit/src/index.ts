@@ -19,6 +19,7 @@ export * from "./answerCache.ts";
 export * from "./unpaid.ts";
 export * from "./body.ts";
 export * from "./x402.ts";
+export * from "./settlementLookup.ts";
 export * from "./receipts.ts";
 export * from "./hedera.ts";
 export * from "./ledger.ts";

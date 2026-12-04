@@ -110,7 +110,17 @@ export async function skillFlow(ctx: SkillContext, port: number): Promise<LocalM
   const onChain = await step(flow, "SkillRegistry.get after publish (pending, fingerprints)", async () => {
     const cli = await import("../../../packages/cli/src/chain.ts");
     const r = cli.chainReadsFrom({ rpc: localRpc(), mirror: localMirror(), contracts: { enclaveRegistry, skillRegistry, receiptVotes: null }, identityRegistry: (await import("@am/sdk")).HEDERA_TESTNET_EXTERNAL.erc8004.identity });
-    const s = await r.skillGet(skill.manifest.name, skill.manifest.version);
+    // the relay may reset an idle keep-alive socket under this read (B8): read again, three times at most
+    let s: Awaited<ReturnType<typeof r.skillGet>> = null;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        s = await r.skillGet(skill.manifest.name, skill.manifest.version);
+        break;
+      } catch (error) {
+        if (attempt >= 3) throw error;
+        await new Promise((done) => setTimeout(done, 2000));
+      }
+    }
     if (!s) throw new Error("not on SkillRegistry");
     return { value: s, readback: `status ${s.status}, imageId ${s.imageId}, packageHash ${s.packageHash}, price ${formatUsdc(s.price)}, split ${JSON.stringify(s.split)}` };
   });
@@ -133,7 +143,7 @@ export async function skillFlow(ctx: SkillContext, port: number): Promise<LocalM
   // the relay reads the mirror node, a few seconds behind consensus: wait until it shows the new status
   const cli = await import("../../../packages/cli/src/chain.ts");
   const chainReads = cli.chainReadsFrom({ rpc: localRpc(), mirror: localMirror(), contracts: { enclaveRegistry, skillRegistry, receiptVotes: null }, identityRegistry: (await import("@am/sdk")).HEDERA_TESTNET_EXTERNAL.erc8004.identity });
-  for (let i = 0; i < 20 && (await chainReads.skillGet(skill.manifest.name, skill.manifest.version))?.status !== "verified"; i++) await new Promise((r) => setTimeout(r, 1000));
+  for (let i = 0; i < 20 && (await chainReads.skillGet(skill.manifest.name, skill.manifest.version).catch(() => null))?.status !== "verified"; i++) await new Promise((r) => setTimeout(r, 1000));
   await step(flow, "node ops/scripts/publish-skill.ts --update (HCS-2 update with the status read on chain)", async () => {
     // without the verifier's report message on `verify`, the status transaction is given by hand
     const out = publishSkill(["--update", ...(statusTx ? ["--status-tx", statusTx] : [])]);

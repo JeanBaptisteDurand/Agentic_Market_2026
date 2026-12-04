@@ -32,7 +32,7 @@ export type FacilitatorLike = {
   getSupported(): Promise<{ kinds: Array<{ x402Version: number; scheme: string; network: string; extra?: Record<string, unknown> }>; extensions: string[]; signers: Record<string, string[]> }>;
   verify(payload: unknown, requirements: unknown): Promise<{ isValid: boolean; invalidReason?: string; invalidMessage?: string; payer?: string }>;
   settle(payload: unknown, requirements: unknown): Promise<{ success: boolean; errorReason?: string; errorMessage?: string; transaction: string; network: string; payer?: string }>;
-  calls: Array<{ op: "verify" | "settle"; ok: boolean; reason?: string; transaction?: string }>;
+  calls: Array<{ op: "verify" | "settle"; ok: boolean; reason?: string; transaction?: string; payer?: string }>;
 };
 
 /** The facilitator, paid (HBAR fees) by `feePayer`. */
@@ -61,7 +61,7 @@ export function createLocalFacilitator(feePayer: LocalAccount): FacilitatorLike 
     },
     async settle(payload, requirements) {
       const r = await scheme.settle(payload as never, requirements as never);
-      calls.push({ op: "settle", ok: r.success, ...(r.errorReason ? { reason: `${r.errorReason}${r.errorMessage ? `: ${r.errorMessage}` : ""}` } : {}), transaction: r.transaction });
+      calls.push({ op: "settle", ok: r.success, ...(r.errorReason ? { reason: `${r.errorReason}${r.errorMessage ? `: ${r.errorMessage}` : ""}` } : {}), transaction: r.transaction, ...(r.payer ? { payer: r.payer } : {}) });
       return r;
     },
   };

@@ -18,6 +18,7 @@ import { createMachineKeys, type MachineKeys } from "./keys.ts";
 import { createLogger } from "./log.ts";
 import { Machine, type MachineConfig } from "./machine.ts";
 import type { PayerDirectory } from "./payers.ts";
+import type { SettlementLookup } from "./settlementLookup.ts";
 import { PaymentGate, X402_NETWORK } from "./x402.ts";
 
 export type MockFacilitator = FacilitatorClient & {
@@ -245,6 +246,8 @@ export type TestMachineOptions = {
   /** The fake Hedera's token associations (B14): already associated, and node errors to answer first. */
   hedera?: { associated?: string[]; associateFailures?: number };
   facilitators?: MockFacilitator[];
+  /** The payment gate's look-up of a payer's transaction after a lost facilitator answer (none by default). */
+  settlementLookup?: SettlementLookup;
   logSink?: (line: string) => void;
   now?: () => number;
 };
@@ -289,7 +292,7 @@ export async function createTestMachine(options: TestMachineOptions = {}): Promi
       admission,
       erc8004,
       registry,
-      payments: new PaymentGate({ facilitators, payTo: () => machine.payTo, log }),
+      payments: new PaymentGate({ facilitators, payTo: () => machine.payTo, log, ...(options.settlementLookup ? { settlementLookup: options.settlementLookup } : {}) }),
       payers,
       log,
       ...(options.now ? { now: options.now } : {}),
