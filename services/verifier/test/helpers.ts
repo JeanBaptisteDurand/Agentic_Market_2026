@@ -23,13 +23,30 @@ export const REPOSITORY = "registry.example.org/sealcell-skills";
 /** What the fake builder saw: the context's files and the Dockerfile it was given. */
 export type SeenBuild = { files: string[]; dockerfile: string; network: string; dockerfileInContext: boolean; contexts: Record<string, Record<string, string>> };
 
-/** A fake builder: the digest is the sha256 of the build context's files and the Dockerfile (deterministic). */
-export function fakeBuilder(options: { fail?: boolean; pushed?: boolean } = {}): ImageBuilder & { requests: BuildRequest[]; seen: SeenBuild[] } {
+/**
+ * A fake builder: the digest is the sha256 of the build context's files and the Dockerfile
+ * (deterministic). `images` holds the labels of every image it built (or that a test puts there),
+ * as a registry would serve them; `readPinned` reads them.
+ */
+export function fakeBuilder(options: { fail?: boolean; pushed?: boolean; images?: Map<string, Record<string, string>>; /** Changes every digest: a build that is not reproducible. */ salt?: string } = {}): ImageBuilder & { requests: BuildRequest[]; seen: SeenBuild[]; pinnedReads: string[]; images: Map<string, Record<string, string>> } {
   const requests: BuildRequest[] = [];
   const seen: SeenBuild[] = [];
+  const pinnedReads: string[] = [];
+  const images = options.images ?? new Map<string, Record<string, string>>();
   return {
     requests,
     seen,
+    pinnedReads,
+    images,
+    async readPinned(imageRef) {
+      pinnedReads.push(imageRef);
+      const labels = images.get(imageRef);
+      if (labels === undefined) {
+        const { DockerError } = await import("../src/docker.ts");
+        throw new DockerError("could not pull the pinned image");
+      }
+      return { labels };
+    },
     async build(request) {
       requests.push(request);
       const listed = (await readdir(request.contextDir, { recursive: true, withFileTypes: true })).filter((e) => e.isFile());
@@ -59,9 +76,12 @@ export function fakeBuilder(options: { fail?: boolean; pushed?: boolean } = {}):
       const paths = entries.map((e) => join(e.parentPath, e.name)).sort();
       for (const p of paths) hash.update(p.slice(request.contextDir.length)).update(await readFile(p));
       hash.update(dockerfile);
+      if (options.salt !== undefined) hash.update(options.salt);
       const digest = hash.digest("hex");
       const pushed = options.pushed ?? true;
-      return { imageRef: pushed ? `${REPOSITORY}@sha256:${digest}` : `sha256:${digest}`, digest, pushed };
+      const imageRef = pushed ? `${REPOSITORY}@sha256:${digest}` : `sha256:${digest}`;
+      images.set(imageRef, { ...(request.labels ?? {}) });
+      return { imageRef, digest, pushed };
     },
   };
 }

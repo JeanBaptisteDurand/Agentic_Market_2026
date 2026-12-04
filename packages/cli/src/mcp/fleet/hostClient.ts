@@ -5,7 +5,7 @@
  * `POST /sealed/v1`. Before each call the client checks that the host's key is admitted now for
  * `fleet-host`; otherwise it sends nothing (I1).
  */
-import { AddressSchema, AgentNameSchema, EntityIdSchema, HashscanUrlSchema, sealRequest, SignedBirthCertificateSchema, TransactionIdSchema } from "@am/sdk";
+import { AddressSchema, AgentNameSchema, AiModelIdSchema, EntityIdSchema, HashscanUrlSchema, parseUsdc, sealRequest, SignedBirthCertificateSchema, TransactionIdSchema } from "@am/sdk";
 import { z } from "zod";
 
 export const SEALED_AAD = new TextEncoder().encode("POST /sealed/v1");
@@ -51,9 +51,25 @@ export type HostKeyReads = {
   admittedHpkeKey(address: string, role: string): Promise<Uint8Array>;
 };
 
+/** What the fleet host's public `GET /health` says of the AI decisions it buys. */
+export type HostAiOffer = {
+  /**
+   * The one model whose AI decisions the host buys: a launch naming another is refused by the host.
+   * `null`: no gateway, its agents decide by their rule alone; `undefined`: an older host that does not say.
+   */
+  model: string | null | undefined;
+  /** One decision's price at most, base units of Circle USDC; null when the host does not say. */
+  pricePerDecision: bigint | null;
+};
+
+/** A host saying more than this per decision is refused (a dialog's AI budget must stay sane). */
+export const MAX_HOST_DECISION_PRICE = 1_000_000n;
+
 export type FleetHostClient = {
   /** The host's admitted address (after the first call). */
   hostAddress(): Promise<string>;
+  /** The host's AI model and price per decision (its public `GET /health`). */
+  aiOffer(): Promise<HostAiOffer>;
   launch(body: unknown): Promise<HostLaunchAnswer>;
   activate(address: string): Promise<HostActivateAnswer>;
 };
@@ -89,6 +105,25 @@ export function createFleetHostClient(options: {
     return address.data.toLowerCase();
   }
 
+  async function aiOffer(): Promise<HostAiOffer> {
+    const response = await withTimeout(`${base}/health`, { method: "GET", headers: { accept: "application/json" } });
+    if (!response.ok) throw new HostCallError("host-unreachable", `the fleet host's health answered HTTP ${response.status}`, response.status);
+    const health = (await response.json().catch(() => null)) as { role?: unknown; aiModel?: unknown; aiPricePerDecision?: unknown } | null;
+    if (health === null || typeof health !== "object" || health.role !== "fleet-host") throw new HostCallError("host-unreachable", "the fleet host's health is malformed", 0);
+    let model: string | null | undefined;
+    if (health.aiModel === undefined || health.aiModel === null) model = health.aiModel;
+    else {
+      const parsed = AiModelIdSchema.safeParse(health.aiModel);
+      if (!parsed.success) throw new HostCallError("host-unreachable", "the fleet host's health names a malformed AI model", 0);
+      model = parsed.data;
+    }
+    const raw = health.aiPricePerDecision;
+    if (raw === undefined || raw === null) return { model, pricePerDecision: null };
+    const price = typeof raw === "string" && /^\d{1,6}(?:\.\d{1,6})?$/.test(raw) ? parseUsdc(raw) : -1n;
+    if (price <= 0n || price > MAX_HOST_DECISION_PRICE) throw new HostCallError("host-unreachable", "the fleet host's health gives a malformed AI price", 0);
+    return { model, pricePerDecision: price };
+  }
+
   async function call(method: "GET" | "POST", path: string, body?: unknown): Promise<unknown> {
     const address = await hostAddress();
     if (!(await options.reads.isAdmitted(address, "fleet-host"))) {
@@ -116,6 +151,7 @@ export function createFleetHostClient(options: {
 
   return {
     hostAddress,
+    aiOffer,
     async launch(body) {
       const parsed = HostLaunchAnswerSchema.safeParse(await call("POST", "/agents", body));
       if (!parsed.success) throw new HostCallError("internal", "the fleet host's launch answer is malformed", 0);

@@ -12,17 +12,17 @@ import { describe, expect, it } from "vitest";
 import { AgentDetailSchema, FleetResponseSchema, buildBirthCertificate, signBirthCertificate } from "@am/sdk";
 import { ABIS } from "../src/events.ts";
 import { start, type Started } from "./helpers.ts";
-import { ID, KEYS, NOW, VAULT_ADDRESS, ts } from "./world.ts";
+import { ID, KEYS, NOW, RULES_HASH, RULES_TEXT, VAULT_ADDRESS, ts } from "./world.ts";
 
 const SENTINEL_KEY = privateKeyToAccount(keccak256(toBytes("sealcell indexer test: sentinel-1")));
 const SENTINEL = SENTINEL_KEY.address.toLowerCase() as `0x${string}`;
 const ZERO = "0x0000000000000000000000000000000000000000";
 const vault = { id: ID.vault, address: VAULT_ADDRESS };
-const S = { account: "0.0.7019601", journal: "0.0.7019602", orders: "0.0.7019603", decoy: "0.0.7019604" };
+const S = { account: "0.0.7019601", journal: "0.0.7019602", orders: "0.0.7019603", decoy: "0.0.7019604", freeRules: "0.0.7019605" };
 /** After the fixture's last vault event (the chain is append-only: the indexer reads on from where it stopped). */
 const BORN_AT = NOW - 1100;
 
-type Options = { host?: typeof KEYS.host; namedHost?: `0x${string}`; vault?: string; template?: string; guardian?: boolean; orderAcks?: Array<"pause" | "resume" | "stop"> };
+type Options = { host?: typeof KEYS.host; namedHost?: `0x${string}`; vault?: string; template?: string; guardian?: boolean; orderAcks?: Array<"pause" | "resume" | "stop">; /** `born.ordersTopic` (the fleet host writes it now). */ namedOrders?: string };
 
 /** `fleet_launch` for a Sentinel watching dca-1, then its first turns. */
 async function launchSentinel(s: Started, options: Options = {}) {
@@ -41,7 +41,7 @@ async function launchSentinel(s: Started, options: Options = {}) {
   m.addAccount(S.account, SENTINEL_KEY.address, ts(BORN_AT + 10), 2_500_000_000n);
   m.addTopicCreation(S.journal, S.account, ts(BORN_AT + 20));
   const j = (json: unknown, at: number) => m.addMessage(S.journal, json, ts(at), S.account);
-  j({ v: 1, type: "born", name: "sentinel-1", template: options.template ?? "sentinel", aiModel: null, turnSeconds: 1800, certificate, erc8004AgentId: null }, BORN_AT + 21);
+  j({ v: 1, type: "born", name: "sentinel-1", template: options.template ?? "sentinel", aiModel: null, turnSeconds: 1800, certificate, erc8004AgentId: null, ...(options.namedOrders ? { ordersTopic: options.namedOrders } : {}) }, BORN_AT + 21);
   // Step 7: it becomes the guardian of dca-1's vault.
   if (options.guardian !== false) m.addEvent(vault, ABIS.AgentVault, "GuardianSet", { guardian: SENTINEL }, ts(BORN_AT + 40));
   // A heartbeat, then a real pause of dca-1's vault.
@@ -153,6 +153,34 @@ describe("the Sentinel", () => {
     await s.indexer.refresh();
     expect(reads(s)).toBe(first);
     expect((await fleet(s)).agents.map((a) => a.name)).toEqual(["dca-1"]);
+  });
+
+  it("reads the orders topic its born names, without searching; a named vault orders topic is refused", async () => {
+    // the decoy is older than the real one: a search would never take it, the born's name wins
+    const s = await start();
+    await launchSentinel(s, { namedOrders: S.decoy });
+    const sentinel = (await fleet(s)).agents.find((a) => a.name === "sentinel-1")!;
+    expect(sentinel.ordersTopic).toBe(S.decoy);
+    expect(s.world.mirror.requests.some((u) => u.includes(`/topics/${S.orders}/`))).toBe(false);
+    // a born naming dca-1's orders topic (already claimed by its vault): no orders topic, never a guess
+    const t = await start();
+    await launchSentinel(t, { namedOrders: ID.orders });
+    expect((await fleet(t)).agents.find((a) => a.name === "sentinel-1")).toBeUndefined();
+    expect(t.world.mirror.requests.some((u) => u.includes(`/topics/${S.orders}/`))).toBe(false);
+  });
+
+  it("refuses a named topic that no vault claimed but that starts with set-rules (a vault agent's), and never searches instead", async () => {
+    const s = await start();
+    // a topic of the owner, created after orders-dca-1, starting with set-rules: free (dca-1 keeps its own)
+    s.world.mirror.addTopicCreation(S.freeRules, ID.owner, ts(BORN_AT - 60));
+    s.world.mirror.addMessage(S.freeRules, { v: 1, type: "set-rules", rulesJson: RULES_TEXT, rulesHash: RULES_HASH }, ts(BORN_AT - 59), ID.owner);
+    await launchSentinel(s, { namedOrders: S.freeRules });
+    const body = await fleet(s);
+    expect(body.agents.find((a) => a.name === "dca-1")?.ordersTopic).toBe(ID.orders);
+    expect(body.agents.find((a) => a.name === "sentinel-1")).toBeUndefined();
+    // the named topic was read (it is free, so the set-rules check refused it), and no candidate was searched
+    expect(s.world.mirror.requests.some((u) => u.includes(`/topics/${S.freeRules}/messages`))).toBe(true);
+    expect(s.world.mirror.requests.some((u) => u.includes(`/topics/${S.orders}/`) || u.includes(`/topics/${S.decoy}/`))).toBe(false);
   });
 
   it("disappears once no vault names it guardian; a non-guardian's pause is not called the Sentinel's", async () => {

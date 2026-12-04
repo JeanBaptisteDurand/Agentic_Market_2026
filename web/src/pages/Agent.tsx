@@ -340,10 +340,11 @@ export function ApprovalText({ row: x }: { row: ApprovalRow }) {
     </>
   ) : (
     <>
-      {x.action === "pay" ? "a payment of " : x.action === "top-up" ? "a top-up of " : ""}
+      {x.action === "pay" ? "a payment of " : x.action === "top-up" ? "a top-up of " : x.action === "swap" ? "one swap of " : ""}
       <span className="tabular font-semibold">
         {x.amount} {x.symbol}
       </span>
+      {x.action === "swap" ? " (its route is not read yet; the owner's dialog shows it)" : null}
     </>
   );
   return (

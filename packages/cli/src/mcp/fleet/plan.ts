@@ -35,8 +35,26 @@ import {
 import type { StoredDraft } from "./files.ts";
 
 export const DEFAULT_AI_MODEL = "deepseek/deepseek-v4.1-flash-1017";
-/** One AI decision bought from the gateway (x402, spec S2 § 2): 0.015 Circle USDC. */
+/** One AI decision bought from the gateway with the default model (x402, spec S2 § 2): 0.015 Circle USDC. */
 export const AI_DECISION_PRICE = 15_000n;
+/**
+ * One decision's price per model, as the gateway sells it (spec S2 § 2, `GATEWAY_MODELS` of
+ * `enclave/gateway`: a pack of 10 divided by 10). The AI cap of a draft is priced with its model.
+ */
+export const AI_DECISION_PRICES: Readonly<Record<string, bigint>> = {
+  [DEFAULT_AI_MODEL]: AI_DECISION_PRICE,
+  "z-ai/glm-5.3": 50_000n,
+};
+
+/**
+ * The price of one decision for a draft: the model's own (a model we do not know: the dearest we
+ * know, the cap is a ceiling), or the host's when it says more (its `AI_MAX_PRICE`, in `/health`).
+ */
+export function aiDecisionPrice(modelId: string, hostPrice: bigint | null = null): bigint {
+  const dearest = Object.values(AI_DECISION_PRICES).reduce((a, b) => (b > a ? b : a), AI_DECISION_PRICE);
+  const own = AI_DECISION_PRICES[modelId] ?? dearest;
+  return hostPrice !== null && hostPrice > own ? hostPrice : own;
+}
 /** HBAR sent to the agent at its birth (spec S6 § 1: about 25). */
 export const AGENT_HBAR_TINYBARS = 2_500_000_000n;
 const DAY = 86_400;
@@ -55,6 +73,13 @@ export type PlanContext = {
   vaultAgents: readonly string[];
   /** Random hex for the draft id (6 characters). */
   randomHex: string;
+  /**
+   * The model the fleet host buys AI decisions from (its `/health`): drafts with AI name it, so the
+   * host never refuses the launch after the vault exists. Absent or null: `DEFAULT_AI_MODEL`.
+   */
+  hostAiModel?: string | null;
+  /** The host's price of one decision at most (its `/health`), base units; absent or null: the model's own. */
+  hostAiPrice?: bigint | null;
 };
 
 const RECOMMENDATION =
@@ -120,10 +145,13 @@ export function readUntil(text: string, nowSeconds: number): number | null {
   return startOfToday + (ahead + 1) * DAY;
 }
 
-/** The Circle USDC top-up cap for the AI decisions: 24 decisions a day cost 0.36, rounded up to 0.40 (spec S6 § 2). */
-export function aiDailyCap(turnSeconds: number): bigint {
+/**
+ * The Circle USDC top-up cap for the AI decisions, one per turn plus 10 %, rounded up to a cent:
+ * 24 Flash decisions a day cost 0.36, cap 0.40 (spec S6 § 2); 24 GLM-5.3 decisions cost 1.20, cap 1.32.
+ */
+export function aiDailyCap(turnSeconds: number, pricePerDecision: bigint = AI_DECISION_PRICE): bigint {
   const turnsPerDay = BigInt(Math.ceil(DAY / turnSeconds));
-  const withMargin = (turnsPerDay * AI_DECISION_PRICE * 11n) / 10n;
+  const withMargin = (turnsPerDay * pricePerDecision * 11n) / 10n;
   const step = 10_000n; // 0.01 USDC
   return ((withMargin + step - 1n) / step) * step;
 }
@@ -394,8 +422,9 @@ export function transcribe(instruction: string, ctx: PlanContext): { ok: true; s
   const soft = softLimitOf(text, maxPerOp, "a trade");
   if (!soft.ok) return soft;
   // Without AI the agent decides by its rule alone (`aiModel` null): no top-up, no AI budget.
-  const aiModelId = saysNoAi(text) ? null : DEFAULT_AI_MODEL;
-  const topUpDailyCap = aiModelId === null ? 0n : aiDailyCap(turnSeconds);
+  const aiModelId = saysNoAi(text) ? null : (ctx.hostAiModel ?? DEFAULT_AI_MODEL);
+  // Priced with the drafted model: the vault's top-up cap is also the agent's daily AI limit on the host.
+  const topUpDailyCap = aiModelId === null ? 0n : aiDailyCap(turnSeconds, aiDecisionPrice(aiModelId, ctx.hostAiPrice ?? null));
   const budgetUsdc = dailyCap * BigInt(days);
   const budgetAi = topUpDailyCap * BigInt(days);
   const hbar = AGENT_HBAR_TINYBARS;

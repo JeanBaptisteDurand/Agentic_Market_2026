@@ -174,6 +174,7 @@ export function createGatewayAiDecider(options: GatewayAiOptions): AiDecider {
 
   return {
     model,
+    pricePerDecision: price,
     async decide(request, agent) {
       // 1. I1: the admitted gateway, its HPKE key from the chain, the GPU link.
       const machine = await verifiedGateway();

@@ -59,11 +59,26 @@ async function boot(envOverrides: Record<string, string> = {}, machineOptions: P
 }
 
 describe("the fleet host on the enclave kit", () => {
+  it("says in its public health the AI model it buys decisions from (AI_MODEL), so drafts name it", async () => {
+    const { base } = await boot({ GATEWAY_URL: "https://gateway.invalid", AI_MODEL: "z-ai/glm-5.3", AI_MAX_PRICE: "50000" });
+    const health = (await (await fetch(`${base}/health`)).json()) as Record<string, unknown>;
+    expect(health["aiModel"]).toBe("z-ai/glm-5.3");
+    // and the price of one decision at most (AI_MAX_PRICE), so the MCP prices the AI cap for that model
+    expect(health["aiPricePerDecision"]).toBe("0.05");
+    // public: no gateway URL, no key, nothing else of the settings
+    expect(Object.keys(health).sort()).toEqual(["agents", "aiModel", "aiPricePerDecision", "ok", "role", "slots", "v", "version"]);
+    const { base: noGateway } = await boot();
+    const bare = (await (await fetch(`${noGateway}/health`)).json()) as Record<string, unknown>;
+    expect(bare["aiModel"]).toBeNull();
+    expect(bare["aiPricePerDecision"]).toBeNull();
+  });
+
+
   it("serves the kit's attestation for role fleet-host, its health, and the kit's renewal and registration routes", async () => {
     const { t, base } = await boot();
     const doc = (await (await fetch(`${base}/attestation`)).json()) as { role: string; address: string; hpkePublicKey: string };
     expect(doc).toMatchObject({ v: 1, role: "fleet-host", address: t.machine.keys.address, hpkePublicKey: t.machine.keys.hpkePublicKey });
-    expect(await (await fetch(`${base}/health`)).json()).toMatchObject({ ok: true, role: "fleet-host", agents: 0, slots: 5, version: "0.1.0-test" });
+    expect(await (await fetch(`${base}/health`)).json()).toMatchObject({ ok: true, role: "fleet-host", agents: 0, slots: 5, version: "0.1.0-test", aiModel: null });
     const renewed = await fetch(`${base}/attestation/renew`, { method: "POST" });
     expect(renewed.status).toBe(200);
     expect(((await renewed.json()) as { quote: string }).quote).not.toBe((doc as unknown as { quote: string }).quote);

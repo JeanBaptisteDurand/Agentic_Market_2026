@@ -3,6 +3,9 @@
  * template only when an agent of it really ran end to end (at least one transaction in its
  * journal), never a planned one (spec S4 § 1, PLAN § 9.4).
  *
+ * `green-light` is no agent's template: it is listed when an agent whose rules have a soft limit
+ * (I18) ran, and points to that agent.
+ *
  * `listPrice` is the gateway's price of one AI decision for the template's model; the API gives
  * the price actually paid on Hedera when it has seen one (`priceSource: "observed"`).
  */
@@ -40,13 +43,15 @@ export const TEMPLATE_CATALOG: Record<string, TemplateEntry> = {
     listPrice: "0.015",
   },
   "threshold-order": {
-    sentence: "Buy 1 USDC of HBAR once when HBAR drops 5% below today's price",
-    paysFor: "only the swap it makes",
-    protections: ["vault caps per token and per day", "one order, then it stops"],
+    sentence: "Buy 1 USDC of HBAR if it drops 1 % below now, until Sunday",
+    paysFor: "only the swap it makes, once",
+    protections: ["two oracles must agree", "one execution, then it stops", "vault caps per token and per day"],
     listPrice: null,
   },
+  // Not a template of its own: a soft limit on a threshold order (its example). Listed when a
+  // threshold order whose rules have a soft limit ran end to end (views/fleet.ts, buildTemplates).
   "green-light": {
-    sentence: "Ask me before any spend above 1 USDC",
+    sentence: "Buy 1.5 USDC of HBAR if it drops 1 % below now, until Sunday. Above 1 USDC, ask me first.",
     paysFor: "nothing beyond the spends you approve",
     protections: ["above the soft limit, nothing runs without your approval", "an approval expires after 30 minutes"],
     listPrice: null,

@@ -1,7 +1,8 @@
 /**
  * The fleet host's HTTP server (docs/contracts/fleet-host-api.md), Node's `http` only.
  *
- * - `GET /attestation`, `GET /health`, `GET /agents/<address>`: in the clear, public data only.
+ * - `GET /attestation`, `GET /health` (with the host's `aiModel`), `GET /agents/<address>`: in the
+ *   clear, public data only.
  * - `POST /sealed/v1`: the sealed envelope of COMMON.md. The body is `enc ‖ ciphertext` for the
  *   host's admitted HPKE key (`info` = the sdk default, `aad` = `POST /sealed/v1`); the inner
  *   request is `{ v, method, path, headers, body }`; the answer is sealed for the sender only, with
@@ -11,7 +12,7 @@
  * The service logs sizes, codes and durations only: never a request's content.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { openRequest } from "@am/sdk";
+import { formatUsdc, openRequest } from "@am/sdk";
 import { HOST_API_VERSION, InnerRequestSchema, SEALED_AAD, SEALED_PATH, type HostErrorBody, type InnerResponse } from "./api.ts";
 import { HostError, type FleetHost } from "./host/fleetHost.ts";
 import type { HostKit } from "./kit.ts";
@@ -111,7 +112,20 @@ export function createFleetHostServer(options: FleetHostServerOptions): Server {
     void (async () => {
       if (req.method === "GET" && path === "/health") {
         const slots = host.slots();
-        sendJson(res, 200, { v: HOST_API_VERSION, ok: true, role: "fleet-host", agents: slots.used, slots: slots.max, version: kit.version ?? null });
+        // aiModel: the one model whose decisions this host buys (a launch naming another is refused), so the
+        // MCP drafts it before any vault exists; null = no gateway, the agents decide by their rule alone.
+        // aiPricePerDecision: one decision at most (USDC, "0.05"), so the MCP prices the AI cap for that model.
+        const price = host.aiPricePerDecision();
+        sendJson(res, 200, {
+          v: HOST_API_VERSION,
+          ok: true,
+          role: "fleet-host",
+          agents: slots.used,
+          slots: slots.max,
+          version: kit.version ?? null,
+          aiModel: host.aiModel(),
+          aiPricePerDecision: price === null ? null : formatUsdc(price, { minFractionDigits: 2 }),
+        });
         return done(200, "health");
       }
       if (req.method === "GET" && path === "/attestation") {

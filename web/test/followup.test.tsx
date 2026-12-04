@@ -53,6 +53,8 @@ describe("a swap approval on the agent page", () => {
         { id: "3", amount: "2.00", symbol: "USDC", expiresAt: "2026-12-05T07:16:30.000Z", status: "expired", tokenId: "0.0.5449", action: "swap", swap: { venue: "V1", path: PATH_V1, tokenIn: "0.0.5449", tokenOut: "0.0.15058", symbolOut: "WHBAR", minimumOut: "0.00000001" } },
         // An older indexer's row: no action, no swap.
         { id: "2", amount: "3.00", symbol: "USDC", expiresAt: "2026-12-05T06:16:30.000Z", status: "executed" },
+        // A swap request whose route the indexer has not read yet (no LargeSwapRequested seen).
+        { id: "5", amount: "1.20", symbol: "USDC", expiresAt: "2026-12-05T09:30:30.000Z", status: "pending", tokenId: "0.0.5449", action: "swap" },
       ],
     });
     const { container } = render(<AgentView detail={detail} />);
@@ -61,6 +63,7 @@ describe("a swap approval on the agent page", () => {
     expect(text).toContain("waiting for the owner");
     expect(text).toContain("Request 3: one swap of 2.00 USDC: USDC (SaucerSwap test) → WHBAR on SaucerSwap V1, at least 0.00000001 WHBAR out.");
     expect(text).toContain("Request 2: 3.00 USDC.");
+    expect(text).toContain("Request 5: one swap of 1.20 USDC (its route is not read yet; the owner's dialog shows it).");
     expect(screen.getByText("done")).toBeTruthy();
   });
 

@@ -7,7 +7,10 @@
  *
  * Options: `--out <dir>` (where the report is written, default `./verify-reports`),
  * `--machine-template <file>`, `--published-image-id 0x…` and `--published-package-hash 0x…`
- * (instead of reading `SkillRegistry`), `--deployments <file>`.
+ * (instead of reading `SkillRegistry`), `--deployments <file>`,
+ * `--worker-image <repo>@sha256:<digest>` (reuse the image our dry run built and pushed, after
+ * checking its record `<out>/<id>-<version>.worker-image.json`, or `--worker-record <file>`, names
+ * the same build inputs as the package now: `src/reuse.ts`; never rebuilt then).
  * Settings (environment, see the README): VERIFIER_PUSH_REPOSITORY, VERIFIER_MACHINE_TEMPLATE,
  * VERIFIER_REPORT_BASE_URL, VERIFIER_DEMO_SKILLS, VERIFIER_DEPLOYMENTS_FILE,
  * HEDERA_JSON_RPC_BACKUP_URL; live only: VERIFIER_ACCOUNT_ID, VERIFIER_PRIVATE_KEY (never printed).
@@ -22,12 +25,13 @@ import { dockerCli } from "./docker.ts";
 import { parseMachineTemplate, type MachineTemplate } from "./hashes.ts";
 import { hederaChainWriter, publishVerification, type ChainWriter } from "./onchain.ts";
 import { readPublished } from "./published.ts";
+import { workerImageRecord } from "./reuse.ts";
 import { findGitleaks } from "./secrets.ts";
 import { hostInputMaker } from "./testRun.ts";
 import type { Published } from "./types.ts";
 import { VerifierError, readPackageId, verifySkillPackage } from "./verify.ts";
 
-const USAGE = "usage: verify <skill dir> [--dry-run] [--out <dir>] [--machine-template <file>] [--published-image-id 0x...] [--published-package-hash 0x...] [--deployments <file>]";
+const USAGE = "usage: verify <skill dir> [--dry-run] [--out <dir>] [--machine-template <file>] [--published-image-id 0x...] [--published-package-hash 0x...] [--deployments <file>] [--worker-image <repo>@sha256:<digest> [--worker-record <file>]]";
 const BYTES32 = /^0x[0-9a-fA-F]{64}$/;
 
 class UsageError extends Error {}
@@ -48,6 +52,8 @@ async function main(): Promise<void> {
       "published-image-id": { type: "string" },
       "published-package-hash": { type: "string" },
       deployments: { type: "string" },
+      "worker-image": { type: "string" },
+      "worker-record": { type: "string" },
     },
   });
   const args = positionals[0] === "verify" ? positionals.slice(1) : positionals;
@@ -82,8 +88,28 @@ async function main(): Promise<void> {
     }
   }
 
+  const outDir = resolve(values.out ?? "verify-reports");
+  // The image our dry run built and pushed, and that dry run's record (checked in verifySkillPackage).
+  let reuse: { imageRef: string; record: unknown } | undefined;
+  const reuseImage = values["worker-image"];
+  if (reuseImage === undefined && values["worker-record"] !== undefined) throw new UsageError("--worker-record goes with --worker-image");
+  if (reuseImage !== undefined) {
+    const id = await readPackageId(packageDir);
+    if (id === null) throw new UsageError("--worker-image needs a package whose manifest names the skill and its version");
+    const recordPath = values["worker-record"] ?? join(outDir, `${id.name}-${id.version}.worker-image.json`);
+    const recordText = await readFile(recordPath, "utf8").catch(() => null);
+    if (recordText === null) throw new UsageError(`--worker-image: no dry-run record at ${recordPath} (run the dry run first with the same --out, or give --worker-record)`);
+    let record: unknown;
+    try {
+      record = JSON.parse(recordText);
+    } catch {
+      throw new UsageError(`--worker-image: the record at ${recordPath} is not JSON`);
+    }
+    reuse = { imageRef: reuseImage.trim(), record };
+  }
+
   const outcome = await verifySkillPackage(
-    { packageDir, published },
+    { packageDir, published, ...(reuse ? { reuse } : {}) },
     {
       builder: docker,
       sandbox: docker,
@@ -95,7 +121,6 @@ async function main(): Promise<void> {
     },
   );
 
-  const outDir = resolve(values.out ?? "verify-reports");
   await mkdir(outDir, { recursive: true });
   const name = `${outcome.report.skill ?? "unknown"}-${outcome.report.version ?? "0.0.0"}.json`;
   // The exact bytes behind reportHash: anyone can hash the served file again.
@@ -103,10 +128,9 @@ async function main(): Promise<void> {
   // Where the worker image goes (I13): the manifest's `image` and the skill compose's `workerImage`
   // (skills/<id>/machine/compose.json) name exactly this pinned image.
   const workerFile = name.replace(/\.json$/, ".worker-image.json");
-  if (outcome.report.measured.workerImage !== null) {
-    const { workerImage, workerDigest, composeHash, imageId, supervisorSha256 } = outcome.report.measured;
-    await writeFile(join(outDir, workerFile), `${JSON.stringify({ skill: outcome.report.skill, version: outcome.report.version, workerImage, workerDigest, composeHash, imageId, supervisorSha256, modes: outcome.report.checks.template.modes, status: outcome.report.status }, null, 2)}\n`);
-  }
+  // It also records the image's build inputs: a later run may reuse this image (--worker-image) only for the same inputs.
+  const record = workerImageRecord(outcome.report);
+  if (record !== null) await writeFile(join(outDir, workerFile), `${JSON.stringify(record, null, 2)}\n`);
   const reportUrl = `${(env.VERIFIER_REPORT_BASE_URL ?? "https://example.invalid/verify-reports").replace(/\/+$/, "")}/${name}`;
 
   let writer: (ChainWriter & { close(): void }) | null = null;
@@ -128,7 +152,7 @@ async function main(): Promise<void> {
   }
 
   process.stdout.write(`${outcome.report.summary}\n`);
-  process.stdout.write(`${JSON.stringify({ report: join(outDir, name), reportHash: outcome.reportHash, workerImage: outcome.workerImage, workerImageFile: outcome.workerImage === null ? null : join(outDir, workerFile), measured: outcome.report.measured, onchain }, null, 2)}\n`);
+  process.stdout.write(`${JSON.stringify({ report: join(outDir, name), reportHash: outcome.reportHash, workerImage: outcome.workerImage, workerImageReused: reuse !== undefined, workerImageFile: outcome.workerImage === null ? null : join(outDir, workerFile), measured: outcome.report.measured, onchain }, null, 2)}\n`);
 }
 
 try {

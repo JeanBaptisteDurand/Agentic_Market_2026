@@ -507,6 +507,14 @@ function buildAgent(
     unexpectedRefusal: unwanted.length > 0,
   });
 
+  // The host's final `stop` decision (a threshold order filled or closed, rules ended): the host
+  // stopped the agent for good (fleet-host-api.md); it writes nothing more, so it is Stopped, not offline.
+  const finalStop = derived.state === "stopped" ? undefined : entries.find((e) => e.msg.type === "decision" && e.msg.decision === "stop");
+  if (finalStop) {
+    derived.state = "stopped";
+    // as for a stopped vault: the other alerts stay, but its silence is expected now
+    derived.alerts = derived.alerts.filter((kind) => kind !== "silent");
+  }
   const alerts: Alert[] = derived.alerts.map((kind) => alertOf(kind, { a, hostMachine, now, unwanted, tokens, lastTurn }));
   if (!hostVerified) {
     alerts.unshift(hostAlert(hostMachine));
@@ -517,6 +525,7 @@ function buildAgent(
   const stateSince = (() => {
     switch (derived.state) {
       case "stopped":
+        if (finalStop) return tsIso(finalStop.m.consensusTimestamp);
         return state.killedAt ? tsIso(state.killedAt) : unixToIso(state.endsAt ?? now);
       case "paused":
         return state.pausedAt ? tsIso(state.pausedAt) : tsIso(newest.m.consensusTimestamp);
@@ -953,20 +962,32 @@ function rulesOf(orders: readonly TopicMessage[], vaultHash: string | null): { r
 
 // ---------------------------------------------------------------- templates
 
-function buildTemplates(
-  input: FleetInput,
-  rows: ReadonlyArray<{ owner: string; row: FleetAgent; templateId: string; ran: boolean }>,
+/** The green light (I18) is no agent's template: a soft limit in a Smart DCA+ agent's or a threshold order's rules. */
+const GREEN_LIGHT = "green-light";
+
+function hasSoftLimit(detail: AgentDetail): boolean {
+  return detail.rules?.tokens.some((t) => (t.softLimit ?? 0) > 0) ?? false;
+}
+
+export function buildTemplates(
+  input: Pick<FleetInput, "gatewayRows" | "siteUrl" | "updatedAt">,
+  rows: ReadonlyArray<{ owner: string; row: FleetAgent; detail: AgentDetail; templateId: string; ran: boolean }>,
 ): TemplatesResponse {
   const templates: Array<Template & { priceSource: "observed" | "list" | null }> = [];
-  const ids = [...new Set(rows.filter((r) => r.ran).map((r) => r.templateId))];
-  for (const id of ids) {
+  const ids = [...new Set(rows.filter((r) => r.ran).map((r) => r.templateId))].filter((id) => id !== GREEN_LIGHT);
+  const groups = ids.map((id) => ({ id, mine: rows.filter((r) => r.templateId === id) }));
+  // Listed when a threshold order with a soft limit ran end to end (its example is one: only what
+  // really ran, spec S4 § 1); its live agent is that order. A soft-limited Smart DCA+ does not count.
+  const softLimited = rows.filter((r) => r.ran && r.templateId === "threshold-order" && hasSoftLimit(r.detail));
+  if (softLimited.length > 0) groups.push({ id: GREEN_LIGHT, mine: softLimited });
+  for (const { id, mine } of groups) {
     const entry = TEMPLATE_CATALOG[id];
     if (!entry) continue;
-    const mine = rows.filter((r) => r.templateId === id);
     const live = mine.find((r) => r.row.state === "running") ?? mine.find((r) => r.ran);
-    // The price an agent of this template last paid the gateway for one AI decision.
+    // The price an agent of this template last paid the gateway for one AI decision (the green
+    // light pays for nothing of its own: its agents' AI decisions are their template's).
     const accounts = new Set(mine.map((r) => r.row.account));
-    const paid = input.gatewayRows.find((g) => g.kind === "revenue" && g.counterparty !== null && accounts.has(g.counterparty));
+    const paid = id === GREEN_LIGHT ? undefined : input.gatewayRows.find((g) => g.kind === "revenue" && g.counterparty !== null && accounts.has(g.counterparty));
     const pricePerAction = paid ? paid.amount : entry.listPrice;
     templates.push({
       id,

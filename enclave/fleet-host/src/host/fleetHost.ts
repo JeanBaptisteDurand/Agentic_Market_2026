@@ -1224,6 +1224,10 @@ export function createFleetHost(options: FleetHostOptions) {
     status,
     list: (): AgentStatus[] => [...agents.values()].map(statusOf),
     slots: () => ({ used: liveAgents().length, max: maxAgents }),
+    /** The model this host buys AI decisions from (`AI_MODEL`), or null without a gateway (rule alone). Public. */
+    aiModel: (): string | null => options.ai?.model ?? null,
+    /** One AI decision's price at most (base units of Circle USDC), or null without a gateway or when the decider does not say. Public. */
+    aiPricePerDecision: (): bigint | null => options.ai?.pricePerDecision ?? null,
     tick,
     /** Polls orders every `pollMs` (5 s) and runs due turns. */
     start(pollMs = 5000): void {

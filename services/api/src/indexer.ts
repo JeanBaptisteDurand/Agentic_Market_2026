@@ -578,8 +578,9 @@ export class Indexer implements IndexerView {
               this.certificates.set(journalTopic, certificateOk);
             }
           }
-          const hint = bornHint(bornJson);
-          const ordersTopic = await this.ordersTopic(vault, hint, now);
+          // The orders topic the born names (sdk `born.ordersTopic`); older borns do not: then it is searched.
+          const named = born.success && born.data.type === "born" ? (born.data.ordersTopic ?? null) : null;
+          const ordersTopic = await this.ordersTopic(vault, named, now);
           const orders = ordersTopic ? (await this.pollTopic(ordersTopic)).messages : [];
           const input: AgentInput = {
             vault,
@@ -643,7 +644,9 @@ export class Indexer implements IndexerView {
             const known = this.ordersTopicOf.get(address) ?? null;
             if (known) ordersTopic = known;
             else if (isVerifiedFleetHost(machines, born.data.certificate.host)) {
-              ordersTopic = await this.sentinelOrdersTopic(address, born.data.certificate.certificate, first.consensusTimestamp, journal, now);
+              ordersTopic = born.data.ordersTopic
+                ? await this.namedSentinelOrdersTopic(address, born.data.ordersTopic, journal)
+                : await this.sentinelOrdersTopic(address, born.data.certificate.certificate, first.consensusTimestamp, journal, now);
             } else issues.push(`the Sentinel ${info.account}: the host its certificate names is not a verified fleet host`);
           }
         }
@@ -680,10 +683,6 @@ export class Indexer implements IndexerView {
       cached = { value: await createdTopics(this.mirror, owner.account, from, { limit: 25 }), at: now };
       this.createdTopicCache.set(key, cached);
     }
-    const acks = journal.flatMap((m) => {
-      const p = JournalMessageSchema.safeParse(m.json);
-      return p.success && p.data.type === "order-ack" ? [p.data] : [];
-    });
     const taken = new Set(this.ordersTopicOf.values());
     const candidates = cached.value.filter((t) => compareTimestamps(t.consensusTimestamp, bornTimestamp) < 0 && !taken.has(t.topicId)).reverse();
     // A failed search is not redone until the journal or the candidates change.
@@ -692,14 +691,7 @@ export class Indexer implements IndexerView {
     for (const candidate of candidates) {
       // One page per candidate (an orders topic is short); a rejected topic's messages are not kept.
       const kept = this.topicStreams.has(candidate.topicId);
-      const messages = (await this.pollTopic(candidate.topicId, 1)).messages;
-      const firstOrder = OrderMessageSchema.safeParse(messages[0]?.json);
-      const matches =
-        !(firstOrder.success && firstOrder.data.type === "set-rules") &&
-        acks.every((ack) => {
-          const order = OrderMessageSchema.safeParse(messages.find((m) => m.sequenceNumber === ack.orderSequence)?.json);
-          return order.success && order.data.type === ack.orderType;
-        });
+      const matches = await this.sentinelOrdersMatch(candidate.topicId, journal);
       if (!matches) {
         if (!kept) this.topicStreams.delete(candidate.topicId);
         continue;
@@ -713,7 +705,38 @@ export class Indexer implements IndexerView {
   }
 
   /**
-   * The `orders-<agent>` topic of a vault: the one the `born` message names, if it does; else the
+   * True when a topic can be a Sentinel's orders: it does not start with `set-rules` (a vault
+   * agent's), and its messages match every `order-ack` the Sentinel journaled (same sequence,
+   * same order type).
+   */
+  private async sentinelOrdersMatch(topicId: string, journal: readonly TopicMessage[]): Promise<boolean> {
+    const acks = journal.flatMap((m) => {
+      const p = JournalMessageSchema.safeParse(m.json);
+      return p.success && p.data.type === "order-ack" ? [p.data] : [];
+    });
+    const messages = (await this.pollTopic(topicId, 1)).messages;
+    const firstOrder = OrderMessageSchema.safeParse(messages[0]?.json);
+    return (
+      !(firstOrder.success && firstOrder.data.type === "set-rules") &&
+      acks.every((ack) => {
+        const order = OrderMessageSchema.safeParse(messages.find((m) => m.sequenceNumber === ack.orderSequence)?.json);
+        return order.success && order.data.type === ack.orderType;
+      })
+    );
+  }
+
+  /** The orders topic a Sentinel's `born` names: taken when free and matching its acks; never searched instead. */
+  private async namedSentinelOrdersTopic(address: string, named: string, journal: readonly TopicMessage[]): Promise<string | null> {
+    const taken = new Set(this.ordersTopicOf.values());
+    if (taken.has(named) || !(await this.sentinelOrdersMatch(named, journal))) return null;
+    this.ordersTopicOf.set(address, named);
+    return named;
+  }
+
+  /**
+   * The `orders-<agent>` topic of a vault: the one the `born` message names, if it does (then
+   * nothing is guessed: not visible yet, or not starting with this vault's `set-rules`, it is not
+   * found yet); else the
    * first topic its owner created after the vault whose first message is `set-rules` with the
    * vault's rules hash (step 4 of `fleet_launch`, spec S6 § 4), not already taken by another vault.
    */
@@ -733,7 +756,8 @@ export class Indexer implements IndexerView {
       return p.success && p.data.type === "set-rules" && p.data.rulesHash === initialHash ? "yes" : "no";
     };
     const taken = new Set(this.ordersTopicOf.values());
-    if (hint && !taken.has(hint) && (await isOrders(hint)) === "yes") {
+    if (hint) {
+      if (taken.has(hint) || (await isOrders(hint)) !== "yes") return null;
       this.ordersTopicOf.set(vault.address, hint);
       return hint;
     }
@@ -946,13 +970,6 @@ export class Indexer implements IndexerView {
 
 function toLongZeroAddressOrNull(id: string): string {
   return isEntityId(id) ? toLongZeroAddress(id).toLowerCase() : "";
-}
-
-/** The `ordersTopic` a `born` message may name (a field the sdk does not define yet; read raw). */
-function bornHint(json: unknown): string | null {
-  if (json === null || typeof json !== "object") return null;
-  const value = (json as Record<string, unknown>).ordersTopic;
-  return typeof value === "string" && isEntityId(value) ? value : null;
 }
 
 /** The `Voted` events of every `ReceiptVotes` deployment, in chain order, each receipt hash once (the first vote). */

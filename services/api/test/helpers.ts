@@ -10,9 +10,10 @@ export type Started = {
   setNow(seconds: number): void;
 };
 
-/** Builds the world, runs one refresh at `NOW`, and serves the app in memory. */
-export async function start(options: Parameters<typeof buildWorld>[0] = {}): Promise<Started> {
+/** Builds the world (then `prepare`), runs one refresh at `NOW`, and serves the app in memory. */
+export async function start(options: Parameters<typeof buildWorld>[0] & { /** Changes the world before the first refresh. */ prepare?: (world: World) => void } = {}): Promise<Started> {
   const world = await buildWorld(options);
+  options.prepare?.(world);
   let now = NOW;
   const mirror = createMirrorNodeClient({ baseUrl: world.config.mirrorNodeUrl, fetch: world.mirror.fetch });
   const indexer = new Indexer({ config: world.config, mirror, now: () => now * 1000 });

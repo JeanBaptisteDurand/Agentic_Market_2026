@@ -26,9 +26,10 @@ import { isIgnored, parseDockerignore } from "./dockerignore.ts";
 import { PACKAGE_FORMAT, machineImageId, manifestHashOf, packageHashOf, reportHashOf, sha256Hex, type MachineTemplate } from "./hashes.ts";
 import { RULES_VERSION, analysePackageJson, analyseText, isMediaFile } from "./rules.ts";
 import { isDemoFakeValue, scanSecrets, type SecretScanner } from "./secrets.ts";
+import { BUILD_INPUTS_LABEL, buildInputsOf, reuseProblems } from "./reuse.ts";
 import { checkWorkerCommands, prepareDockerfile, readTemplate, SUPERVISOR_CONTEXT, workerWrapperStage } from "./template.ts";
 import { derivePlan, readPlan, runTestPlan, type TestInputMaker, type TestPlan } from "./testRun.ts";
-import type { CheckResult, Finding, FindingKind, Published, SkillStatusVerdict, VerifyReport } from "./types.ts";
+import type { BuildInputs, CheckResult, Finding, FindingKind, Published, SkillStatusVerdict, VerifyReport } from "./types.ts";
 
 export const VERIFIER_VERSION = "0.1.0";
 export const MAX_EVIDENCE = 50;
@@ -66,6 +67,13 @@ export type VerifyInput = {
   packageDir: string;
   /** The fingerprints the creator published (SkillRegistry), or null when not known yet. */
   published: Published | null;
+  /**
+   * Reuse the worker image a dry run of ours built and pushed, instead of rebuilding it
+   * (`--worker-image`, `src/reuse.ts`): the image (`<push repository>@sha256:<digest>`) and the
+   * dry run's record (`<id>-<version>.worker-image.json`, parsed). Refused (a `VerifierError`)
+   * unless the record names that image and the same build inputs as the package now.
+   */
+  reuse?: { imageRef: string; record: unknown };
 };
 
 export type VerifyOutcome = {
@@ -134,6 +142,12 @@ export async function readPackageId(dir: string): Promise<{ name: string; versio
  * package applies to the scan).
  */
 const SETTINGS_FILE = /(?:^|\/)(?:Dockerfile|[^/]*\.dockerignore|\.dockerignore|\.gitleaks\.toml|\.gitleaksignore)$/;
+/**
+ * The package's registry and machine documents, never worker code: the manifest (it names the
+ * image, so an image holding it could never match it) and `machine/` (the operator's gate and
+ * compose settings, which pin the image). Removed from the build context, like the settings files.
+ */
+const NOT_IN_IMAGE = /^(?:manifest\.json|machine\/.+)$/;
 
 
 function checkManifest(bytes: Uint8Array): { manifest: SkillManifest | null; check: CheckResult } {
@@ -220,7 +234,7 @@ export async function verifySkillPackage(input: VerifyInput, deps: VerifyDeps): 
       const all = (await readdir(contextDir, { recursive: true, withFileTypes: true })).filter((e) => e.isFile());
       for (const entry of all) {
         const path = join(entry.parentPath, entry.name).slice(contextDir.length + 1).split("\\").join("/");
-        if (isIgnored(ignore, path) || SETTINGS_FILE.test(path)) await rm(join(contextDir, path), { force: true });
+        if (isIgnored(ignore, path) || SETTINGS_FILE.test(path) || NOT_IN_IMAGE.test(path)) await rm(join(contextDir, path), { force: true });
         else visible.push(path);
       }
       visible.sort();
@@ -257,27 +271,49 @@ export async function verifySkillPackage(input: VerifyInput, deps: VerifyDeps): 
     let workerImage: string | null = null;
     let workerDigest: string | null = null;
     let pushed = false;
+    let buildInputs: BuildInputs | null = null;
     const canBuild = manifestCheck.ok && templateCheck.ok && contextCheck.ok && manifest !== null;
     if (canBuild) {
-      // The supervisor alone in a build context of ours (never in the creator's context).
-      const supervisorDir = join(work, "supervisor");
-      await mkdir(supervisorDir);
-      await writeFile(join(supervisorDir, "supervisor.ts"), supervisor);
-      try {
-        const built = await deps.builder.build({
-          contextDir,
-          dockerfile: dockerfilePath,
-          network: templateCheck.network,
-          tag: `${BRAND.name}-verifier/${manifest.name}:${manifest.version}`,
-          pushRepository: deps.pushRepository,
-          contexts: { [SUPERVISOR_CONTEXT]: supervisorDir },
-        });
-        workerImage = built.imageRef;
-        workerDigest = built.digest;
-        pushed = built.pushed;
-      } catch (error) {
-        if (!(error instanceof DockerError)) throw new VerifierError(`the build could not be started: ${error instanceof Error ? error.message : "docker error"}`);
-        buildProblems.push(error.message);
+      // What this build is made of: the Dockerfile built, the context's files, the supervisor, the network.
+      buildInputs = await buildInputsOf({ contextDir, files: visible, dockerfile: await readFile(dockerfilePath, "utf8"), supervisorSha256, network: templateCheck.network });
+      if (input.reuse !== undefined) {
+        // The image our dry run built from these exact inputs and pushed (decision A6): never rebuilt.
+        const problems = reuseProblems({ imageRef: input.reuse.imageRef, record: input.reuse.record, pushRepository: deps.pushRepository, skill: manifest.name, version: manifest.version, buildInputs });
+        if (problems.length === 0) {
+          let labels: Record<string, string>;
+          try {
+            ({ labels } = await deps.builder.readPinned(input.reuse.imageRef));
+          } catch (error) {
+            throw new VerifierError(`refused to reuse --worker-image: ${error instanceof Error ? error.message : "docker error"}`);
+          }
+          if (labels[BUILD_INPUTS_LABEL] !== buildInputs.hash) problems.push("the image does not carry this package's build inputs (it was not built here from this package)");
+        }
+        if (problems.length > 0) throw new VerifierError(`refused to reuse --worker-image: ${problems.join("; ")}`);
+        workerImage = input.reuse.imageRef;
+        workerDigest = input.reuse.imageRef.slice(input.reuse.imageRef.indexOf("@sha256:") + 8);
+        pushed = true;
+      } else {
+        // The supervisor alone in a build context of ours (never in the creator's context).
+        const supervisorDir = join(work, "supervisor");
+        await mkdir(supervisorDir);
+        await writeFile(join(supervisorDir, "supervisor.ts"), supervisor);
+        try {
+          const built = await deps.builder.build({
+            contextDir,
+            dockerfile: dockerfilePath,
+            network: templateCheck.network,
+            tag: `${BRAND.name}-verifier/${manifest.name}:${manifest.version}`,
+            pushRepository: deps.pushRepository,
+            contexts: { [SUPERVISOR_CONTEXT]: supervisorDir },
+            labels: { [BUILD_INPUTS_LABEL]: buildInputs.hash },
+          });
+          workerImage = built.imageRef;
+          workerDigest = built.digest;
+          pushed = built.pushed;
+        } catch (error) {
+          if (!(error instanceof DockerError)) throw new VerifierError(`the build could not be started: ${error instanceof Error ? error.message : "docker error"}`);
+          buildProblems.push(error.message);
+        }
       }
     } else {
       buildProblems.push("not built: the package was refused before the build");
@@ -359,7 +395,7 @@ export async function verifySkillPackage(input: VerifyInput, deps: VerifyDeps): 
         run,
         fingerprints: { compared: published !== null, imageIdMatches, packageHashMatches, manifestImage, problems: fingerprintProblems },
       },
-      measured: { workerImage, workerDigest, composeHash, imageId, packageHash, supervisorSha256 },
+      measured: { workerImage, workerDigest, composeHash, imageId, packageHash, supervisorSha256, buildInputs },
       published,
       evidence: evidence.slice(0, MAX_EVIDENCE),
       evidenceOmitted: Math.max(0, evidence.length - MAX_EVIDENCE),

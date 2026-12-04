@@ -79,6 +79,11 @@ export type AiDecider = {
   /** The model id (`deepseek/deepseek-v4.1-flash-1017`). */
   model: string;
   /**
+   * One decision's price at most (base units of Circle USDC): the 402's amount above it is refused.
+   * Public in `GET /health`, so the MCP prices the agent's AI cap for this model.
+   */
+  pricePerDecision?: bigint;
+  /**
    * Buys one decision. Before paying, it must check the 402's `payTo` (I16: a key admitted now for
    * `inference`, equal to the `agentWallet` of the gateway's ERC-8004 identity; sdk `checkPayTo`),
    * and verify the gateway's receipt.

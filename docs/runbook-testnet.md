@@ -53,13 +53,21 @@ accounts the day before: the platform's ≈ 300 HBAR come from one of them.
 |---|---|---|---|---|
 | platform (JB only): owns the registries, `allowImage`, the topics, the `skills` messages | `PLATFORM_ACCOUNT_ID`, `PLATFORM_PRIVATE_KEY` | ≈ 300 | yes (platform part of each split) | 2, 3, 6, 8, 9 |
 | vault deployer (never the platform key) | `VAULT_DEPLOYER_ACCOUNT_ID`, `VAULT_DEPLOYER_PRIVATE_KEY` | ≈ 30 | no | 2 |
-| machine operator: pays 25 HBAR per machine and the admissions | `OPERATOR_ID`, `OPERATOR_KEY` | ≈ 90 (3 machines) | yes (operator part) | 6 to 9 |
+| machine operator: pays 25 HBAR per machine and the admissions | `OPERATOR_ID`, `OPERATOR_KEY` | ≈ 170 (5 machines, below) | yes (operator part) | 6 to 9 |
 | machine verifier (route C): a key only, it signs admissions | `VERIFIER_KEY` | none | no | 2, 6 to 9 |
 | skill verifier (`services/verifier`): `setStatus`, the `verify` topic | `VERIFIER_ACCOUNT_ID`, `VERIFIER_PRIVATE_KEY` | ≈ 10 | no | 2, 3, 8 |
 | skill creator: publishes our two skills | `SKILL_CREATOR_ACCOUNT_ID`, `SKILL_CREATOR_PRIVATE_KEY` | ≈ 10 | yes (creator part) | 8 |
 | faucet (the demo credit) | `FAUCET_ACCOUNT_ID`, `FAUCET_PRIVATE_KEY` | ≈ 45 a day | yes, ≈ 20 USDC a day | 10 |
 | demo runner (the site's "Try it", 2 USDC at most) | `DEMO_RUNNER_ACCOUNT_ID`, `DEMO_RUNNER_PRIVATE_KEY` | ≈ 5 | yes, ≤ 2 USDC | 10 |
 | demo owner (the person's wallet at the demo; its key stays on that workstation) | `API_DEMO_OWNER` (public id only) | ≈ 40 | yes, ≥ 3 USDC; and SaucerSwap USDC `0.0.5449`, WHBAR `0.0.15058` | 11, 12 |
+
+The operator runs 5 machines: the gateway, the fleet host, `video-cut`, `trapped-demo` and the
+data seller. Each gets 25 HBAR at its admission (`MACHINE_FUNDING_TINYBARS`): 5 × 25 = 125 HBAR.
+Each admission in route C is ≈ 0.22 M gas, ≈ 0.4 HBAR at ≈ 1.73 HBAR per M gas, charged on the gas
+limit: ≈ 1 HBAR; 3 per machine (the admission, one renewal before the finals on 10/12, one retry
+with a new quote): 5 × 3 = 15 HBAR. The `machines` topic messages are ≈ 0.002 HBAR each. A margin
+of 30 HBAR covers one machine deployed again (25 + 3). Total: 125 + 15 + 30 = **170 HBAR**, the
+line preflight checks (ESTIMATED; `ops/src/preflight.ts`, `OPERATOR_MIN_HBAR`).
 
 ```sh
 node ops/scripts/addresses.ts --dotenv .env           # the EVM address of each key (public), for the steps below
@@ -184,11 +192,12 @@ node enclave/deploy/src/cli/admit.ts --machine <gateway URL> --role inference --
 ```
 
 Admit it (route C). The operator pays, but only the platform or the machine verifier may write
-on `machines` (step 3): put in `.env` `MACHINES_TOPIC_KEY` = the same value as `VERIFIER_KEY`
-(until `admit.ts` defaults to it: request in the testnet lane's journal).
+on `machines` (step 3): in route C, `admit.ts` signs the topic messages with `VERIFIER_KEY`
+unless `MACHINES_TOPIC_KEY` names another key (leave it empty). Without a deployments file it
+stops with `not deployed yet: …` before calling the machine.
 
 ```sh
-node ops/scripts/preflight.ts --dotenv .env --only operator,machine-verifier   # MACHINES_TOPIC_KEY set
+node ops/scripts/preflight.ts --dotenv .env --only operator,machine-verifier
 ```
 
 
@@ -238,19 +247,23 @@ step 2.
 
 ## 8. Skills: verified, published, then their machines (`trapped-demo`, then `video-cut`)
 
-**State (PR #26):** the verifier now builds and measures the skill machine's worker image itself
-(the creator's checked stages, then our supervisor stage), and the skill base's compose CLI writes
-the machine template with `--worker-template`. **Still to check at the first real run:** a live
-verifier run rebuilds the image; if that build is not reproducible, it measures another digest
-than the one the manifest pins, and `setStatus(verified|flagged)` reverts (I13). Compare the two
-digests before step 6. The order below is the one the scripts support.
+**The image is measured once.** The verifier builds and measures the skill machine's worker image
+itself (the creator's checked stages, then our supervisor stage), at the dry run of 1; every later
+run reuses that exact image with `--worker-image` (a Docker build is not reproducible: a rebuild
+would measure another digest, and `setStatus(verified|flagged)` would revert, I13). The reuse is
+refused unless the dry run's record (`<reports dir>/<id>-<version>.worker-image.json`) names that
+image with the same build inputs as the package now (Dockerfile, files, supervisor), and the image
+carries the same hash in our label: keep the same `--out` for every run of a skill, and change no
+file of the skill after 1 except `manifest.json` (2) and `machine/` (3), which are never in the
+image. The order below is the one the scripts support.
 
 1. **The worker image**, built and pushed by the verifier (on a machine of ours whose Docker serves
    nothing else; `VERIFIER_PUSH_REPOSITORY` set):
 
    ```sh
    node services/verifier/src/cli.ts skills/trapped-demo --dry-run --out <reports dir>
-   # the report's measured.workerImage = <registry>/…@sha256:<digest>
+   # the report's measured.workerImage = <registry>/…@sha256:<digest>: call it <worker image>
+   # <reports dir>/trapped-demo-1.0.0.worker-image.json records it with its build inputs
    ```
 
 2. **The final manifest** (its exact bytes are the on-chain manifest hash, I5): in
@@ -274,8 +287,13 @@ digests before step 6. The order below is the one the scripts support.
    `measured.packageHash`.
 
    ```sh
-   node services/verifier/src/cli.ts skills/trapped-demo --dry-run --machine-template <template> --out <reports dir>
+   node services/verifier/src/cli.ts skills/trapped-demo --dry-run --machine-template <template> --out <reports dir> \
+     --worker-image <worker image>
+   # "workerImageReused": true; measured.workerImage = <worker image>; fingerprints.manifestImage "matches"
    ```
+
+   A refusal (`refused to reuse --worker-image: …`, exit 1) names what changed since 1: put the
+   file back as it was, or start again at 1 (a new image, so a new `image` in the manifest).
 
 5. **Publish** (the creator's key; then the platform posts the HCS-2 `register`):
 
@@ -293,7 +311,8 @@ digests before step 6. The order below is the one the scripts support.
    `VERIFIER_REPORT_BASE_URL` = `https://<site domain>/verify-reports`):
 
    ```sh
-   node services/verifier/src/cli.ts skills/trapped-demo --machine-template <template> --out <reports dir>
+   node services/verifier/src/cli.ts skills/trapped-demo --machine-template <template> --out <reports dir> \
+     --worker-image <worker image>
    # trapped-demo: flagged: reads a .env file, attempts network (demo, harmless); video-cut: verified
    # it prints the AllowImage line: ROLE=skill:trapped-demo MRTD=… RTMR0=… RTMR1=… RTMR2=… COMPOSE_HASH=…
    node ops/scripts/publish-skill.ts skills/trapped-demo --update --dotenv .env --dry-run
