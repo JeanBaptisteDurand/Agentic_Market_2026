@@ -4,6 +4,7 @@ packages:
   - enclave/*
   - skills/*
   - web
+  - ops
 
 # protobufjs only runs a version check after install; we do not need it
 ignoredBuiltDependencies:

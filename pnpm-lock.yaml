@@ -176,6 +176,27 @@ importers:
         specifier: workspace:*
         version: link:../../services/attacker
 
+  ops:
+    dependencies:
+      '@am/sdk':
+        specifier: workspace:*
+        version: link:../packages/sdk
+      '@am/verifier':
+        specifier: workspace:*
+        version: link:../services/verifier
+      '@hiero-ledger/sdk':
+        specifier: 2.91.0
+        version: 2.91.0
+      viem:
+        specifier: 2.58.8
+        version: 2.58.8(typescript@7.0.2)(zod@4.6.7)
+      yaml:
+        specifier: 2.9.1
+        version: 2.9.1
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+
   packages/claude-plugin: {}
 
   packages/cli:
