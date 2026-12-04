@@ -112,7 +112,14 @@ export type VaultState = {
   spends: Array<{ token: `0x${string}`; amount: bigint; at: string }>;
   topUps: Array<{ amount: bigint; at: string }>;
   large: Map<string, { approvedUntil: number | null; executed: boolean }>;
+  /** The vault's large-spend requests (`LargeRequested`), by id: who asked (the agent then registered) and when. */
+  requests: Map<string, { action: number; token: `0x${string}`; amount: bigint; requestedAt: number; agent: `0x${string}` | null }>;
+  /** `pendingRequestOf(action)`: the latest request of each action, the only one the owner can approve. */
+  pendingOf: Map<number, string>;
 };
+
+/** `AgentVault.REQUEST_TTL`: how long a request can wait for the owner's approval. */
+export const REQUEST_TTL_SECONDS = 3600;
 
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 
@@ -133,6 +140,8 @@ export function vaultState(vault: VaultInput): VaultState {
     spends: [],
     topUps: [],
     large: new Map(),
+    requests: new Map(),
+    pendingOf: new Map(),
   };
   try {
     s.rulesHash = argBytes32(vault.created, "rulesHash");
@@ -202,6 +211,19 @@ export function vaultState(vault: VaultInput): VaultState {
         case "Swapped":
           s.spends.push({ token: argAddress(e, "tokenIn"), amount: argBigint(e, "amountIn"), at: e.timestamp });
           break;
+        case "LargeRequested": {
+          const id = argBigint(e, "id").toString();
+          const action = argNumber(e, "action");
+          s.requests.set(id, {
+            action,
+            token: argAddress(e, "token"),
+            amount: argBigint(e, "amount"),
+            requestedAt: tsSeconds(e.timestamp),
+            agent: s.agent?.address ?? null,
+          });
+          s.pendingOf.set(action, id);
+          break;
+        }
         case "LargeApproved": {
           const id = argBigint(e, "id").toString();
           s.large.set(id, { approvedUntil: argNumber(e, "validUntil"), executed: s.large.get(id)?.executed ?? false });
@@ -522,15 +544,36 @@ function buildAgent(
           ]
         : [],
     );
+  // The green light (I18): the vault decides. A request the owner can still approve is the latest of its
+  // action (`pendingRequestOf`), from the current agent, at most `REQUEST_TTL` old (`AgentVault.approve`).
   const approvals: ApprovalRow[] = entries
     .flatMap((e) => (e.msg.type === "approval-request" ? [e.msg] : []))
     .reverse()
     .slice(0, 20)
     .map((r) => {
-      const info = tokens(r.tokenId);
+      const req = state.requests.get(r.id);
+      const tokenId = (req ? tokenIdOfAddress(req.token) : null) ?? r.tokenId;
+      const info = tokens(tokenId);
+      const amount = req ? req.amount : BigInt(r.amount);
       const vaultSide = state.large.get(r.id);
-      const status = vaultSide?.executed ? "executed" : vaultSide?.approvedUntil ? "approved" : r.expiresAt <= now ? "expired" : "pending";
-      return { id: r.id, amount: fmtAmount(BigInt(r.amount), info.decimals), symbol: info.symbol, expiresAt: unixToIso(r.expiresAt), status, tokenId: r.tokenId };
+      let status: NonNullable<ApprovalRow["status"]>;
+      let expiresAt: number;
+      if (vaultSide?.executed) {
+        status = "executed";
+        expiresAt = vaultSide.approvedUntil ?? r.expiresAt;
+      } else if (vaultSide?.approvedUntil) {
+        status = vaultSide.approvedUntil > now ? "approved" : "expired";
+        expiresAt = vaultSide.approvedUntil;
+      } else if (req) {
+        expiresAt = req.requestedAt + REQUEST_TTL_SECONDS;
+        const approvable = req.agent !== null && req.agent === state.agent?.address && state.pendingOf.get(req.action) === r.id && now <= expiresAt;
+        status = approvable && !state.killed ? "pending" : "expired";
+      } else {
+        // Not (yet) seen on the vault: the journal alone cannot make it approvable.
+        expiresAt = r.expiresAt;
+        status = "expired";
+      }
+      return { id: r.id, amount: fmtAmount(amount, info.decimals), symbol: info.symbol, expiresAt: unixToIso(expiresAt), status, tokenId };
     });
 
   const detail: AgentDetail = {

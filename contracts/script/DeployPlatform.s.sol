@@ -9,10 +9,12 @@ import {HederaTestnet} from "./HederaTestnet.sol";
 
 /// @notice Deploys EnclaveRegistry, SkillRegistry and ReceiptVotes, owned by the platform account, and wires them.
 /// Env: PLATFORM_PRIVATE_KEY (required, never in a file). Optional: DCAP_VERIFIER_ADDRESS (Automata's verifier,
-/// route A), MACHINE_VERIFIER_ADDRESS (route C signer), SKILL_VERIFIER_ADDRESS (sets skill statuses).
+/// route A), MACHINE_VERIFIER_ADDRESS (route C signer), SKILL_VERIFIER_ADDRESS (sets skill statuses),
+/// PREVIOUS_RECEIPT_VOTES_ADDRESS (on a redeploy: the ReceiptVotes this one replaces).
 /// Then `node script/record-deployment.mjs platform` writes `deployments/hedera-testnet.json` (see README).
 contract DeployPlatform is Script {
     function run() external returns (EnclaveRegistry enclaveRegistry, SkillRegistry skillRegistry, ReceiptVotes receiptVotes) {
+        HederaTestnet.requireTestnet();
         uint256 platformKey = vm.envUint("PLATFORM_PRIVATE_KEY");
         address platform = vm.addr(platformKey);
         vm.startBroadcast(platformKey);
@@ -29,7 +31,8 @@ contract DeployPlatform is Script {
     {
         enclaveRegistry = new EnclaveRegistry(platform);
         skillRegistry = new SkillRegistry(platform);
-        receiptVotes = new ReceiptVotes(enclaveRegistry);
+        // A redeploy names the ReceiptVotes it replaces, so a receipt never votes twice across deployments.
+        receiptVotes = new ReceiptVotes(enclaveRegistry, ReceiptVotes(vm.envOr("PREVIOUS_RECEIPT_VOTES_ADDRESS", address(0))));
         enclaveRegistry.setSkillRegistry(address(skillRegistry));
         enclaveRegistry.setErc8004Registries(HederaTestnet.ERC8004_IDENTITY, HederaTestnet.ERC8004_VALIDATION);
 

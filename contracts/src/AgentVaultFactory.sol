@@ -25,7 +25,9 @@ contract AgentVaultFactory {
 
     /// @notice Creates a vault owned by the caller, with these rules.
     function createVault(AgentVault.Config calldata cfg) external returns (address vault) {
-        vault = address(new AgentVault(msg.sender, registry, cfg));
+        AgentVault created = new AgentVault(msg.sender, registry);
+        created.initialize(cfg);
+        vault = address(created);
         isVault[vault] = true;
         _vaultsOf[msg.sender].push(vault);
         emit VaultCreated(msg.sender, vault, cfg.rulesHash);

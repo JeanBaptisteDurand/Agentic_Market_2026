@@ -38,7 +38,8 @@ export const SKILL_REGISTRY_ABI = parseAbi([
 export const RECEIPT_VOTES_ABI = parseAbi([
   "struct Receipt { uint16 version; string role; string skillVersion; address payer; uint256 amount; string payment; bytes32 requestHash; bytes32 responseHash; bytes32 gpuCheckHash; uint64 timestamp; bytes32 nonce; }",
   "function vote(Receipt receipt, bytes signature, uint8 rating) returns (bytes32 receiptHash)",
-  "function used(bytes32 receiptHash) view returns (bool)",
+  // `isUsed` also asks the deployments this one replaces (`previous`), so a receipt votes once overall.
+  "function isUsed(bytes32 receiptHash) view returns (bool)",
   "function averageRatingX100(string skillId) view returns (uint256)",
 ]);
 
@@ -159,8 +160,8 @@ export function chainReadsFrom(options: {
     },
     async receiptUsed(receiptHash) {
       const to = need(contracts.receiptVotes, "ReceiptVotes");
-      const data = encodeFunctionData({ abi: RECEIPT_VOTES_ABI, functionName: "used", args: [receiptHash] });
-      return decodeFunctionResult({ abi: RECEIPT_VOTES_ABI, functionName: "used", data: await rpc.ethCall({ to, data }) });
+      const data = encodeFunctionData({ abi: RECEIPT_VOTES_ABI, functionName: "isUsed", args: [receiptHash] });
+      return decodeFunctionResult({ abi: RECEIPT_VOTES_ABI, functionName: "isUsed", data: await rpc.ethCall({ to, data }) });
     },
     async averageRatingX100(skillId) {
       const to = need(contracts.receiptVotes, "ReceiptVotes");

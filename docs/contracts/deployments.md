@@ -101,7 +101,7 @@ Owner: lane C (and the night agent N2-A). One file per owner.
     "contractId": "0.0.7019502",
     "deployTx": "0x0000000000000000000000000000000000000000000000000000000000000009"
   },
-  "rulesHash": "0x84dbe720533a2bbeb14259414747f32023ed52fa10201837d07c0e7729ad809c",
+  "rulesHash": "0x2b396c994e0b2a1f954cfc1938ae73a51425db73bb8c3964477d550743abd882",
   "updatedAt": "2026-12-04T23:10:00Z"
 }
 ```

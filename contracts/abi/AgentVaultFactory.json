@@ -85,6 +85,28 @@
             "name": "rulesHash",
             "type": "bytes32",
             "internalType": "bytes32"
+          },
+          {
+            "name": "swapRoutes",
+            "type": "tuple[]",
+            "internalType": "struct AgentVault.SwapRoute[]",
+            "components": [
+              {
+                "name": "venue",
+                "type": "uint8",
+                "internalType": "enum AgentVault.Venue"
+              },
+              {
+                "name": "path",
+                "type": "bytes",
+                "internalType": "bytes"
+              },
+              {
+                "name": "minRate",
+                "type": "uint256",
+                "internalType": "uint256"
+              }
+            ]
           }
         ]
       }

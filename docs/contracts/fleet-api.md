@@ -92,7 +92,7 @@ Served by the indexer (lane B, `services/api`), read by the panel in Claude Code
         "topUpDailyCap": "0.40",
         "hbarBalance": "24.12"
       },
-      "policyHash": "0x84dbe720533a2bbeb14259414747f32023ed52fa10201837d07c0e7729ad809c",
+      "policyHash": "0x2b396c994e0b2a1f954cfc1938ae73a51425db73bb8c3964477d550743abd882",
       "isStopped": false,
       "lastAction": {
         "text": "Bought 9.97 HBAR for 0.50 USDC on V2",
@@ -135,7 +135,7 @@ asks. The answer is the agent row above, plus:
 | `rulesHash` | 32 bytes or null | keccak256 of the published rules text; the panel compares it with `policyHash` |
 | `journal` | array, 20 at most, newest first | `at`, `decision` (the line: a decision or our summary of an action, 60 characters at most), `reason` (filtered, 200 at most, or null), `aiModel` (display name, shown as "AI decision (…)", or null), `link`, `isRefusal?`, `isTest?`, `type?` (the journal message type), `sequence?` |
 | `refusals` | array, 50 at most | `at`, `text` (`Refused by vault: 200 > daily cap`), `link`, `isTest?` (the demo's refusal), `refusedBy?` (`vault`, `allowance`, `host`) |
-| `approvals` | array (P2; empty otherwise) | the green light: `id` (what `fleet_approve` takes), `amount`, `symbol`, `expiresAt`, `status?`, `tokenId?` |
+| `approvals` | array (P2; empty otherwise) | the green light: `id` (what `fleet_approve` takes), `amount`, `symbol`, `expiresAt`, `status?`, `tokenId?`. Only the latest request of each action (`pendingRequestOf(action)`), from the current agent, can be approved: `expiresAt` = `requestedAt` + 1 h (`REQUEST_TTL`) while pending, then `approvedUntil` (30 min) once approved; a replaced or too old request is `expired` |
 | `links` | object | `vault`, `identity`, `hostAdmission` (each a link or null), `orders` (the orders topic), `journal?` |
 
 The panel shows `reason` to the person only, and cleans it again before showing it;
@@ -168,7 +168,7 @@ The panel shows `reason` to the person only, and cleans it again before showing 
     "topUpDailyCap": "0.40",
     "hbarBalance": "24.12"
   },
-  "policyHash": "0x84dbe720533a2bbeb14259414747f32023ed52fa10201837d07c0e7729ad809c",
+  "policyHash": "0x2b396c994e0b2a1f954cfc1938ae73a51425db73bb8c3964477d550743abd882",
   "isStopped": false,
   "lastAction": {
     "text": "Bought 9.97 HBAR for 0.50 USDC on V2",
@@ -189,13 +189,17 @@ The panel shows `reason` to the person only, and cleans it again before showing 
     ],
     "topUpToken": "0x0000000000000000000000000000000000068cda",
     "topUpDailyCap": 400000,
-    "recipients": ["0x0000000000000000000000000000000000004b40", "0x0000000000000000000000000000000000159398"],
+    "recipients": [],
     "routerV2": "0x0000000000000000000000000000000000159398",
     "routerV1": "0x0000000000000000000000000000000000004b40",
     "endsAt": 1796947200,
-    "guardian": "0x0000000000000000000000000000000000000000"
+    "guardian": "0x0000000000000000000000000000000000000000",
+    "swapRoutes": [
+      { "venue": "V2", "path": "0x0000000000000000000000000000000000001549000bb80000000000000000000000000000000000003ad2", "minRate": 0 },
+      { "venue": "V1", "path": "0x00000000000000000000000000000000000015490000000000000000000000000000000000003ad2", "minRate": 0 }
+    ]
   },
-  "rulesHash": "0x84dbe720533a2bbeb14259414747f32023ed52fa10201837d07c0e7729ad809c",
+  "rulesHash": "0x2b396c994e0b2a1f954cfc1938ae73a51425db73bb8c3964477d550743abd882",
   "journal": [
     {
       "at": "2026-12-05T08:00:12Z",

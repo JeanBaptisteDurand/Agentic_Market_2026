@@ -27,6 +27,11 @@ describe("the agent page (the panel for a judge without Claude Code)", () => {
     const refusals = screen.getByRole("heading", { name: "Refusals" }).closest("section")!;
     expect(within(refusals).getByText("Refused by vault: 200 > daily cap")).toBeTruthy();
     expect(within(refusals).getByText("test")).toBeTruthy();
+    // The rules: no pay recipient, and the only swaps allowed (contracts review: swapRoutes).
+    expect(container.textContent).toContain("May pay no one.");
+    expect(container.textContent).toContain(
+      "May swap only: USDC (SaucerSwap test) → WHBAR on SaucerSwap V2 (pool fee 0.30 %); USDC (SaucerSwap test) → WHBAR on SaucerSwap V1.",
+    );
     // The rules hash against the vault's policyOf().
     expect(screen.getByText("The vault's policyOf() returns the same hash")).toBeTruthy();
     // The verified host and its admission.

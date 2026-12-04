@@ -9,7 +9,7 @@ import type { ApiClient, Loaded } from "./client.ts";
 
 export const DEMO_OWNER = "0.0.7019100";
 const UPDATED = "2026-12-05T08:21:30Z";
-const RULES_HASH = "0x84dbe720533a2bbeb14259414747f32023ed52fa10201837d07c0e7729ad809c";
+const RULES_HASH = "0x2b396c994e0b2a1f954cfc1938ae73a51425db73bb8c3964477d550743abd882";
 const tx = (ref: string) => `https://hashscan.io/testnet/transaction/${ref}`;
 
 export const demoHealth: Health = {
@@ -293,11 +293,15 @@ export const demoAgent: AgentDetail = {
     ],
     topUpToken: "0x0000000000000000000000000000000000068cda",
     topUpDailyCap: 400000,
-    recipients: ["0x0000000000000000000000000000000000004b40", "0x0000000000000000000000000000000000159398"],
+    recipients: [],
     routerV2: "0x0000000000000000000000000000000000159398",
     routerV1: "0x0000000000000000000000000000000000004b40",
     endsAt: 1796947200,
     guardian: "0x0000000000000000000000000000000000000000",
+    swapRoutes: [
+      { venue: "V2", path: "0x0000000000000000000000000000000000001549000bb80000000000000000000000000000000000003ad2", minRate: 0 },
+      { venue: "V1", path: "0x00000000000000000000000000000000000015490000000000000000000000000000000000003ad2", minRate: 0 },
+    ],
   },
   rulesHash: RULES_HASH,
   journal: [

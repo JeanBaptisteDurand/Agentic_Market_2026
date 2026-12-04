@@ -11,80 +11,6 @@
         "name": "registry_",
         "type": "address",
         "internalType": "contract IEnclaveRegistry"
-      },
-      {
-        "name": "cfg",
-        "type": "tuple",
-        "internalType": "struct AgentVault.Config",
-        "components": [
-          {
-            "name": "tokens",
-            "type": "tuple[]",
-            "internalType": "struct AgentVault.TokenLimit[]",
-            "components": [
-              {
-                "name": "token",
-                "type": "address",
-                "internalType": "address"
-              },
-              {
-                "name": "dailyCap",
-                "type": "uint120",
-                "internalType": "uint120"
-              },
-              {
-                "name": "maxPerOp",
-                "type": "uint120",
-                "internalType": "uint120"
-              },
-              {
-                "name": "softLimit",
-                "type": "uint120",
-                "internalType": "uint120"
-              }
-            ]
-          },
-          {
-            "name": "topUpToken",
-            "type": "address",
-            "internalType": "address"
-          },
-          {
-            "name": "topUpDailyCap",
-            "type": "uint120",
-            "internalType": "uint120"
-          },
-          {
-            "name": "recipients",
-            "type": "address[]",
-            "internalType": "address[]"
-          },
-          {
-            "name": "routerV2",
-            "type": "address",
-            "internalType": "address"
-          },
-          {
-            "name": "routerV1",
-            "type": "address",
-            "internalType": "address"
-          },
-          {
-            "name": "endsAt",
-            "type": "uint64",
-            "internalType": "uint64"
-          },
-          {
-            "name": "guardian",
-            "type": "address",
-            "internalType": "address"
-          },
-          {
-            "name": "rulesHash",
-            "type": "bytes32",
-            "internalType": "bytes32"
-          }
-        ]
       }
     ],
     "stateMutability": "nonpayable"
@@ -156,6 +82,19 @@
   },
   {
     "type": "function",
+    "name": "MAX_SWAP_ROUTES",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "MAX_TOKENS",
     "inputs": [],
     "outputs": [
@@ -163,6 +102,19 @@
         "name": "",
         "type": "uint256",
         "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "REQUEST_TTL",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint64",
+        "internalType": "uint64"
       }
     ],
     "stateMutability": "view"
@@ -382,6 +334,19 @@
   },
   {
     "type": "function",
+    "name": "deployer",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "endsAt",
     "inputs": [],
     "outputs": [
@@ -405,6 +370,110 @@
       }
     ],
     "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "initialize",
+    "inputs": [
+      {
+        "name": "cfg",
+        "type": "tuple",
+        "internalType": "struct AgentVault.Config",
+        "components": [
+          {
+            "name": "tokens",
+            "type": "tuple[]",
+            "internalType": "struct AgentVault.TokenLimit[]",
+            "components": [
+              {
+                "name": "token",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "dailyCap",
+                "type": "uint120",
+                "internalType": "uint120"
+              },
+              {
+                "name": "maxPerOp",
+                "type": "uint120",
+                "internalType": "uint120"
+              },
+              {
+                "name": "softLimit",
+                "type": "uint120",
+                "internalType": "uint120"
+              }
+            ]
+          },
+          {
+            "name": "topUpToken",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "topUpDailyCap",
+            "type": "uint120",
+            "internalType": "uint120"
+          },
+          {
+            "name": "recipients",
+            "type": "address[]",
+            "internalType": "address[]"
+          },
+          {
+            "name": "routerV2",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "routerV1",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "endsAt",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "guardian",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "rulesHash",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          },
+          {
+            "name": "swapRoutes",
+            "type": "tuple[]",
+            "internalType": "struct AgentVault.SwapRoute[]",
+            "components": [
+              {
+                "name": "venue",
+                "type": "uint8",
+                "internalType": "enum AgentVault.Venue"
+              },
+              {
+                "name": "path",
+                "type": "bytes",
+                "internalType": "bytes"
+              },
+              {
+                "name": "minRate",
+                "type": "uint256",
+                "internalType": "uint256"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
   },
   {
     "type": "function",
@@ -547,6 +616,25 @@
     ],
     "outputs": [],
     "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "pendingRequestOf",
+    "inputs": [
+      {
+        "name": "action",
+        "type": "uint8",
+        "internalType": "enum AgentVault.Action"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "id",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
   },
   {
     "type": "function",
@@ -699,6 +787,40 @@
   },
   {
     "type": "function",
+    "name": "requestLargeSwap",
+    "inputs": [
+      {
+        "name": "amountIn",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "amountOutMin",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "path",
+        "type": "bytes",
+        "internalType": "bytes"
+      },
+      {
+        "name": "venue",
+        "type": "uint8",
+        "internalType": "enum AgentVault.Venue"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "id",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "requestOf",
     "inputs": [
       {
@@ -747,11 +869,45 @@
             "name": "executed",
             "type": "bool",
             "internalType": "bool"
+          },
+          {
+            "name": "terms",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          },
+          {
+            "name": "agent",
+            "type": "address",
+            "internalType": "address"
           }
         ]
       }
     ],
     "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "routeKey",
+    "inputs": [
+      {
+        "name": "venue",
+        "type": "uint8",
+        "internalType": "enum AgentVault.Venue"
+      },
+      {
+        "name": "path",
+        "type": "bytes",
+        "internalType": "bytes"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "stateMutability": "pure"
   },
   {
     "type": "function",
@@ -899,6 +1055,46 @@
   },
   {
     "type": "function",
+    "name": "setSwapRoute",
+    "inputs": [
+      {
+        "name": "route",
+        "type": "tuple",
+        "internalType": "struct AgentVault.SwapRoute",
+        "components": [
+          {
+            "name": "venue",
+            "type": "uint8",
+            "internalType": "enum AgentVault.Venue"
+          },
+          {
+            "name": "path",
+            "type": "bytes",
+            "internalType": "bytes"
+          },
+          {
+            "name": "minRate",
+            "type": "uint256",
+            "internalType": "uint256"
+          }
+        ]
+      },
+      {
+        "name": "allowed",
+        "type": "bool",
+        "internalType": "bool"
+      },
+      {
+        "name": "newRulesHash",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "setTokenLimit",
     "inputs": [
       {
@@ -1022,6 +1218,65 @@
   },
   {
     "type": "function",
+    "name": "swapRouteOf",
+    "inputs": [
+      {
+        "name": "venue",
+        "type": "uint8",
+        "internalType": "enum AgentVault.Venue"
+      },
+      {
+        "name": "path",
+        "type": "bytes",
+        "internalType": "bytes"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "allowed",
+        "type": "bool",
+        "internalType": "bool"
+      },
+      {
+        "name": "minRate",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "swapRoutes",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "list",
+        "type": "tuple[]",
+        "internalType": "struct AgentVault.SwapRoute[]",
+        "components": [
+          {
+            "name": "venue",
+            "type": "uint8",
+            "internalType": "enum AgentVault.Venue"
+          },
+          {
+            "name": "path",
+            "type": "bytes",
+            "internalType": "bytes"
+          },
+          {
+            "name": "minRate",
+            "type": "uint256",
+            "internalType": "uint256"
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "tokens",
     "inputs": [],
     "outputs": [
@@ -1113,6 +1368,25 @@
     "inputs": [],
     "outputs": [],
     "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "wasRouter",
+    "inputs": [
+      {
+        "name": "router",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bool",
+        "internalType": "bool"
+      }
+    ],
+    "stateMutability": "view"
   },
   {
     "type": "event",
@@ -1274,6 +1548,37 @@
   },
   {
     "type": "event",
+    "name": "LargeSwapRequested",
+    "inputs": [
+      {
+        "name": "id",
+        "type": "uint256",
+        "indexed": true,
+        "internalType": "uint256"
+      },
+      {
+        "name": "venue",
+        "type": "uint8",
+        "indexed": false,
+        "internalType": "enum AgentVault.Venue"
+      },
+      {
+        "name": "path",
+        "type": "bytes",
+        "indexed": false,
+        "internalType": "bytes"
+      },
+      {
+        "name": "amountOutMin",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "Paid",
     "inputs": [
       {
@@ -1388,6 +1693,43 @@
         "type": "uint120",
         "indexed": false,
         "internalType": "uint120"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "SwapRouteSet",
+    "inputs": [
+      {
+        "name": "routeKey",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "venue",
+        "type": "uint8",
+        "indexed": false,
+        "internalType": "enum AgentVault.Venue"
+      },
+      {
+        "name": "path",
+        "type": "bytes",
+        "indexed": false,
+        "internalType": "bytes"
+      },
+      {
+        "name": "allowed",
+        "type": "bool",
+        "indexed": false,
+        "internalType": "bool"
+      },
+      {
+        "name": "minRate",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
       }
     ],
     "anonymous": false

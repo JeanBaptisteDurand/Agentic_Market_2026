@@ -9,6 +9,9 @@ import {
   encodeHcsMessage,
   OrderMessageSchema,
   rulesHash,
+  swapPathV1,
+  swapPathV2,
+  swapRouteMinRate,
   toLongZeroAddress,
   type AssembleResult,
   type VaultRules,
@@ -48,22 +51,46 @@ export const VAULT: Address = "0x9a3e0f7c41d2b8e6a5c4b3d2e1f0a9b8c7d6e5f4";
 export const OWNER: Address = "0x5b38da6a701c568545dcfcb03fcb875f56beddc4";
 export const OWNER_ACCOUNT = "0.0.7019100";
 
-/** The demo rules of spec S6 § 2: 0.50 per trade, 2.00 a day, 0.40 of top-up a day, both routers. */
-export function demoRules(endsAt = NOW + 7 * 86_400): VaultRules {
+/** The two Smart DCA+ routes: SaucerSwap USDC -> WHBAR on the V2 pool at 0.3 % and on the V1 pair. */
+export const DEMO_SWAP_ROUTES = [
+  { venue: "V2" as const, path: swapPathV2(["0.0.5449", "0.0.15058"], [3000]) },
+  { venue: "V1" as const, path: swapPathV1(["0.0.5449", "0.0.15058"]) },
+];
+
+/** The demo rules of spec S6 § 2: 0.50 per trade, 2.00 a day, 0.40 of top-up a day, both routes. */
+export function demoRules(endsAt = NOW + 7 * 86_400, extra: { softLimit?: number; swapRoutes?: typeof DEMO_SWAP_ROUTES } = {}): VaultRules {
   return buildVaultRules({
     template: "smart-dca-plus",
     tokens: [
-      { token: "0.0.5449", dailyCap: 2_000_000, maxPerOp: 500_000 },
+      { token: "0.0.5449", dailyCap: 2_000_000, maxPerOp: 500_000, ...(extra.softLimit !== undefined ? { softLimit: extra.softLimit } : {}) },
       { token: "0.0.429274", dailyCap: 400_000, maxPerOp: 400_000 },
     ],
     topUpToken: "0.0.429274",
     topUpDailyCap: 400_000,
-    recipients: ["0.0.1414040", "0.0.19264"],
+    recipients: [],
     routerV2: "0.0.1414040",
     routerV1: "0.0.19264",
     endsAt,
+    swapRoutes: extra.swapRoutes ?? DEMO_SWAP_ROUTES,
   });
 }
+
+/** `AgentVault.routeKey` stand-in for the fake: venue number and lowercase path. */
+export const routeKeyOf = (venue: number, path: string): string => `${venue}|${path.toLowerCase()}`;
+
+/** A large request (P2, I18) as the fake vault keeps it. */
+export type FakeRequest = {
+  action: number;
+  token: Address;
+  to: Address;
+  amount: bigint;
+  requestedAt: number;
+  approvedUntil: number;
+  executed: boolean;
+  /** For a swap: venue, path and minimum output (the contract keeps their hash). */
+  terms: string;
+  agent: Address;
+};
 
 type TopicMessage = { sequenceNumber: number; consensusTimestamp: string; payer: string; bytes: Uint8Array };
 
@@ -80,7 +107,34 @@ export type FakeVault = {
   topUpToken: Address;
   topUpDailyCap: bigint;
   topUpSpent: bigint;
+  /** Allowed swap routes (`routeKeyOf`) → minRate. */
+  routes: Map<string, bigint>;
+  softLimits: Map<Address, bigint>;
+  requests: FakeRequest[];
+  pendingSwap: bigint;
 };
+
+/** The fake vault's state from rules (what `createVault` + `initialize` set). */
+export function vaultFromRules(r: VaultRules, owner: Address, policy: Hex): FakeVault {
+  return {
+    owner,
+    agent: "0x0000000000000000000000000000000000000000",
+    guardian: lower(r.guardian),
+    paused: false,
+    killed: false,
+    endsAt: r.endsAt,
+    policy,
+    limits: new Map(r.tokens.map((t) => [lower(t.token), { dailyCap: BigInt(t.dailyCap), maxPerOp: BigInt(t.maxPerOp) }])),
+    spent: new Map(),
+    topUpToken: lower(r.topUpToken),
+    topUpDailyCap: BigInt(r.topUpDailyCap),
+    topUpSpent: 0n,
+    routes: new Map(r.swapRoutes.map((route) => [routeKeyOf(route.venue === "V2" ? 0 : 1, route.path), swapRouteMinRate(route)])),
+    softLimits: new Map(r.tokens.filter((t) => (t.softLimit ?? 0) > 0).map((t) => [lower(t.token), BigInt(t.softLimit!)])),
+    requests: [],
+    pendingSwap: 0n,
+  };
+}
 
 export function fakeHedera(options: { rules?: VaultRules; chainlinkUsd?: bigint; supraUsd18?: bigint; admitted?: boolean } = {}) {
   let clock = NOW;
@@ -90,20 +144,7 @@ export function fakeHedera(options: { rules?: VaultRules; chainlinkUsd?: bigint;
   const rulesJson = canonicalRulesJson(rules);
   const vaults = new Map<Address, FakeVault>();
   const newVault = (address: Address, r: VaultRules, owner = OWNER): FakeVault => {
-    const v: FakeVault = {
-      owner,
-      agent: "0x0000000000000000000000000000000000000000",
-      guardian: lower(r.guardian),
-      paused: false,
-      killed: false,
-      endsAt: r.endsAt,
-      policy: rulesHash(r),
-      limits: new Map(r.tokens.map((t) => [lower(t.token), { dailyCap: BigInt(t.dailyCap), maxPerOp: BigInt(t.maxPerOp) }])),
-      spent: new Map(),
-      topUpToken: lower(r.topUpToken),
-      topUpDailyCap: BigInt(r.topUpDailyCap),
-      topUpSpent: 0n,
-    };
+    const v = vaultFromRules(r, owner, rulesHash(r));
     vaults.set(address, v);
     return v;
   };
@@ -144,6 +185,19 @@ export function fakeHedera(options: { rules?: VaultRules; chainlinkUsd?: bigint;
           const s = v().spent.get(lower(token)) ?? 0n;
           return s >= l.dailyCap ? 0n : l.dailyCap - s;
         },
+        swapRouteOf: (venue: number, path: string) => {
+          const minRate = v().routes.get(routeKeyOf(venue, path));
+          return [minRate !== undefined, minRate ?? 0n];
+        },
+        softLimitOf: (token: string) => v().softLimits.get(lower(token)) ?? 0n,
+        requestOf: (id: bigint) => {
+          const r = v().requests[Number(id) - 1];
+          const zero = "0x0000000000000000000000000000000000000000";
+          return r === undefined
+            ? { action: 0, token: zero, to: zero, amount: 0n, requestedAt: 0n, approvedUntil: 0n, executed: false, terms: `0x${"00".repeat(32)}`, agent: zero }
+            : { ...r, requestedAt: BigInt(r.requestedAt), approvedUntil: BigInt(r.approvedUntil), terms: `0x${"00".repeat(32)}` };
+        },
+        pendingRequestOf: (action: number) => (action === 2 ? v().pendingSwap : 0n),
       },
     };
   }
@@ -250,11 +304,39 @@ export function fakeHedera(options: { rules?: VaultRules; chainlinkUsd?: bigint;
     }
     const inactive = active();
     if (inactive) return { revert: inactive, logs: [] };
+    // As AgentVault._checkSwap: an allowed route, a non-zero minimum at or above its floor.
+    const checkSwap = (amountIn: bigint, minOut: bigint, path: Hex, venue: number): string | null => {
+      const minRate = v.routes.get(routeKeyOf(venue, path));
+      if (minRate === undefined) return "AgentVault: swap route not allowed";
+      if (minOut === 0n || minOut < (amountIn * minRate) / 10n ** 18n) return "AgentVault: minimum output too low";
+      return null;
+    };
+    if (fn === "requestLargeSwap") {
+      const [amountIn, minOut, path, venue] = args as [bigint, bigint, Hex, number];
+      const bad = checkSwap(amountIn, minOut, path, venue);
+      if (bad) return { revert: bad, logs: [] };
+      const tokenIn = lower(`0x${path.slice(2, 42)}`);
+      v.requests.push({ action: 2, token: tokenIn, to: lower(DEPLOYMENTS.routerV1), amount: amountIn, requestedAt: clock, approvedUntil: 0, executed: false, terms: `${venue}|${path.toLowerCase()}|${minOut}`, agent: from });
+      const id = BigInt(v.requests.length);
+      v.pendingSwap = id;
+      const topics = encodeEventTopics({ abi: AGENT_VAULT_ABI, eventName: "LargeSwapRequested", args: { id } });
+      const data = encodeAbiParameters([{ type: "uint8" }, { type: "bytes" }, { type: "uint256" }], [venue, path, minOut]);
+      return { revert: null, logs: [{ address, topics: topics as Hex[], data }] };
+    }
     if (fn === "swap") {
       const [amountIn, minOut, path, venue] = args as [bigint, bigint, Hex, number];
       const tokenIn = lower(`0x${path.slice(2, 42)}`);
+      const bad = checkSwap(amountIn, minOut, path, venue);
+      if (bad) return { revert: bad, logs: [] };
       const over = spend(tokenIn, amountIn);
       if (over) return { revert: over, logs: [] };
+      const soft = v.softLimits.get(tokenIn) ?? 0n;
+      if (soft !== 0n && amountIn > soft) {
+        const terms = `${venue}|${path.toLowerCase()}|${minOut}`;
+        const r = v.requests.find((q) => q.terms === terms && q.amount === amountIn && q.agent === from && !q.executed && clock <= q.approvedUntil);
+        if (!r) return { revert: "AgentVault: above the soft limit without the owner's approval", logs: [] };
+        r.executed = true;
+      }
       const amountOut = venue === 0 ? (amountIn * 42_380_807n) / 1_000_000n : (amountIn * 39_469_369n) / 1_000_000n;
       if (amountOut < minOut) return { revert: "Too little received", logs: [] };
       const topics = encodeEventTopics({ abi: AGENT_VAULT_ABI, eventName: "Swapped", args: { agent: from, tokenIn, tokenOut: WHBAR_ADDRESS } });
@@ -335,6 +417,13 @@ export function fakeHedera(options: { rules?: VaultRules; chainlinkUsd?: bigint;
     ordersTopic,
     publishOrder,
     admit: (key: string, role: string) => admitted.add(`${lower(key)}|${role}`),
+    /** The owner approves request `id` of a vault (`AgentVault.approve`): 30 minutes to use it. */
+    approve(id: bigint, address: Address = VAULT) {
+      const v = vaults.get(address)!;
+      const r = v.requests[Number(id) - 1]!;
+      if (v.pendingSwap !== id || clock > r.requestedAt + 3600 || r.agent !== v.agent) throw new Error("AgentVault: approve refused");
+      r.approvedUntil = clock + 1800;
+    },
     /** The owner sends HBAR to an EVM address: a hollow account appears. */
     fund: (address: string, tinybars: bigint, accountId: string) => accounts.set(lower(address), { accountId, balanceTinybars: tinybars }),
     setSupra: (price18: bigint) => {
