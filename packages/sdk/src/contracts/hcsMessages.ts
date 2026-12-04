@@ -32,11 +32,13 @@ import {
   HttpsUrlSchema,
   LowercaseAddressSchema,
   MachineRoleSchema,
+  PublicMachineUrlSchema,
   SemverSchema,
   SkillIdSchema,
   TemplateIdSchema,
   TransactionIdSchema,
   UnixSecondsSchema,
+  UsdPriceSchema,
 } from "./primitives.ts";
 import { SkillSplitSchema, SkillStatusSchema } from "./skillManifest.ts";
 import { VaultRulesSchema } from "./vaultRules.ts";
@@ -79,6 +81,12 @@ export const MachineProofMessageSchema = z.object({
   osImage: z.string().regex(/^dstack-\d+\.\d+\.\d+$/),
   /** The Phala VM size (`tdx.small`): RTMR0 depends on it. */
   vmSize: z.string().regex(/^[a-z0-9.-]{1,32}$/),
+  /**
+   * Optional (added later; older messages lack it): the machine's public URL, its `PUBLIC_URL`
+   * (the base of its paid routes, e.g. `<url>/v1/snapshot` for the data seller). Discovery only:
+   * readers validate it (`publicMachineUrl`) and show it; the indexer never fetches it.
+   */
+  publicUrl: PublicMachineUrlSchema.optional(),
 });
 
 /** The verdict of an admission, with the link to the proof message. */
@@ -220,6 +228,13 @@ const SentinelCauseSchema = z.enum(["oracle-gap", "stale-price", "fast-spend", "
 const journal = <T extends string, S extends z.ZodRawShape>(type: T, shape: S) =>
   z.object({ v: V, type: z.literal(type), text: JournalTextSchema.optional(), ...shape });
 
+/** The threshold order's reference (spec S6 § 2 quater): the price at its start and its trigger, USD. */
+export const BornReferenceSchema = z.object({
+  price: UsdPriceSchema,
+  triggerPrice: UsdPriceSchema,
+});
+export type BornReference = z.infer<typeof BornReferenceSchema>;
+
 /** The first message, written when the host creates the topic with the agent key. */
 export const BornMessageSchema = journal("born", {
   name: AgentNameSchema,
@@ -237,6 +252,13 @@ export const BornMessageSchema = journal("born", {
    * have to guess it (the Sentinel has no vault, hence no `set-rules` that would name it).
    */
   ordersTopic: EntityIdSchema.optional(),
+  /**
+   * Optional (added later; older messages and other templates lack it): the threshold order's
+   * reference, when the host set it at activation (both oracles fresh and agreeing then): the
+   * price at its start and the price at or under which it buys, in USD. Without it, the first good
+   * check sets the reference in a `watch` decision (`data.refPrice`, `data.triggerPrice`).
+   */
+  reference: BornReferenceSchema.optional(),
 });
 
 /** A turn's decision. With an AI decision, `aiModel` names the model (shown as "AI decision (…)"). */

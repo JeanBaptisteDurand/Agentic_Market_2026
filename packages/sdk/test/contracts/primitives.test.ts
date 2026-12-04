@@ -10,10 +10,13 @@ import {
   LowercaseAddressSchema,
   MachineRoleSchema,
   PaidRoleSchema,
+  PublicMachineUrlSchema,
   SignatureSchema,
   TransactionIdSchema,
   TxRefSchema,
   UsdcDecimalSchema,
+  UsdPriceSchema,
+  publicMachineUrl,
 } from "../../src/contracts/primitives.ts";
 
 const ok = (schema: { safeParse: (v: unknown) => { success: boolean } }, value: unknown) => schema.safeParse(value).success;
@@ -72,5 +75,55 @@ describe("primitives", () => {
     expect(ok(PaidRoleSchema, "skill:subtitle-burn")).toBe(true);
     expect(ok(PaidRoleSchema, "fleet-host")).toBe(false);
     expect(ok(PaidRoleSchema, "data-seller")).toBe(true);
+  });
+
+  it("a machine's public URL: https with a host name, no user, query, fragment or @, no trailing slash", () => {
+    expect(publicMachineUrl("https://seller.machines.example.org")).toBe("https://seller.machines.example.org");
+    expect(publicMachineUrl("https://Seller.Example.org/")).toBe("https://seller.example.org");
+    expect(publicMachineUrl("https://abc-8080.dstack-prod5.phala.network/data/")).toBe("https://abc-8080.dstack-prod5.phala.network/data");
+    expect(publicMachineUrl("https://seller.example.org:8443")).toBe("https://seller.example.org:8443");
+    for (const bad of [
+      "http://seller.example.org",
+      "https://user@seller.example.org",
+      "https://user:pw@seller.example.org",
+      "https://seller.example.org/@x",
+      "https://seller.example.org?key=1",
+      "https://seller.example.org/#x",
+      "https://seller.example.org/a b",
+      "https://127.0.0.1",
+      "https://localhost",
+      "https://seller.localhost",
+      "https://Seller.LOCALHOST",
+      "https://printer.local",
+      "https://a.internal",
+      "https://seller.invalid",
+      "https://seller.test",
+      "https://seller.example",
+      "https://nas.home.arpa",
+      "https://[::1]",
+      "javascript:alert(1)",
+      "https://seller.example.org/%2e%2e/x",
+      `https://seller.example.org/${"a".repeat(200)}`,
+      "",
+      42,
+      null,
+    ]) {
+      expect(publicMachineUrl(bad), String(bad)).toBe(null);
+    }
+    expect(ok(PublicMachineUrlSchema, "https://seller.example.org")).toBe(true);
+    expect(ok(PublicMachineUrlSchema, "https://seller.localhost")).toBe(false);
+    expect(ok(PublicMachineUrlSchema, "https://a.internal")).toBe(false);
+    // A special-use word inside a public name is fine.
+    expect(publicMachineUrl("https://localhost.example.org")).toBe("https://localhost.example.org");
+    expect(publicMachineUrl("https://internal-tools.example.org")).toBe("https://internal-tools.example.org");
+    // The schema takes the normalized text only.
+    expect(ok(PublicMachineUrlSchema, "https://seller.example.org/")).toBe(false);
+    expect(ok(PublicMachineUrlSchema, "https://Seller.example.org")).toBe(false);
+  });
+
+  it("USD prices as the fleet host formats them", () => {
+    expect(ok(UsdPriceSchema, "0.05036552")).toBe(true);
+    expect(ok(UsdPriceSchema, "12")).toBe(true);
+    for (const bad of ["-0.05", "0.05 USD", "1e-2", ".5", "", 0.05]) expect(ok(UsdPriceSchema, bad), String(bad)).toBe(false);
   });
 });

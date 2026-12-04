@@ -240,6 +240,13 @@ export const FleetTopupOutputSchema = toolResult({
   /** HBAR sent to the agent; null if none. */
   hbarSent: TokenAmountSchema.nullable(),
   hbarLink: HashscanUrlSchema.nullable(),
+  /**
+   * Optional (added later): the allowance transaction (the vault's side of the top-up), drawn like
+   * an order's `vault` proof; null when no allowance was raised.
+   */
+  vault: HashscanUrlSchema.nullable().optional(),
+  /** Optional (added later): every transaction the top-up signed, in order, without repeats (allowances, then HBAR). */
+  links: z.array(HashscanUrlSchema).max(4).optional(),
   message: MessageSchema,
 });
 export const FleetTestVaultOutputSchema = toolResult({

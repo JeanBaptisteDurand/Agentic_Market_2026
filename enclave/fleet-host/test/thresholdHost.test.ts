@@ -121,6 +121,9 @@ describe("the threshold order in the fleet host", () => {
     const { address, journal } = await start();
     // The price at launch is in `born` and in the decision line right after it, before any check.
     expect(journal()[0]).toMatchObject({ type: "born", text: "Born; reference 0.05036552 USD, buys at 0.04986186 USD or under." });
+    // And typed (sdk `born.reference`), for the indexer and the agent page.
+    expect(journal()[0]).toMatchObject({ reference: { price: "0.05036552", triggerPrice: "0.04986186" } });
+    expect(JournalMessageSchema.parse(journal()[0])).toMatchObject({ type: "born", reference: { price: "0.05036552", triggerPrice: "0.04986186" } });
     expect(journal()[1]).toMatchObject({ type: "decision", decision: "watch", data: { refPrice: "0.05036552" } });
     await host.tick();
     const reference = journal().find((m) => m.type === "decision");
@@ -161,6 +164,7 @@ describe("the threshold order in the fleet host", () => {
     world.setSupra(52_000_000_000_000_000n); // 3.2 % above Chainlink
     const { journal } = await start();
     expect(journal()[0]).toMatchObject({ type: "born", text: expect.stringMatching(/^Born in the fleet host/) });
+    expect(journal()[0]).not.toHaveProperty("reference");
     expect(journal().filter((m) => m.type === "decision")).toEqual([]);
     await host.tick();
     expect(journal().at(-1)).toMatchObject({ decision: "skip", reason: expect.stringMatching(/oracles differ/) });

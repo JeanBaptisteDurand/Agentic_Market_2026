@@ -268,6 +268,9 @@ describe("fleet_topup", () => {
     expect(out.allowances.every((a) => a.link === link)).toBe(true);
     expect(out.hbarLink).toBeNull();
     expect(out.message).toBe("Topped up dca-1: 2 changes signed · allowances ✓");
+    // The panel draws `vault` (the allowance transaction) and `links` (each transaction once).
+    expect(out.vault).toBe(link);
+    expect(out.links).toEqual([link]);
   });
 
   it("names the allowance transaction and the HBAR transfer, each with its HashScan link", async () => {
@@ -280,6 +283,9 @@ describe("fleet_topup", () => {
     expect(links[0]).not.toBe(links[1]);
     for (const l of links) expect(l).toMatch(/^https:\/\/hashscan\.io\/testnet\/transaction\/[^@]+$/);
     expect(out.message).toBe("Topped up dca-1: 2 changes signed · allowances ✓ · HBAR ✓");
+    // Through the sdk's output schema: the allowance transaction as `vault`, both in `links`, in order.
+    expect(out.vault).toBe(links[0]);
+    expect(out.links).toEqual(links);
   });
 
   it("sends HBAR when asked", async () => {
@@ -287,6 +293,10 @@ describe("fleet_topup", () => {
     const { tools } = await launched(f);
     const out = await tools.call("fleet_topup", { agent: "dca-1", hbar: "5" });
     expect(out).toMatchObject({ ok: true, allowances: [], hbarSent: "5", hbarLink: expect.stringMatching(/^https:\/\/hashscan\.io\/testnet\/transaction\//), message: "Topped up dca-1: 1 change signed · HBAR ✓" });
+    // No allowance raised: no vault proof; the HBAR transfer is the one link.
+    if (!out.ok || !("hbarLink" in out)) throw new Error("expected a top-up");
+    expect(out.vault).toBeNull();
+    expect(out.links).toEqual([out.hbarLink]);
     expect(f.ops.at(-1)).toEqual({ op: "sendHbar", args: [AGENT_ACCOUNT, 500_000_000n] });
   });
 });

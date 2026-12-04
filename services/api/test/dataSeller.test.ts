@@ -10,7 +10,7 @@
  */
 import { keccak256, toBytes } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { TemplatesResponseSchema, toLongZeroAddress } from "@am/sdk";
 import { ABIS } from "../src/events.ts";
 import { LedgerResponseSchema, MachinesResponseSchema, RevenueResponseSchema } from "../src/schemas.ts";
@@ -310,5 +310,60 @@ describe("the data seller in /api/templates", () => {
     expect(strings(served).some((text) => text.includes("@"))).toBe(false);
     const reasons = LedgerResponseSchema.parse(served[1]).lines.flatMap((l) => (l.change ? [l.change.reason] : []));
     expect(reasons.every((r) => /^[a-z][a-z0-9-]{0,47}$/.test(r))).toBe(true);
+  });
+});
+
+describe("the data seller's public URL (discovery)", () => {
+  const PUBLIC = "https://seller.machines.example.org";
+  const proof = (publicUrl: unknown, extra: Record<string, unknown> = {}) => ({
+    v: 1,
+    type: "machine-proof",
+    role: "data-seller",
+    address: SELLER.address.toLowerCase(),
+    hpkePublicKey: keccak256(toBytes("seller hpke")),
+    composeHash: keccak256(toBytes("compose data-seller")),
+    quote: "AAAA",
+    osImage: "dstack-0.6.6",
+    vmSize: "tdx.small",
+    ...(publicUrl === undefined ? {} : { publicUrl }),
+    ...extra,
+  });
+  const withProofs = (...messages: unknown[]) =>
+    start({
+      prepare: (w) => {
+        addSellerMachine(w.mirror);
+        messages.forEach((json, i) => w.mirror.addMessage(ID.machinesTopic, json, ts(1796375000 + i), ID.platform));
+      },
+    });
+  const sellerOf = async (s: Started) => MachinesResponseSchema.parse((await s.get("/api/machines")).json).machines.find((m) => m.role === "data-seller")!;
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("reads it from its newest machine-proof message, and never fetches it", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const s = await withProofs(proof(PUBLIC));
+    const seller = await sellerOf(s);
+    expect(seller.publicUrl).toBe(PUBLIC);
+    expect(seller.proof).not.toBeNull();
+    // The indexer reads the mirror node through its own client: nothing went to the machine.
+    expect(fetchSpy.mock.calls.map((c) => String(c[0])).filter((u) => u.includes("seller.machines.example.org"))).toEqual([]);
+    expect(s.world.mirror.requests.some((r) => r.includes("seller.machines"))).toBe(false);
+    // The other machines' proofs carry none: null, never a guess.
+    const machines = MachinesResponseSchema.parse((await s.get("/api/machines")).json).machines;
+    expect(machines.filter((m) => m.role !== "data-seller").every((m) => m.publicUrl === null)).toBe(true);
+  });
+
+  it("takes the newest proof's: a later proof without a URL clears it, a later one with another URL replaces it", async () => {
+    expect((await sellerOf(await withProofs(proof(PUBLIC), proof(undefined)))).publicUrl).toBeNull();
+    expect((await sellerOf(await withProofs(proof(PUBLIC), proof("https://seller2.example.org")))).publicUrl).toBe("https://seller2.example.org");
+  });
+
+  it("refuses a URL that is not a plain public https URL: the whole proof is skipped, nothing of it served", async () => {
+    for (const bad of ["http://seller.example.org", "https://user@seller.example.org", "https://seller.example.org/?key=abc", "https://seller.example.org/#x", "https://127.0.0.1", "javascript:alert(1)"]) {
+      const s = await withProofs(proof(bad));
+      const seller = await sellerOf(s);
+      expect(seller.publicUrl, bad).toBeNull();
+      expect(strings((await s.get("/api/machines")).json).some((v) => v.includes(bad)), bad).toBe(false);
+    }
   });
 });

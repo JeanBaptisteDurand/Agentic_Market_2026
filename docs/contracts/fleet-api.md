@@ -137,6 +137,7 @@ asks. The answer is the agent row above, plus:
 | `refusals` | array, 50 at most | `at`, `text` (`Refused by vault: 200 > daily cap`), `link`, `isTest?` (the demo's refusal), `refusedBy?` (`vault`, `allowance`, `host`) |
 | `approvals` | array (P2; empty otherwise) | the green light: `id` (what `fleet_approve` takes), `amount`, `symbol`, `expiresAt`, `status?`, `tokenId?`, `action?`, `swap?` (below). Only the latest request of each action (`pendingRequestOf(action)`), from the current agent, can be approved: `expiresAt` = `requestedAt` + 1 h (`REQUEST_TTL`) while pending, then `approvedUntil` (30 min) once approved; a replaced or too old request is `expired` |
 | `links` | object | `vault`, `identity`, `hostAdmission` (each a link or null), `orders` (the orders topic), `journal?` |
+| `reference` | object, null or absent (since 4/12) | a threshold order only: `price` (USD at its start) and `triggerPrice` (USD at or under which it buys), decimal strings; `source` (`born`: the host typed it in `born` at activation; `watch`: the first `watch` decision that set it), `at`, `link` (that message on HashScan). Null while no reference is set; absent for every other template (`AgentReferenceSchema`) |
 
 **An approval row's optional fields** (added after the first panel; a reader that does not know
 them ignores them, and a row without them is still valid):

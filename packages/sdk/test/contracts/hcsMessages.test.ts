@@ -75,6 +75,13 @@ describe("journal-<agent>", () => {
     // `ordersTopic` is optional: with it (the fleet host writes it now), or without (older messages).
     expect(JournalMessageSchema.safeParse({ ...born, ordersTopic: "0.0.7019504" }).success).toBe(true);
     expect(JournalMessageSchema.safeParse({ ...born, ordersTopic: "7019504" }).success).toBe(false);
+    // `reference` is optional too: the threshold order's price at its start and its trigger, in USD.
+    const reference = { price: "0.05036552", triggerPrice: "0.04986186" };
+    const withReference = JournalMessageSchema.safeParse({ ...born, reference });
+    expect(withReference.success && withReference.data.type === "born" && withReference.data.reference).toEqual(reference);
+    for (const bad of [{ price: "0.05" }, { price: "-1", triggerPrice: "0.04" }, { price: "0.05", triggerPrice: "0.04 USD" }, "0.05"]) {
+      expect(JournalMessageSchema.safeParse({ ...born, reference: bad }).success, JSON.stringify(bad)).toBe(false);
+    }
   });
 
   const decision = {
@@ -191,6 +198,11 @@ describe("verify and machines", () => {
     };
     expect(MachinesTopicMessageSchema.safeParse(proof).success).toBe(true);
     expect(MachinesTopicMessageSchema.safeParse({ ...proof, osImage: "dstack-dev-0.5.12" }).success).toBe(false);
+    // `publicUrl` is optional (older proofs lack it); when present, a plain https URL only.
+    expect(MachinesTopicMessageSchema.safeParse({ ...proof, publicUrl: "https://seller.machines.example.org" }).success).toBe(true);
+    for (const bad of ["http://seller.example.org", "https://x@seller.example.org", "https://seller.example.org/?k=1", "https://seller.example.org/", "https://10.0.0.1"]) {
+      expect(MachinesTopicMessageSchema.safeParse({ ...proof, publicUrl: bad }).success, bad).toBe(false);
+    }
     const verdict = {
       v: 1,
       type: "machine-verdict",

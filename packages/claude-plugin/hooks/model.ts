@@ -12,6 +12,7 @@ import type {
   AgentLinks,
   AgentRefusal,
   AgentState,
+  AgentReference,
   AgentTemplate,
   FleetAgent,
   FleetAlert,
@@ -449,8 +450,11 @@ export function draftLine(draft: FleetDraft): string {
   return `Draft: ${parts.join(' · ')}`
 }
 
-/** What an order returned (S7 § 9): its two proofs, "HCS ✓ ↗ · vault ✓ ↗". */
-export type OrderResult = { hcs: string | null; vault: string | null; message: string }
+/**
+ * What an order returned (S7 § 9): its two proofs, "HCS ✓ ↗ · vault ✓ ↗", and, for a top-up, every
+ * transaction it signed (`links`: the allowances, then the HBAR transfer).
+ */
+export type OrderResult = { hcs: string | null; vault: string | null; links: string[]; message: string }
 
 /**
  * Why a tool refused, in one line: the MCP answers `{ ok: false, error: { code, message } }` (fleet-tools.md),
@@ -467,8 +471,21 @@ export function parseOrderResult(value: unknown, fallbackText: string): OrderRes
   return {
     hcs: safeLink(result.hcs),
     vault: safeLink(result.vault),
+    // `links` (fleet_topup since 4/12), else an older top-up's `allowances[].link` and `hbarLink`.
+    links: [
+      ...new Set(
+        [...items(result.links).slice(0, 4), ...items(result.allowances).slice(0, 4).map(one => (isObject(one) ? one.link : null)), result.hbarLink]
+          .map(safeLink)
+          .filter(isPresent),
+      ),
+    ].slice(0, 4),
     message: clean(result.message ?? fallbackText, 120),
   }
+}
+
+/** The links a notice draws for a result: its proofs, then the other transactions, each once, 4 at most. */
+export function resultLinks(result: OrderResult): string[] {
+  return [...new Set([result.hcs, result.vault, ...result.links].filter(isPresent))].slice(0, 4)
 }
 
 // ---------------------------------------------------------------------------
@@ -593,17 +610,36 @@ function parseLinks(value: unknown): AgentLinks {
   }
 }
 
+const USD_PRICE = /^\d{1,12}(?:\.\d{1,18})?$/
+
+/** A threshold order's reference: two plain decimal prices and a HashScan link, or nothing. */
+export function parseReference(value: unknown): AgentReference | null {
+  if (!isObject(value)) return null
+  const price = text(value.price).trim()
+  const triggerPrice = text(value.triggerPrice).trim()
+  const link = safeLink(value.link)
+  if (!USD_PRICE.test(price) || !USD_PRICE.test(triggerPrice) || link === null) return null
+  return { price, triggerPrice, source: value.source === 'born' ? 'born' : 'watch', link }
+}
+
+/** "Reference 0.05036552 USD at its start · buys at 0.04986186 USD or under". */
+export function referenceLine(reference: AgentReference): string {
+  return `Reference ${reference.price} USD at its start · buys at ${reference.triggerPrice} USD or under`
+}
+
 /** `GET /api/agents/:id`; null when the answer is not an agent's detail. */
 export function parseAgentDetail(value: unknown): AgentDetail | null {
   if (!isObject(value)) return null
   const name = clean(value.name ?? value.id, 40)
   if (name === '') return null
   const policyHash = text(value.policyHash).trim()
+  const reference = parseReference(value.reference)
   return {
     name,
     rules: isObject(value.rules) ? value.rules : null,
     rulesHash: text(value.rulesHash).trim(),
     ...(policyHash !== '' ? { policyHash } : {}),
+    ...(reference !== null ? { reference } : {}),
     journal: items(value.journal).map(parseJournalLine).filter(isPresent).slice(0, 20),
     refusals: items(value.refusals).map(parseRefusal).filter(isPresent).slice(0, 20),
     approvals: items(value.approvals).map(parseApproval).filter(isPresent),
@@ -611,16 +647,47 @@ export function parseAgentDetail(value: unknown): AgentDetail | null {
   }
 }
 
+/**
+ * The templates that are machines of their own, not agents `fleet_plan` launches (spec S6 § 2 ter):
+ * the pane shows them without filling the prompt, with a link to their page on our site.
+ */
+const MACHINE_TEMPLATE_PAGES: ReadonlyMap<string, string> = new Map([['data-seller', '/data-seller']])
+
+/** The fixed site path of a machine template; a Map, so an id like `constructor` finds nothing inherited. */
+const machinePath = (template: AgentTemplate): string | undefined =>
+  template.id === undefined ? undefined : MACHINE_TEMPLATE_PAGES.get(template.id)
+
 /** `GET /api/templates`: the agent templates that really run, as a list or under `templates`. */
 export function parseTemplates(value: unknown): AgentTemplate[] {
   const list = isObject(value) ? items(value.templates) : items(value)
   return list
-    .map(one =>
-      isObject(one) ? { name: clean(one.name, 40), sentence: clean(one.sentence, 160) } : null,
-    )
+    .map(one => {
+      if (!isObject(one)) return null
+      const id = text(one.id).trim()
+      return {
+        name: clean(one.name, 40),
+        sentence: clean(one.sentence, 160),
+        ...(/^[a-z][a-z0-9-]{0,31}$/.test(id) ? { id } : {}),
+      }
+    })
     .filter((one): one is AgentTemplate => one !== null && one.name !== '' && one.sentence !== '')
     .slice(0, 6)
 }
+
+/**
+ * The page of a template that is a machine (the data seller): built here from the pane's own API
+ * base (the site and `/api` share one origin) and a fixed path, never from a URL the API sent.
+ * Null for an agent template, or while the API base is the placeholder that never resolves.
+ */
+export function machinePage(template: AgentTemplate, options: Pick<Options, 'apiBaseUrl'>): string | null {
+  const path = machinePath(template)
+  if (path === undefined) return null
+  if (options.apiBaseUrl === DEFAULT_API_BASE_URL || options.apiBaseUrl.includes('@')) return null
+  return `${options.apiBaseUrl}${path}`
+}
+
+/** A machine template (the data seller) never fills the prompt: `fleet_plan` cannot launch it. */
+export const isMachineTemplate = (template: AgentTemplate): boolean => machinePath(template) !== undefined
 
 /** The rules JSON as short "key: value" lines (S7 § 4.3), nested keys joined by dots. */
 export function rulesLines(rules: { [key: string]: unknown } | null, max = 12): string[] {

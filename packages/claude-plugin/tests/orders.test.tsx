@@ -141,25 +141,28 @@ test('the templates are those the API lists: the threshold order, the data selle
   await nextTick(clock)
   for (const surface of SURFACES) {
     const ui = await mountPane($, surface)
+    // The data seller is a machine of its own (fleet_plan cannot launch it): listed, with no button.
     expect((await ui.findAll({ type: 'Button' })).map(found => found.key)).toEqual([
       'use-example',
       'template:Smart DCA+',
       'template:Sentinel',
-      'template:Hedera DeFi snapshot',
       'template:Threshold order',
       'template:Green light',
     ])
+    expect((await ui.find({ type: 'Text', text: /^Hedera DeFi snapshot/ }))?.text).toBe(
+      'Hedera DeFi snapshot · a machine that sells to other agents: buy its snapshot, nothing to launch',
+    )
+    // No domain chosen yet (the placeholder API base): no link to its page.
+    expect(await ui.find({ type: 'Link', text: /See it/ })).toBeUndefined()
     await ui.unmount()
   }
 
   const ui = await mountPane($, 'desktop')
   await ui.press({ key: 'template:Threshold order' })
   await ui.press({ key: 'template:Green light' })
-  await ui.press({ key: 'template:Hedera DeFi snapshot' })
   expect(calls.fills).toEqual([
     'Buy 1 USDC of HBAR if it drops 1 % below now, until Sunday',
     'Buy 1.5 USDC of HBAR if it drops 1 % below now, until Sunday. Above 1 USDC, ask me first.',
-    'Run an agent that sells a Hedera DeFi snapshot to other agents for USDC',
   ])
   // A template only fills the prompt: nothing is planned, launched or spent from the list.
   expect(calls.mcp.filter(call => call.tool !== 'fleet_list')).toEqual([])

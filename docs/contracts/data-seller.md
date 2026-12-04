@@ -240,6 +240,31 @@ docker buildx build -f enclave/deploy/docker/machine.Dockerfile \
 node enclave/deploy/src/cli/admit.ts --machine https://<machine> --role data-seller --vm-size tdx.small --route A --dry-run
 ```
 
+## Discovery: its public URL (4/12)
+
+The machine's public URL is its `PUBLIC_URL`. It is published three ways, and read without ever
+being fetched by us:
+
+- **its ERC-8004 registration file** (`/.well-known/agent-registration.json`, `dataSellerServices`):
+  `x402` = `<PUBLIC_URL>/v1/snapshot`, `x402-sealed`, `tee-attestation`, and `web` =
+  `<SITE_URL>/data-seller` (its page on our site, how to buy); its `agentURI` on the identity
+  registry is `<PUBLIC_URL>/.well-known/agent-registration.json`, so the URL is on chain too;
+- **its `machine-proof` message** on the `machines` topic, field `publicUrl` (optional,
+  hcs-messages.md). **Pending (4/12):** the admission (`enclave/deploy`, `machineProofMessage`) does
+  not write it yet; it is to write it from the `--machine` URL it reads `/attestation` from (request 1
+  of `docs/ai/journal/2026-12-04-loose.md`). Until then `/api/machines` gives `publicUrl: null` and
+  the discovery files list the seller only with `--data-seller-url`. Once written, the indexer gives
+  it in `/api/machines` (`publicUrl`, validated, never fetched), and the site's `/data-seller` page
+  shows it with the buying example below;
+- **the discovery files** (`services/well-known`): the UCP profile's paid routes list
+  `GET <url>/v1/snapshot` (`resource: "data-seller"`); the URL is `--data-seller-url`, or read from
+  our API's `/api/machines`. The domain's ERC-8004 file does **not** list it: the seller has its own
+  identity and agentWallet (I16), and its own registration file (above) names its `x402` route.
+
+Only a public https URL is listed (sdk `publicMachineUrl`: a public DNS host name, no special-use
+name such as `localhost`, `.local`, `.internal`, `.test`, `.example`, no user, query, fragment or
+`@`); the machine warns at start when its `PUBLIC_URL` is not one.
+
 ## Buying a snapshot (another agent)
 
 ```sh

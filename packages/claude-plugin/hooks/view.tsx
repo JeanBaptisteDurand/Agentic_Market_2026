@@ -14,7 +14,7 @@ import type {
   TextProps,
 } from 'claude-code'
 
-import type { AgentDetail, DetailView, FleetAgent, FleetDraft, FleetLaunch, FleetSnapshot, FleetView, PaneUi } from '../types'
+import type { AgentDetail, AgentTemplate, DetailView, FleetAgent, FleetDraft, FleetLaunch, FleetSnapshot, FleetView, PaneUi } from '../types'
 import {
   askStop,
   cancelStop,
@@ -53,8 +53,11 @@ import {
   groupAgents,
   hashscan,
   headerLine,
+  isMachineTemplate,
   launchLine,
+  machinePage,
   orderedAgents,
+  referenceLine,
   rulesLines,
   shortHash,
   summarize,
@@ -291,6 +294,32 @@ function groupsOf($: EngineInterface, d: Draw, view: FleetView, launches: readon
   return drawn
 }
 
+/**
+ * One template: pressing it fills its sentence in the prompt. A machine of its own (the data
+ * seller) is not launched by `fleet_plan`: no button, its page on our site ("See it") instead.
+ */
+function templateRow($: EngineInterface, d: Draw, template: AgentTemplate): RenderElement {
+  const { Box, Button, Link, Text } = d.el
+  if (!isMachineTemplate(template)) {
+    return (
+      <Button key={`template:${template.name}`} plain onPress={() => fillPrompt($, template.sentence)}>
+        {template.name}
+        <Text dimColor> · {template.sentence}</Text>
+      </Button>
+    )
+  }
+  const page = machinePage(template, d.ctx.options)
+  return (
+    <Box key={`machine:${template.name}`} flexDirection="row" gap={1}>
+      <Text wrap="wrap">
+        {template.name}
+        <Text dimColor> · a machine that sells to other agents: buy its snapshot, nothing to launch</Text>
+      </Text>
+      {page !== null && <Link href={page}>See it ↗</Link>}
+    </Box>
+  )
+}
+
 function emptyState($: EngineInterface, d: Draw, snapshot: FleetSnapshot | null): RenderElement {
   const { Box, Button, Text } = d.el
   const templates = snapshot?.templates ?? []
@@ -307,12 +336,7 @@ function emptyState($: EngineInterface, d: Draw, snapshot: FleetSnapshot | null)
       {templates.length > 0 && (
         <Box flexDirection="column">
           <Text weight="bold">Agent templates</Text>
-          {templates.map(template => (
-            <Button key={`template:${template.name}`} plain onPress={() => fillPrompt($, template.sentence)}>
-              {template.name}
-              <Text dimColor> · {template.sentence}</Text>
-            </Button>
-          ))}
+          {templates.map(template => templateRow($, d, template))}
         </Box>
       )}
       {demo !== null && demo.agents.length > 0 && snapshot !== null && (
@@ -448,6 +472,11 @@ function detailBody($: EngineInterface, d: Draw, agent: FleetAgent, view: Detail
         ))}
       </Box>,
     )
+  }
+
+  // A threshold order's reference and trigger, with the message that set them (born or its first watch).
+  if (detail?.reference !== undefined) {
+    parts.push(linked(d, referenceLine(detail.reference), detail.reference.link, { dimColor: true }))
   }
 
   const tokens = agent.budget?.tokens ?? []

@@ -7,7 +7,7 @@ import { encodeFunctionResult, keccak256 } from "viem";
 import { describe, expect, it } from "vitest";
 import { generateSkillMd } from "../../../packages/cli/src/mcp/skillMd.ts";
 import { SKILL_REGISTRY_READ_ABI } from "../../verifier/src/published.ts";
-import { collectSkills } from "../src/collect.ts";
+import { collectDataSellerUrl, collectSkills } from "../src/collect.ts";
 import { AGENT_SKILLS_SCHEMA, buildWellKnown, type WellKnownInput } from "../src/generate.ts";
 import { writeWellKnown } from "../src/write.ts";
 
@@ -158,5 +158,54 @@ describe("collecting the published skills", () => {
     const collected = await collectSkills({ apiBaseUrl: "https://api.example.org", deployments, fetch: fetchFn });
     expect(collected.skills?.map((s) => s.status)).toEqual(["verified"]);
     expect(collected.problems).toEqual(["the manifest served for trapped-demo is not the one registered on Hedera (I5): left out"]);
+  });
+});
+
+describe("the data seller (its public URL, never fetched)", () => {
+  const SELLER = "https://seller.machines.example.org";
+
+  it("lists its paid route GET /v1/snapshot in the UCP profile only, never as a service of the domain's identities", async () => {
+    const result = buildWellKnown(await input({ dataSellerUrl: `${SELLER}/` }));
+    if (!result.ok) throw new Error(result.missing.join("; "));
+    const ucp = JSON.parse(result.files.ucp as string) as { ucp: Record<string, any> };
+    const routes = ucp.ucp.payment_handlers["org.x402.exact"][0].config.routes as Array<Record<string, string>>;
+    expect(routes.at(-1)).toMatchObject({ resource: "data-seller", method: "GET", url: `${SELLER}/v1/snapshot` });
+    expect(routes.at(-1)!.payTo).toMatch(/admitted for data-seller in EnclaveRegistry/);
+    const registration = Erc8004RegistrationSchema.parse(JSON.parse(result.files["agent-registration.json"] as string));
+    // Its own registration (its agentURI) names its x402 route under its own agentWallet (I16).
+    expect(registration.services.map((one) => one.name)).not.toContain("x402");
+    expect(result.files["agent-registration.json"]).not.toContain(SELLER);
+  });
+
+  it("without one, lists nothing about it; with a URL that is not public https, writes nothing", async () => {
+    const without = buildWellKnown(await input());
+    if (!without.ok) throw new Error("missing");
+    expect(without.files.ucp).not.toContain("data-seller");
+    for (const bad of ["http://seller.example.org", "https://user@seller.example.org", "https://seller.example.org/?key=1", "https://127.0.0.1"]) {
+      const result = buildWellKnown(await input({ dataSellerUrl: bad }));
+      expect(result.ok, bad).toBe(false);
+      if (!result.ok) expect(result.missing).toEqual(["a public https data seller URL (a host name, no user, query or fragment)"]);
+    }
+  });
+
+  it("reads it from our API's /api/machines: the first verified data seller with a public URL, nothing else fetched", async () => {
+    const asked: string[] = [];
+    const fetchFn = async (url: string): Promise<Response> => {
+      asked.push(url);
+      return Response.json({
+        machines: [
+          { role: "data-seller", verified: false, publicUrl: "https://old-seller.example.org" },
+          { role: "inference", verified: true, publicUrl: "https://gateway.example.org" },
+          { role: "data-seller", verified: true, publicUrl: "https://x@evil.example" },
+          { role: "data-seller", verified: true, publicUrl: SELLER },
+        ],
+      });
+    };
+    expect(await collectDataSellerUrl({ apiBaseUrl: "https://api.example.org/", fetch: fetchFn })).toEqual({ url: SELLER, problems: [] });
+    expect(asked).toEqual(["https://api.example.org/api/machines"]);
+    const none = await collectDataSellerUrl({ apiBaseUrl: "https://api.example.org", fetch: async () => Response.json({ machines: [] }) });
+    expect(none).toEqual({ url: null, problems: [] });
+    const down = await collectDataSellerUrl({ apiBaseUrl: "https://api.example.org", fetch: async () => new Response("no", { status: 503 }) });
+    expect(down).toEqual({ url: null, problems: ["the API answered HTTP 503 on /api/machines"] });
   });
 });

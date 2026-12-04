@@ -26,6 +26,7 @@ import {
   formatUsdc,
   hashscanContractUrl,
   parseUsdc,
+  publicMachineUrl,
   testnetRegistration,
   type Deployments,
 } from "@am/sdk";
@@ -57,7 +58,16 @@ export type WellKnownInput = {
   mcpUrl: string | null;
   /** The private inference gateway (its paid route `POST /v1/credits`), optional. */
   gatewayUrl?: string | null;
+  /**
+   * The data seller's public URL (its paid route `GET /v1/snapshot`), optional: given at deploy
+   * time, or read from our API (`/api/machines`, the URL its machine-proof message published).
+   * Only a public https URL (sdk `publicMachineUrl`); it is listed, never fetched.
+   */
+  dataSellerUrl?: string | null;
 };
+
+/** The data seller's paid route (spec S6 § 2 ter): `GET <url>/v1/snapshot`, x402. */
+export const DATA_SELLER_ROUTE = "/v1/snapshot";
 
 export type WellKnownFiles = Record<string, string>;
 
@@ -106,6 +116,8 @@ export function buildWellKnown(input: WellKnownInput): BuildResult {
   if (mcpUrl === null) missing.push("the MCP's https URL");
   const gatewayUrl = input.gatewayUrl ? httpsUrl(input.gatewayUrl) : null;
   if (input.gatewayUrl && gatewayUrl === null) missing.push("an https gateway URL");
+  const dataSellerUrl = input.dataSellerUrl ? publicMachineUrl(input.dataSellerUrl.replace(/\/+$/, "")) : null;
+  if (input.dataSellerUrl && dataSellerUrl === null) missing.push("a public https data seller URL (a host name, no user, query or fragment)");
 
   const entries: Array<{ id: string; version: string; summary: string; price: string; skillMd: string; manifestHash: string; packageHash: string; status: string; route: string }> = [];
   for (const skill of input.skills ?? []) {
@@ -170,6 +182,17 @@ export function buildWellKnown(input: WellKnownInput): BuildResult {
   const routes = [
     ...entries.map((e) => ({ resource: `skill:${e.id}`, method: "POST", url: e.route, price: e.price, payTo: `the machine key admitted for skill:${e.id} in EnclaveRegistry (checked before paying)` })),
     ...(gatewayUrl ? [{ resource: "inference", method: "POST", url: `${gatewayUrl}/v1/credits`, price: "per model, see /v1/models", payTo: "the machine key admitted for inference in EnclaveRegistry (checked before paying)" }] : []),
+    ...(dataSellerUrl
+      ? [
+          {
+            resource: "data-seller",
+            method: "GET",
+            url: `${dataSellerUrl}${DATA_SELLER_ROUTE}`,
+            price: "asked in its 402 answer (0.02 USDC at its start; it adapts to its balance)",
+            payTo: "the machine key admitted for data-seller in EnclaveRegistry (checked before paying)",
+          },
+        ]
+      : []),
   ];
   files["ucp"] = json({
     ucp: {
@@ -217,6 +240,8 @@ export function buildWellKnown(input: WellKnownInput): BuildResult {
       { name: "MCP", endpoint: mcpUrl as string },
       { name: "agent-skills", endpoint: indexUrl },
       { name: "UCP", endpoint: ucpUrl, version: UCP_VERSION },
+      // The data seller is a machine with its own ERC-8004 identity and agentWallet (I16): its route
+      // is listed in UCP only, never as a service of this domain's identities.
     ],
     x402Support: true,
     active: true,

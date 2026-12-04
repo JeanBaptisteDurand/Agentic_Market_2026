@@ -86,6 +86,8 @@ export type FleetDeps = {
   openOwnerChain: (wallet: OwnerWalletFile) => OwnerChain;
   host: FleetHostClient | null;
   reads: FleetReads | null;
+  /** Our site's https origin (the API base: the site and `/api` share it), for pages named in messages; absent: none. */
+  siteUrl?: string | null;
   /** `GET <apiBaseUrl>/api/fleet?owner=…`, raw JSON; null when the indexer is not configured. */
   indexerFleet: ((owner: string) => Promise<unknown>) | null;
   deployments: Deployments | null;
@@ -294,6 +296,7 @@ export function createFleetTools(deps: FleetDeps) {
       randomHex: deps.randomHex(),
       hostAiModel: offer?.model ?? null,
       hostAiPrice: offer?.pricePerDecision ?? null,
+      siteUrl: deps.siteUrl ?? null,
     });
     if (!result.ok) return fail(result.error.code, result.error.message);
     saveDraft(deps.configDir, result.stored, deps.now());
@@ -765,12 +768,16 @@ export function createFleetTools(deps: FleetDeps) {
       let hbarLink: string | null = null;
       if (hbar > 0n) hbarLink = txLink((await chain.sendHbar(agent.account, hbar)).txId);
       const proofs = [allowanceLink !== null ? "allowances ✓" : "", hbarLink !== null ? "HBAR ✓" : ""].filter(Boolean);
+      // Every transaction signed, once each, in order: the panel draws them (S7 § 9).
+      const links = [...new Set([allowanceLink, hbarLink].filter((link): link is string => link !== null))];
       return {
         ok: true,
         agent: agent.id,
         allowances,
         hbarSent: hbar > 0n ? formatHbar(hbar) : null,
         hbarLink,
+        vault: allowanceLink,
+        links,
         message: clip(`Topped up ${agent.id}: ${parts.length} change${parts.length === 1 ? "" : "s"} signed${proofs.length > 0 ? ` · ${proofs.join(" · ")}` : ""}`, 160),
       };
     } catch (e) {

@@ -5,7 +5,7 @@ import { createMirrorNodeClient, type JsonRpcClient } from "@am/sdk";
 import { decodeFunctionData, encodeFunctionResult, type Hex } from "viem";
 import { describe, expect, it } from "vitest";
 import { readDataSellerEnv } from "../src/env.ts";
-import { createDataSellerFromEnv, summaryChainReads } from "../src/runtime.ts";
+import { createDataSellerFromEnv, dataSellerServices, summaryChainReads } from "../src/runtime.ts";
 
 const REGISTRY = "0x00000000000000000000000000000000006b1a01";
 
@@ -24,14 +24,28 @@ describe("the data seller's machine, from its environment", () => {
         { name: "x402", endpoint: "https://seller.example/v1/snapshot" },
         { name: "x402-sealed", endpoint: "https://seller.example/sealed/v1" },
         { name: "tee-attestation", endpoint: "https://seller.example/attestation" },
-        { name: "web", endpoint: "https://site.example/machines" },
+        { name: "web", endpoint: "https://site.example/data-seller" },
       ]);
+      // Its agentURI (registered by the kit's ERC-8004 step) is on its public URL too.
+      expect(machine.config.publicUrl).toBe("https://seller.example");
       expect((await machine.app.request("/v1/snapshot")).status).toBe(503);
       expect(pricing.price).toBe(20_000n);
     } finally {
       costs.stop();
       machine.stop();
     }
+  });
+
+  it("names its public URL's routes and its page on our site in its ERC-8004 file", () => {
+    expect(dataSellerServices("https://seller.example/", "https://site.example/")).toEqual([
+      { name: "x402", endpoint: "https://seller.example/v1/snapshot" },
+      { name: "x402-sealed", endpoint: "https://seller.example/sealed/v1" },
+      { name: "tee-attestation", endpoint: "https://seller.example/attestation" },
+      { name: "web", endpoint: "https://site.example/data-seller" },
+    ]);
+    // Without PUBLIC_URL, no route is named (nothing to buy from); without SITE_URL, no page.
+    expect(dataSellerServices(null, "https://site.example")).toEqual([{ name: "web", endpoint: "https://site.example/data-seller" }]);
+    expect(dataSellerServices(null, null)).toEqual([]);
   });
 
   it("refuses to start without EnclaveRegistry (it could never be admitted)", async () => {

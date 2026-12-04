@@ -13,7 +13,7 @@ import type { EngineInterface } from 'claude-code'
 import type { FleetDraft, PaneUi } from '../types'
 import { callTool, refresh, refreshDetail } from './data'
 import type { Context } from './data'
-import { ACTIONS, CONFIRM_SENTENCE, INITIAL_UI, clean, parseOrderResult, spendArgs, spendSentence, toolErrorText } from './model'
+import { ACTIONS, CONFIRM_SENTENCE, INITIAL_UI, clean, parseOrderResult, resultLinks, spendArgs, spendSentence, toolErrorText } from './model'
 import type { Spend } from './model'
 
 // The pane's state (`$.state`): validate lists only references declared in a
@@ -83,8 +83,8 @@ export async function spend($: EngineInterface, ctx: Context, what: Spend): Prom
       await setNotice($, { text: `${label}: ${toolErrorText(answer.json, answer.text, 100) || 'refused'}`, links: [], isError: true })
     } else {
       const result = parseOrderResult(answer.json, answer.text)
-      const links = [result.hcs, result.vault].filter((link): link is string => link !== null)
-      await setNotice($, { text: `${label}: ${result.message === '' ? 'sent' : result.message}`, links, isError: false })
+      // A top-up's allowance and HBAR transactions too (`vault`, `links`), each through safeLink.
+      await setNotice($, { text: `${label}: ${result.message === '' ? 'sent' : result.message}`, links: resultLinks(result), isError: false })
       if (what.action === 'launch') await update($, draftState, () => null)
     }
   } catch (error) {

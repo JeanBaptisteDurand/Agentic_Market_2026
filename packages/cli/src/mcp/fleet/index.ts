@@ -85,6 +85,7 @@ export function createFleetDeps(ctx: FleetToolContext): FleetDeps {
     openOwnerChain: createHieroOwnerChain,
     host: ctx.fleetHostUrl ? createFleetHostClient({ baseUrl: ctx.fleetHostUrl, reads: hostKeyReads(reads) }) : null,
     reads,
+    siteUrl: /^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(api) ? api : null,
     indexerFleet: /^https:\/\//.test(api)
       ? async (owner) => {
           const response = await fetch(`${api}/api/fleet?owner=${encodeURIComponent(owner)}`, { headers: { accept: "application/json" } });

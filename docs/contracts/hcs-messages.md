@@ -43,7 +43,7 @@ result of its admission, pointing to the proof by sequence number.
 
 | Field | Meaning |
 |---|---|
-| `role` | `inference`, `fleet-host`, `verifier` or `skill:<id>` |
+| `role` | `inference`, `fleet-host`, `verifier`, `data-seller` or `skill:<id>` |
 | `address` | the machine key's EVM address (lowercase): its account, its receipt signer |
 | `hpkePublicKey` | its X25519 HPKE public key (32 bytes) |
 | `composeHash` | sha256 of the docker compose |
@@ -51,6 +51,7 @@ result of its admission, pointing to the proof by sequence number.
 | `eventLog` | optional: base64 of the dstack event log JSON (may go in a second message) |
 | `osImage` | `dstack-0.6.6` (I14) |
 | `vmSize` | the Phala size (`tdx.small`): RTMR0 depends on it |
+| `publicUrl` | optional (since 4/12; older proofs lack it): the machine's public URL, its `PUBLIC_URL` (e.g. the data seller's, whose paid route is `GET <publicUrl>/v1/snapshot`). **Writer pending:** the admission (`enclave/deploy`, `machineProofMessage`) does not write it yet (request 1 of `docs/ai/journal/2026-12-04-loose.md`); readers accept its absence. https, a public DNS host name (no special-use name such as `localhost`, `.local`, `.internal`), no user, query, fragment or `@`, no trailing slash, 200 characters at most (sdk `publicMachineUrl`, `PublicMachineUrlSchema`). Discovery only: the indexer reads it from the newest proof of the (key, role), shows it in `/api/machines` and **never fetches it** |
 | `imageId`, `route` (`A` on chain, `C` our verifier), `verdict` (`admitted`, `refused`), `reason`, `expiresAt` (unix seconds), `admissionTxId`, `proofSequence` | the verdict |
 
 <!-- schema: MachinesTopicMessageSchema -->
@@ -266,7 +267,7 @@ data (80 characters at most, filtered), which the panel shows when the indexer i
 
 | `type` | Fields | Meaning |
 |---|---|---|
-| `born` | `name`, `template` (id), `aiModel` (model id or null), `turnSeconds`, `certificate` (signed birth certificate, receipts.md), `erc8004AgentId`, `ordersTopic` (optional, `0.0.x`: the agent's `orders-<agent>`; the fleet host writes it in every `born`, older messages lack it) | always first; it completes the agent's account. A threshold order's `born` text gives its reference price at launch when both oracles agreed then ("Born; reference … USD, buys at … USD or under."), followed by a `decision` `watch` with `refPrice` and `triggerPrice` |
+| `born` | `name`, `template` (id), `aiModel` (model id or null), `turnSeconds`, `certificate` (signed birth certificate, receipts.md), `erc8004AgentId`, `ordersTopic` (optional, `0.0.x`: the agent's `orders-<agent>`; the fleet host writes it in every `born`, older messages lack it), `reference` (optional, since 4/12: a threshold order's `{ price, triggerPrice }` in USD, decimal strings like `"0.05036552"`, `BornReferenceSchema`) | always first; it completes the agent's account. A threshold order's `born` gives its reference price at launch when both oracles agreed then, typed in `reference` and in its text ("Born; reference … USD, buys at … USD or under."), followed by a `decision` `watch` with `refPrice` and `triggerPrice`; without one at launch, the first good check's `watch` decision sets it |
 | `decision` | `turn`, `decision` (a short verb: `buy`, `skip`, `wait`, `watch`, `stop`; the threshold order's first `watch` carries `refPrice`, `triggerPrice` and `thresholdBps` in `data`), `amount`, `tokenId`, `venue` (`saucerswap-v1`, `saucerswap-v2`), `reason` (filtered), `aiModel` (shown as "AI decision (…)"), `aiReceiptHash` (the gateway receipt), `data` (numbers as short tokens: prices, quotes, gaps; no prose) | a turn's decision |
 | `action` | `op` (`swap`, `pay`, `top-up`, `pause`, `unpause`, `kill`, `request-large`), `txId`, `amountIn`, `tokenIn`, `amountOut`, `tokenOut`, `venue`, `target` (the Sentinel's paused agent) | a transaction made |
 | `refusal` | `op`, `txId` (the reverted transaction, or null), `refusedBy` (`vault`, `allowance`, `host`), `reason`, `test`, `amount`, `tokenId` | a refused spend; the demo's is `test: true` |

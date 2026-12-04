@@ -26,7 +26,9 @@ import {
   swapPathTokenIn,
   swapPathTokenOut,
   templateLabel,
+  UsdPriceSchema,
   type AgentDetail,
+  type AgentReference,
   type Alert,
   type AlertKind,
   type ApprovalRow,
@@ -336,6 +338,28 @@ function parseJournal(messages: readonly TopicMessage[]): { entries: Entry[]; in
   return { entries, invalid };
 }
 
+/**
+ * A threshold order's reference (recipes2 journal; the sdk's `born.reference`): the one the host
+ * wrote in `born` at activation, else the first `watch` decision that set it (`data.refPrice`,
+ * `data.triggerPrice`: the reference never changes once set), with that message's time and link;
+ * null while none is set. Only plain decimal prices are kept.
+ */
+export function orderReference(entries: readonly Entry[]): AgentReference | null {
+  const born = entries[0];
+  if (born?.msg.type === "born" && born.msg.reference) {
+    return { ...born.msg.reference, source: "born", at: tsIso(born.m.consensusTimestamp), link: rowLink(born) };
+  }
+  for (const e of entries) {
+    if (e.msg.type !== "decision") continue;
+    const price = UsdPriceSchema.safeParse(e.msg.data.refPrice);
+    const triggerPrice = UsdPriceSchema.safeParse(e.msg.data.triggerPrice);
+    if (price.success && triggerPrice.success) {
+      return { price: price.data, triggerPrice: triggerPrice.data, source: "watch", at: tsIso(e.m.consensusTimestamp), link: rowLink(e) };
+    }
+  }
+  return null;
+}
+
 function rowLink(e: Entry): string {
   if ((e.msg.type === "action" || e.msg.type === "refusal") && e.msg.txId) return hashscanTransactionUrl(e.msg.txId);
   return hashscanTransactionUrl(e.m.consensusTimestamp);
@@ -643,6 +667,8 @@ function buildAgent(
       orders: hashscanTopicUrl(a.ordersTopic!),
       journal: hashscanTopicUrl(a.journalTopic!),
     },
+    // A threshold order's reference and trigger (typed, no longer only in the born text).
+    ...(born.template === "threshold-order" ? { reference: orderReference(entries) } : {}),
   };
 
   const ran = entries.some((e) => e.msg.type === "action" && (e.msg.op === "swap" || e.msg.op === "pay" || e.msg.op === "top-up"));
