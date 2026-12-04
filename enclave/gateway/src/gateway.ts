@@ -26,13 +26,23 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { Hono } from "hono";
 import { AI_SEALED_MAX_BYTES, AI_SIZE_UNIT_BYTES, aiSizeUnits, formatMegabytes, formatUsdc, HEDERA_TESTNET_EXTERNAL } from "@am/sdk";
-import { MAX_INNER_BODY_BYTES, MAX_SEALED_BYTES, readBodyLimited, SEALED_PATH, signDocument, type CostMeter, type InnerRequest, type InnerResult, type Logger, type Machine, type Price, type SealedRoute } from "@am/enclave-kit";
+import { MAX_INNER_BODY_BYTES, MAX_SEALED_BYTES, readBodyLimited, SEALED_PATH, signDocument, X402_PAID_CALL_LIMIT_MS, type CostMeter, type InnerRequest, type InnerResult, type Logger, type Machine, type Price, type SealedRoute } from "@am/enclave-kit";
 import { estimateCallMicroUsd, ProviderBudget } from "./budget.ts";
 import { CREDIT_PROOF_HEADER, CREDIT_TOKEN_HEADER, type CreditBook } from "./credits.ts";
 import { gpuCheckHash, modelAttestationFields, signedModelAttestation } from "./modelAttestation.ts";
 import { DEFAULT_MODEL_ID, findModel, GATEWAY_MODELS, upstreamCostMicroUsd, type GatewayModel } from "./models.ts";
 import { ACI_VERIFIER, type ProviderGuard } from "./provider.ts";
 import { callUpstream, type UpstreamKind } from "./upstream.ts";
+
+/**
+ * The gateway's request limit (`MachineConfig.requestTimeoutMs`, set by `main.ts`): the kit's
+ * `X402_PAID_CALL_LIMIT_MS`, 90 s, under an x402 payment's shortest window (112 s from its
+ * signature) less the settlement margin and the paid request's upload. A call paid per call in x402
+ * then ends in time to settle, so no honest buyer's payment expires during its own call (red team
+ * goal 5, remains 6); the provider is told to stop at the same time (the signal). A credit call
+ * has the same limit.
+ */
+export const GATEWAY_REQUEST_TIMEOUT_MS = X402_PAID_CALL_LIMIT_MS;
 
 /** `POST /v1/credits` carries `{ "model": "…" }`: 4 KB is plenty. */
 export const CREDITS_MAX_BYTES = 4096;
@@ -56,7 +66,7 @@ export const GATEWAY_MACHINE_LIMITS = { maxSealedBytes: AI_SEALED_MAX_BYTES } as
  *   size"): 12 of them stay near 720 MB of the tdx.small's 2 GB. Senders who trickle large bodies
  *   (at the least pace) can fill this pool, never the calls of 1 MB or less.
  * - `maxPerPayer`: large calls one payer has served at once (inner 429 beyond, not charged), so one
- *   payer holds a third of the pool at most while the model answers (up to 120 s).
+ *   payer holds a third of the pool at most while the model answers (up to 90 s, `GATEWAY_REQUEST_TIMEOUT_MS`).
  */
 export const GATEWAY_LARGE_CALLS = { maxConcurrent: 12, maxPerPayer: 4 } as const;
 
@@ -370,7 +380,8 @@ function aiRoute(kind: UpstreamKind, options: GatewayOptions, budget: ProviderBu
         hold.release();
       }
       log.info("upstream.refused", { status: result.status, billed: result.billed });
-      return { status: result.status, body: errorBody(kind, result.status, result.message) };
+      // not charged; a billed one counts against the payer in the kit (remains 2: an error shaped on purpose is not free work)
+      return { status: result.status, body: errorBody(kind, result.status, result.message), billed: result.billed };
     }
     // the token counts the provider reports; an answer without them still cost something: the estimate
     if (result.usage === null) log.warn("upstream.usage.missing", { model: model.id });

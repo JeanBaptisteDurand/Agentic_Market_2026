@@ -30,6 +30,7 @@ import { BRAND, HEDERA_TESTNET_EXTERNAL, ledgerLineFromReceipt, type SignedRecei
 import { Hono, type Context } from "hono";
 import { keccak256, type Hex } from "viem";
 import { AdmissionWatch, type AdmissionReader, type RegistryOperatorOps } from "./admission.ts";
+import { AnswerCache, type CachedAnswer, sealedMessageKey } from "./answerCache.ts";
 import { attestationDocument, ProofError, proveMachine, type MachineProof } from "./attestation/document.ts";
 import type { TeeAttester } from "./attestation/evidence.ts";
 import { BodyTooSlowError, readBodyLimited, type BodyPace } from "./body.ts";
@@ -41,7 +42,7 @@ import { Ledger } from "./ledger.ts";
 import type { Logger } from "./log.ts";
 import { resolvePayer, type PayerDirectory, type PayerIdentity } from "./payers.ts";
 import { signMachineReceipt } from "./receipts.ts";
-import { DEFAULT_X402_IN_FLIGHT_PER_PAYER, secondsUntilUtcMidnight, UnpaidWork } from "./unpaid.ts";
+import { BilledErrors, DEFAULT_BILLED_ERROR_COOL_DOWN_MS, DEFAULT_BILLED_ERRORS_PER_PAYER_DAILY, DEFAULT_X402_IN_FLIGHT_PER_PAYER, secondsUntilUtcMidnight, UnpaidWork } from "./unpaid.ts";
 import { checkSealedLimit, MAX_SEALED_BYTES, openSealedRequest, ReplayGuard, responseHashOf, SealedEnvelopeError, SEALED_PATH, type InnerRequest, type InnerResponse } from "./sealed.ts";
 import { PaymentUnavailableError, type PaymentGate, type Price, type VerifiedPayment } from "./x402.ts";
 
@@ -52,6 +53,14 @@ export type InnerResult = {
   body: unknown;
   /** The gateway's GPU check hash for the receipt (32 zero bytes otherwise). */
   gpuCheckHash?: Hex;
+  /**
+   * An answer of 400 or more whose work still cost the machine (the gateway's model provider may
+   * have billed it: a time-out after the request was sent, a provider 5xx, an unreadable answer).
+   * Not charged, as every error; but it counts against the payer's daily allowance of billed
+   * errors (`MachineConfig.billedErrorsPerPayerDaily`), so a request shaped to fail after the
+   * provider's work is not free work, call after call (red team goal 5, remains 2).
+   */
+  billed?: boolean;
 };
 
 /** A prepaid way to pay one call (the gateway's credit token). */
@@ -91,8 +100,9 @@ export type SealedRoute = {
    */
   handle(request: InnerRequest, context: RouteContext): Promise<InnerResult>;
   /**
-   * Called once per settled x402 payment of this route, after the settlement, the receipt and the
-   * revenue line (a skill's split). Never changes the answer: a throw or a rejection is logged.
+   * Called once per charged call of this route (a settled x402 payment, or a prepaid credit
+   * consumed: `SettledPayment.via`), after the charge, the receipt and the revenue line (a skill's
+   * split). Never changes the answer: a throw or a rejection is logged.
    */
   settled?(request: InnerRequest, event: SettledPayment): void | Promise<void>;
   /**
@@ -113,6 +123,12 @@ export type SettledPayment = {
   transaction: string;
   /** The receipt signed for this call. */
   receipt: SignedReceipt;
+  /**
+   * How the call was paid: `x402` (settled after the work, `transaction` is that settlement) or
+   * `credit` (a prepaid credit consumed after the work; `transaction` is the x402 settlement that
+   * bought it, the receipt's `payment` names the credit).
+   */
+  via: "x402" | "credit";
 };
 
 export type MachineConfig = {
@@ -143,6 +159,20 @@ export type MachineConfig = {
    * after call.
    */
   unpaidPerPayerDaily?: number;
+  /**
+   * Billed errors of one payer (`InnerResult.billed`: a provider time-out or 5xx), less its charged
+   * calls, before its calls are refused for `billedErrorCoolDownMs` (default 10; `BilledErrors`).
+   * Not charged, so otherwise a request shaped to fail after the provider's work would be free
+   * work, call after call.
+   */
+  billedErrorsPerPayerDaily?: number;
+  /** How long a payer at its billed errors' allowance is refused before one more try (default 5 minutes). */
+  billedErrorCoolDownMs?: number;
+  /**
+   * Charged sealed answers kept for a retry with the same sealed bytes (`AnswerCache`: default 5
+   * minutes, 64 MiB in all); `false`: none kept (a retry of the same bytes gets 400, as before).
+   */
+  answerCache?: { ttlMs?: number; maxBytes?: number } | false;
   /** Time limit of a sealed call (ms); default 120 s. */
   requestTimeoutMs?: number;
   /**
@@ -225,8 +255,36 @@ export const DEFAULT_SEALED_BODY_PACE: BodyPace = { graceMs: 10_000, minBytesPer
  */
 export const SETTLEMENT_MARGIN_MS = 15_000;
 
+/**
+ * The shortest validity window of a payer's x402 transfer, counted from its signature:
+ * `@x402/hedera` 2.33.0 signs with the Hedera SDK's defaults, valid 120 s from a valid start the
+ * SDK backdates by 3 to 8 s (checked against the SDK in `test/hardpay.test.ts`).
+ */
+export const X402_MIN_PAYMENT_WINDOW_MS = 112_000;
+
+/**
+ * What a machine paid per call in x402 leaves, inside that window, for the paid request itself to
+ * reach it (the client signs, then sends its body again) before the request limit starts counting.
+ * A small AI call or a plan purchase sends far less than a second's worth.
+ */
+export const X402_PAID_UPLOAD_MS = 7_000;
+
+/**
+ * The longest request limit of a machine paid per call in x402 such that an honest payer's call,
+ * answered just at that limit, still settles inside its payment's window (no honest buyer is ever
+ * counted as leaving work unpaid because its own payment expired): the window, less the settlement
+ * margin and the paid request's upload. 90 s.
+ */
+export const X402_PAID_CALL_LIMIT_MS = X402_MIN_PAYMENT_WINDOW_MS - SETTLEMENT_MARGIN_MS - X402_PAID_UPLOAD_MS;
+
 const json = (status: number, body: unknown, headers: Record<string, string> = {}): Response =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
+
+/** A sealed answer and its outer headers, handed to a retry of the same bytes. */
+type SealedAnswer = CachedAnswer;
+
+/** One of the machine's sealed slots, held by a call: a waiting retry gives it back, then takes one again. */
+type SealedSlot = { release(): void; retake(): boolean };
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref?.());
 
@@ -246,7 +304,17 @@ export class Machine {
   /** Verified x402 payments being served, per payer (until settled or released). */
   readonly #x402InFlight = new Map<string, number>();
   readonly #unpaid: UnpaidWork;
+  readonly #billedErrors: BilledErrors;
   readonly #replays: ReplayGuard;
+  /** Charged sealed answers, for a retry of the same bytes (null: none kept). */
+  readonly #answers: AnswerCache | null;
+  /**
+   * Sealed messages being served now, by `sealedMessageKey`: one retry of the same bytes waits for
+   * the call's charged sealed answer (null: the call ended without one: uncharged, or no answer).
+   */
+  readonly #answering = new Map<string, Promise<SealedAnswer | null>>();
+  /** Keys with a retry waiting now (one at most per key: later copies are refused at once). */
+  readonly #waiting = new Set<string>();
   readonly #now: () => number;
   readonly #maxSealedBytes: number;
   #sealedHeld = 0;
@@ -261,6 +329,8 @@ export class Machine {
     this.#now = deps.now ?? Date.now;
     this.#replays = new ReplayGuard({ now: this.#now });
     this.#unpaid = new UnpaidWork(config.unpaidPerPayerDaily, this.#now);
+    this.#billedErrors = new BilledErrors(config.billedErrorsPerPayerDaily ?? DEFAULT_BILLED_ERRORS_PER_PAYER_DAILY, config.billedErrorCoolDownMs ?? DEFAULT_BILLED_ERROR_COOL_DOWN_MS, this.#now);
+    this.#answers = config.answerCache === false ? null : new AnswerCache({ ...(config.answerCache ?? {}), now: this.#now });
     deps.log.addSecret(Buffer.from(deps.keys.privateKeyBytesForHederaSdk()).toString("hex"));
     this.ledger = new Ledger({
       hedera: deps.hedera,
@@ -303,7 +373,9 @@ export class Machine {
     const pace = config.sealedBodyPace;
     const x402InFlight = config.maxX402InFlightPerPayer;
     if (x402InFlight !== undefined && !(Number.isSafeInteger(x402InFlight) && x402InFlight >= 1)) throw new RangeError("maxX402InFlightPerPayer must be an integer of at least 1");
-    new UnpaidWork(config.unpaidPerPayerDaily); // checks the setting before any proof is asked
+    new UnpaidWork(config.unpaidPerPayerDaily); // checks the settings before any proof is asked
+    new BilledErrors(config.billedErrorsPerPayerDaily ?? DEFAULT_BILLED_ERRORS_PER_PAYER_DAILY, config.billedErrorCoolDownMs ?? DEFAULT_BILLED_ERROR_COOL_DOWN_MS);
+    if (config.answerCache !== undefined && config.answerCache !== false) new AnswerCache(config.answerCache);
     if (pace !== undefined && !(Number.isFinite(pace.graceMs) && pace.graceMs >= 0 && Number.isFinite(pace.minBytesPerSecond) && pace.minBytesPerSecond > 0)) throw new RangeError("sealedBodyPace needs graceMs >= 0 and minBytesPerSecond > 0");
     const proof = await proveMachine(deps.keys, config.role, deps.attester);
     deps.log.info("machine.proved", { role: config.role, address: deps.keys.address, composeHash: proof.info.composeHash, dstack: proof.info.dstackVersion });
@@ -558,6 +630,16 @@ export class Machine {
     return this.#unpaid.count(payer.evmAddress);
   }
 
+  /** Billed errors of `payer` counted now (its billed errors less its charged calls, `BilledErrors`). */
+  billedErrorCount(payer: PayerIdentity): number {
+    return this.#billedErrors.count(payer.evmAddress);
+  }
+
+  /** Charged sealed answers kept now for a retry of the same bytes (tests, `/health`). */
+  get answersKept(): number {
+    return this.#answers?.size ?? 0;
+  }
+
   /** Holds one of the payer's x402 slots until its payment is settled or released; false when they are all taken. */
   #claimX402(payer: PayerIdentity): boolean {
     const limit = this.config.maxX402InFlightPerPayer ?? DEFAULT_X402_IN_FLIGHT_PER_PAYER;
@@ -583,6 +665,13 @@ export class Machine {
   #refuseBeforeWork(payer: PayerIdentity, x402: boolean): { message: string; retryAfter: string; reason: string } | null {
     if (!this.#unpaid.allowed(payer.evmAddress)) {
       return { message: this.#unpaid.message(), retryAfter: String(secondsUntilUtcMidnight(this.#now())), reason: "unpaid work" };
+    }
+    if (!this.#billedErrors.allowed(payer.evmAddress)) {
+      return {
+        message: `this payer's calls ended in ${this.#billedErrors.limit} errors after the machine's work was billed (a provider time-out or failure): try again in a few minutes; nothing was charged`,
+        retryAfter: String(this.#billedErrors.retryAfterSeconds(payer.evmAddress)),
+        reason: "billed errors",
+      };
     }
     if (x402 && !this.#claimX402(payer)) {
       return { message: "one x402 payment of this payer is being served: wait for its answer, or buy a credit pack for calls in parallel; nothing was charged", retryAfter: "5", reason: "x402 in flight" };
@@ -616,21 +705,43 @@ export class Machine {
     return body;
   }
 
-  async #sealed(c: Context): Promise<Response> {
+  /** Takes one of the machine's sealed slots (`maxConcurrentSealed`); false when they are all taken. */
+  #takeSealedSlot(): boolean {
     const limit = this.config.maxConcurrentSealed;
-    if (limit !== undefined && this.#sealedHeld >= limit) {
-      this.#deps.log.info("sealed.refused", { status: 503, reason: "busy" });
-      return json(503, { error: "this machine is busy: try again shortly" }, { "retry-after": "5" });
-    }
+    if (limit !== undefined && this.#sealedHeld >= limit) return false;
     this.#sealedHeld++;
+    return true;
+  }
+
+  #busy(): Response {
+    this.#deps.log.info("sealed.refused", { status: 503, reason: "busy" });
+    return json(503, { error: "this machine is busy: try again shortly" }, { "retry-after": "5" });
+  }
+
+  async #sealed(c: Context): Promise<Response> {
+    if (!this.#takeSealedSlot()) return this.#busy();
+    // a retry waiting for the same bytes gives its slot back while it waits, then takes one again
+    let held = true;
+    const slot: SealedSlot = {
+      release: () => {
+        if (!held) return;
+        held = false;
+        this.#sealedHeld--;
+      },
+      retake: () => {
+        if (held) return true;
+        held = this.#takeSealedSlot();
+        return held;
+      },
+    };
     try {
-      return await this.#sealedHeldCall(c);
+      return await this.#sealedHeldCall(c, slot);
     } finally {
-      this.#sealedHeld--;
+      slot.release();
     }
   }
 
-  async #sealedHeldCall(c: Context): Promise<Response> {
+  async #sealedHeldCall(c: Context, slot: SealedSlot): Promise<Response> {
     const started = this.#now();
     const { log } = this.#deps;
     const body = await this.#readBody(c);
@@ -645,24 +756,92 @@ export class Machine {
       }
       throw error;
     }
+    // The same sealed bytes again, after a charged answer: that answer once more, no new charge
+    // (the client lost it while the payment settled; only its sender can open it).
+    const key = this.#answers === null ? null : sealedMessageKey(body);
+    const kept = this.#replayKept(key);
+    if (kept !== null) return kept;
     // A message answered once is never served again (a replay could spend the sender's credit).
-    const ticket = this.#replays.reserve(body);
+    let ticket = this.#replays.reserve(body);
     if (ticket === null) {
-      log.info("sealed.refused", { status: 400, reason: "replay" });
-      return json(400, { error: "this sealed request was already served" });
+      // the same bytes are being served now: one retry waits for that call (bounded by its own
+      // limits) and gets its sealed answer; it holds no slot while it waits, and a second copy is
+      // refused at once (copies cannot hold the machine's slots: review of 4/12, finding 1)
+      const pending = key === null ? undefined : this.#answering.get(key);
+      if (pending === undefined || key === null) {
+        log.info("sealed.refused", { status: 400, reason: "replay" });
+        return json(400, { error: "this sealed request was already served" });
+      }
+      if (this.#waiting.has(key)) {
+        log.info("sealed.refused", { status: 409, reason: "being served" });
+        return json(409, { error: "this sealed request is being served: retry shortly" }, { "retry-after": "5" });
+      }
+      this.#waiting.add(key);
+      slot.release();
+      let answer: SealedAnswer | null;
+      try {
+        answer = await pending;
+      } finally {
+        this.#waiting.delete(key);
+      }
+      if (answer !== null) {
+        log.info("sealed.replayed", { bytesOut: answer.sealed.length, waited: true });
+        return new Response(answer.sealed.slice(), { status: 200, headers: answer.headers });
+      }
+      const late = this.#replayKept(key);
+      if (late !== null) return late;
+      // no charged answer: if the first call ended with no sealed answer at all (its caller had
+      // gone before a waiter came, a refusal in the clear), these bytes were never answered and
+      // are served now; an uncharged sealed answer was an answer (a replay, refused)
+      ticket = this.#replays.reserve(body);
+      if (ticket === null) {
+        log.info("sealed.refused", { status: 400, reason: "replay" });
+        return json(400, { error: "this sealed request was already served" });
+      }
+      if (!slot.retake()) {
+        ticket.release();
+        return this.#busy();
+      }
     }
+    let finished: (answer: SealedAnswer | null) => void = () => {};
+    if (key !== null) this.#answering.set(key, new Promise<SealedAnswer | null>((resolve) => (finished = resolve)));
     let answered = false;
+    let charged: SealedAnswer | null = null;
     try {
-      return await this.#serveSealed(c, opened, started, () => {
+      return await this.#serveSealed(c, opened, started, (inner, sealed, headers) => {
         answered = true;
-      });
+        // only a charged answer is kept, and handed to a waiting retry: an uncharged one cost the
+        // caller nothing (the retry is refused as a replay, as before)
+        if (inner.receipt === null || key === null) return;
+        charged = { sealed, headers };
+        if (this.#answers!.put(key, charged) === false) log.warn("sealed.answer.not.kept", { bytes: sealed.length });
+      }, () => key !== null && this.#waiting.has(key));
     } finally {
       if (answered) ticket.commit();
       else ticket.release();
+      if (key !== null) {
+        this.#answering.delete(key);
+        finished(charged);
+      }
     }
   }
 
-  async #serveSealed(c: Context, opened: Awaited<ReturnType<typeof openSealedRequest>>, started: number, onAnswer: () => void): Promise<Response> {
+  /** The charged answer kept for exactly these sealed bytes, as a response (null: none). */
+  #replayKept(key: string | null): Response | null {
+    if (key === null) return null;
+    const kept = this.#answers!.get(key);
+    if (kept === null) return null;
+    this.#deps.log.info("sealed.replayed", { bytesOut: kept.sealed.length });
+    return new Response(kept.sealed.slice(), { status: 200, headers: kept.headers });
+  }
+
+  async #serveSealed(
+    c: Context,
+    opened: Awaited<ReturnType<typeof openSealedRequest>>,
+    started: number,
+    onAnswer: (inner: InnerResponse, sealed: Uint8Array, headers: Record<string, string>) => void,
+    waited: () => boolean,
+  ): Promise<Response> {
     const { log } = this.#deps;
     const { request } = opened;
     // The call's time limit counts from here (the body is in): the payment's verification, the
@@ -671,9 +850,10 @@ export class Machine {
     const received = this.#now();
     const answer = async (inner: InnerResponse, headers: Record<string, string> = {}): Promise<Response> => {
       const sealed = await opened.seal(inner);
-      onAnswer();
+      const outer = { "content-type": "application/octet-stream", ...headers };
+      onAnswer(inner, sealed, outer);
       log.info("sealed.served", { path: request.path, status: inner.status, bytesIn: opened.size, bytesOut: sealed.length, ms: this.#now() - started, receipt: inner.receipt !== null });
-      return new Response(sealed, { status: 200, headers: { "content-type": "application/octet-stream", ...headers } });
+      return new Response(sealed, { status: 200, headers: outer });
     };
     const route = this.#routes.get(request.path);
     if (!route) return answer({ v: 1, status: 404, headers: {}, body: { error: { message: `no route ${request.path}` } }, receipt: null });
@@ -744,7 +924,7 @@ export class Machine {
       return answer({ v: 1, status: 429, headers: { "retry-after": refusal.retryAfter }, body: { error: { message: refusal.message } }, receipt: null });
     }
     try {
-      return await this.#workAndCharge(c, { route, request, opened, answer, price, payer, prepaid, verified, received });
+      return await this.#workAndCharge(c, { route, request, opened, answer, price, payer, prepaid, verified, received, waited });
     } finally {
       // the x402 slot is held until the payment is settled or released (red team U2)
       if (verified) this.#releaseX402(payer);
@@ -765,10 +945,12 @@ export class Machine {
       verified: VerifiedPayment | null;
       /** When the sealed body was received: the call's time limit counts from it. */
       received: number;
+      /** True while a retry of the same sealed bytes waits for this call's answer. */
+      waited: () => boolean;
     },
   ): Promise<Response> {
     const { log } = this.#deps;
-    const { route, request, opened, answer, price, payer, prepaid, verified, received } = call;
+    const { route, request, opened, answer, price, payer, prepaid, verified, received, waited } = call;
     if (!this.#acquire(payer)) {
       prepaid?.release();
       if (verified) this.#deps.payments.release(verified);
@@ -783,11 +965,19 @@ export class Machine {
     if (result.status >= 400) {
       prepaid?.release();
       if (verified) this.#deps.payments.release(verified);
+      // not charged, but the work was billed to the machine: it counts against the payer (remains 2)
+      if (result.billed === true) {
+        this.#billedErrors.add(payer.evmAddress);
+        log.info("sealed.billed.error", { path: request.path, status: result.status });
+      }
       return answer({ v: 1, status: result.status, headers: result.headers ?? {}, body: result.body, receipt: null });
     }
     // The caller has gone (its client gave up during a long call): nobody would receive the answer,
-    // so nothing is settled nor consumed (a payer never pays for an answer it cannot get).
-    if (c.req.raw.signal.aborted) {
+    // so nothing is settled nor consumed (a payer never pays for an answer it cannot get). Unless
+    // the same sealed bytes came back meanwhile (the client's retry after a network error): that
+    // retry is the caller, so the call settles and the retry gets the answer, with no hang-up
+    // counted (review of 4/12, finding 2).
+    if (c.req.raw.signal.aborted && !waited()) {
       prepaid?.release();
       if (verified) this.#deps.payments.release(verified);
       log.info("sealed.unsettled", { path: request.path, reason: "the caller has gone" });
@@ -823,9 +1013,10 @@ export class Machine {
       amount = prepaid!.amount;
     }
 
+    this.#billedErrors.charged(payer.evmAddress);
     const receipt = await this.#receipt({ payer, amount, payment, requestHash: opened.requestHash, body: result.body, gpuCheckHash: result.gpuCheckHash });
     this.#ledgerRevenue(receipt, payer, txId);
-    if (verified && route.settled) this.#settledHook(route, request, { payer, amount, transaction: payment, receipt });
+    if (route.settled) this.#settledHook(route, request, { payer, amount, transaction: verified ? payment : txId!, receipt, via: verified ? "x402" : "credit" });
     return answer({ v: 1, status: result.status, headers: result.headers ?? {}, body: result.body, receipt }, outerHeaders);
   }
 

@@ -250,6 +250,20 @@ export const LedgerRowSchema = z.object({
     })
     .nullable()
     .optional(),
+  /**
+   * A revenue line's settlement, read on the mirror node (added 4/12, the settlement audit):
+   * `verified` (its transaction succeeded and credited the machine with the price: counted),
+   * `pending` (not shown yet: not counted yet), `refused` (shown and not crediting the price, failed,
+   * or never shown: flagged, never counted; `payerClass` and `split` are then null). `reason` is
+   * the indexer's own words. Null (or absent, from an older indexer) for every other line.
+   */
+  settlement: z
+    .object({
+      status: z.enum(["verified", "pending", "refused"]),
+      reason: z.string().max(120).nullable(),
+    })
+    .nullable()
+    .optional(),
 });
 export type LedgerRow = z.infer<typeof LedgerRowSchema>;
 

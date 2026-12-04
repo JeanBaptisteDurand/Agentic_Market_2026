@@ -58,8 +58,54 @@ export class FakeMirror {
   private readonly transactions: Transaction[] = [];
   private readonly allowances: Json[] = [];
   private readonly tokens = new Map<string, Json>();
+  /**
+   * The settlement of every revenue line written on a ledger topic (the settlement audit reads it
+   * by its id): by default each one is settled honestly, its payer's USDC credited to the account
+   * that wrote the line, summed per transaction. A test changes or removes one with
+   * `setSettlement` / `dropSettlement`. Only `GET /api/v1/transactions/<id>` serves them.
+   */
+  private readonly settlements = new Map<string, Json>();
+  private readonly dropped = new Set<string>();
 
   // ---------------------------------------------------------------- writing the world
+
+  /** Replaces the settlement of `txId` (what the mirror node shows for it). */
+  setSettlement(txId: string, settlement: { result?: string; credits: Array<{ account: string; amount: bigint; tokenId?: string }>; debits?: Array<{ account: string; amount: bigint }> }): void {
+    this.dropped.delete(txId);
+    this.settlements.set(txId, {
+      ...TX_TEMPLATE,
+      transaction_id: txId,
+      name: "CRYPTOTRANSFER",
+      result: settlement.result ?? "SUCCESS",
+      token_transfers: [
+        ...(settlement.debits ?? []).map((d) => ({ token_id: "0.0.429274", account: d.account, amount: -Number(d.amount), is_approval: false })),
+        ...settlement.credits.map((c) => ({ token_id: c.tokenId ?? "0.0.429274", account: c.account, amount: Number(c.amount), is_approval: false })),
+      ],
+    });
+  }
+
+  /** The mirror node does not know `txId` (a settlement that never happened). */
+  dropSettlement(txId: string): void {
+    this.dropped.add(txId);
+  }
+
+  #settleLine(json: unknown, payer: string, timestamp: string): void {
+    const line = typeof json === "object" && json !== null && (json as { type?: unknown }).type === "ledger-line" ? (json as { line?: Record<string, unknown> }).line : undefined;
+    if (!line || line.kind !== "revenue" || typeof line.txId !== "string" || typeof line.counterparty !== "string" || typeof line.amount !== "string") return;
+    const previous = this.settlements.get(line.txId);
+    const amount = BigInt(line.amount) + BigInt(((previous?.token_transfers as Json[] | undefined)?.find((t) => t.account === payer)?.amount as number | undefined) ?? 0);
+    this.settlements.set(line.txId, {
+      ...TX_TEMPLATE,
+      consensus_timestamp: timestamp,
+      transaction_id: line.txId,
+      name: "CRYPTOTRANSFER",
+      result: "SUCCESS",
+      token_transfers: [
+        { token_id: "0.0.429274", account: line.counterparty, amount: -Number(amount), is_approval: false },
+        { token_id: "0.0.429274", account: payer, amount: Number(amount), is_approval: false },
+      ],
+    });
+  }
 
   addAccount(id: string, evm: string, createdTimestamp: string, tinybars: bigint): void {
     this.accounts.push({ id, evm: evm.toLowerCase(), createdTimestamp, tinybars });
@@ -97,6 +143,7 @@ export class FakeMirror {
 
   /** A whole message on a topic (one chunk). */
   addMessage(topicId: string, json: unknown, timestamp: string, payer: string): void {
+    this.#settleLine(json, payer, timestamp);
     const list = this.messages.get(topicId) ?? [];
     const text = typeof json === "string" ? json : JSON.stringify(json);
     list.push({
@@ -223,6 +270,14 @@ export class FakeMirror {
       return { ...recordedContract, contract_id: id, evm_address: m[1]!.toLowerCase() };
     }
     if ((m = /^\/api\/v1\/tokens\/([^/]+)$/.exec(p))) return this.tokens.get(m[1]!) ?? null;
+    if ((m = /^\/api\/v1\/transactions\/([^/]+)$/.exec(p))) {
+      const id = m[1]!;
+      if (this.dropped.has(id)) return null;
+      const listed = this.transactions.filter((t) => t.transaction_id === id).map(({ involves: _involves, ...rest }) => rest);
+      const settled = this.settlements.get(id);
+      const all = [...listed, ...(settled ? [settled] : [])];
+      return all.length === 0 ? null : { transactions: all };
+    }
     if (p === "/api/v1/transactions") {
       const account = q.get("account.id");
       const type = q.get("transactiontype");

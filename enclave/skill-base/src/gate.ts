@@ -35,8 +35,9 @@
  */
 import { randomBytes } from "node:crypto";
 import { parseUsdc, formatUsdc, hashscanAccountUrl, hashscanTopicUrl, type SkillStatus } from "@am/sdk";
-import { normalizeTransactionId, type InnerRequest, type InnerResult, type Logger, type Machine, type Price, type RouteContext, type SettledPayment } from "@am/enclave-kit";
+import { normalizeTransactionId, readBodyLimited, type InnerRequest, type InnerResult, type Logger, type Machine, type Price, type RouteContext, type SettledPayment } from "@am/enclave-kit";
 import { PLAN_BUDGET_MS, workBudgetMs } from "./budget.ts";
+import { CREDIT_PROOF_HEADER, CREDIT_TOKEN_HEADER, SKILL_CREDIT_BODY_MAX_BYTES, SKILL_CREDIT_PATH, SkillCreditBook } from "./credit.ts";
 import type { GateChainReads, SkillRecord } from "./chain.ts";
 import type { LoadedSkill } from "./config.ts";
 import { singleDriver } from "./drivers/single.ts";
@@ -121,6 +122,8 @@ export class SkillGate {
   readonly #budgetMs: number;
   /** What the machine kept out of splits for its plans (B15), less the plans lost on uncharged calls; 0 ≤ it ≤ one plan price. */
   #planReserve = 0n;
+  /** The prepaid credits this machine sold (one call each): a long call is paid before its work. */
+  readonly credits: SkillCreditBook;
   #check: ChainCheck = { ok: false, reason: "not checked yet", checkedAt: 0 };
   #checking: Promise<ChainCheck> | null = null;
 
@@ -134,14 +137,73 @@ export class SkillGate {
     if (options.machine.maxSealedBytes < options.skill.maxSealedBytes) {
       throw new Error(`the machine reads ${options.machine.maxSealedBytes} sealed bytes at most; this skill needs ${options.skill.maxSealedBytes} (MachineConfig.maxSealedBytes)`);
     }
+    this.credits = new SkillCreditBook({ machine: options.machine.keys.address, signer: options.machine.keys.account, skill: options.skill.manifest.name, version: options.skill.manifest.version, ...(options.now ? { now: options.now } : {}) });
     options.machine.sealedRoute(RUN_PATH, {
       price: (request) => this.#price(request),
       available: () => this.#available(),
+      prepaid: (request) => this.#prepaid(request),
       handle: (request, context) => this.#handle(request, context),
       settled: (request, event) => this.#settled(request, event),
       unsettled: (request) => this.#unsettled(request),
     });
     options.machine.app.get("/skill", (c) => c.json(this.describe()));
+    // every gate sells its prepaid credit, so a call whose worst case passes one x402 transfer's
+    // window (video-cut) is paid before its work
+    options.machine.app.post(SKILL_CREDIT_PATH, (c) => this.#sellCredit(c));
+  }
+
+  /**
+   * `POST /v1/credits`: one call of this skill, paid in x402 now at the price registered on chain
+   * (src/credit.ts). The purchase does no work, so its payment settles at once, inside its window;
+   * the sealed call that spends it then has the skill's whole request limit.
+   */
+  async #sellCredit(c: Parameters<Machine["paidClear"]>[0]): Promise<Response> {
+    const raw = await readBodyLimited(c.req.raw, SKILL_CREDIT_BODY_MAX_BYTES);
+    if (raw === null) return Response.json({ error: "request too large" }, { status: 413 });
+    const { skill, machine, log } = this.#o;
+    let asked: unknown = {};
+    try {
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(raw);
+      asked = text.trim() === "" ? {} : JSON.parse(text);
+    } catch {
+      return Response.json({ error: 'the body is JSON: {} or { "skill": "…", "version": "…" }' }, { status: 400 });
+    }
+    const named = typeof asked === "object" && asked !== null && !Array.isArray(asked) ? (asked as { skill?: unknown; version?: unknown }) : null;
+    if (named === null) return Response.json({ error: 'the body is JSON: {} or { "skill": "…", "version": "…" }' }, { status: 400 });
+    if ((named.skill !== undefined && named.skill !== skill.manifest.name) || (named.version !== undefined && named.version !== skill.manifest.version)) {
+      return Response.json({ error: `this machine sells ${skill.manifest.name} ${skill.manifest.version}` }, { status: 400 });
+    }
+    const available = await this.#available();
+    const check = this.#check;
+    if (!available.ok || !check.ok) return Response.json({ error: available.ok ? "the skill is not servable now" : available.reason }, { status: 503 });
+    const amount = check.record.price;
+    const price: Price = {
+      amount,
+      resource: machine.resourceUrl(SKILL_CREDIT_PATH),
+      description: `${skill.manifest.name} ${skill.manifest.version}: one prepaid sealed run (${formatUsdc(amount)} USDC), spent by a /run call carrying its token`,
+      discovery: {
+        input: { skill: skill.manifest.name, version: skill.manifest.version },
+        inputSchema: { type: "object", properties: { skill: { const: skill.manifest.name }, version: { const: skill.manifest.version } } },
+        output: { token: "<base64url>.<signature>", requests: 1, skill: skill.manifest.name, version: skill.manifest.version, payer: "0x…", expiresAt: "2026-12-05T00:00:00Z" },
+      },
+    };
+    return machine.paidClear(c, price, {
+      available: () => this.#available(),
+      // refused before the settlement (nothing charged) when the machine holds its most credits
+      run: async () => (this.credits.full ? { ok: false, response: Response.json({ error: "this machine holds too many unspent credits: try again later; nothing was charged" }, { status: 503, headers: { "retry-after": "60" } }) } : { ok: true, value: amount }),
+      finish: async (paid, { payer, txId }) => {
+        const credit = await this.credits.issue({ payer, price: paid, purchaseTx: txId });
+        log.info("skill.credit.sold", { amount: formatUsdc(paid) });
+        return Response.json(credit, { status: 200 });
+      },
+    });
+  }
+
+  /** A `/run` call that carries a credit token: the credit's one call, held while it runs. */
+  async #prepaid(request: InnerRequest) {
+    const token = request.headers[CREDIT_TOKEN_HEADER];
+    if (token === undefined) return null;
+    return this.credits.use(token, { body: request.body, proof: request.headers[CREDIT_PROOF_HEADER] });
   }
 
   /** Calls waiting for the worker behind the one it runs. */
@@ -322,6 +384,9 @@ export class SkillGate {
           this.#countUnpaid(context);
           this.#o.log.warn("plan.cost.unconfirmed", { amount: error.unconfirmed.toString() });
         }
+        // the gate stopped waiting, the paid call goes on: its cost line once it settles (the
+        // call's split already counted it as a cost, on the safe side)
+        if (error.settling !== null) void error.settling.then((late) => (late === null ? undefined : this.#lateLine(late)), () => undefined);
         this.#o.log.info("plan.not.bought", { code: error.code, signed: !error.nothingSigned });
       }
       throw error;
@@ -332,6 +397,16 @@ export class SkillGate {
     if (context.payer === null) return;
     this.#unpaid.bought(context.payer);
     context.unpaidPlans++;
+  }
+
+  /** A plan that settled after the gate stopped waiting for it: its cost line, nothing else. */
+  #lateLine(purchase: Purchase): void {
+    this.#o.log.info("plan.settled.late", { tx: purchase.txId });
+    try {
+      this.#o.machine.ledger.append(purchase.line);
+    } catch {
+      this.#o.log.error("ledger.line.invalid", { kind: "plan" });
+    }
   }
 
   #recordPurchase(context: RunContext, purchase: Purchase): void {

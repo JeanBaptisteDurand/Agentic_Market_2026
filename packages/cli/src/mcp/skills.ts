@@ -46,12 +46,12 @@ import { z } from "zod";
 import type { ChainReads, SkillOnChain } from "../chain.ts";
 import { configPath, type ResolvedConfig } from "../config.ts";
 import type { LeakCounter, ReceiptStore } from "../ledger.ts";
-import { MachineRefusedError, verifyMachine } from "../machine.ts";
+import { MachineRefusedError, verifyMachine, type VerifiedMachine } from "../machine.ts";
 import { networkText } from "../networkText.ts";
-import { PaymentRefusedError } from "../payments.ts";
+import { PaymentRefusedError, type PaymentRecord } from "../payments.ts";
 import { ensurePrivateDir, readTextIfExists, writeAtomic } from "../secureFile.ts";
-import { SEALED_PATH, checkReceipt, openInner, sealInner } from "../sealed.ts";
-import type { PayerHandle } from "../bridge/gateway.ts";
+import { SEALED_PATH, checkReceipt, openInner, sealInner, type InnerResponse, type SealedMessage } from "../sealed.ts";
+import { creditPackId, creditProofMessage, type PayerHandle } from "../bridge/gateway.ts";
 import type { Confirmer } from "./confirm.ts";
 import { NEUTRAL_INPUT_NAME, NeutralNamesError, mediaTypeAllowed, neutralNames, outputFileName, type NeutralNames } from "./neutralNames.ts";
 import { SkillMdError, generateSkillMd } from "./skillMd.ts";
@@ -409,6 +409,218 @@ async function collectRunInputs(
   return { ok: true, inputs };
 }
 
+// ---------------------------------------------------------------- skill_run's payment
+
+/** The inner headers of a call paid by a prepaid credit (the skill machine's, as the gateway's). */
+export const CREDIT_TOKEN_HEADER = "x-credit-token";
+export const CREDIT_PROOF_HEADER = "x-credit-proof";
+/** Where a skill machine sells its prepaid credit (one call, x402). */
+export const SKILL_CREDIT_PATH = "/v1/credits";
+/** The credit purchase does no work: its answer comes at once. */
+const CREDIT_PURCHASE_TIMEOUT_MS = 60_000;
+
+type RunTarget = { id: string; version: string; machineUrl: string; machine: VerifiedMachine; role: string; price: bigint };
+
+/** A prepaid credit held for one run: its token, its id, and the purchase (null when it was kept from an earlier run). */
+type HeldCredit = { token: string; id: string; expiresAt: string; purchase: PaymentRecord | null; stored: boolean };
+
+const SkillCreditAnswerSchema = z.object({
+  token: z.string().min(10).max(4096),
+  requests: z.literal(1),
+  skill: z.string(),
+  version: z.string(),
+  payer: z.string().regex(/^0x[0-9a-fA-F]{40}$/),
+  expiresAt: z.string().max(40),
+});
+
+/** The fields of a credit token this client checks (the machine signed them; it checks them again when the token is spent). */
+const CreditFieldsSchema = z.object({ id: z.string().regex(/^[0-9a-f]{32}$/), machine: z.string(), payer: z.string(), skill: z.string(), version: z.string(), price: z.string().regex(/^\d{1,18}$/) });
+
+const StoredCreditsSchema = z.object({
+  version: z.literal(1),
+  credits: z.array(z.object({ skill: z.string(), version: z.string(), machine: z.string(), payer: z.string(), token: z.string().max(4096), expiresAt: z.string() })).max(50),
+});
+type StoredCredit = z.infer<typeof StoredCreditsSchema>["credits"][number];
+
+const creditsFile = (deps: SkillToolDeps, id: string) => join(installDir(deps, id), "credits.json");
+
+async function readCredits(deps: SkillToolDeps, id: string): Promise<StoredCredit[]> {
+  const text = await readTextIfExists(creditsFile(deps, id)).catch(() => null);
+  if (text === null) return [];
+  try {
+    const parsed = StoredCreditsSchema.safeParse(JSON.parse(text));
+    return parsed.success ? parsed.data.credits : [];
+  } catch {
+    return [];
+  }
+}
+
+async function writeCredits(deps: SkillToolDeps, id: string, credits: StoredCredit[]): Promise<void> {
+  await ensurePrivateDir(installDir(deps, id));
+  await writeAtomic(creditsFile(deps, id), `${JSON.stringify({ version: 1, credits: credits.slice(-50) }, null, 2)}\n`, 0o600);
+}
+
+/** Keeps a credit the machine did not spend (a failed or unknown run) for the next run of this skill on this machine. */
+async function keepCredit(deps: SkillToolDeps, target: RunTarget, credit: HeldCredit, payer: string): Promise<void> {
+  const now = (deps.now ?? Date.now)();
+  const others = (await readCredits(deps, target.id)).filter((c) => c.token !== credit.token && Date.parse(c.expiresAt) > now);
+  await writeCredits(deps, target.id, [...others, { skill: target.id, version: target.version, machine: target.machine.address.toLowerCase(), payer: payer.toLowerCase(), token: credit.token, expiresAt: credit.expiresAt }]).catch(() => undefined);
+}
+
+/**
+ * The credit for this run: one kept from an earlier run of the same skill version on the same
+ * machine (taken out of the file), or a new one bought now in x402 (I16 and I11 as any payment:
+ * the machine's verified key as payee, the price registered on Hedera exactly). `credit` is null
+ * when the machine sells none (an older image): the run is then paid per call.
+ */
+async function creditFor(deps: SkillToolDeps, handle: PayerHandle, target: RunTarget, mayReuse: boolean): Promise<{ ok: true; credit: HeldCredit | null } | { ok: false; failure: ToolResult }> {
+  const now = (deps.now ?? Date.now)();
+  const machine = target.machine.address.toLowerCase();
+  if (mayReuse) {
+    const stored = await readCredits(deps, target.id);
+    const usable = stored.find((c) => c.version === target.version && c.machine === machine && c.payer === handle.address.toLowerCase() && Date.parse(c.expiresAt) > now + 60_000);
+    // taken out before use: a run never spends a kept credit twice
+    const rest = stored.filter((c) => c !== usable && Date.parse(c.expiresAt) > now);
+    if (rest.length !== stored.length) await writeCredits(deps, target.id, rest).catch(() => undefined);
+    const id = usable === undefined ? null : creditPackId(usable.token);
+    if (usable !== undefined && id !== null) return { ok: true, credit: { token: usable.token, id, expiresAt: usable.expiresAt, purchase: null, stored: true } };
+  }
+  let paid: Awaited<ReturnType<PayerHandle["payer"]["fetchPaying"]>>;
+  try {
+    paid = await handle.payer.fetchPaying(
+      `${target.machineUrl}${SKILL_CREDIT_PATH}`,
+      { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ skill: target.id, version: target.version }), signal: AbortSignal.timeout(CREDIT_PURCHASE_TIMEOUT_MS) },
+      { role: target.role, agentId: target.machine.agentId, payee: target.machine.address, exactAmount: target.price },
+    );
+  } catch (error) {
+    if (error instanceof PaymentRefusedError) return { ok: false, failure: failure(error.code, error.message) };
+    return { ok: false, failure: failure("machine-unreachable", `the skill's machine did not sell its credit: ${error instanceof Error ? networkText(error.message) : "network error"}`) };
+  }
+  // an older machine image sells no credit: pay per call, as before
+  if ((paid.response.status === 404 || paid.response.status === 405) && paid.payment === null) return { ok: true, credit: null };
+  if (paid.response.status !== 200) {
+    if (paid.payment) await handle.payer.releaseUnsettled(paid.payment);
+    return { ok: false, failure: failure("machine-error", `the skill's machine did not sell its credit (HTTP ${paid.response.status})`) };
+  }
+  const bought = SkillCreditAnswerSchema.safeParse(await paid.response.json().catch(() => null));
+  const fields = bought.success ? CreditFieldsSchema.safeParse(decodeTokenFields(bought.data.token)) : null;
+  const paidFor = paid.payment === null ? "" : ` (paid ${formatUsdc(paid.payment.amount)} USDC${paid.payment.transactionId ? `, ${paid.payment.transactionId}` : ""})`;
+  if (!bought.success || fields === null || !fields.success) return { ok: false, failure: failure("machine-error", `the skill's machine sold a credit this client cannot read${paidFor}`) };
+  const f = fields.data;
+  if (
+    bought.data.payer.toLowerCase() !== handle.address.toLowerCase() ||
+    f.payer.toLowerCase() !== handle.address.toLowerCase() ||
+    f.machine.toLowerCase() !== machine ||
+    f.skill !== target.id ||
+    f.version !== target.version ||
+    BigInt(f.price) !== target.price
+  ) {
+    return { ok: false, failure: failure("machine-error", `the skill's machine sold a credit for another payer, machine, skill or price${paidFor}`) };
+  }
+  return { ok: true, credit: { token: bought.data.token, id: f.id, expiresAt: bought.data.expiresAt, purchase: paid.payment, stored: false } };
+}
+
+function decodeTokenFields(token: string): unknown {
+  const dot = token.lastIndexOf(".");
+  if (dot <= 0) return null;
+  try {
+    return JSON.parse(Buffer.from(token.slice(0, dot), "base64url").toString("utf8"));
+  } catch {
+    return null;
+  }
+}
+
+type SentRun =
+  | { ok: true; inner: InnerResponse; message: SealedMessage; paid: { payment: PaymentRecord | null } }
+  | { ok: false; failure: ToolResult; creditRefused: boolean; keepCredit: boolean };
+
+/**
+ * Sends one sealed `/run` and opens its answer. With a credit: a plain POST (nothing more is
+ * paid), sent again once with the very same bytes after a network error (the machine keeps a
+ * charged answer a few minutes for exactly those bytes: an answer lost on the way is never paid
+ * twice). Without: x402 per call, as before. Either way, a 200 whose body breaks off during the
+ * download is asked once more with the same bytes and no payment (the kept answer).
+ */
+async function sendRun(deps: SkillToolDeps, handle: PayerHandle, target: RunTarget, message: SealedMessage, credit: HeldCredit | null): Promise<SentRun> {
+  const url = `${target.machineUrl}${SEALED_PATH}`;
+  const timeoutMs = deps.skillRunTimeoutMs ?? skillRunWaitMs(message.sealed.message.length);
+  const deadline = new AbortController();
+  let timer = setTimeout(() => deadline.abort(), timeoutMs);
+  const lost = (f: ToolResult): SentRun => ({ ok: false, failure: f, creditRefused: false, keepCredit: true });
+  try {
+    let paid: { response: Response; payment: PaymentRecord | null };
+    if (credit !== null) {
+      const post = () => deps.fetch(url, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: message.sealed.message as Uint8Array<ArrayBuffer>, signal: deadline.signal });
+      let response: Response;
+      try {
+        response = await post();
+      } catch (error) {
+        if (deadline.signal.aborted) return lost(failure("machine-timeout", `the skill's machine did not answer within ${Math.round(timeoutMs / 1000)} s`));
+        try {
+          response = await post();
+        } catch {
+          if (deadline.signal.aborted) return lost(failure("machine-timeout", `the skill's machine did not answer within ${Math.round(timeoutMs / 1000)} s`));
+          return lost(failure("machine-unreachable", `the skill's machine did not answer: ${error instanceof Error ? networkText(error.message) : "network error"}`));
+        }
+      }
+      if (response.status === 402) {
+        const reason = networkText(response.headers.get("x-credit-refused") ?? "refused");
+        return { ok: false, failure: failure("credit-refused", `the skill's machine refused the prepaid credit (${reason}); nothing more was paid`), creditRefused: true, keepCredit: false };
+      }
+      paid = { response, payment: credit.purchase };
+    } else {
+      try {
+        paid = await handle.payer.fetchPaying(url, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: message.sealed.message, signal: deadline.signal }, {
+          role: target.role,
+          agentId: target.machine.agentId,
+          payee: target.machine.address,
+          exactAmount: target.price,
+        });
+      } catch (error) {
+        if (error instanceof PaymentRefusedError) return lost(failure(error.code, deadline.signal.aborted ? `${error.message} (no answer within ${Math.round(timeoutMs / 1000)} s)` : error.message));
+        if (deadline.signal.aborted) return lost(failure("machine-timeout", `the skill's machine did not answer within ${Math.round(timeoutMs / 1000)} s`));
+        return lost(failure("machine-unreachable", `the skill's machine did not answer: ${error instanceof Error ? networkText(error.message) : "network error"}`));
+      }
+    }
+    if (paid.response.status !== 200) {
+      if (credit === null && paid.payment) await handle.payer.releaseUnsettled(paid.payment);
+      return lost(failure("machine-error", `the skill's machine answered HTTP ${paid.response.status}`));
+    }
+    // The headers are in: a 200 answer is already charged. Its download gets its own time (its
+    // size at the least pace), never what is left of the wait for the work: a promo cut halfway
+    // would be paid for and lost.
+    clearTimeout(timer);
+    const declared = Number(paid.response.headers.get("content-length"));
+    const allowance = () => deps.skillRunTimeoutMs ?? transferAllowanceMs(Number.isSafeInteger(declared) && declared > 0 ? declared : UNKNOWN_ANSWER_BYTES);
+    timer = setTimeout(() => deadline.abort(), allowance());
+    let bytes: Uint8Array;
+    try {
+      bytes = new Uint8Array(await paid.response.arrayBuffer());
+    } catch {
+      if (deadline.signal.aborted) return lost(failure("machine-timeout", "the skill's answer did not finish downloading in time (it may have been charged: check the payer's transfers on HashScan)"));
+      // The line broke during the download of a charged answer: the machine keeps it a few minutes
+      // for exactly these sealed bytes, so they are sent once more, with nothing more paid (a 402
+      // means it is no longer kept: nothing is paid again).
+      clearTimeout(timer);
+      timer = setTimeout(() => deadline.abort(), allowance());
+      const kept = await deps
+        .fetch(url, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: message.sealed.message as Uint8Array<ArrayBuffer>, signal: deadline.signal })
+        .then(async (response) => (response.status === 200 ? new Uint8Array(await response.arrayBuffer()) : null))
+        .catch(() => null);
+      if (kept === null) return lost(failure("machine-error", "the skill's answer broke off on the way and could not be fetched again (it was charged: check the payer's transfers on HashScan)"));
+      bytes = kept;
+    }
+    try {
+      const inner = await openInner(message, bytes);
+      return { ok: true, inner, message, paid: { payment: paid.payment } };
+    } catch (error) {
+      return lost(failure("machine-error", error instanceof Error ? error.message : "the answer cannot be read"));
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function skillRun(deps: SkillToolDeps, input: SkillRunInput): Promise<ToolResult> {
   const id = SkillIdSchema.safeParse(input.id);
   if (!id.success) return failure("invalid-input", "id must be a skill id like video-cut");
@@ -484,52 +696,51 @@ export async function skillRun(deps: SkillToolDeps, input: SkillRunInput): Promi
     return failure("wallet", error instanceof Error ? error.message : String(error));
   }
   const body = { skill: id.data, version: record.version, inputs };
-  // A salt only we know (R4-2, docs/security-review.md): the receipt's requestHash is published in
-  // full by skill_rate, and without it anyone could confirm a guess of the files we sent.
-  const message = await sealInner(machine.hpkePublicKey, { v: 1, method: "POST", path: "/run", headers: { [REQUEST_SALT_HEADER]: `0x${randomBytes(32).toString("hex")}` }, body });
-  await deps.leaks.recordEncrypted(machine, message.plaintext.length);
-  let paid;
-  const timeoutMs = deps.skillRunTimeoutMs ?? skillRunWaitMs(message.sealed.message.length);
-  const deadline = new AbortController();
-  let timer = setTimeout(() => deadline.abort(), timeoutMs);
-  let inner;
-  try {
-    try {
-      paid = await handle.payer.fetchPaying(
-        `${machineUrl}${SEALED_PATH}`,
-        { method: "POST", headers: { "content-type": "application/octet-stream" }, body: message.sealed.message, signal: deadline.signal },
-        { role, agentId: machine.agentId, payee: machine.address, exactAmount: skill.price },
-      );
-    } catch (error) {
-      if (error instanceof PaymentRefusedError) return failure(error.code, deadline.signal.aborted ? `${error.message} (no answer within ${Math.round(timeoutMs / 1000)} s)` : error.message);
-      if (deadline.signal.aborted) return failure("machine-timeout", `the skill's machine did not answer within ${Math.round(timeoutMs / 1000)} s`);
-      return failure("machine-unreachable", `the skill's machine did not answer: ${error instanceof Error ? networkText(error.message) : "network error"}`);
-    }
-    if (paid.response.status !== 200) {
-      if (paid.payment) await handle.payer.releaseUnsettled(paid.payment);
-      return failure("machine-error", `the skill's machine answered HTTP ${paid.response.status}`);
-    }
-    // The headers are in: a 200 answer is already settled. Its download gets its own time (its
-    // size at the least pace), never what is left of the wait for the work: a promo cut halfway
-    // would be paid for and lost.
-    clearTimeout(timer);
-    const declared = Number(paid.response.headers.get("content-length"));
-    timer = setTimeout(() => deadline.abort(), deps.skillRunTimeoutMs ?? transferAllowanceMs(Number.isSafeInteger(declared) && declared > 0 ? declared : UNKNOWN_ANSWER_BYTES));
-    try {
-      inner = await openInner(message, new Uint8Array(await paid.response.arrayBuffer()));
-    } catch (error) {
-      if (deadline.signal.aborted) return failure("machine-timeout", "the skill's answer did not finish downloading in time (it may have been charged: check the payer's transfers on HashScan)");
-      return failure("machine-error", error instanceof Error ? error.message : "the answer cannot be read");
-    }
-  } finally {
-    clearTimeout(timer);
+  const target: RunTarget = { id: id.data, version: record.version, machineUrl, machine, role, price: skill.price };
+  // The prepaid credit first (enclave/skill-base/src/credit.ts): one call bought in x402 before the
+  // upload, so the run is not bound by one transfer's validity window (≈ 97 s of work; video-cut's
+  // worst case is 232 s). Same price, same receipt; a machine that sells none is paid per call.
+  let credit: HeldCredit | null = null;
+  if (handle.signMessage !== undefined) {
+    const got = await creditFor(deps, handle, target, true);
+    if (!got.ok) return got.failure;
+    credit = got.credit;
   }
+  let sent: Awaited<ReturnType<typeof sendRun>>;
+  for (;;) {
+    const headers: Record<string, string> = { [REQUEST_SALT_HEADER]: `0x${randomBytes(32).toString("hex")}` };
+    if (credit !== null) {
+      headers[CREDIT_TOKEN_HEADER] = credit.token;
+      headers[CREDIT_PROOF_HEADER] = await handle.signMessage!(creditProofMessage(credit.id, body));
+    }
+    // A salt only we know (R4-2, docs/security-review.md): the receipt's requestHash is published in
+    // full by skill_rate, and without it anyone could confirm a guess of the files we sent.
+    const message = await sealInner(machine.hpkePublicKey, { v: 1, method: "POST", path: "/run", headers, body });
+    await deps.leaks.recordEncrypted(machine, message.plaintext.length);
+    sent = await sendRun(deps, handle, target, message, credit);
+    // a credit kept from an earlier run that the machine no longer knows (restarted, expired, spent): buy one, once
+    if (!sent.ok && sent.creditRefused && credit !== null && credit.stored) {
+      const got = await creditFor(deps, handle, target, false);
+      if (!got.ok) return got.failure;
+      credit = got.credit;
+      if (credit !== null) continue;
+    }
+    break;
+  }
+  if (!sent.ok) {
+    // not spent (refused before the work, failed, or unknown: then a retry tells, the machine refuses a spent one)
+    if (credit !== null && sent.keepCredit) await keepCredit(deps, target, credit, handle.address);
+    return sent.failure;
+  }
+  const { inner, message, paid } = sent;
   const receipt = await checkReceipt(inner.receipt, { signer: machine.address, role, payer: handle.address, skillVersion: record.version, sent: message, sentBody: body });
   if (receipt.ok) await deps.receipts.append(receipt.signed);
   if (inner.status !== 200) {
-    // An error answer is not settled by the machine: the reservation goes back to today's caps.
+    // An error answer is not settled by the machine: the reservation goes back to today's caps,
+    // and a credit is given back by the machine (kept here for the next run).
     if (paid.payment && !receipt.ok) await handle.payer.releaseUnsettled(paid.payment);
-    return failure("skill-failed", `the skill answered status ${inner.status}; nothing was written`);
+    if (credit !== null && inner.receipt === null) await keepCredit(deps, target, credit, handle.address);
+    return failure("skill-failed", `the skill answered status ${inner.status}; nothing was written${credit !== null && inner.receipt === null ? " (its prepaid credit is kept for the next run)" : ""}`);
   }
   const outputs = RunOutputSchema.safeParse(inner.body);
   if (!outputs.success) return failure("skill-failed", "the skill's outputs are malformed; nothing was written");
@@ -557,6 +768,8 @@ export async function skillRun(deps: SkillToolDeps, input: SkillRunInput): Promi
           amount: formatUsdc(paid.payment.amount, { minFractionDigits: 2 }),
           transactionId: paid.payment.transactionId,
           link: paid.payment.transactionId ? hashscanTransactionUrl(paid.payment.transactionId) : null,
+          // `credit`: bought before the run (its transaction is the purchase), `per-call`: settled after it
+          via: credit !== null ? "credit" : "per-call",
         }
       : null,
     receipt: receipt.ok ? { hash: receipt.receiptHash, checked: true } : { hash: null, checked: false, problem: receipt.reason },

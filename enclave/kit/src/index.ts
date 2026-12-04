@@ -15,6 +15,8 @@ export * from "./attestation/dstack.ts";
 export * from "./attestation/mock.ts";
 export * from "./ids.ts";
 export * from "./sealed.ts";
+export * from "./answerCache.ts";
+export * from "./unpaid.ts";
 export * from "./body.ts";
 export * from "./x402.ts";
 export * from "./receipts.ts";

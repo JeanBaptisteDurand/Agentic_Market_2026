@@ -53,7 +53,7 @@ is also accepted on chain.
 | `skillVersion` | `string` | `1.0.0`, or `""` | the version of the skill that served the call; `""` for `inference` |
 | `payer` | `address` | lowercase address | the payer; `ReceiptVotes` requires `payer == msg.sender` |
 | `amount` | `uint256` | base units string, above 0 | what the call cost, Circle USDC base units |
-| `payment` | `string` | `0.0.x-seconds-nanos`, `credit:<pack id>-<units>u` (or the older `credit:<id>`) or `session:<id>` | the x402 settlement transaction, or the credit pack and the units this call took (price by size, `enclave-api.md`), or the session id |
+| `payment` | `string` | `0.0.x-seconds-nanos`, `credit:<pack id>-<units>u` (or the older `credit:<id>`) or `session:<id>` | the x402 settlement transaction (for a skill call paid by its one-call prepaid credit: the settlement that bought that credit, `enclave-api.md` "Prepaid skill credit"), or the gateway's credit pack and the units this call took (price by size, `enclave-api.md`), or the session id |
 | `requestHash` | `bytes32` | 32 bytes | sha256 of the request body, in clear (before HPKE): `hashBody` |
 | `responseHash` | `bytes32` | 32 bytes | sha256 of the response body, in clear |
 | `gpuCheckHash` | `bytes32` | 32 bytes | gateway: hash of the GPU verification used; skills: 32 zero bytes |
@@ -155,7 +155,13 @@ It travels as canonical JSON (sorted keys, no spaces: `signedReceiptToJson`), on
   `revoked` still votes (it stands on a real payment).
 - **The machine** (lane A, E): one receipt per paid call, one ledger line per receipt
   (`ledgerLineFromReceipt`); for a call served from a credit pack, the line's `txId` is the
-  transaction that bought the pack.
+  transaction that bought the pack (for a skill's one-call credit, it is also the receipt's
+  `payment`). A charged answer given again to the same sealed bytes (`enclave-api.md`, "A charged
+  answer lost on the way") is the same receipt, not a new one: no second line.
+- **The indexer** (`services/api`): counts a revenue line only once the mirror node shows its
+  `txId` succeeded, credited the machine's account and debited the line's payer (`counterparty`)
+  with it, the lines naming one transaction taken in their order on the topic (the settlement
+  audit, `services/api/README.md`).
 
 **A vote publishes the whole receipt** (`ReceiptVotes.vote` takes it as calldata), so both hashes
 must cover a value the other side cannot know (red team R4-1 and R4-2, `docs/security-review.md`):

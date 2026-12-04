@@ -65,7 +65,8 @@ export async function createSkillMachineFromEnv(env: MachineEnv, skillEnv: Skill
       identity: {
         name: `${skill.manifest.name} (sealed skill)`,
         description: `${skill.manifest.summary} Runs in a sealed machine verified on Hedera; its worker has no network access.`,
-        services: publicUrl ? [{ name: "x402-sealed", endpoint: `${publicUrl}/sealed/v1` }, { name: "tee-attestation", endpoint: `${publicUrl}/attestation` }] : [],
+        // `x402`: the prepaid credit of one call (src/credit.ts), which a long call is paid by
+        services: publicUrl ? [{ name: "x402", endpoint: `${publicUrl}/v1/credits` }, { name: "x402-sealed", endpoint: `${publicUrl}/sealed/v1` }, { name: "tee-attestation", endpoint: `${publicUrl}/attestation` }] : [],
       },
       // one call in flight per payer (spec S5 § 3)
       maxInFlightPerPayer: 1,

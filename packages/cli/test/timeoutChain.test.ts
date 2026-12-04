@@ -24,8 +24,9 @@ import { describe, expect, it } from "vitest";
 import { GATE_STEPS_MS, PLAN_BUDGET_MS, workBudgetMs } from "../../../enclave/skill-base/src/budget.ts";
 import { GateConfigSchema, type GateConfig } from "../../../enclave/skill-base/src/config.ts";
 import { DEFAULT_GRACE_MS } from "../../../enclave/skill-base/src/worker.ts";
+import { SKILL_CREDIT_PATH as GATE_CREDIT_PATH } from "../../../enclave/skill-base/src/credit.ts";
 import { LIMITS as VIDEO_CUT_LIMITS } from "../../../skills/video-cut/src/limits.ts";
-import { SKILL_RUN_TIMEOUT_MS, skillRunWaitMs, transferAllowanceMs } from "../src/mcp/skills.ts";
+import { SKILL_CREDIT_PATH, SKILL_RUN_TIMEOUT_MS, skillRunWaitMs, transferAllowanceMs } from "../src/mcp/skills.ts";
 
 const repo = path.resolve(import.meta.dirname, "../../..");
 
@@ -85,14 +86,19 @@ describe("the time limits of a paid skill call, inside out, on the real configs"
     expect(DEFAULT_REQUEST_TIMEOUT_MS).toBeLessThan(SKILL_RUN_TIMEOUT_MS);
   });
 
-  it("the payment's window on Hedera: the kit stops the work in time to settle; a skill whose worst case is longer is listed here (a known gap)", () => {
+  it("the payment's window on Hedera: the skills whose worst case passes it are known, and paid with the prepaid credit every gate sells", () => {
     expect(windowMs).toBe(112_000);
+    // video-cut's worst case (≈ 232 s) cannot be paid by one x402 transfer (the kit would cut such a
+    // call at the window: 504, not charged). skill_run buys the machine's one-call credit first
+    // (`POST /v1/credits`, settled at once: it does no work), so the run itself has the skill's
+    // whole request limit (docs/contracts/enclave-api.md, "Prepaid skill credit"). Closed on 4/12 (polish5's request 1).
     const overWindow = skills.filter(({ config }) => workBudgetMs(config) > usableWindowMs).map((s) => s.id);
-    // video-cut's worst case (≈ 232 s) cannot be paid by one x402 transfer: the kit cuts such a
-    // call at the window (504, not charged). Closing the gap needs a prepaid credit for skills or a
-    // longer-lived payment (docs/ai/journal/2026-12-04-polish5.md, request 1). A new skill over
-    // the window must be added here on purpose.
     expect(overWindow).toEqual(["video-cut"]);
+    // every gate registers the credit route (enclave/skill-base/src/gate.ts), and skill_run buys
+    // one before every run when the machine sells it (packages/cli/test/skillCredit.test.ts, which
+    // also covers an older machine without the route: paid per call). skill_run buys at the path
+    // every gate sells at
+    expect(SKILL_CREDIT_PATH).toBe(GATE_CREDIT_PATH);
   });
 
   it("our edge (ops/vps) is not on a skill call's path and sets no time limit that a long call could meet", () => {

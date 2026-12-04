@@ -180,7 +180,7 @@ describe("x402 on a sealed call", () => {
     expect(revenue).toMatchObject({ kind: "revenue", amount: "15000", asset: "USDC", counterparty: "0.0.8001", txId: "0.0.7000-1796900001-000000042", receiptHash: receiptHash(inner.receipt!.receipt) });
   });
 
-  it("lets the client retry the same sealed bytes with its payment after a 402, but never a third time", async () => {
+  it("lets the client retry the same sealed bytes with its payment after a 402, and a third time only gets the same answer, never a new charge", async () => {
     const { calls, routes } = echoRoutes();
     const t = await machineWith(routes);
     await t.boot();
@@ -190,9 +190,15 @@ describe("x402 on a sealed call", () => {
     const { header } = payFor(required);
     const paid = await post(t.machine, sealed.message, { "payment-signature": header });
     expect(paid.status).toBe(200);
-    expect((await sealed.openResponse(new Uint8Array(await paid.arrayBuffer()))).receipt).not.toBeNull();
-    // a copy of the paid request, with or without the payment: refused, and nothing is charged again
-    expect((await post(t.machine, sealed.message, { "payment-signature": header })).status).toBe(400);
+    const answer = new Uint8Array(await paid.arrayBuffer());
+    expect((await sealed.openResponse(answer)).receipt).not.toBeNull();
+    // a copy of the paid request, with or without the payment: the same sealed answer (only its
+    // sender can open it), nothing run nor charged again (red team goal 5, remains 3)
+    for (const headers of [{ "payment-signature": header }, {}] as Array<Record<string, string>>) {
+      const again = await post(t.machine, sealed.message, headers);
+      expect(again.status).toBe(200);
+      expect(new Uint8Array(await again.arrayBuffer())).toEqual(answer);
+    }
     expect(calls.paid).toBe(1);
     expect(t.facilitator.settled).toHaveLength(1);
   });
