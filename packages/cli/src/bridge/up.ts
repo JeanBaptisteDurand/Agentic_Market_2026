@@ -1,6 +1,8 @@
 /**
  * `<name> up`: builds the bridge from the config folder and serves it on 127.0.0.1 only,
  * with a fixed status line in the terminal ("Sent in clear to unverified machines: 0 B · …").
+ * It creates the local token if `init` has not (0600 `bridge-token`), reads it once, and requires
+ * it on every route (`auth.ts`); the token is never printed.
  */
 import { BRAND, type BridgeStatus } from "@am/sdk";
 import { serve } from "@hono/node-server";
@@ -11,10 +13,9 @@ import { configPath, type ResolvedConfig } from "../config.ts";
 import { createLeakCounter, createReceiptStore, formatBytes, type LeakTotals } from "../ledger.ts";
 import { createInitWalletSigner, createX402Payer } from "../payments.ts";
 import { createFileSpendGuard } from "../spend.ts";
-import { loadInitWallet, readBridgeToken } from "../wallets.ts";
+import { ensureBridgeToken, loadInitWallet, readBridgeToken } from "../wallets.ts";
 import { createBridgeApp } from "./app.ts";
 import { createGatewayClient, describeGateway, type GatewayClient, type PayerHandle } from "./gateway.ts";
-import { bridgeProof } from "./proof.ts";
 import { buildStatus, statusLine } from "./status.ts";
 
 export type BridgeOverrides = {
@@ -48,8 +49,8 @@ function leaksHtml(status: BridgeStatus, leaks: LeakTotals): string {
 </body></html>`;
 }
 
-/** The bridge, wired to the config folder (and to fakes in tests). */
-export function createBridgeRuntime(config: ResolvedConfig, overrides: BridgeOverrides = {}): BridgeRuntime {
+/** The bridge, wired to the config folder (and to fakes in tests). `localToken`: the token every route requires. */
+export function createBridgeRuntime(config: ResolvedConfig, overrides: BridgeOverrides & { localToken: string }): BridgeRuntime {
   const fetchFn = overrides.fetch ?? globalThis.fetch;
   const now = overrides.now ?? (() => Date.now());
   const chain = overrides.reads ? null : chainReadsFromConfig(config);
@@ -99,11 +100,7 @@ export function createBridgeRuntime(config: ResolvedConfig, overrides: BridgeOve
     gateway,
     status,
     leaksPage: async () => leaksHtml(await status(), await leaks.read()),
-    // Read at each check: `init` may create the token after the bridge started.
-    prove: async (nonce) => {
-      const token = await readBridgeToken(config.configDir);
-      return token === null ? null : bridgeProof(token, nonce);
-    },
+    localToken: overrides.localToken,
   });
   return { app, gateway, status };
 }
@@ -134,12 +131,26 @@ export async function startBridge(
     s.once("error", reject);
   });
   const port = (server.address() as AddressInfo).port;
-  const runtime = createBridgeRuntime({ ...config, bridgePort: port }, options);
+  // The local token: created here when `init` has not run yet (init keeps an existing one), read once.
+  let localToken: string | null;
+  try {
+    await ensureBridgeToken(config.configDir);
+    localToken = await readBridgeToken(config.configDir);
+  } catch (error) {
+    server.close();
+    throw error;
+  }
+  if (localToken === null) {
+    server.close();
+    throw new Error(`${configPath(config.configDir, "bridgeToken")} is not a valid local token: delete it, then run "${BRAND.name} init" again`);
+  }
+  const runtime = createBridgeRuntime({ ...config, bridgePort: port }, { ...options, localToken });
   app = runtime.app;
   const url = `http://127.0.0.1:${port}`;
 
   log(`${BRAND.displayName} bridge on ${url} (127.0.0.1 only)`);
   log(`  OpenAI:    ${url}/v1   ·   Anthropic: ${url}   ·   status: ${url}/local/status`);
+  log(`  Every request needs the local token (${configPath(config.configDir, "bridgeToken")}): "${BRAND.name} claude" and OpenCode's config send it`);
   try {
     await runtime.gateway.ensureVerified();
   } catch {

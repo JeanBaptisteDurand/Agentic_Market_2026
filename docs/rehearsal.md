@@ -14,6 +14,8 @@ timed; the first AI turn lost to the relay's lag (an hour late at the default ca
 **Real clients** (§ 6, lane `clients`): Claude Code 2.1.335, OpenCode 1.19.6 and OpenCode 2.4.4 ran end to end through
 the bridge (one shot, second turn, tool round trip, streamed): 16 calls, 16 verified receipts, 0 B in clear; no fix
 needed in the bridge or `init`; the MCP command `init` wrote named an npm package that does not exist yet (C1; since red team goal 8 it is this CLI by its absolute path).
+**Run again with the bridge's local token required** (§ 6.5, lane `hardlocal`): the three clients (Claude Code 2.1.336 this
+time) still work, OpenCode reading the token from its 0600 file through `{file:…}`; a call without the token gets 401.
 
 **Second run** (§ 5, lane `rehearsal2`): the gateway, the bridge, the AI decisions, the data seller and the real
 skill workers, 162 steps, none failed; ten more bugs and findings (B11 to B20), two fixed in the product (B12, B20).
@@ -535,6 +537,33 @@ those of § 5.4). "outside requests" are what the refusing proxy saw during that
 | count_tokens: did a client call POST /v1/messages/count_tokens (answered by the bridge itself, never sent)? | ok | 0 call(s) |
 | cleanup: no client process left (each client's process group, then by path), every temporary folder (HOMEs, config folders, tools) removed | ok | 15 process group(s) started, 0 with a process left; 0 process(es) left by path; folder removed |
 | the real client folders (OpenCode's data, cache, state and config; the coding assistant's project entry for the work folder and its extension folder), stat before and after the run: nothing created, removed or modified | ok | 45 paths watched (3 absent), none changed |
+
+### 6.5 Run again with the bridge's local token required (4/12, lane `hardlocal`)
+
+Since red team goal 1's T1 ([`security-review.md`](security-review.md)), every route of the bridge requires its
+local token, and `init` gives it to OpenCode as `{file:<config folder>/bridge-token}` (1.x `options.apiKey`, 2.x
+`settings.apiKey`). The clients flow ran again, unchanged but for three checks (`ops/rehearsal/src/clients.ts`): 18
+calls of another local process without the token or with a wrong one (every route; no token, a wrong Bearer, a
+wrong `x-api-key`); the key `init` wrote is the file reference; the token is in no client's output, in no
+opencode.json and in none of the bridge's lines.
+
+**Result** (4/12/2026, 14:16 to 14:17 Paris, `node ops/rehearsal/src/run.ts flows clients` after `setup`; 61 steps,
+none failed, 26 of them the clients'):
+
+| What | Read back |
+|---|---|
+| without the token or with a wrong one | 18 calls, all 401; the gateway's sealed requests unchanged (0); with the token, `GET /v1/models` 200 |
+| Claude Code 2.1.336 through `sealcell claude` (one shot, `--resume`, tool round trip) | each "Hello from the local rehearsal's model stand-in." / "The note says REHEARSAL-CLAUDE-4242."; the launcher's `GET /local/status` now answers **401 with the proof** (the token is sent only after it), then `GET /v1/models` 200 and `POST /v1/messages` 200 SSE with the token |
+| OpenCode 1.19.6 (npm), configured by `init` | `provider.sealcell.options.apiKey` = `{file:<config folder>/bridge-token}`; one shot, `--continue` and the read tool, all `POST /v1/chat/completions` 200 SSE: OpenCode 1 resolved the reference and sent the token |
+| OpenCode 2.4.4 (its release, SHA-256 checked), configured by `init` | `providers.sealcell.settings.apiKey` = the same reference; one shot, `--session` and the read tool, all 200 SSE |
+| receipts and leak counter | 16 receipts, all signed by the admitted gateway key; 0 B in clear to an unverified machine, 342 828 B encrypted; 0.30 USDC spent |
+| the token stays local | 31 texts read (27 client outputs and config files, 4 bridge lines): the token in 0 |
+| isolation | no `npx` call (C1); 15 process groups, none left; the 45 watched paths of the real client folders unchanged |
+
+The local network was stopped after the run (`ops/rehearsal/local-node.sh stop`; the 29 other containers of the machine
+running before and after, no `hedera-*` network left) and `run.ts clean` removed this run's chain-298 broadcasts.
+One thing of the tool, not of the product: its first `start` of the day printed "TERMINATED due to docker's
+misconfiguration" yet exited 0, so `local-node.sh` did not retry; the next `start` worked (B18).
 
 ## 7. The runbook, command by command (4/12, lane `rehearsal3`)
 

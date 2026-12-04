@@ -6,6 +6,12 @@
  *   and `mcp.<name> = { type: "local", command, enabled, environment }`.
  * OpenCode 1 is never pointed at a file in the 2.x shape (VERIFIED, migrate-v1).
  *
+ * The bridge's local token goes in the provider's key, **as a reference to the 0600 file**, never as
+ * its value: `{file:<absolute path of bridge-token>}`, in `options.apiKey` (1.x) and `settings.apiKey`
+ * (2.x). Both versions replace `{file:…}` with the file's trimmed contents when they load the config
+ * (VERIFIED in the shipped code of 1.19.6 and 2.4.4, docs/ai/journal/2026-12-04-hardlocal.md), and the
+ * OpenAI-compatible provider sends it as `authorization: Bearer`. So opencode.json holds no secret.
+ *
  * Only our own entries change. A changed file is backed up first; a re-run that changes
  * nothing writes nothing (no new backup). A `.jsonc` file is never rewritten (its comments
  * would be lost): the snippet to add is printed instead.
@@ -25,6 +31,8 @@ export function formatFor(version: Version): OpenCodeFormat {
 
 export type OpenCodeEntries = {
   bridgeBaseUrl: string;
+  /** The provider's key: `{file:<path>}` of the bridge's 0600 token file (`tokenFileReference`), never the token; null when the path cannot be referenced. */
+  apiKey: string | null;
   /** Extra environment for the MCP server (the config folder, when it is not the default one). */
   mcpEnvironment: Record<string, string>;
   /** The MCP server command (`mcpCommand.ts`): this CLI by absolute paths, never an npm name we do not own. */
@@ -33,12 +41,26 @@ export type OpenCodeEntries = {
 
 const models = () => Object.fromEntries(soldModels().map((m) => [m.id, { name: m.name }]));
 
+/**
+ * OpenCode's reference to the token file. OpenCode finds references with `/\{file:[^}]+\}/` in the raw
+ * text, before JSON parsing: a path with `}`, a quote, a backslash or a control character would not
+ * survive that, so it is refused (null) and `init` asks for the snippet to be added by hand.
+ */
+export function tokenFileReference(path: string): string | null {
+  if (!path.startsWith("/") || /[}"\\\u0000-\u001f\u007f]/.test(path)) return null;
+  return `{file:${path}}`;
+}
+
+/** What the snippet shows when the token's path cannot be referenced (the person writes it by hand). */
+export const TOKEN_REFERENCE_PLACEHOLDER = "{file:<the absolute path of your bridge-token file>}";
+
 export function providerEntry(format: OpenCodeFormat, entries: OpenCodeEntries): Record<string, unknown> {
   const name = `${BRAND.displayName} (sealed machines on Hedera)`;
+  const apiKey = entries.apiKey ?? TOKEN_REFERENCE_PLACEHOLDER;
   if (format === "2.x") {
-    return { name, env: [], package: "@opencode/ai/providers/openai-compatible", settings: { baseURL: entries.bridgeBaseUrl }, models: models() };
+    return { name, env: [], package: "@opencode/ai/providers/openai-compatible", settings: { baseURL: entries.bridgeBaseUrl, apiKey }, models: models() };
   }
-  return { npm: "@ai-sdk/openai-compatible", name, options: { baseURL: entries.bridgeBaseUrl }, models: models() };
+  return { npm: "@ai-sdk/openai-compatible", name, options: { baseURL: entries.bridgeBaseUrl, apiKey }, models: models() };
 }
 
 export function mcpEntry(format: OpenCodeFormat, entries: OpenCodeEntries): Record<string, unknown> {
@@ -97,6 +119,9 @@ export async function planOpenCode(options: { dir: string; format: OpenCodeForma
   const jsonPath = join(options.dir, "opencode.json");
   const jsoncPath = join(options.dir, "opencode.jsonc");
   const snippet = JSON.stringify(applyEntries({}, options.format, options.entries), null, 2);
+  if (options.entries.apiKey === null) {
+    return { action: "manual", path: jsonPath, reason: "the path of the bridge's local token cannot be written as an OpenCode file reference", snippet, format: options.format };
+  }
   const existing = await readTextIfExists(jsonPath);
   if (existing === null && (await readTextIfExists(jsoncPath)) !== null) {
     return { action: "manual", path: jsoncPath, reason: "opencode.jsonc has comments that a rewrite would lose", snippet, format: options.format };

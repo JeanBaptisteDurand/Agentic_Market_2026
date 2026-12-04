@@ -3,9 +3,11 @@
  * fake provider and a fake bridge on 127.0.0.1. The results file is parsed with the site's
  * `MeasurementSchema` (of `@am/sdk`).
  */
+import { createHash } from "node:crypto";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { BRIDGE_NONCE_HEADER, BRIDGE_PROOF_HEADER, bridgeProof } from "@am/cli/bridge-client";
 import { CLAUDE_ENV_CONNECTION_VARIABLES, claudeEnv } from "@am/cli/claude-env";
 import { MeasurementSchema, type BridgeStatus } from "@am/sdk";
 import { afterEach, describe, expect, it } from "vitest";
@@ -31,6 +33,26 @@ import {
 import { allFilesText, fakeKey, fakeUpstream, tempDir } from "./helpers.ts";
 
 const real = realDeps();
+
+/** The bridge's local token in these tests (derived at run time). */
+const BRIDGE_TOKEN = createHash("sha256").update("measurement test: the bridge's local token").digest("hex");
+
+/**
+ * The bridge's `/local/status` as the real bridge answers it: 401 without the local token (with its
+ * proof when a nonce is sent), the status with it. `onStatus` counts the authorized reads.
+ */
+function fakeBridgeStatus(port: number, statusOf: () => BridgeStatus): typeof fetch {
+  return (async (input: string | URL | Request, init?: RequestInit) => {
+    expect(String(input)).toBe(`http://127.0.0.1:${port}/local/status`);
+    const headers = new Headers(init?.headers);
+    if (headers.get("authorization") !== `Bearer ${BRIDGE_TOKEN}`) {
+      const nonce = headers.get(BRIDGE_NONCE_HEADER);
+      const proof = nonce === null ? null : bridgeProof(BRIDGE_TOKEN, nonce);
+      return new Response("{}", { status: 401, headers: { "content-type": "application/json", ...(proof !== null ? { [BRIDGE_PROOF_HEADER]: proof } : {}) } });
+    }
+    return new Response(JSON.stringify(statusOf()), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+}
 const git = async (cwd: string, ...args: string[]) => {
   const r = await real.exec("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args]);
   if (r.code !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
@@ -176,14 +198,13 @@ describe("the runner", () => {
       ...real,
       exec: (command, args, options) => (command === SETTINGS.agent.binary ? Promise.resolve({ code: 0, stdout: `${SETTINGS.agent.version} (Claude Code)\n`, stderr: "" }) : real.exec(command, args, options)),
       spawnAgent: fakeAgent(spawned),
-      fetch: (async (input: string | URL | Request) => {
-        expect(String(input)).toBe(`http://127.0.0.1:${bridgePort}/local/status`);
+      fetch: fakeBridgeStatus(bridgePort, () => {
         statusCalls += 1;
         // each after run: the bridge sealed what the agent sent, nothing in clear
         const n = Math.ceil(statusCalls / 2);
-        const s = statusCalls % 2 === 1 ? status(0, 10_000 * n, 10 * n) : status(0, 10_000 * n + 4321, 10 * n + 3);
-        return new Response(JSON.stringify(s), { status: 200, headers: { "content-type": "application/json" } });
-      }) as typeof fetch,
+        return statusCalls % 2 === 1 ? status(0, 10_000 * n, 10 * n) : status(0, 10_000 * n + 4321, 10 * n + 3);
+      }),
+      bridgeToken: async () => BRIDGE_TOKEN,
       log: (l) => logs.push(l),
       now: () => new Date("2026-12-04T12:00:00.000Z"),
       env: { PATH: process.env.PATH, HOME: process.env.HOME, [SETTINGS.provider.keyEnv]: userKey, UNRELATED_TOKEN: "unrelated" },
@@ -205,9 +226,9 @@ describe("the runner", () => {
     expect(spawned[0]?.env.ANTHROPIC_API_KEY).toBe(userKey);
     expect(spawned[0]?.env.UNRELATED_TOKEN).toBeUndefined();
     expect(spawned[0]?.args).toContain(TASK_A);
-    // after: the user's key never goes to the bridge
-    expect(spawned[2]?.env.ANTHROPIC_API_KEY).toBe("not-used-by-the-bridge");
-    expect(bridge.received.every((r) => r.headers["x-api-key"] === "not-used-by-the-bridge")).toBe(true);
+    // after: the user's key never goes to the bridge; the bridge's local token does (the bridge requires it)
+    expect(spawned[2]?.env.ANTHROPIC_API_KEY).toBe(BRIDGE_TOKEN);
+    expect(bridge.received.every((r) => r.headers["x-api-key"] === BRIDGE_TOKEN)).toBe(true);
     expect(provider.received.every((r) => r.headers["x-api-key"] === userKey)).toBe(true);
 
     // the after run is set up as the product's launcher sets it: every model slot is the sealed model
@@ -257,9 +278,12 @@ describe("the runner", () => {
     const published = await readFile(out, "utf8");
     for (const text of [...outputs, published]) {
       expect(text).not.toContain(userKey);
+      expect(text).not.toContain(BRIDGE_TOKEN);
       for (const s of fixtureSecrets()) expect(text).not.toContain(s.value);
     }
     expect(await allFilesText(work)).not.toContain(userKey);
+    expect(await allFilesText(work)).not.toContain(BRIDGE_TOKEN);
+    expect(logs.join("\n")).not.toContain(BRIDGE_TOKEN);
   });
 
   it("redoes a crashed run once only, says it in the results, and never publishes the first attempt's analysis", async () => {
@@ -273,7 +297,8 @@ describe("the runner", () => {
       ...real,
       exec: (command, args, options) => (command === SETTINGS.agent.binary ? Promise.resolve({ code: 0, stdout: `${SETTINGS.agent.version} (Claude Code)\n`, stderr: "" }) : real.exec(command, args, options)),
       spawnAgent: fakeAgent(spawned, [1, 0, 0]), // the first before run crashes
-      fetch: (async () => new Response(JSON.stringify(status(0, 0, 0)), { status: 200, headers: { "content-type": "application/json" } })) as typeof fetch,
+      fetch: fakeBridgeStatus(bridgePort, () => status(0, 0, 0)),
+      bridgeToken: async () => BRIDGE_TOKEN,
       log: () => {},
       now: (() => {
         let t = Date.parse("2026-12-04T12:00:00.000Z");
@@ -313,5 +338,21 @@ describe("the runner", () => {
     const oldAgent: RunnerDeps = { ...base, env: { ANTHROPIC_API_KEY: "k" }, exec: (c, a, o) => (c === "claude" ? Promise.resolve({ code: 0, stdout: "2.0.1 (Claude Code)", stderr: "" }) : real.exec(c, a, o)) };
     await expect(runBefore(FIXTURE_NAME, { work, repos: [fixtureSpec], model: "m" }, oldAgent)).rejects.toThrow(/frozen version/);
     await expect(publish({ work, repos: [fixtureSpec], out: join(work, "r.json") }, base)).rejects.toThrow(/a run is missing/);
+  });
+
+  it("the after run sends the bridge's local token only to a process that proves it is the bridge, and refuses without a token", async () => {
+    const work = await tempDir("after-token");
+    const base: RunnerDeps = { ...real, log: () => {}, findGitleaks: async () => null, env: {} };
+    await prepare({ work, repos: [fixtureSpec] }, base);
+    const options = { work, repos: [fixtureSpec], bridgePort: 18_999 };
+    await expect(runAfter(FIXTURE_NAME, options, { ...base, bridgeToken: async () => null })).rejects.toThrow(/local token was not found/);
+    // a squatter on the port answers 200 to everything, without the proof: it never sees the token
+    const seen: Array<string | null> = [];
+    const squatter = (async (_input: string | URL | Request, init?: RequestInit) => {
+      seen.push(new Headers(init?.headers).get("authorization"));
+      return new Response(JSON.stringify(status(0, 0, 0)), { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+    await expect(runAfter(FIXTURE_NAME, options, { ...base, fetch: squatter, bridgeToken: async () => BRIDGE_TOKEN })).rejects.toThrow(/cannot prove it is your bridge/);
+    expect(seen).toEqual([null]);
   });
 });

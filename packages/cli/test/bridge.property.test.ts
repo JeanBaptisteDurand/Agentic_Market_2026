@@ -18,7 +18,7 @@ import { describe, expect, it } from "vitest";
 import { createBridgeApp } from "../src/bridge/app.ts";
 import type { GatewayClient } from "../src/bridge/gateway.ts";
 import { createFileSpendGuard } from "../src/spend.ts";
-import { tempDir } from "./helpers.ts";
+import { TEST_AUTH, TEST_LOCAL_TOKEN, tempDir } from "./helpers.ts";
 
 const runs = (n: number) => Math.max(1, Math.round(n * Number(process.env.PROPERTY_SCALE ?? 1)));
 
@@ -30,6 +30,7 @@ const app = createBridgeApp({
   gateway: {} as GatewayClient,
   status: async () => ({ ok: true }),
   leaksPage: async () => "<p>leaks</p>",
+  localToken: TEST_LOCAL_TOKEN,
 });
 
 const hostname = fc.constantFrom(
@@ -84,7 +85,7 @@ function loopbackAtPort(value: string): boolean {
 async function status(headers: Record<string, string>): Promise<number | null> {
   let request: Request;
   try {
-    request = new Request("http://127.0.0.1/local/status", { headers });
+    request = new Request("http://127.0.0.1/local/status", { headers: { ...TEST_AUTH, ...headers } });
   } catch {
     return null; // not a valid header value: no HTTP client can send it
   }

@@ -23,13 +23,13 @@ async function world(options: Parameters<typeof bridgeWorld>[0] = {}): Promise<B
   return w;
 }
 const post = (w: BridgeWorld, body: string, signal?: AbortSignal) =>
-  fetch(`${w.bridge.url}/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json" }, body, ...(signal ? { signal } : {}) });
+  fetch(`${w.bridge.url}/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json", ...w.auth }, body, ...(signal ? { signal } : {}) });
 const small = (n: number) => JSON.stringify({ model: FLASH, messages: [{ role: "user", content: `question ${n}` }] });
 
 describe.skipIf(!LOAD)("the local bridge under load", () => {
   it("50 parallel requests of a coding agent: one pack bought at a time, the daily cap never passed", async () => {
     const w = await world({ providerDelayMs: 20 });
-    const result = await burst({ clients: 50, durationMs: Math.min(BURST_MS, 20_000), send: (i, n) => fetchOutcome(`${w.bridge.url}/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json" }, body: small(i * 1000 + n) }) });
+    const result = await burst({ clients: 50, durationMs: Math.min(BURST_MS, 20_000), send: (i, n) => fetchOutcome(`${w.bridge.url}/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json", ...w.auth }, body: small(i * 1000 + n) }) });
     const spent = await w.spentToday();
     record("bridge.parallel", { ...result, spent, packsSigned: w.signed(), settled: w.gateway.facilitator.settled.length, providerCalls: w.gateway.provider.calls }, summary("bridge, 50 parallel small requests", result));
     // 1 USDC a day at 0.15 a pack: 6 packs (60 calls), then the cap answers 402
@@ -43,8 +43,8 @@ describe.skipIf(!LOAD)("the local bridge under load", () => {
   it("12 MB histories, 20 at once, and a declared 13 MB one refused before it is read", async () => {
     const w = await world({ capDaily: "100", capPerCall: "0.20" });
     const history = JSON.stringify({ model: FLASH, messages: [{ role: "user", content: "y".repeat(AI_REQUEST_MAX_BYTES - 120_000) }] });
-    const result = await burst({ clients: 20, durationMs: Math.min(BURST_MS, 20_000), send: () => fetchOutcome(`${w.bridge.url}/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json" }, body: history }) });
-    const declared = await trickle(w.bridge.url, { path: "/v1/chat/completions", headers: { "content-type": "application/json" }, declaredLength: 13_000_000, totalBytes: 13_000_000, chunkBytes: 65_536, everyMs: 20, timeoutMs: 30_000 });
+    const result = await burst({ clients: 20, durationMs: Math.min(BURST_MS, 20_000), send: () => fetchOutcome(`${w.bridge.url}/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json", ...w.auth }, body: history }) });
+    const declared = await trickle(w.bridge.url, { path: "/v1/chat/completions", headers: { "content-type": "application/json", ...w.auth }, declaredLength: 13_000_000, totalBytes: 13_000_000, chunkBytes: 65_536, everyMs: 20, timeoutMs: 30_000 });
     record("bridge.large", { ...result, declared: { status: declared.status, ms: declared.ms, bodyBytesWritten: declared.bodyBytesWritten } }, summary(`bridge, ${(history.length / 1e6).toFixed(1)} MB histories, 20 at once`, result));
     expect(countOf(result, 500)).toBe(0);
     // no request fails on the bridge's own files (before: 20 calls raced for the leak counter's lock, some past its 10 s)

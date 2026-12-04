@@ -95,7 +95,7 @@ export async function gatewayFlow(ctx: GatewayContext, ports: { machine: number;
 /** What one bridge call returned. */
 type Call = { status: number; json: Record<string, unknown> | null; text: string; ms: number };
 
-async function post(url: string, body: unknown, headers: Record<string, string> = {}): Promise<Call> {
+async function postJson(url: string, body: unknown, headers: Record<string, string> = {}): Promise<Call> {
   const started = Date.now();
   const response = await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) });
   const text = await response.text();
@@ -122,6 +122,8 @@ function longBody(model: string, bytes: number): Record<string, unknown> {
   return { model, messages: parts };
 }
 
+type PostFn = (url: string, body: unknown, headers?: Record<string, string>) => Promise<Call>;
+
 type CreditsFile = { credits: Array<{ model: string; remaining: number; expiresAt: string }> };
 
 export async function bridgeFlow(ctx: GatewayContext, g: LocalGateway, readerCopyPath: string): Promise<void> {
@@ -147,6 +149,14 @@ export async function bridgeFlow(ctx: GatewayContext, g: LocalGateway, readerCop
   });
   if (!bridge) return;
   const base = bridge.url;
+  // the bridge requires its local token (created by `up` in the config folder, 0600): every call below sends it
+  const token = await (await import("../../../packages/cli/src/wallets.ts")).readBridgeToken(configDir);
+  if (token === null) {
+    await bridge.close();
+    throw new Error("the bridge started without a local token");
+  }
+  const auth = { authorization: `Bearer ${token}` };
+  const post: PostFn = (url, body, headers = {}) => postJson(url, body, { ...auth, ...headers });
   const model = "deepseek/deepseek-v4.1-flash-1017";
   const facilitatorCalls = () => ctx.facilitator.calls.length;
   const creditsLeft = () => {
@@ -165,7 +175,7 @@ export async function bridgeFlow(ctx: GatewayContext, g: LocalGateway, readerCop
   };
   try {
     await step(flow, "GET /v1/models (OpenAI form)", async () => {
-      const r = (await (await fetch(`${base}/v1/models`)).json()) as { data: Array<{ id: string }> };
+      const r = (await (await fetch(`${base}/v1/models`, { headers: auth })).json()) as { data: Array<{ id: string }> };
       return { value: r, readback: r.data.map((x) => x.id).join(", ") };
     });
 
@@ -271,10 +281,10 @@ export async function bridgeFlow(ctx: GatewayContext, g: LocalGateway, readerCop
       return { value: r, readback: `402: ${String((r.json?.["error"] as { message?: string } | undefined)?.message ?? "").slice(0, 200)}` };
     });
     await impostorPayee(ctx, g, reads);
-    await providerTurnsBad(g, base, model, facilitatorCalls);
+    await providerTurnsBad(g, base, model, facilitatorCalls, post);
 
     await step(flow, "GET /local/status: leak counter (sent in clear to unverified machines), today's spending, the gateway", async () => {
-      const s = (await (await fetch(`${base}/local/status`)).json()) as Record<string, unknown>;
+      const s = (await (await fetch(`${base}/local/status`, { headers: auth })).json()) as Record<string, unknown>;
       return { value: s, readback: JSON.stringify(s).slice(0, 500) };
     });
     await step(flow, "the gateway's ledger-<agent> on the mirror node: revenue lines of the pack and of the per-call payment", async () => {
@@ -328,7 +338,7 @@ async function impostorPayee(ctx: GatewayContext, g: LocalGateway, reads: Awaite
 }
 
 /** I2: the provider's attestation turns bad; the gateway answers 503 and forwards nothing; then back. */
-async function providerTurnsBad(g: LocalGateway, base: string, model: string, facilitatorCalls: () => number): Promise<void> {
+async function providerTurnsBad(g: LocalGateway, base: string, model: string, facilitatorCalls: () => number, post: PostFn): Promise<void> {
   const flow = "bridge";
   g.provider.mode = "bad-quote";
   await sleep(GATEWAY_GUARD.refreshMs + 500);

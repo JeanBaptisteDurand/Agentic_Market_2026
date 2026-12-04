@@ -62,7 +62,8 @@ describe("a swap approval on the agent page", () => {
     expect(text).toContain("Request 4: one swap of 1.50 USDC: USDC (SaucerSwap test) → WHBAR on SaucerSwap V2 (pool fee 0.30 %), at least 29.00 WHBAR out.");
     expect(text).toContain("waiting for the owner");
     expect(text).toContain("Request 3: one swap of 2.00 USDC: USDC (SaucerSwap test) → WHBAR on SaucerSwap V1, at least 0.00000001 WHBAR out.");
-    expect(text).toContain("Request 2: 3.00 USDC.");
+    // no token id on that old row: the symbol alone cannot be checked, so the page says so (red team goal 2)
+    expect(text).toContain("Request 2: 3.00 USDC (token id not given).");
     expect(text).toContain("Request 5: one swap of 1.20 USDC (its route is not read yet; the owner's dialog shows it).");
     expect(screen.getByText("done")).toBeTruthy();
   });

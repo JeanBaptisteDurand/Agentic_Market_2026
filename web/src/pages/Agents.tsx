@@ -7,6 +7,7 @@ import { EntityIdSchema, agentGroup, hashscanAccountUrl, type FleetResponse } fr
 import type { LedgerResponse, PayerClass, RevenueResponse } from "@am/api/schemas";
 import { Badge, Freshness, Gate, HashscanLink, Id, Notice, PageTitle, Section, StateBadge, When, type Tone } from "../components/ui.tsx";
 import { useApi, usePolled } from "../hooks.ts";
+import { tokenUnit } from "../lib/tokens.ts";
 import { navigate, Link } from "../router.tsx";
 
 export const CLASS: Record<PayerClass, { label: string; tone: Tone }> = {
@@ -166,7 +167,7 @@ export function FleetView({ fleet }: { fleet: FleetResponse }) {
                 {first ? (
                   <p>
                     <span className="font-semibold">
-                      {first.spentToday} of {first.dailyCap} {first.symbol}
+                      {first.spentToday} of {first.dailyCap} {tokenUnit(first.tokenId, first.symbol)}
                     </span>{" "}
                     today, {first.maxPerOperation} at most per operation
                   </p>

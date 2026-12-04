@@ -18,6 +18,7 @@ import { execFile, spawn } from "node:child_process";
 import { access, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join, parse as parsePath, resolve } from "node:path";
 import { BridgeStatusSchema, type BridgeStatus } from "@am/sdk";
+import { contactBridge, localBridgeToken } from "@am/cli/bridge-client";
 import { CLAUDE_ENV_CONNECTION_VARIABLES, claudeEnv } from "@am/cli/claude-env";
 import { analyzeRecording, type SessionAnalysis } from "./analyze.ts";
 import { readRecording } from "./decode.ts";
@@ -48,6 +49,8 @@ export type RunnerDeps = {
   now(): Date;
   /** The shell environment (only presence of the key variable is checked; nothing is printed). */
   env: Record<string, string | undefined>;
+  /** The bridge's local token (the 0600 `bridge-token` of the CLI's config folder): the after run's key, never printed nor stored. */
+  bridgeToken(): Promise<string | null>;
   findGitleaks(): Promise<Gitleaks | null>;
 };
 
@@ -78,6 +81,7 @@ export function realDeps(): RunnerDeps {
         });
       }),
     spawnAgent: spawnAgentForReal,
+    bridgeToken: () => localBridgeToken(process.env),
     fetch: globalThis.fetch,
     log: (line) => process.stdout.write(`${line}\n`),
     now: () => new Date(),
@@ -455,10 +459,10 @@ export async function runBefore(repoName: string, options: RunnerOptions, deps: 
   return runSession("before", repoName, options, deps, { upstream: options.providerUrl ?? SETTINGS.provider.baseUrl, key, model });
 }
 
-async function readBridgeStatus(port: number, deps: RunnerDeps): Promise<BridgeStatus> {
+async function readBridgeStatus(port: number, deps: RunnerDeps, auth: { authorization: string }): Promise<BridgeStatus> {
   let response: Response;
   try {
-    response = await deps.fetch(`http://127.0.0.1:${port}/local/status`, { headers: { accept: "application/json" } });
+    response = await deps.fetch(`http://127.0.0.1:${port}/local/status`, { headers: { accept: "application/json", ...auth } });
   } catch {
     throw new Error(`the bridge does not answer on 127.0.0.1:${port}: start it (up) first`);
   }
@@ -471,16 +475,22 @@ async function readBridgeStatus(port: number, deps: RunnerDeps): Promise<BridgeS
 /** The "after" run: the same task through our bridge; its leak counter gives the figure. */
 export async function runAfter(repoName: string, options: RunnerOptions, deps: RunnerDeps): Promise<AfterResult> {
   const port = options.bridgePort ?? SETTINGS.bridge.port;
-  const start = await readBridgeStatus(port, deps);
+  // The bridge requires its local token; it is sent only once the process on the port proves it is the bridge.
+  const token = await deps.bridgeToken();
+  if (token === null) throw new Error("the bridge's local token was not found: run the CLI's init (or up) first, with the same config folder");
+  const contact = await contactBridge(deps.fetch, port, token);
+  if (!contact.ok) throw new Error(contact.reason === "down" ? `the bridge does not answer on 127.0.0.1:${port}: start it (up) first` : `the process on 127.0.0.1:${port} cannot prove it is your bridge: nothing was sent to it`);
+  const start = await readBridgeStatus(port, deps, contact.headers);
   if (!start.machines.gateway.admitted) throw new Error("the bridge has no gateway admitted on Hedera right now: the after run would measure nothing");
-  // The bridge needs no provider key: the user's real key never goes to it.
+  // The bridge needs no provider key: the user's real key never goes to it, only the bridge's local token
+  // (the agent sends it as its API key; the relay forwards headers and never stores them).
   const session = await runSession("after", repoName, options, deps, {
     upstream: `http://127.0.0.1:${port}`,
-    key: "not-used-by-the-bridge",
+    key: token,
     model: SETTINGS.bridge.model,
     bridge: { model: SETTINGS.bridge.model, disableBetas: options.disableBetas },
   });
-  const end = await readBridgeStatus(port, deps);
+  const end = await readBridgeStatus(port, deps, contact.headers);
   const dir = paths(options.work, findRepo(repoName, options.repos)).session("after");
   const recording = await readRecording(dir);
   const result = AfterSchema.parse({

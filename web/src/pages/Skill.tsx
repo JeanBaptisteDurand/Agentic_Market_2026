@@ -1,17 +1,21 @@
 /** One skill (spec S4 § 1): the manifest, the fingerprints compared with the verifier's (I13), its machine, its split, its receipts, its report. */
 import { hashscanAccountUrl, hashscanTopicUrl } from "@am/sdk";
-import type { SkillDetail } from "@am/api/schemas";
+import type { SkillDetail, SkillListItem } from "@am/api/schemas";
 import { Badge, CodeBlock, CopyButton, ExternalLink, Facts, Freshness, Gate, Hash, HashscanLink, Id, Notice, PageTitle, Section, SplitBar, When } from "../components/ui.tsx";
 import { Seal } from "../components/Seal.tsx";
 import { SettlementNote, uncounted } from "./Agents.tsx";
 import { SITE, cliCommand } from "../config.ts";
 import { useApi, usePolled } from "../hooks.ts";
 import { plural } from "../lib/format.ts";
+import { lookAlikeSkillIds } from "../lib/lookAlike.ts";
+import { Link } from "../router.tsx";
 import { FINDING, SKILL_STATUS } from "./Skills.tsx";
 
 export function SkillPage({ id }: { id: string }) {
   const api = useApi();
   const polled = usePolled(() => api.skill(id), `skill-${id}`);
+  // the store's list, for the look-alike warning (ASCII typosquatting): only verified skills count
+  const store = usePolled(() => api.skills(), "skills");
   return (
     <>
       {polled.data === null ? (
@@ -20,7 +24,7 @@ export function SkillPage({ id }: { id: string }) {
         </PageTitle>
       ) : null}
       <Gate polled={polled} what={`the skill ${id}`}>
-        {(detail) => <SkillView skill={detail} />}
+        {(detail) => <SkillView skill={detail} store={store.data?.skills ?? null} />}
       </Gate>
     </>
   );
@@ -31,9 +35,27 @@ function Match({ ok }: { ok: boolean | null }) {
   return ok ? <Badge tone="seal">Same as published</Badge> : <Badge tone="refused">Differs from what was published</Badge>;
 }
 
-export function SkillView({ skill: s }: { skill: SkillDetail }) {
+/** The verified skills of the store whose id looks like `id` (`lib/lookAlike.ts`), closest first. */
+export function verifiedLookAlikes(id: string, store: readonly SkillListItem[]): SkillListItem[] {
+  const verified = store.filter((x) => x.status === "verified" && x.id !== id);
+  return lookAlikeSkillIds(id, verified.map((x) => x.id)).map((near) => verified.find((x) => x.id === near)!);
+}
+
+/** "account 0.0.x" (linked), or a word when the indexer has not resolved it yet. */
+function CreatorRef({ account }: { account: string | null }) {
+  return account ? (
+    <>
+      account <Id value={account} href={hashscanAccountUrl(account)} />
+    </>
+  ) : (
+    <>a creator whose account is not resolved yet</>
+  );
+}
+
+export function SkillView({ skill: s, store = null }: { skill: SkillDetail; store?: readonly SkillListItem[] | null }) {
   const status = SKILL_STATUS[s.status];
   const install = cliCommand(`skill add ${s.id}`);
+  const near = store === null ? [] : verifiedLookAlikes(s.id, store);
   return (
     <div>
       <div className="grid gap-8 md:grid-cols-[minmax(0,1fr)_auto]">
@@ -59,6 +81,29 @@ export function SkillView({ skill: s }: { skill: SkillDetail }) {
             <p className="font-semibold">Flagged: {s.report.findings.map((f) => FINDING[f] ?? f).join(", ") || "see the report"}.</p>
             <p className="mt-1">
               It is admitted on purpose: sealed, its code has no network, so what it reads cannot leave. Installing it asks you to confirm first, with this report shown.
+            </p>
+          </Notice>
+        </div>
+      ) : null}
+
+      {near.length > 0 ? (
+        <div className="mt-6 max-w-[72ch]">
+          <Notice tone="caution">
+            <p className="font-semibold">
+              Its id looks like {near.length === 1 ? "the verified skill" : "the verified skills"}{" "}
+              {near.slice(0, 3).map((x, i) => (
+                <span key={x.id}>
+                  {i > 0 ? ", " : null}
+                  <Link to={`/skills/${x.id}`} className="font-mono">
+                    {x.id}
+                  </Link>{" "}
+                  (by <CreatorRef account={x.creator.account} />)
+                </span>
+              ))}
+              .
+            </p>
+            <p className="mt-1">
+              Skill ids are first come, first served: a look-alike can be someone else&apos;s skill. This one, <span className="font-mono">{s.id}</span>, is by <CreatorRef account={s.creator.account} />. Check the id before you install it; our tool asks you to confirm when an id looks like a verified one.
             </p>
           </Notice>
         </div>
