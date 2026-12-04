@@ -2,6 +2,7 @@
 import type { TemplatesResponse } from "@am/sdk";
 import { CopyButton, Freshness, Gate, PageTitle } from "../components/ui.tsx";
 import { useApi, usePolled } from "../hooks.ts";
+import { Link } from "../router.tsx";
 
 export function TemplatesPage() {
   const api = useApi();
@@ -40,15 +41,27 @@ export function TemplatesView({ data }: { data: TemplatesResponse }) {
                   <CopyButton text={t.sentence} label="Copy the sentence" />
                 </div>
               </div>
-              <p>
-                It pays for {t.paysFor}
-                {t.pricePerAction ? (
-                  <>
-                    : <span className="tabular font-semibold">{t.pricePerAction} USDC</span> per action
-                  </>
-                ) : null}
-                .
-              </p>
+              {t.id === "data-seller" ? (
+                // Its price is what a buyer pays it per call, not what it spends.
+                <p>
+                  {t.pricePerAction ? (
+                    <>
+                      It sells each call for <span className="tabular font-semibold">{t.pricePerAction} USDC</span>.{" "}
+                    </>
+                  ) : null}
+                  It pays for {t.paysFor}.
+                </p>
+              ) : (
+                <p>
+                  It pays for {t.paysFor}
+                  {t.pricePerAction ? (
+                    <>
+                      : <span className="tabular font-semibold">{t.pricePerAction} USDC</span> per action
+                    </>
+                  ) : null}
+                  .
+                </p>
+              )}
               <div>
                 <p className="text-sm font-semibold text-muted">What protects you</p>
                 <ul className="mt-1 list-disc space-y-0.5 pl-5">
@@ -57,6 +70,11 @@ export function TemplatesView({ data }: { data: TemplatesResponse }) {
                   ))}
                 </ul>
               </div>
+              {t.id === "data-seller" ? (
+                <p className="text-sm text-muted">
+                  It runs in its own sealed machine, not in a fleet: other agents pay it per call. <Link to="/data-seller">Its books and its price history</Link>
+                </p>
+              ) : null}
               {t.liveAgentUrl ? (
                 <p>
                   <a href={t.liveAgentUrl}>See an agent of this template running now</a>

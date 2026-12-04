@@ -24,6 +24,9 @@ import {
   LowercaseAddressSchema,
   MachineRoleSchema,
   SemverSchema,
+  ServiceChangeEventSchema,
+  ServiceChangeReasonSchema,
+  ServicePathSchema,
   SkillIdSchema,
   SkillSplitSchema,
   SkillStatusSchema,
@@ -210,8 +213,40 @@ export const LedgerRowSchema = z.object({
   period: z.object({ from: IsoDateTimeSchema, to: IsoDateTimeSchema }).nullable(),
   /** The HCS message itself (its submit transaction, by consensus timestamp). */
   messageLink: HashscanUrlSchema,
+  /**
+   * A `service-change` line (no money moved): what changed on the paid route `service`. `amount`
+   * is then the price after the change (never a sum), `previousAmount` the price before, `reason` a
+   * short code written by the machine (`balance-under-floor`…: show it as text). Null for every
+   * other kind.
+   */
+  change: z
+    .object({
+      event: ServiceChangeEventSchema,
+      service: ServicePathSchema,
+      previousAmount: TokenAmountSchema,
+      reason: ServiceChangeReasonSchema,
+    })
+    .nullable(),
 });
 export type LedgerRow = z.infer<typeof LedgerRowSchema>;
+
+/**
+ * What a sealed agent sells now, for an agent that sells one paid service at a price it sets
+ * (the data seller): its price, from its newest `service-change` line (a sale never overrides a
+ * change: a sale paid before a change can be signed after it), else from its newest sale; whether
+ * its newest change stopped it; how many changes it made. Null for the other agents.
+ */
+export const ServiceStateSchema = z.object({
+  /** USDC per call. */
+  price: TokenAmountSchema,
+  /** When its newest change set that price (with no change yet: its newest sale). */
+  since: IsoDateTimeSchema,
+  /** Its newest change is a stop (a sale signed after it does not resume it: only `resumed` does). */
+  stopped: z.boolean(),
+  /** Its `service-change` lines. */
+  changes: z.number().int().min(0),
+});
+export type ServiceState = z.infer<typeof ServiceStateSchema>;
 
 export const LedgerAgentSchema = z.object({
   ledgerTopic: EntityIdSchema,
@@ -234,6 +269,10 @@ export const LedgerAgentSchema = z.object({
   /** Revenue minus USDC costs, in USDC (HBAR fees and off-chain costs are shown apart, never converted). */
   netUsdc: SignedAmountSchema,
   lines: z.number().int().min(0),
+  /** Its `revenue` lines: one per paid call. */
+  sales: z.number().int().min(0),
+  /** The data seller's price and state (see `ServiceStateSchema`); null for the other agents. */
+  service: ServiceStateSchema.nullable(),
   /** Messages on the topic that are not valid ledger lines (skipped). */
   invalidMessages: z.number().int().min(0),
 });

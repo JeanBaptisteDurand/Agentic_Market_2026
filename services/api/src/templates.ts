@@ -6,14 +6,15 @@
  * `green-light` is no agent's template: it is listed when an agent whose rules have a soft limit
  * (I18) ran, and points to that agent.
  *
- * `listPrice` is the gateway's price of one AI decision for the template's model; the API gives
- * the price actually paid on Hedera when it has seen one (`priceSource: "observed"`).
+ * `listPrice` is the gateway's price of one AI decision for the template's model, or, for the data
+ * seller, the price a buyer pays per call; the API gives the price actually paid on Hedera (or
+ * asked now, for the data seller) when it has seen one (`priceSource: "observed"`).
  */
 export type TemplateEntry = {
   sentence: string;
   paysFor: string;
   protections: string[];
-  /** Circle USDC per action, token units; null when the agent buys nothing. */
+  /** Circle USDC per action (per call sold, for the data seller), token units; null when the agent buys nothing. */
   listPrice: string | null;
 };
 
@@ -36,11 +37,18 @@ export const TEMPLATE_CATALOG: Record<string, TemplateEntry> = {
     protections: ["it can pause, never spend, resume or change the rules", "only the owner resumes"],
     listPrice: null,
   },
+  // Its own admitted machine, not a fleet agent: listed once it has sold (views/fleet.ts,
+  // dataSellerTemplate). Its price is what a buyer pays per call; its AI summaries cost it 0.015.
   "data-seller": {
-    sentence: "Run an agent that sells a Hedera DeFi snapshot to other agents for USDC",
-    paysFor: "its AI summaries, per call, via x402",
-    protections: ["sells only what it measured", "every sale and cost on its HCS ledger"],
-    listPrice: "0.015",
+    sentence: "Launch an agent that sells a Hedera price snapshot to other agents for 0.02 USDC a call, and pays for its own AI",
+    paysFor: "its own AI summaries (0.015 USDC each, via x402), from its sales",
+    protections: [
+      "sells only what it read on chain, signed by its enclave key",
+      "data, not advice: it never says buy or sell",
+      "every sale, cost and price change on its HCS ledger",
+      "raises its price or stops cleanly when its balance runs low",
+    ],
+    listPrice: "0.02",
   },
   "threshold-order": {
     sentence: "Buy 1 USDC of HBAR if it drops 1 % below now, until Sunday",

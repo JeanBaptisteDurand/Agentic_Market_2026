@@ -44,6 +44,7 @@ export type Route =
   | { name: "agent"; agent: string }
   | { name: "templates" }
   | { name: "inference" }
+  | { name: "data-seller" }
   | { name: "trapped" }
   | { name: "measurement" }
   | { name: "not-found" };
@@ -57,6 +58,7 @@ export function matchRoute(path: string): Route {
     "/agents": { name: "agents" },
     "/templates": { name: "templates" },
     "/inference": { name: "inference" },
+    "/data-seller": { name: "data-seller" },
     "/trapped": { name: "trapped" },
     "/measurement": { name: "measurement" },
   };

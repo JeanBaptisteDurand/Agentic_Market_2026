@@ -66,8 +66,8 @@ export const demoMachines: MachinesResponse = {
   source: "indexer",
   registry: { address: "0x00000000000000000000000000000000006b1a01", contractId: "0.0.7019009", link: "https://hashscan.io/testnet/contract/0.0.7019009" },
   machinesTopic: "0.0.7019020",
-  verifiedCount: 3,
-  routes: { A: 3, C: 0 },
+  verifiedCount: 4,
+  routes: { A: 4, C: 0 },
   machines: [
     machine({}),
     machine({
@@ -97,6 +97,20 @@ export const demoMachines: MachinesResponse = {
       erc8004: null,
       ledgerTopic: "0.0.7019311",
       hbarBalance: "23.00",
+    }),
+    machine({
+      address: "0x4b0897b0513fdc7c541b6d9d7e929c4e5364d2db",
+      role: "data-seller",
+      account: "0.0.7019320",
+      admittedAt: "2026-12-04T09:04:10.000Z",
+      expiresAt: "2026-12-12T09:04:10.000Z",
+      admissionLink: tx("1796375050.000000001"),
+      imageId: "0x8888888888888888888888888888888888888888888888888888888888888888",
+      composeHash: "0x2f6c1e0d9b8a7f6e5d4c3b2a1f0e9d8c7b6a5f4e3d2c1b0a9f8e7d6c5b4a3f2e",
+      proof: null,
+      erc8004: null,
+      ledgerTopic: "0.0.7019321",
+      hbarBalance: "24.80",
     }),
   ],
 };
@@ -167,7 +181,58 @@ const revenueRow = (sequence: number, payer: string, payerClass: "external" | "f
   at,
   period: null,
   messageLink: tx(`${1796410010 + sequence}.000000000`),
+  change: null,
 });
+
+/** The data seller's books (its topic 0.0.7019321): a sale at its first price, its AI, its machine, a raise, a sale at the new price. */
+const SELLER = { account: "0.0.7019320", topic: "0.0.7019321" };
+const BUYER = "0.0.8000101";
+const sellerLine = (sequence: number, at: string, over: Partial<LedgerResponse["lines"][number]>): LedgerResponse["lines"][number] => ({
+  ledgerTopic: SELLER.topic,
+  sequence,
+  kind: "revenue",
+  amount: "0.02",
+  asset: "USDC",
+  counterparty: null,
+  payerClass: null,
+  split: null,
+  vendor: null,
+  txId: null,
+  link: null,
+  receiptHash: null,
+  at,
+  period: null,
+  messageLink: tx(`${1796420000 + sequence}.000000000`),
+  change: null,
+  ...over,
+});
+const sale = (sequence: number, at: string, payer: string, payerClass: "external" | "funded-by-us", amount: string) =>
+  sellerLine(sequence, at, {
+    amount,
+    counterparty: payer,
+    payerClass,
+    split: { external: payerClass === "external" ? amount : "0.00", fundedByUs: payerClass === "funded-by-us" ? amount : "0.00", ours: "0.00" },
+    txId: `${payer}-${1796420000 + sequence}-000000000`,
+    link: tx(`${payer}-${1796420000 + sequence}-000000000`),
+    receiptHash: "0x0b7f3c9e2d4a6f8b1c3e5d7f9a2b4c6d8e0f1a3b5c7d9e1f2a4b6c8d0e2f4a6b",
+  });
+
+const sellerLines: LedgerResponse["lines"] = [
+  sale(7, "2026-12-04T21:10:00.000Z", BUYER, "external", "0.025"),
+  sellerLine(6, "2026-12-04T21:00:00.000Z", { kind: "service-change", amount: "0.025", change: { event: "price-raised", service: "/v1/snapshot", previousAmount: "0.02", reason: "balance-under-floor" } }),
+  sellerLine(5, "2026-12-04T20:30:00.000Z", { kind: "offchain-cost", amount: "1.46", asset: "USD", vendor: "phala", txId: "offchain", period: { from: "2026-12-03T20:30:00.000Z", to: "2026-12-04T20:30:00.000Z" } }),
+  sale(4, "2026-12-04T20:20:00.000Z", "0.0.8000002", "funded-by-us", "0.02"),
+  sellerLine(3, "2026-12-04T20:00:02.000Z", {
+    kind: "usdc-cost",
+    amount: "0.015",
+    counterparty: "0.0.7019300",
+    txId: `${SELLER.account}-1796420003-000000000`,
+    link: tx(`${SELLER.account}-1796420003-000000000`),
+    receiptHash: "0x1c8a4d0f3e5b7a9c2d4f6e8a0b1c3d5e7f9a2b4c6d8e0f1a3b5c7d9e1f2a4b6c",
+  }),
+  sale(2, "2026-12-04T20:00:00.000Z", BUYER, "external", "0.02"),
+  sellerLine(1, "2026-12-04T09:05:00.000Z", { kind: "hbar-fee", amount: "25.00", asset: "HBAR", txId: "0.0.7019002-1796375070-000000000", link: tx("0.0.7019002-1796375070-000000000") }),
+];
 
 const ledgerLines: LedgerResponse["lines"] = [
   revenueRow(4, "0.0.7019101", "ours", "0.05", "2026-12-04T22:46:40.000Z"),
@@ -219,6 +284,8 @@ export const demoLedger: LedgerResponse = {
       costs: { usdc: "0.0575", hbar: "0.05", offchainUsd: "1.46" },
       netUsdc: "0.1425",
       lines: 8,
+      sales: 4,
+      service: null,
       invalidMessages: 0,
     },
     {
@@ -233,18 +300,36 @@ export const demoLedger: LedgerResponse = {
       costs: { usdc: "0.00", hbar: "0.00", offchainUsd: "2.00" },
       netUsdc: "0.33",
       lines: 5,
+      sales: 4,
+      service: null,
+      invalidMessages: 0,
+    },
+    {
+      ledgerTopic: SELLER.topic,
+      ledgerLink: `https://hashscan.io/testnet/topic/${SELLER.topic}`,
+      name: "data-seller",
+      role: "data-seller",
+      address: "0x4b0897b0513fdc7c541b6d9d7e929c4e5364d2db",
+      account: SELLER.account,
+      machineVerified: true,
+      revenue: { external: "0.045", fundedByUs: "0.02", ours: "0.00", total: "0.065" },
+      costs: { usdc: "0.015", hbar: "25.00", offchainUsd: "1.46" },
+      netUsdc: "0.05",
+      lines: 7,
+      sales: 3,
+      service: { price: "0.025", since: "2026-12-04T21:10:00.000Z", stopped: false, changes: 1 },
       invalidMessages: 0,
     },
   ],
-  lines: ledgerLines,
-  total: 4,
+  lines: [...ledgerLines, ...sellerLines].sort((a, b) => b.at.localeCompare(a.at)),
+  total: ledgerLines.length + sellerLines.length,
 };
 
 export const demoRevenue: RevenueResponse = {
   updatedAt: UPDATED,
   source: "indexer",
   tokenId: "0.0.429274",
-  totals: { external: "0.10", fundedByUs: "0.35", ours: "0.08", total: "0.53" },
+  totals: { external: "0.145", fundedByUs: "0.37", ours: "0.08", total: "0.595" },
   classification: { complete: true, missing: [], teamAccounts: 5, ourAccounts: 12, faucetAccounts: 1, demoRunnerAccounts: 1, faucetServed: 2 },
   agents: demoLedger.agents.map((a) => ({ ledgerTopic: a.ledgerTopic, name: a.name, role: a.role, revenue: a.revenue })),
   faucetGrants: [{ account: "0.0.8000002", granted: "0.50", spentWithUs: "0.20", link: tx("0.0.8000000-1796399998-000000007") }],
@@ -343,6 +428,21 @@ export const demoTemplates: TemplatesResponse = {
       aiModel: "DeepSeek V4.1 Flash",
       liveAgentUrl: null,
     },
+    {
+      id: "data-seller",
+      name: "Hedera DeFi snapshot",
+      sentence: "Launch an agent that sells a Hedera price snapshot to other agents for 0.02 USDC a call, and pays for its own AI",
+      paysFor: "its own AI summaries (0.015 USDC each, via x402), from its sales",
+      protections: [
+        "sells only what it read on chain, signed by its enclave key",
+        "data, not advice: it never says buy or sell",
+        "every sale, cost and price change on its HCS ledger",
+        "raises its price or stops cleanly when its balance runs low",
+      ],
+      pricePerAction: "0.025",
+      aiModel: null,
+      liveAgentUrl: null,
+    },
   ],
 };
 
@@ -359,7 +459,13 @@ export function createDemoClient(): ApiClient {
     machines: () => ok(demoMachines),
     skills: () => ok(demoSkills),
     skill: (id) => (id === "video-cut" ? ok(demoSkillDetail) : none(`skill ${id}`)),
-    ledger: () => ok(demoLedger),
+    ledger: (query = {}) => {
+      const agents = query.agent === undefined ? demoLedger.agents : demoLedger.agents.filter((a) => a.name === query.agent || a.account === query.agent || a.ledgerTopic === query.agent);
+      if (agents.length === 0) return none(`sealed agent ${query.agent}`);
+      const topics = new Set(agents.map((a) => a.ledgerTopic));
+      const lines = demoLedger.lines.filter((l) => topics.has(l.ledgerTopic) && (query.kind === undefined || l.kind === query.kind));
+      return ok({ ...demoLedger, agents, lines: lines.slice(0, query.limit ?? 50), total: lines.length });
+    },
     revenue: () => ok(demoRevenue),
     fleet: (owner) => ok(owner === DEMO_OWNER ? demoFleet : { ...demoFleet, owner, agents: [] }),
     agent: (name, owner) => (name === "dca-1" && owner === DEMO_OWNER ? ok(demoAgent) : none(`agent ${name}`)),

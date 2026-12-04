@@ -752,23 +752,26 @@ export function createFleetTools(deps: FleetDeps) {
     const chain = deps.openOwnerChain(wallet);
     try {
       const allowances: Array<{ tokenId: string; previous: string; current: string; link: string }> = [];
+      let allowanceLink: string | null = null;
       const raised = [
         ...(saucer > 0n ? [{ tokenId: SAUCER.tokenId, amount: previous.saucer + saucer, previous: previous.saucer }] : []),
         ...(circle > 0n ? [{ tokenId: USDC.tokenId, amount: previous.circle + circle, previous: previous.circle }] : []),
       ];
       if (raised.length > 0 && agent.vault !== null) {
         const tx = await chain.approveAllowances(agent.vault, raised.map((r) => ({ tokenId: r.tokenId, amount: r.amount })));
-        for (const r of raised) allowances.push({ tokenId: r.tokenId, previous: money(r.previous), current: money(r.amount), link: txLink(tx.txId) });
+        allowanceLink = txLink(tx.txId);
+        for (const r of raised) allowances.push({ tokenId: r.tokenId, previous: money(r.previous), current: money(r.amount), link: allowanceLink });
       }
       let hbarLink: string | null = null;
       if (hbar > 0n) hbarLink = txLink((await chain.sendHbar(agent.account, hbar)).txId);
+      const proofs = [allowanceLink !== null ? "allowances ✓" : "", hbarLink !== null ? "HBAR ✓" : ""].filter(Boolean);
       return {
         ok: true,
         agent: agent.id,
         allowances,
         hbarSent: hbar > 0n ? formatHbar(hbar) : null,
         hbarLink,
-        message: clip(`Topped up ${agent.id}: ${parts.length} change${parts.length === 1 ? "" : "s"} signed`, 160),
+        message: clip(`Topped up ${agent.id}: ${parts.length} change${parts.length === 1 ? "" : "s"} signed${proofs.length > 0 ? ` · ${proofs.join(" · ")}` : ""}`, 160),
       };
     } catch (e) {
       return failFrom(e, "The top-up failed");

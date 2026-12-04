@@ -77,7 +77,9 @@ type Admission = {
 
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 
-const ROLE_ORDER = (role: string): number => (role === "inference" ? 0 : role === "fleet-host" ? 1 : role === "verifier" ? 3 : 2);
+/** The gateway, the fleet host, the data seller, the skills, the verifier. */
+const ROLE_ORDER = (role: string): number =>
+  role === "inference" ? 0 : role === "fleet-host" ? 1 : role === "data-seller" ? 2 : role === "verifier" ? 4 : 3;
 
 export function buildMachines(input: MachinesInput): MachinesResponse {
   const images = new Map<string, { allowed: boolean; composeHash: `0x${string}` | null; osId: `0x${string}` | null }>();

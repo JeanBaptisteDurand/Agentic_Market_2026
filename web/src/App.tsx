@@ -5,6 +5,7 @@ import { SITE, leaveDemoMode } from "./config.ts";
 import { ApiContext, useApi, usePolled } from "./hooks.ts";
 import { AgentPage } from "./pages/Agent.tsx";
 import { AgentsPage } from "./pages/Agents.tsx";
+import { DataSellerPage } from "./pages/DataSeller.tsx";
 import { HomePage } from "./pages/Home.tsx";
 import { InferencePage } from "./pages/Inference.tsx";
 import { MeasurementPage } from "./pages/Measurement.tsx";
@@ -21,6 +22,7 @@ const NAV: Array<[string, string, Route["name"][]]> = [
   ["/skills", "Store", ["skills", "skill"]],
   ["/agents", "Agents", ["agents", "agent"]],
   ["/templates", "Agent templates", ["templates"]],
+  ["/data-seller", "Data seller", ["data-seller"]],
   ["/inference", "Private inference", ["inference"]],
   ["/trapped", "Trapped skill", ["trapped"]],
   ["/measurement", "Measurement", ["measurement"]],
@@ -65,6 +67,9 @@ export function App({ client }: { client: ApiClient }) {
       break;
     case "inference":
       page = <InferencePage />;
+      break;
+    case "data-seller":
+      page = <DataSellerPage />;
       break;
     case "trapped":
       page = <TrappedPage />;
