@@ -10,6 +10,11 @@
  *   envelope, `GATEWAY_MACHINE_LIMITS`); 120 s at most (the signal).
  * - RedPill's budget exhausted (`402 insufficient_quota`) becomes a clear 503, never a silent
  *   switch to another provider.
+ * - Every failure says whether the provider **may have billed** the call (`billed`): a request that
+ *   was sent and then timed out, an unreadable or oversized `200`, a `5xx` (the gateway's provider
+ *   budget counts their estimate); only a call that never left, or a refusal the provider does not
+ *   bill (`402`, `429`, another `4xx`), gives its hold back.
+ * - `usage` is null when the answer has no readable token counts (the budget then counts the estimate).
  * - The API key comes from the encrypted environment and only ever goes in the upstream header.
  */
 import { readBodyLimited } from "@am/enclave-kit";
@@ -22,8 +27,8 @@ const MAX_UPSTREAM_RESPONSE_BYTES = 8 * 1024 * 1024;
 export type UpstreamKind = "openai" | "anthropic";
 
 export type UpstreamResult =
-  | { ok: true; body: unknown; usage: { input: number; output: number }; receiptId: string | null }
-  | { ok: false; status: number; message: string };
+  | { ok: true; body: unknown; usage: { input: number; output: number } | null; receiptId: string | null }
+  | { ok: false; status: number; message: string; billed: boolean };
 
 /** Fields that would make one paid call cost several (several completions, or log probabilities per token). */
 export const REMOVED_FIELDS = ["n", "best_of", "logprobs", "top_logprobs", "stream_options", "provider"] as const;
@@ -38,11 +43,28 @@ export function upstreamBody(kind: UpstreamKind, body: Record<string, unknown>, 
   return out;
 }
 
-function usageOf(kind: UpstreamKind, body: unknown): { input: number; output: number } {
-  const usage = typeof body === "object" && body !== null ? (body as { usage?: Record<string, unknown> }).usage : undefined;
-  const n = (v: unknown) => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : 0);
-  if (!usage) return { input: 0, output: 0 };
-  return kind === "openai" ? { input: n(usage["prompt_tokens"]), output: n(usage["completion_tokens"]) } : { input: n(usage["input_tokens"]), output: n(usage["output_tokens"]) };
+/** The token counts of an answer; null when they are missing, malformed or both zero (the provider served it: it did bill something). */
+export function usageOf(kind: UpstreamKind, body: unknown): { input: number; output: number } | null {
+  const raw = typeof body === "object" && body !== null ? (body as { usage?: unknown }).usage : undefined;
+  if (typeof raw !== "object" || raw === null) return null;
+  const usage = raw as Record<string, unknown>;
+  const n = (v: unknown) => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null);
+  const input = n(usage[kind === "openai" ? "prompt_tokens" : "input_tokens"]);
+  const output = n(usage[kind === "openai" ? "completion_tokens" : "output_tokens"]);
+  if (input === null || output === null || input + output === 0) return null;
+  return { input, output };
+}
+
+/** Connection errors that happen before any byte of the request is sent (Node's `fetch` puts the system error in `cause`). */
+const NEVER_SENT_CODES = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH", "ERR_TLS_CERT_ALTNAME_INVALID", "UNABLE_TO_VERIFY_LEAF_SIGNATURE", "DEPTH_ZERO_SELF_SIGNED_CERT", "CERT_HAS_EXPIRED"]);
+
+/** True only when the error says the request never left (anything else: it may have reached the provider). */
+export function neverSent(error: unknown): boolean {
+  for (let e: unknown = error, depth = 0; typeof e === "object" && e !== null && depth < 4; e = (e as { cause?: unknown }).cause, depth++) {
+    const code = (e as { code?: unknown }).code;
+    if (typeof code === "string" && NEVER_SENT_CODES.has(code)) return true;
+  }
+  return false;
 }
 
 async function readLimited(response: Response): Promise<string | null> {
@@ -89,20 +111,30 @@ export async function callUpstream(input: {
       body: JSON.stringify(upstreamBody(input.kind, input.body, input.model)),
       signal: input.signal,
     });
-  } catch {
-    return { ok: false, status: input.signal.aborted ? 504 : 502, message: input.signal.aborted ? "the model took too long" : "the model provider could not be reached on the verified channel" };
+  } catch (error) {
+    // Aborted (120 s): the request was sent and the provider may be serving it. A connection that
+    // never opened (refused, no route, no name, the pinned key not matching) sent nothing.
+    if (input.signal.aborted) return { ok: false, status: 504, message: "the model took too long", billed: true };
+    return { ok: false, status: 502, message: "the model provider could not be reached on the verified channel", billed: !neverSent(error) };
   }
-  const text = await readLimited(response);
-  if (text === null) return { ok: false, status: 502, message: "the model's answer is too large" };
+  // The provider answered: from here a 200 or a 5xx may have been billed, a 4xx refusal was not.
+  const billedStatus = response.status === 200 || response.status >= 500;
+  let text: string | null;
+  try {
+    text = await readLimited(response);
+  } catch {
+    return { ok: false, status: input.signal.aborted ? 504 : 502, message: input.signal.aborted ? "the model took too long" : "the model's answer could not be read", billed: billedStatus };
+  }
+  if (text === null) return { ok: false, status: 502, message: "the model's answer is too large", billed: billedStatus };
   let body: unknown;
   try {
     body = JSON.parse(text);
   } catch {
-    return { ok: false, status: 502, message: "the model provider answered something that is not JSON" };
+    return { ok: false, status: 502, message: "the model provider answered something that is not JSON", billed: billedStatus };
   }
-  if (response.status === 402) return { ok: false, status: 503, message: "the gateway's model budget is exhausted (insufficient_quota); nothing was charged" };
-  if (response.status === 429) return { ok: false, status: 429, message: "the model provider is rate limiting; retry later" };
-  if (response.status >= 500) return { ok: false, status: 502, message: providerMessage(body) };
-  if (response.status !== 200) return { ok: false, status: response.status, message: providerMessage(body) };
+  if (response.status === 402) return { ok: false, status: 503, message: "the gateway's model budget is exhausted (insufficient_quota); nothing was charged", billed: false };
+  if (response.status === 429) return { ok: false, status: 429, message: "the model provider is rate limiting; retry later", billed: false };
+  if (response.status >= 500) return { ok: false, status: 502, message: providerMessage(body), billed: true };
+  if (response.status !== 200) return { ok: false, status: response.status, message: providerMessage(body), billed: false };
   return { ok: true, body, usage: usageOf(input.kind, body), receiptId: response.headers.get("x-receipt-id") };
 }

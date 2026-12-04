@@ -12,11 +12,13 @@
  * | `RECEIPT_AUDIT` | `sync` | verify RedPill's receipt before answering (`sync`) or right after (`async`) |
  * | `REDPILL_COST_PER_DAY_FLUSH_MS` | one day | how often the off-chain costs are declared |
  * | `SITE_URL` | none | our site, for the machine's page in the ERC-8004 file |
+ * | `PROVIDER_DAILY_BUDGET_USD` | `20` | provider cost allowed per UTC day, estimated from each request's size before forwarding; past it, `503` (a safety net next to RedPill's own spend limit) |
  */
 import { createServer } from "node:http";
 import { BRAND } from "@am/sdk";
 import { CostMeter, createLogger, createMachineFromEnv, readMachineEnv, scheduleCostLines } from "@am/enclave-kit";
 import { serve } from "@hono/node-server";
+import { ProviderBudget } from "./budget.ts";
 import { CreditBook } from "./credits.ts";
 import { GatewayEnvSchema } from "./env.ts";
 import { GATEWAY_MACHINE_LIMITS, installGateway } from "./gateway.ts";
@@ -52,7 +54,8 @@ async function main(): Promise<void> {
   const guard = new ProviderGuard({ verifier: createAciVerifier({ baseURL: gw.REDPILL_BASE_URL, acceptedComposeHashes: gw.REDPILL_ACCEPTED_COMPOSE_HASHES }), log });
   const credits = new CreditBook({ machine: machine.keys.address, signer: machine.keys.account, requireProof: gw.CREDIT_PROOF === "required" });
   const costs = new CostMeter();
-  const front = installGateway({ machine, guard, credits, costs, log, upstream: { baseURL: gw.REDPILL_BASE_URL, apiKey: gw.REDPILL_API_KEY }, receiptAudit: gw.RECEIPT_AUDIT });
+  const budget = new ProviderBudget({ dailyMicroUsd: gw.PROVIDER_DAILY_BUDGET_USD });
+  const front = installGateway({ machine, guard, credits, costs, budget, log, upstream: { baseURL: gw.REDPILL_BASE_URL, apiKey: gw.REDPILL_API_KEY }, receiptAudit: gw.RECEIPT_AUDIT });
   scheduleCostLines({ ledger: machine.ledger, meter: costs, fixed: [{ vendor: "phala", microUsdPerDay: env.VM_COST_MICRO_USD_PER_DAY }], periodMs: gw.REDPILL_COST_PER_DAY_FLUSH_MS });
   // As the kit's serveMachine, but serving the front door (the large calls' pool) before the machine's app.
   serve({ fetch: front.fetch, port: env.PORT, createServer });

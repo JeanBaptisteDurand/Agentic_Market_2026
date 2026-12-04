@@ -4,11 +4,12 @@
  * (`installGateway` on the kit's `Machine`, built with `GATEWAY_MACHINE_LIMITS` as in production),
  * with a fake model provider, a mock facilitator and fake chain reads. Nothing touches a network.
  */
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { AI_REQUEST_MAX_BYTES, BridgeStatusSchema, type BridgeStatus } from "@am/sdk";
+import { AI_REQUEST_MAX_BYTES, aiSizeUnits, BridgeStatusSchema, sealedBytesOf, type BridgeStatus } from "@am/sdk";
 import { CostMeter, createLogger, createMachineKeys, createMockAttester, Machine, PaymentGate } from "@am/enclave-kit";
 import { createMockAdmission, createMockErc8004, createMockFacilitator, createMockHedera, createMockPayers, createMockRegistryOperator } from "@am/enclave-kit/testing";
-import { CreditBook, GATEWAY_MACHINE_LIMITS, installGateway, ProviderGuard, type ProviderSession } from "@am/gateway";
+import { CreditBook, GATEWAY_MACHINE_LIMITS, installGateway, ProviderBudget, ProviderGuard, type ProviderSession } from "@am/gateway";
 import type { ClientHederaSigner } from "@x402/hedera";
 import { keccak256, toBytes } from "viem";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -32,6 +33,14 @@ afterEach(() => {
 function fakeProvider() {
   const self = {
     calls: [] as Array<{ url: string; bytes: number; messages: number }>,
+    /** While set, answers wait until `release()`. */
+    held: null as null | Array<() => void>,
+    /** The next answers' HTTP status (a refusal the provider does not bill: 400). */
+    status: 200,
+    release() {
+      for (const resolve of (self.held ?? []).splice(0)) resolve();
+      self.held = null;
+    },
     async verify(): Promise<{ ok: true; session: ProviderSession }> {
       const verifiedAt = Date.now();
       return {
@@ -41,6 +50,9 @@ function fakeProvider() {
           async fetch(url, init) {
             const text = String(init?.body);
             self.calls.push({ url, bytes: Buffer.byteLength(text), messages: (JSON.parse(text) as { messages: unknown[] }).messages.length });
+            const waiting = self.held;
+            if (waiting !== null) await new Promise<void>((resolve) => waiting.push(resolve));
+            if (self.status !== 200) return new Response(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "refused" } }), { status: self.status });
             const answer = { id: "msg_1", type: "message", role: "assistant", model: FLASH, content: [{ type: "text", text: "Done." }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 2_000_000, output_tokens: 10 } };
             return new Response(JSON.stringify(answer), { status: 200, headers: { "content-type": "application/json", "x-receipt-id": `rcpt-${self.calls.length}` } });
           },
@@ -54,7 +66,7 @@ function fakeProvider() {
   return self;
 }
 
-async function world() {
+async function world(options: { budget?: ProviderBudget; env?: Record<string, string>; intercept?: (request: Request) => Response | null } = {}) {
   const payer = testAccount("long-session payer");
   const payerAddress = payer.address.toLowerCase() as `0x${string}`;
   const keys = await createMachineKeys();
@@ -62,8 +74,10 @@ async function world() {
   const facilitator = createMockFacilitator();
   const verify = facilitator.verify.bind(facilitator);
   const settle = facilitator.settle.bind(facilitator);
-  facilitator.verify = async (payload, requirements) => verify({ ...payload, payload: { ...payload.payload, payer: PAYER_ACCOUNT } }, requirements);
-  facilitator.settle = async (payload, requirements) => settle({ ...payload, payload: { ...payload.payload, payer: PAYER_ACCOUNT } }, requirements);
+  // each signed transfer is distinct (`mock-ok#n`, so two payments are not one replayed); the mock accepts `mock-ok`
+  const mockTx = (payload: { payload: Record<string, unknown> }) => ({ ...payload.payload, transaction: String(payload.payload["transaction"]).split("#")[0], payer: PAYER_ACCOUNT });
+  facilitator.verify = async (payload, requirements) => verify({ ...payload, payload: mockTx(payload) }, requirements);
+  facilitator.settle = async (payload, requirements) => settle({ ...payload, payload: mockTx(payload) }, requirements);
   let machine: Machine | null = null;
   machine = await Machine.create(
     {
@@ -90,7 +104,8 @@ async function world() {
   );
   machines.push(machine);
   const provider = fakeProvider();
-  installGateway({ machine, guard: new ProviderGuard({ verifier: provider, retryMs: 0 }), credits: new CreditBook({ machine: keys.address, signer: keys.account }), costs: new CostMeter(), log, upstream: { baseURL: "https://api.redpill.ai/v1", apiKey: "rp-test-key-not-real" } });
+  // served through the gateway's front door, as in production (it meters the sealed body: the price by size)
+  const front = installGateway({ machine, guard: new ProviderGuard({ verifier: provider, retryMs: 0 }), credits: new CreditBook({ machine: keys.address, signer: keys.account }), costs: new CostMeter(), log, upstream: { baseURL: "https://api.redpill.ai/v1", apiKey: "rp-test-key-not-real" }, ...(options.budget ? { budget: options.budget } : {}) });
   await machine.start();
   const gateway = machine;
 
@@ -112,27 +127,38 @@ async function world() {
   const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
     const request = new Request(input, init);
     requests.push({ method: request.method, path: new URL(request.url).pathname });
-    return gateway.app.fetch(request);
+    return options.intercept?.(request) ?? front.fetch(request);
   }) as typeof globalThis.fetch;
 
   const home = await tempDir();
   const configDir = join(home, "cfg");
-  const config = await resolveConfig({ env: { HOME: home, [envName("CONFIG_DIR")]: configDir, [envName("GATEWAY_URL")]: GATEWAY_URL }, home });
-  const sign = vi.fn(async () => "mock-ok");
+  const config = await resolveConfig({ env: { HOME: home, [envName("CONFIG_DIR")]: configDir, [envName("GATEWAY_URL")]: GATEWAY_URL, ...options.env }, home });
+  let signed = 0;
+  const sign = vi.fn(async () => `mock-ok#${++signed}`);
   const signer: ClientHederaSigner = { accountId: PAYER_ACCOUNT, createPartiallySignedTransferTransaction: sign };
   const guard = createFileSpendGuard({ path: configPath(configDir, "spend"), caps: config.caps });
+  const proofs = vi.fn((message: string) => payer.signMessage({ message }));
   const runtime = createBridgeRuntime(config, {
     fetch: fetchFn,
     reads,
     accountOf: async () => gateway.payTo,
-    getPayer: async () => ({ payer: createX402Payer({ signer, guard, payToReads: reads, fetch: fetchFn }), address: payerAddress, accountId: PAYER_ACCOUNT, signMessage: (message: string) => payer.signMessage({ message }) }),
+    getPayer: async () => ({ payer: createX402Payer({ signer, guard, payToReads: reads, fetch: fetchFn }), address: payerAddress, accountId: PAYER_ACCOUNT, signMessage: proofs }),
   });
   const host = `127.0.0.1:${config.bridgePort}`;
   const post = (path: string, text: string, headers: Record<string, string> = {}) =>
     runtime.app.request(path, { method: "POST", headers: { host, "content-type": "application/json", "anthropic-version": "2023-06-01", ...headers }, body: text });
   const status = async (): Promise<BridgeStatus> => BridgeStatusSchema.parse(await (await runtime.app.request("/local/status", { headers: { host } })).json());
-  return { gateway, provider, facilitator, requests, sign, post, status };
+  const packs = async (): Promise<number[]> => {
+    const text = await readFile(configPath(configDir, "credits"), "utf8").catch(() => null);
+    return text === null ? [] : (JSON.parse(text) as { credits: Array<{ remaining: number }> }).credits.map((c) => c.remaining);
+  };
+  // receipts checked by the bridge (signer, payer, request, and the amount of the call's size)
+  const receipts = () => ({ checked: runtime.gateway.status().receiptsChecked, problems: runtime.gateway.status().receiptProblems });
+  return { gateway, provider, facilitator, requests, sign, proofs, post, status, packs, receipts };
 }
+
+/** A /v1/messages request of about `bytes` bytes of JSON (one long message). */
+const sized = (bytes: number, model: string = FLASH) => JSON.stringify({ model, max_tokens: 1024, messages: [{ role: "user", content: "x".repeat(bytes) }] });
 
 /** A coding agent's history of about `megabytes` MB of JSON (many turns of code). */
 function history(megabytes: number): string {
@@ -158,8 +184,10 @@ describe("a long coding session through the bridge and the gateway", () => {
     expect(w.provider.calls).toHaveLength(1);
     expect(w.provider.calls[0]!.messages).toBe((JSON.parse(eight) as { messages: unknown[] }).messages.length);
     expect(w.provider.calls[0]!.bytes).toBeGreaterThan(8_000_000);
-    // one pack bought (0.15 USDC for 10 calls): the size does not change the price
+    // one pack bought (0.15 USDC for 10 units): the 8 MB history took 8 of them
     expect(w.sign).toHaveBeenCalledTimes(1);
+    expect(await w.packs()).toEqual([2]);
+    expect(w.receipts()).toEqual({ checked: 1, problems: 0 });
     const after8 = await w.status();
     expect(after8.spend.spentToday).toBe("0.15");
     expect(after8.leaks.sentInClearToUnverifiedBytes).toBe(0);
@@ -190,5 +218,127 @@ describe("a long coding session through the bridge and the gateway", () => {
     expect(w.requests).toEqual([]);
     expect(w.provider.calls).toHaveLength(0);
     expect(w.sign).not.toHaveBeenCalled();
+  }, 60_000);
+});
+
+describe("price by size, the same at the bridge and at the gateway", () => {
+  it("a 0.5 MB call takes one unit of the pack; a 3.2 MB call four; each receipt's amount is the price of its size", async () => {
+    const w = await world();
+    expect((await w.post("/v1/messages", sized(500_000))).status).toBe(200);
+    expect(await w.packs()).toEqual([9]);
+    expect((await w.post("/v1/messages", sized(3_200_000))).status).toBe(200);
+    expect(await w.packs()).toEqual([5]);
+    expect(w.sign).toHaveBeenCalledTimes(1);
+    expect(w.receipts()).toEqual({ checked: 2, problems: 0 });
+    expect((await w.status()).spend.spentToday).toBe("0.15");
+  }, 60_000);
+
+  it("a call larger than what is left buys a new pack; the old one is kept for smaller calls", async () => {
+    const w = await world();
+    expect((await w.post("/v1/messages", sized(3_200_000))).status).toBe(200);
+    // 6.5 MB: 7 units, 6 left
+    expect((await w.post("/v1/messages", sized(6_500_000))).status).toBe(200);
+    expect(w.sign).toHaveBeenCalledTimes(2);
+    expect((await w.packs()).sort()).toEqual([3, 6]);
+    // a small call uses the pack that has just enough
+    expect((await w.post("/v1/messages", sized(1000))).status).toBe(200);
+    expect((await w.packs()).sort()).toEqual([2, 6]);
+    expect(w.receipts()).toEqual({ checked: 3, problems: 0 });
+    expect(w.sign).toHaveBeenCalledTimes(2);
+  }, 60_000);
+
+  it("a 12 MB GLM-5.3 call (0.60 USDC) is refused by the 0.20 per-call cap before anything is signed, with how to raise it", async () => {
+    const w = await world();
+    const body = sized(11_900_000, "z-ai/glm-5.3");
+    expect(aiSizeUnits(sealedBytesOf(body.length + 200))).toBe(12);
+    const response = await w.post("/v1/messages", body);
+    expect(response.status).toBe(402);
+    const error = ((await response.json()) as { error: { message: string } }).error.message;
+    expect(error).toMatch(/12 size units × 0\.05 USDC = 0\.60 USDC/);
+    expect(error).toMatch(/above the per-call cap of 0\.20 USDC \(I11\)\. Nothing was signed or paid/);
+    expect(error).toContain(`${envName("CAP_PER_CALL")}=0.60`);
+    // nothing signed (neither a payment nor a credit proof), nothing bought, nothing sealed
+    expect(w.sign).not.toHaveBeenCalled();
+    expect(w.proofs).not.toHaveBeenCalled();
+    expect(w.requests.filter((r) => r.path === "/sealed/v1" || r.path === "/v1/credits")).toEqual([]);
+    expect(w.provider.calls).toHaveLength(0);
+    expect((await w.status()).spend.spentToday).toBe("0.00");
+  }, 60_000);
+
+  it("a Flash call larger than a pack (11 units, 0.165 USDC) is paid in one x402 payment of exactly its price", async () => {
+    const w = await world();
+    const response = await w.post("/v1/messages", sized(11_000_000));
+    expect(response.status).toBe(200);
+    expect(w.sign).toHaveBeenCalledTimes(1);
+    expect(w.requests.filter((r) => r.path === "/v1/credits")).toEqual([]);
+    expect(w.facilitator.settled).toHaveLength(1);
+    expect((await w.status()).spend.spentToday).toBe("0.165");
+    expect(w.receipts()).toEqual({ checked: 1, problems: 0 });
+    expect(await w.packs()).toEqual([]);
+  }, 60_000);
+
+  it("the gateway's spent provider budget reaches the client as a clear 503 with its reason, nothing paid", async () => {
+    const budget = new ProviderBudget({ dailyMicroUsd: 1_000n });
+    const held = budget.hold(1_000n);
+    if (held.ok) held.hold.settle(1_000n);
+    const w = await world({ budget });
+    const response = await w.post("/v1/messages", sized(1000));
+    expect(response.status).toBe(503);
+    const error = ((await response.json()) as { error: { message: string } }).error.message;
+    expect(error).toMatch(/the gateway refuses to serve: this gateway's daily model budget .* is spent/);
+    expect(w.facilitator.settled).toHaveLength(0);
+    expect(w.provider.calls).toHaveLength(0);
+  }, 60_000);
+
+  it("GLM-5.3 under the default 0.20 cap: no 0.50 pack is bought, a call of up to 4 units is paid alone at the price of its size", async () => {
+    const w = await world();
+    expect((await w.post("/v1/messages", sized(1000, "z-ai/glm-5.3"))).status).toBe(200);
+    expect((await w.post("/v1/messages", sized(3_200_000, "z-ai/glm-5.3"))).status).toBe(200);
+    expect(w.requests.filter((r) => r.path === "/v1/credits")).toEqual([]);
+    expect(w.facilitator.settled).toHaveLength(2);
+    expect((await w.status()).spend.spentToday).toBe("0.25");
+    expect(w.receipts()).toEqual({ checked: 2, problems: 0 });
+    expect(await w.packs()).toEqual([]);
+  }, 60_000);
+
+  it("GLM-5.3 at 5 units: the advice is the size price, and following it lets the call through (paid alone, no pack)", async () => {
+    const refused = await world();
+    const body = sized(4_500_000, "z-ai/glm-5.3");
+    const response = await refused.post("/v1/messages", body);
+    expect(response.status).toBe(402);
+    expect(((await response.json()) as { error: { message: string } }).error.message).toContain("wallet caps --per-call 0.25");
+    const raised = await world({ env: { [envName("CAP_PER_CALL")]: "0.25" } });
+    expect((await raised.post("/v1/messages", body)).status).toBe(200);
+    expect(raised.requests.filter((r) => r.path === "/v1/credits")).toEqual([]);
+    expect((await raised.status()).spend.spentToday).toBe("0.25");
+  }, 60_000);
+
+  it("a pack whose last units are in flight is kept when another call buys a pack, so a failed call gets them back", async () => {
+    const w = await world();
+    w.provider.held = [];
+    // 9.5 MB: the whole pack (10 units), held at the provider
+    const big = w.post("/v1/messages", sized(9_500_000));
+    while (w.provider.calls.length < 1) await new Promise((r) => setTimeout(r, 5));
+    expect(await w.packs()).toEqual([0]);
+    // meanwhile a small call buys a second pack; the first, empty but in flight, stays
+    w.provider.status = 400;
+    const small = w.post("/v1/messages", sized(1000));
+    while (w.provider.calls.length < 2) await new Promise((r) => setTimeout(r, 5));
+    w.provider.release();
+    expect((await big).status).toBe(400);
+    expect((await small).status).toBe(400);
+    // neither failed call was paid: both packs whole
+    expect((await w.packs()).sort((a, b) => a - b)).toEqual([10, 10]);
+    expect(w.sign).toHaveBeenCalledTimes(2);
+  }, 60_000);
+
+  it("a gateway that refuses every pack: one call buys two packs at most, then a clear error", async () => {
+    const w = await world({ intercept: (request) => (new URL(request.url).pathname === "/sealed/v1" ? new Response("{}", { status: 402, headers: { "x-credit-refused": "unknown credit pack" } }) : null) });
+    const response = await w.post("/v1/messages", sized(1000));
+    expect(response.status).toBe(402);
+    expect(((await response.json()) as { error: { message: string } }).error.message).toMatch(/refused 2 credit packs for this call \(unknown credit pack\); nothing more is paid/);
+    expect(w.requests.filter((r) => r.path === "/v1/credits" && r.method === "POST").length).toBeLessThanOrEqual(4);
+    expect(w.sign).toHaveBeenCalledTimes(2);
+    expect((await w.status()).spend.spentToday).toBe("0.30");
   }, 60_000);
 });

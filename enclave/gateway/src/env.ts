@@ -13,4 +13,14 @@ export const GatewayEnvSchema = z.object({
   RECEIPT_AUDIT: z.enum(["sync", "async"]).default("sync"),
   REDPILL_COST_PER_DAY_FLUSH_MS: z.coerce.number().int().min(60_000).default(86_400_000),
   SITE_URL: z.url({ protocol: /^https$/ }).optional(),
+  /** The day's provider budget, in dollars of provider cost (docs/contracts/enclave-api.md, "Provider budget"). */
+  PROVIDER_DAILY_BUDGET_USD: z
+    .string()
+    .regex(/^\d{1,6}(\.\d{1,6})?$/, "a positive amount of dollars, like 20 or 12.5")
+    .default("20")
+    .transform((v) => {
+      const [whole = "0", fraction = ""] = v.split(".");
+      return BigInt(whole) * 1_000_000n + BigInt(fraction.padEnd(6, "0"));
+    })
+    .refine((micro) => micro > 0n, "the provider budget must be above zero"),
 });

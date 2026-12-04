@@ -495,3 +495,24 @@ describe("POST /v1/messages/count_tokens: a local estimate, never sent", () => {
     expect(estimateInputTokens({ model: "x".repeat(1000), max_tokens: 5, messages: [] })).toBe(Math.ceil(Buffer.byteLength('{"messages":[]}') / 3));
   });
 });
+
+describe("price by size at the bridge", () => {
+  it("a call larger than a pack pays its exact price in x402: a gateway that asks another amount is refused before signing", async () => {
+    // the fake gateway asks the old per-call price (0.015) for an 11-unit call (0.165)
+    const t = await setup({ behaviour: { offer: { amount: "15000", payTo: GATEWAY_ACCOUNT } } });
+    const response = await t.post("/v1/chat/completions", chatBody({ messages: [{ role: "user", content: "x".repeat(11_000_000) }] }));
+    expect(response.status).toBe(402);
+    expect((await json(response)).error.message).toMatch(/asks 0\.015 USDC, the price of this request's size \(11\.00 MB\) is 0\.165 USDC/);
+    expect(t.sign).not.toHaveBeenCalled();
+    expect(t.machine.log.sealedCalls).toEqual([]);
+    expect(t.machine.log.requests.filter((r) => r.path === "/v1/credits")).toEqual([]);
+  }, 60_000);
+
+  it("refuses a model the gateway has no price for, before anything is sent", async () => {
+    const t = await setup();
+    const response = await t.post("/v1/chat/completions", chatBody({ model: "z-ai/glm-5.3-flash" }));
+    expect(response.status).toBe(400);
+    expect((await json(response)).error.message).toMatch(/has no price at the gateway/);
+    expect(t.machine.log.requests.filter((r) => r.method === "POST")).toEqual([]);
+  });
+});

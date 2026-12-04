@@ -1,4 +1,4 @@
-import { canonicalJsonBytes, decodeHcsMessage, hashBody, LedgerLineMessageSchema, receiptHash, verifyReceipt } from "@am/sdk";
+import { aiSizeUnits, canonicalJsonBytes, decodeHcsMessage, sealedBytesOf, hashBody, LedgerLineMessageSchema, receiptHash, verifyReceipt } from "@am/sdk";
 import { verifyDocument, type Machine } from "@am/enclave-kit";
 import { payFor, readPaymentRequired } from "@am/enclave-kit/testing";
 import { keccak256, sha256, toBytes } from "viem";
@@ -97,7 +97,7 @@ describe("I9: 10 requests on one pack", () => {
         skillVersion: "",
         payer: pack.payer,
         amount: "15000",
-        payment: `credit:${fields.id}`,
+        payment: `credit:${fields.id}-1u`,
         requestHash: hashBody(plaintext),
         gpuCheckHash: expectedGpuCheck,
       });
@@ -376,7 +376,7 @@ describe("long coding sessions: AI bodies up to 12 MB", () => {
     const fifth = await g.sealed("/v1/messages", history(1.2), { headers: { "x-credit-token": mine.token } });
     expect(fifth.outer.status).toBe(200);
     expect(fifth.inner).toMatchObject({ status: 429, receipt: null });
-    expect(g.credits.remaining(decodeCreditToken(mine.token)!.id)).toBe(6); // 4 held, the 429 given back
+    expect(g.credits.remaining(decodeCreditToken(mine.token)!.id)).toBe(2); // 4 held of 2 units each (1.2 MB), the 429 given back
     const usual = g.sealed("/v1/messages", { model: FLASH, max_tokens: 10, messages: [{ role: "user", content: "small" }] }, { headers: { "x-credit-token": mine.token } });
     const theirs = g.sealed("/v1/messages", history(1.2), { headers: { "x-credit-token": other.token } });
     while (g.provider.calls.length < 6) await new Promise((r) => setTimeout(r, 5));
@@ -396,13 +396,16 @@ describe("long coding sessions: AI bodies up to 12 MB", () => {
     expect(eight.inner?.receipt).not.toBeNull();
     expect(g.provider.calls).toHaveLength(1);
     expect((g.provider.calls[0]!.body.messages as unknown[]).length).toBe(history(8).messages.length);
-    expect(g.credits.remaining(decodeCreditToken(pack.token)!.id)).toBe(9);
+    // priced by size: the 8 MB history (8.2 MB of JSON once its line breaks are escaped) takes 9 units of the pack
+    expect(aiSizeUnits(sealedBytesOf(eight.plaintext.length))).toBe(9);
+    expect(g.credits.remaining(decodeCreditToken(pack.token)!.id)).toBe(1);
+    expect(eight.inner?.receipt?.receipt.amount).toBe("135000");
 
     const thirteen = await g.sealed("/v1/messages", history(13), { headers: { "x-credit-token": pack.token } });
     expect(thirteen.outer.status).toBe(413);
     expect(await thirteen.outer.json()).toEqual({ error: `request too large (${12_000_000 + 65_536} bytes at most)` });
     // nothing paid: no credit used, no x402 verified, nothing forwarded
-    expect(g.credits.remaining(decodeCreditToken(pack.token)!.id)).toBe(9);
+    expect(g.credits.remaining(decodeCreditToken(pack.token)!.id)).toBe(1);
     expect(g.facilitator.verified.length).toBe(verifiedBefore);
     expect(g.provider.calls).toHaveLength(1);
     // and without a credit: 413, not 402
