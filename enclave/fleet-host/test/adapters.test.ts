@@ -37,6 +37,10 @@ const fakeMirror = {
   },
   getAccount: async (id: string) => (id === "0.0.7019501" ? { account: "0.0.7019501", evmAddress: null, deleted: false, balanceTinybars: 42n, tokens: [] } : null),
   readTopic: async () => ({ messages: [], resumeAfter: null, incompleteChunks: 0 }),
+  getContractLogs: async (contract: string, options: { topic0?: string; limit?: number; maxPages?: number }) => {
+    expect(options).toMatchObject({ limit: 1, maxPages: 1 });
+    return contract === VAULT && options.topic0 === `0x${"22".repeat(32)}` ? [{ address: VAULT, topics: [options.topic0], data: "0x" }] : [];
+  },
 } as unknown as MirrorNodeClient;
 
 describe("Hedera adapters", () => {
@@ -73,6 +77,8 @@ describe("Hedera adapters", () => {
     expect(await reads.account("0.0.7019501")).toEqual({ accountId: "0.0.7019501", balanceTinybars: 42n });
     expect(await reads.account("0.0.1")).toBeNull();
     expect((await reads.readTopic("0.0.8001")).messages).toEqual([]);
+    expect(await reads.hasLog(VAULT, `0x${"22".repeat(32)}`)).toBe(true);
+    expect(await reads.hasLog(VAULT, `0x${"33".repeat(32)}`)).toBe(false);
   });
 
   it("take the host's addresses from the deployments file", () => {

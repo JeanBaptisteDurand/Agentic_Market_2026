@@ -27,6 +27,10 @@ export function createHostReads(options: { rpc: JsonRpcClient; mirror: MirrorNod
       return account === null || account.deleted ? null : { accountId: account.account, balanceTinybars: account.balanceTinybars };
     },
     readTopic: (topicId, afterTimestamp) => options.mirror.readTopic(topicId, afterTimestamp === undefined ? {} : { afterTimestamp }),
+    async hasLog(contract, topic0) {
+      const logs = await options.mirror.getContractLogs(contract, { topic0, limit: 1, maxPages: 1 });
+      return logs.length > 0;
+    },
   };
 }
 
