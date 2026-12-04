@@ -29,6 +29,27 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
 
+  docker:
+    name: sealed worker isolation (Docker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # I3: the trapped skill run sealed sends 0 bytes; a hostile command forges nothing and leaks nothing into the next call
+      - run: pnpm --filter @am/skill-base test
+        env:
+          SKILL_BASE_DOCKER_TESTS: "1"
+      # I13: the verifier builds and measures the worker image the skill machine runs
+      - run: pnpm --filter @am/verifier test
+        env:
+          VERIFIER_DOCKER_TESTS: "1"
+
   secrets:
     name: secret scan
     runs-on: ubuntu-latest
