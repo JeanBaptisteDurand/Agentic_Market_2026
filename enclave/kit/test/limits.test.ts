@@ -62,7 +62,7 @@ describe("the sealed body limit, per machine", () => {
     const refused = await post(gateway.machine, (await bigRun(gateway.machine, 20 * 1024 * 1024)).message);
     expect(refused.status).toBe(413);
     expect(sizes).toHaveLength(1);
-  });
+  }, 30_000); // 20 MB through HPKE twice: slow on a loaded machine
 
   it("still reads the large limit as a stream: a chunked body without content-length stops near it", async () => {
     const limit = 4 * 1024 * 1024;
