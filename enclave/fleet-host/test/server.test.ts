@@ -2,6 +2,7 @@ import type { AddressInfo } from "node:net";
 import { deriveHpkeKeyPair, rulesHash, sealRequest } from "@am/sdk";
 import { keccak256, toBytes } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
+import { ReplayGuard } from "@am/enclave-kit";
 import { afterEach, describe, expect, it } from "vitest";
 import { ActivateResponseSchema, AgentStatusSchema, HostErrorBodySchema, InnerResponseSchema, LaunchResponseSchema, SEALED_AAD } from "../src/api.ts";
 import { agentKeyFromAccount } from "../src/host/agentKey.ts";
@@ -12,7 +13,7 @@ import { DEPLOYMENTS, fakeHedera, OWNER_ACCOUNT, VAULT } from "./fakeHedera.ts";
 
 const hostAccount = privateKeyToAccount(keccak256(toBytes("server test: host key")));
 
-async function setup() {
+async function setup(serverOptions: { replays?: boolean; fallback?: (request: Request) => Response | Promise<Response> } = {}) {
   const world = fakeHedera();
   world.admit(hostAccount.address, "fleet-host");
   const kit: HostKit = {
@@ -32,7 +33,12 @@ async function setup() {
     waitMs: { orders: 0, funding: 0 },
     createKey: () => agentKeyFromAccount(privateKeyToAccount(keccak256(toBytes("server test: agent")))),
   });
-  const server = createFleetHostServer({ host, kit });
+  const server = createFleetHostServer({
+    host,
+    kit,
+    ...(serverOptions.replays ? { replays: new ReplayGuard() } : {}),
+    ...(serverOptions.fallback ? { fallback: serverOptions.fallback } : {}),
+  });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return { world, kit, host, server, base };
@@ -99,5 +105,33 @@ describe("fleet host HTTP server", () => {
     expect((await fetch(`${base}/sealed/v1`, { method: "POST", body: wrong.message })).status).toBe(400);
     const tooBig = await fetch(`${base}/sealed/v1`, { method: "POST", body: new Uint8Array(70 * 1024) });
     expect([400, 413]).toContain(tooBig.status);
+  });
+
+  it("refuses a sealed message it has already answered (the kit's replay guard)", async () => {
+    const { server, base, kit } = await setup({ replays: true });
+    close = () => new Promise((r) => server.close(() => r()));
+    const request = await sealRequest(kit.hpke.publicKey, new TextEncoder().encode(JSON.stringify({ v: 1, method: "POST", path: "/agents/0x1111111111111111111111111111111111111111/activate" })), { aad: SEALED_AAD });
+    const first = await fetch(`${base}/sealed/v1`, { method: "POST", body: request.message });
+    expect(first.status).toBe(200);
+    const again = await fetch(`${base}/sealed/v1`, { method: "POST", body: request.message });
+    expect(again.status).toBe(400);
+    expect(HostErrorBodySchema.parse(await again.json()).error.message).toMatch(/already served/);
+  });
+
+  it("passes only the kit's renewal and registration routes to the kit's app", async () => {
+    const seen: string[] = [];
+    const fallback = (request: Request) => {
+      seen.push(`${request.method} ${new URL(request.url).pathname}`);
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json", "set-cookie": "x=1" } });
+    };
+    const { server, base } = await setup({ fallback });
+    close = () => new Promise((r) => server.close(() => r()));
+    const renew = await fetch(`${base}/attestation/renew`, { method: "POST" });
+    expect(renew.status).toBe(200);
+    expect(renew.headers.get("set-cookie")).toBeNull();
+    expect((await fetch(`${base}/.well-known/agent-registration.json`)).status).toBe(200);
+    expect((await fetch(`${base}/attestation/renew`)).status).toBe(404);
+    expect((await fetch(`${base}/model-attestation`)).status).toBe(404);
+    expect(seen).toEqual(["POST /attestation/renew", "GET /.well-known/agent-registration.json"]);
   });
 });

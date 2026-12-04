@@ -47,6 +47,12 @@ importers:
 
   enclave/fleet-host:
     dependencies:
+      '@am/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
+      '@am/enclave-kit':
+        specifier: workspace:*
+        version: link:../kit
       '@am/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
@@ -60,9 +66,15 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
-      '@am/cli':
+      '@am/enclave-deploy':
         specifier: workspace:*
-        version: link:../../packages/cli
+        version: link:../deploy
+      '@am/gateway':
+        specifier: workspace:*
+        version: link:../gateway
+      yaml:
+        specifier: 2.9.1
+        version: 2.9.1
 
   enclave/gateway:
     dependencies:
