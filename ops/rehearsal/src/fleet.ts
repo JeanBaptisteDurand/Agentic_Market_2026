@@ -52,7 +52,10 @@ export async function seedPriceHistory(ctx: Pick<FleetContext, "accounts" | "sta
   });
 }
 
-export async function fleetHostFlow(ctx: FleetContext, port: number): Promise<LocalMachine | null> {
+/** The gateway the fleet host's agents buy their AI decisions from (`GATEWAY_URL`), with the workstation's chain reads. */
+export type FleetGateway = { url: string; chain: import("../../../packages/cli/src/chain.ts").ChainReads };
+
+export async function fleetHostFlow(ctx: FleetContext, port: number, gateway: FleetGateway | null = null): Promise<LocalMachine | null> {
   const flow = "fleet-host";
   const k = await kit();
   const d = await import("../../../enclave/deploy/src/index.ts");
@@ -63,8 +66,10 @@ export async function fleetHostFlow(ctx: FleetContext, port: number): Promise<Lo
   const m = await bootMachine({ role: "fleet-host", appCompose: built.appComposeJson, port, enclaveRegistry, operator: ctx.accounts.operator, facilitators: ctx.facilitators, serve: false, start: false });
   const rpc = localRpc();
   const mirror = localMirror();
-  const booted = await step(flow, "bootFleetHost (sealed API, agents' HCS writer, EVM sender through the relay)", async () => {
+  const booted = await step(flow, `bootFleetHost (sealed API, agents' HCS writer, EVM sender through the relay${gateway ? ", AI decisions bought from the local gateway" : ""})`, async () => {
     const env = fh.readFleetHostEnv({ POLL_MS: "3000", MAX_AGENTS: "5" });
+    // GATEWAY_URL is https only in the image's schema; the local gateway is plain http on 127.0.0.1 (no TLS here)
+    if (gateway) env.GATEWAY_URL = gateway.url;
     const b = await fh.bootFleetHost({
       machine: m.machine,
       deployments: ctx.deployments,
@@ -74,6 +79,7 @@ export async function fleetHostFlow(ctx: FleetContext, port: number): Promise<Lo
       relays: localRelays,
       mirrorNodeUrl: REHEARSAL_ENV.MIRROR_NODE_URL,
       log: m.log,
+      ...(gateway ? { chain: gateway.chain } : {}),
       adapters: {
         reads: fh.createHostReads({ rpc, mirror }),
         hcs: fh.createHieroAgentHcs(),
@@ -81,7 +87,7 @@ export async function fleetHostFlow(ctx: FleetContext, port: number): Promise<Lo
         evm: fh.createRelayEvm({ rpc, mirror, chainId: 298 }),
       },
     });
-    return { value: b, readback: `listening on ${url}` };
+    return { value: b, readback: `listening on ${url}; AI ${b.ai ? `${b.ai.model}, ${b.ai.pricePerDecision} per decision at most` : "off"}` };
   });
   if (!booted) return null;
   void m.started; // the machine boots now; the admission below completes it
@@ -142,8 +148,8 @@ export async function afterBoot(flow: string, m: LocalMachine, ctx: { accounts: 
 
 type Tools = ReturnType<typeof import("../../../packages/cli/src/mcp/fleet/tools.ts").createFleetTools>;
 
-export async function fleetFlow(ctx: FleetContext, host: LocalMachine): Promise<void> {
-  const flow = "fleet";
+/** The MCP's fleet tools for the owner, on a throwaway config folder of out/ (the I15 dialog answered as a person would). */
+export async function ownerTools(ctx: FleetContext, host: LocalMachine): Promise<{ tools: Tools; dialogs: string[] }> {
   const owner = ctx.accounts.owner;
   const fleet = await import("../../../packages/cli/src/mcp/fleet/index.ts");
   const files = await import("../../../packages/cli/src/mcp/fleet/files.ts");
@@ -166,6 +172,13 @@ export async function fleetFlow(ctx: FleetContext, host: LocalMachine): Promise<
     },
   });
   const tools: Tools = fleet.createFleetTools({ ...deps, journalWaitMs: 120_000, pollMs: 2000 });
+  return { tools, dialogs };
+}
+
+export async function fleetFlow(ctx: FleetContext, host: LocalMachine): Promise<void> {
+  const flow = "fleet";
+  const owner = ctx.accounts.owner;
+  const { tools, dialogs } = await ownerTools(ctx, host);
 
   const plan = await step(flow, "fleet_plan (Smart DCA+ transcription, no AI)", async () => {
     const out = (await tools.call("fleet_plan", { instruction: "Buy HBAR every minute when it's cheap, max 2 USDC a day, 1 USDC per trade, for 3 days, no AI" })) as { ok: boolean; draft?: { draftId: string; summary: string }; error?: { message: string } };
@@ -283,5 +296,91 @@ async function sentinelPause(flow: string, tools: Tools, agent: { id: string; va
     }
     if (!paused) throw new Error(`the vault is not paused; ${JSON.stringify(out).slice(0, 300)}`);
     return { value: out, readback: `vault paused by the guardian; ${String(out.message ?? "").slice(0, 200)}` };
+  });
+}
+
+/**
+ * A Smart DCA+ agent launched WITH AI (the fleet host booted with the local gateway): on its turn the
+ * agent asks its vault for a Circle USDC top-up, buys one decision from the gateway in x402 from its
+ * own account (I1, I16 before signing, the receipt checked), writes the cost on `ledger-<agent>`, and
+ * swaps on the decision.
+ */
+export async function fleetAiFlow(ctx: FleetContext, host: LocalMachine, gateway: { account: string | null; address: string }): Promise<void> {
+  const flow = "fleet-ai";
+  const sdk = await import("@am/sdk");
+  const { tools, dialogs } = await ownerTools(ctx, host);
+  const plan = await step(flow, "fleet_plan (Smart DCA+ WITH AI: the host's model, the AI top-up cap priced per decision)", async () => {
+    const out = (await tools.call("fleet_plan", { instruction: "Buy HBAR every minute when it's cheap, max 2 USDC a day, 1 USDC per trade, for 3 days" })) as { ok: boolean; draft?: { draftId: string; summary: string }; error?: { message: string } };
+    if (!out.ok || !out.draft) throw new Error(out.error?.message ?? "no draft");
+    if (/no AI/.test(out.draft.summary)) throw new Error(`a draft without AI: ${out.draft.summary}`);
+    return { value: out.draft, readback: out.draft.summary };
+  });
+  if (!plan) return;
+  const launched = await step(flow, "fleet_launch with AI: vault (Circle USDC top-up allowed), both allowances, birth, agent HBAR, registerAgent", async () => {
+    const out = (await tools.call("fleet_launch", { draftId: plan.draftId })) as { ok: boolean; agent?: { id: string; vault: string; vaultAddress: string; account: string; journalTopic: string; ordersTopic: string; rulesHash: string }; stepLinks?: string[]; message?: string; error?: { code: string; message: string } };
+    if (!out.ok || !out.agent) throw new Error(`${out.error?.code}: ${out.error?.message}`);
+    return { value: out.agent, txs: out.stepLinks ?? [], readback: `${out.message} · journal ${out.agent.journalTopic}`, detail: `dialog: ${dialogs.at(-1)}` };
+  });
+  if (!launched) {
+    record({ flow, step: "fleet host log tail", ok: false, detail: host.logs.slice(-8).join(" | ").slice(0, 800) });
+    return;
+  }
+  writeFileSync(join(OUT_DIR, "last-ai-agent.json"), `${JSON.stringify(launched)}\n`);
+  await checkVault(flow, ctx, launched);
+  // the turn: top-up, AI purchase, decision, swap
+  const before = await whbarOf(ctx);
+  const deadline = Date.now() + 300_000;
+  let rows: JournalRow[] = [];
+  // the top-up is an action with a link too: wait for the swap's own line
+  while (Date.now() < deadline) {
+    rows = await logs(tools, launched.id);
+    if (rows.some((r) => r.type === "action" && r.link !== null && !r.isRefusal && /^Bought /.test(r.decision))) break;
+    await sleep(4000);
+  }
+  let bought = (await whbarOf(ctx)) - before;
+  for (let i = 0; i < 10 && bought === 0n; i++) {
+    await sleep(2000);
+    bought = (await whbarOf(ctx)) - before;
+  }
+  const aiLines = host.logs.filter((l) => /fleet\.ai\.|ai-payment|ai\.refused/.test(l)).slice(-4).join(" | ");
+  record({
+    flow,
+    step: "the agent's turn: the AI decision bought, then the swap made on it (journal)",
+    ok: bought > 0n,
+    readback: `owner WHBAR +${formatUnits(bought, 8)}; journal (newest first): ${rows.slice(0, 6).map((r) => `${r.type ?? "?"}: ${r.decision}${r.reason ? ` (${r.reason})` : ""}`).join(" | ").slice(0, 700)}`,
+    ...(bought > 0n ? {} : { detail: `host log: ${aiLines}`.slice(0, 600) }),
+  });
+  await step(flow, "the agent's account on the mirror node: Circle USDC topped up from the vault (owner -> agent), then 0.015 USDC paid to the gateway in x402", async () => {
+    const usdcId = sdk.HEDERA_TESTNET_EXTERNAL.usdc.tokenId;
+    const json = await mirrorGet<{ transactions: Array<{ transaction_id: string; result: string; name: string; token_transfers?: Array<{ account: string; amount: number; token_id: string }> }> }>(REHEARSAL_ENV.MIRROR_NODE_URL, `/api/v1/transactions?account.id=${launched.account}&order=asc&limit=50`, {
+      attempts: 15,
+      delayMs: 2000,
+      until: (j) => j.transactions.some((t) => (t.token_transfers ?? []).some((x) => x.token_id === usdcId && x.account === gateway.account && x.amount > 0)),
+    });
+    const usdcTx = json.transactions.filter((t) => (t.token_transfers ?? []).some((x) => x.token_id === usdcId));
+    const topUp = usdcTx.find((t) => (t.token_transfers ?? []).some((x) => x.token_id === usdcId && x.account === launched.account && x.amount > 0));
+    const paid = usdcTx.find((t) => (t.token_transfers ?? []).some((x) => x.token_id === usdcId && x.account === gateway.account && x.amount > 0));
+    if (!topUp || !paid) throw new Error(`top-up ${topUp?.transaction_id ?? "none"}, payment ${paid?.transaction_id ?? "none"}`);
+    const legs = (t: typeof paid) => (t.token_transfers ?? []).filter((x) => x.token_id === usdcId).map((x) => `${x.account} ${x.amount}`).join(", ");
+    return { value: true, txs: [topUp.transaction_id, paid.transaction_id], readback: `top-up ${topUp.result} (${legs(topUp)}); AI payment ${paid.result} (${legs(paid)})` };
+  });
+  await step(flow, "ledger-<agent> on the mirror node: the usdc-cost line of the AI decision (amount, the gateway's account, the settlement, the receipt hash)", async () => {
+    const created = await mirrorGet<{ transactions: Array<{ entity_id: string | null; memo_base64?: string }> }>(REHEARSAL_ENV.MIRROR_NODE_URL, `/api/v1/transactions?account.id=${launched.account}&transactiontype=CONSENSUSCREATETOPIC&order=asc`, { until: (j) => j.transactions.length >= 2 });
+    const topics = created.transactions.map((t) => t.entity_id).filter((x): x is string => x !== null && x !== launched.journalTopic);
+    for (let i = 0; i < 15; i++) {
+      for (const topic of topics) {
+        const r = await localMirror().readTopic(topic, {});
+        const lines = r.messages.map((msg) => (JSON.parse(new TextDecoder().decode(msg.bytes)) as { line?: { kind?: string; amount?: string; counterparty?: string; txId?: string; receiptHash?: string | null } }).line);
+        const cost = lines.find((l) => l?.kind === "usdc-cost");
+        if (cost) return { value: cost, readback: `topic ${topic}: ${lines.map((l) => `${l?.kind}:${l?.amount}`).join(", ")}; usdc-cost to ${cost.counterparty}, tx ${cost.txId}, receipt ${cost.receiptHash ? `${cost.receiptHash.slice(0, 18)}…` : "none"}` };
+      }
+      await sleep(2000);
+    }
+    throw new Error(`no usdc-cost line on ${topics.join(", ")}`);
+  });
+  await step(flow, "fleet_stop the AI agent (zeroAllowances)", async () => {
+    const out = (await tools.call("fleet_stop", { agent: launched.id, zeroAllowances: true })) as { ok: boolean; error?: { message: string } } & Record<string, unknown>;
+    if (!out.ok) throw new Error(out.error?.message ?? "stop failed");
+    return { value: out, readback: String(out["message"] ?? "").slice(0, 200) };
   });
 }

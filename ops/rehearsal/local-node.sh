@@ -71,8 +71,18 @@ check_others_kept() {
   fi
 }
 
+# The Docker engine must already be running: this script never starts it (starting Docker Desktop
+# brings back the containers of other projects, a side effect on them that nobody asked for).
+require_engine() {
+  if ! docker info >/dev/null 2>&1; then
+    echo "The Docker engine is not running. Start it yourself if you accept that it restarts the containers of other projects; this script never starts it." >&2
+    exit 3
+  fi
+}
+
 case "$cmd" in
   start)
+    require_engine
     before="$(running_others)"
     install_tool
     mkdir -p "$WORKDIR"
@@ -80,6 +90,7 @@ case "$cmd" in
     check_others_kept "$before"
     ;;
   stop)
+    if ! docker info >/dev/null 2>&1; then echo "The Docker engine is not running: nothing to stop (it is not started)."; exit 0; fi
     before="$(running_others)"
     if [ -f "$PKG/package.json" ]; then
       (cd "$PKG" && node build/index.js stop --workdir "$WORKDIR")

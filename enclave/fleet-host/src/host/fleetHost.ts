@@ -309,11 +309,19 @@ export function createFleetHost(options: FleetHostOptions) {
     } else {
       if (req.vault === null || req.rulesJson === null) throw new HostError("bad-request", "this template needs its vault and its rules", 400);
       vault = lower(req.vault);
+      // The vault was created a few seconds ago: the relay's eth_call reads the mirror node's state,
+      // which may not have the contract yet ("0x"). Read again until the orders' deadline (local
+      // rehearsal 2, B20: fleet_launch failed at step 5 once in four runs).
       let state;
-      try {
-        state = await readVaultState(reads.ethCall, vault);
-      } catch (e) {
-        throw new HostError("vault-not-ready", `the vault cannot be read: ${ERROR_TEXT(e)}`, 409);
+      const vaultDeadline = nowMs() + waitOrders;
+      for (;;) {
+        try {
+          state = await readVaultState(reads.ethCall, vault);
+          break;
+        } catch (e) {
+          if (nowMs() >= vaultDeadline) throw new HostError("vault-not-ready", `the vault cannot be read: ${ERROR_TEXT(e)}`, 409);
+          await sleep(2000);
+        }
       }
       if (state.agent !== ZERO_ADDRESS) throw new HostError("vault-not-ready", "this vault already has an agent", 409);
       if (state.killed || state.isStopped) throw new HostError("vault-not-ready", "this vault is stopped", 409);

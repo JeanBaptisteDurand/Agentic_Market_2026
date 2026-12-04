@@ -512,7 +512,16 @@ describe("price by size at the bridge", () => {
     const t = await setup();
     const response = await t.post("/v1/chat/completions", chatBody({ model: "z-ai/glm-5.3-flash" }));
     expect(response.status).toBe(400);
-    expect((await json(response)).error.message).toMatch(/has no price at the gateway/);
+    expect((await json(response)).error.message).toMatch(/is not sold by the gateway/);
     expect(t.machine.log.requests.filter((r) => r.method === "POST")).toEqual([]);
+  });
+
+  it("lists only the models the gateway prices in /v1/models (rehearsal 2, B12: GLM-5.3 Flash was listed)", async () => {
+    const t = await setup();
+    for (const headers of [{}, { "anthropic-version": "2023-06-01" }]) {
+      const response = await t.runtime.app.request("/v1/models", { headers: { host: t.host, ...headers } });
+      const ids = ((await json(response)).data as Array<{ id: string }>).map((m) => m.id);
+      expect(ids.sort()).toEqual(["deepseek/deepseek-v4.1-flash-1017", "z-ai/glm-5.3"]);
+    }
   });
 });

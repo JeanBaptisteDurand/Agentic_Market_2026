@@ -21,6 +21,7 @@ import {
   INIT_WALLET_CAPS,
   PUBLIC_RELAYS,
   UsdcDecimalSchema,
+  aiUnitPrice,
   parseUsdc,
   type Deployments,
   type SpendCaps,
@@ -224,11 +225,17 @@ export async function resolveConfig(options: { env?: Env; home?: string } = {}):
   };
 }
 
-/** The models the gateway sells (spec S2 § 2): id → display name. */
+/**
+ * The models the gateway sells (spec S2 § 2): id → display name. Only the models with a unit price
+ * (`AI_UNIT_PRICES`): `AI_MODELS` also names GLM-5.3 Flash, which the gateway does not sell, and the
+ * bridge's `/v1/models` and OpenCode's model list must never offer it (local rehearsal 2, B12).
+ */
 export function soldModels(): Array<{ id: string; name: string }> {
-  return Object.entries(AI_MODELS).map(([id, name]) => ({ id, name }));
+  return Object.entries(AI_MODELS)
+    .filter(([id]) => aiUnitPrice(id) !== null)
+    .map(([id, name]) => ({ id, name }));
 }
 
 export function isSoldModel(id: string): boolean {
-  return Object.hasOwn(AI_MODELS, id);
+  return Object.hasOwn(AI_MODELS, id) && aiUnitPrice(id) !== null;
 }

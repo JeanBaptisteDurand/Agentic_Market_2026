@@ -10,23 +10,43 @@ import { OUT_DIR, REHEARSAL_ENV } from "./env.ts";
 import { sleep } from "./hedera.ts";
 import { step } from "./results.ts";
 
-export async function indexerFlow(input: { readerCopy: string; accounts: Record<Role, LocalAccount>; manifestDir: string; expect: { machines: string[]; skill: string | null; agent: string | null } }): Promise<void> {
-  const flow = "indexer";
+/** The indexer's config on the local mirror node (the accounts file written in out/). */
+async function indexerConfig(input: { readerCopy: string; accounts: Record<Role, LocalAccount>; manifestDirs: string[] }) {
   const { configFromEnv } = await import("../../../services/api/src/config.ts");
-  const { Indexer } = await import("../../../services/api/src/indexer.ts");
-  const { createApp } = await import("../../../services/api/src/app.ts");
-  const { createMirrorNodeClient } = await import("@am/sdk");
   const a = input.accounts;
   const accountsFile = `${OUT_DIR}/accounts.local.json`;
   writeFileSync(accountsFile, `${JSON.stringify({ team: [a.platform.accountId, a.creator.accountId, a.operator.accountId, a.skillVerifier.accountId, a.machineVerifier.accountId], platform: [a.platform.accountId], operators: [a.operator.accountId], verifier: [a.skillVerifier.accountId], faucet: [a.treasury.accountId], demoRunner: [a.spare.accountId], testAgents: [] }, null, 2)}\n`);
-  const config = configFromEnv({
+  return configFromEnv({
     API_DEPLOYMENTS_FILE: input.readerCopy,
     API_ACCOUNTS_FILE: accountsFile,
-    API_MANIFEST_DIRS: input.manifestDir,
+    API_MANIFEST_DIRS: input.manifestDirs.join(","),
     MIRROR_NODE_URL: REHEARSAL_ENV.MIRROR_NODE_URL,
     API_REFRESH_MS: "5000",
     API_DEMO_OWNER: a.owner.accountId,
   });
+}
+
+/** The indexer served over HTTP on 127.0.0.1 (the MCP's `skill_add` reads `/api/skills/<id>/manifest` there). */
+export async function startIndexerHttp(input: { readerCopy: string; accounts: Record<Role, LocalAccount>; manifestDirs: string[]; port: number }): Promise<{ url: string; close(): void }> {
+  const { Indexer } = await import("../../../services/api/src/indexer.ts");
+  const { createApp } = await import("../../../services/api/src/app.ts");
+  const { createMirrorNodeClient } = await import("@am/sdk");
+  const { serveFetch } = await import("./machines.ts");
+  const config = await indexerConfig(input);
+  const indexer = new Indexer({ config, mirror: createMirrorNodeClient({ baseUrl: config.mirrorNodeUrl }) });
+  indexer.start();
+  const app = createApp(indexer);
+  const server = await serveFetch((request) => app.fetch(request), input.port);
+  return { url: `http://127.0.0.1:${input.port}`, close: () => (indexer.stop(), server.close()) };
+}
+
+export async function indexerFlow(input: { readerCopy: string; accounts: Record<Role, LocalAccount>; manifestDir: string; manifestDirs?: string[]; expect: { machines: string[]; skill: string | null; agent: string | null; dataSeller?: boolean; skills?: string[] } }): Promise<void> {
+  const flow = "indexer";
+  const { Indexer } = await import("../../../services/api/src/indexer.ts");
+  const { createApp } = await import("../../../services/api/src/app.ts");
+  const { createMirrorNodeClient } = await import("@am/sdk");
+  const a = input.accounts;
+  const config = await indexerConfig({ readerCopy: input.readerCopy, accounts: a, manifestDirs: [input.manifestDir, ...(input.manifestDirs ?? [])] });
   const indexer = new Indexer({ config, mirror: createMirrorNodeClient({ baseUrl: config.mirrorNodeUrl }) });
   indexer.start();
   const app = createApp(indexer);
@@ -65,6 +85,30 @@ export async function indexerFlow(input: { readerCopy: string; accounts: Record<
         return { value: r.status, readback: `HTTP ${r.status}, ${bytes.length} bytes, keccak256 ${keccak256(bytes)}` };
       });
     }
+    for (const id of input.expect.skills ?? []) {
+      await step(flow, `GET /api/skills/${id}/manifest: the exact registered bytes (I5)`, async () => {
+        const r = await app.request(`/api/skills/${id}/manifest`);
+        if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+        const bytes = new Uint8Array(await r.arrayBuffer());
+        const { keccak256 } = await import("viem");
+        return { value: r.status, readback: `${bytes.length} bytes, keccak256 ${keccak256(bytes)}` };
+      });
+    }
+    if (input.expect.dataSeller) {
+      await step(flow, "GET /api/ledger?agent=data-seller (the site's /data-seller page data): sales, AI costs, price changes", async () => {
+        const r = await get("/api/ledger?agent=data-seller");
+        const text = JSON.stringify(r.json);
+        const problem = r.status === 200 ? dataSellerLedgerProblem(r.json) : `HTTP ${r.status}`;
+        if (problem !== null) throw new Error(`${problem}: ${text.slice(0, 500)}`);
+        return { value: r.json, readback: text.slice(0, 700) };
+      });
+      await step(flow, "GET /api/templates lists the data seller once it has sold", async () => {
+        const r = await get("/api/templates");
+        const text = JSON.stringify(r.json);
+        if (!text.includes("data-seller")) throw new Error(text.slice(0, 400));
+        return { value: r.json, readback: text.slice(0, 500) };
+      });
+    }
     await step(flow, "GET /api/ledger (the machines' ledger lines)", async () => {
       const r = await get("/api/ledger");
       return { value: r.json, readback: JSON.stringify(r.json).slice(0, 600) };
@@ -90,4 +134,21 @@ export async function indexerFlow(input: { readerCopy: string; accounts: Record<
   } finally {
     indexer.stop();
   }
+}
+
+/**
+ * The data seller's lines in an `/api/ledger?agent=data-seller` answer, checked by kind (the
+ * same lines as the data seller flow's mirror-node step): the agent is listed, and its lines
+ * hold a service-change, at least two revenue lines and one usdc-cost. Null when they do.
+ */
+export function dataSellerLedgerProblem(json: unknown): string | null {
+  const body = json as { agents?: Array<{ name?: string; ledgerTopic?: string }>; lines?: Array<{ ledgerTopic?: string; kind?: string }> } | null;
+  const agent = body?.agents?.find((a) => a.name === "data-seller");
+  if (!agent) return "no data-seller agent";
+  const kinds = (body?.lines ?? []).filter((l) => l.ledgerTopic === agent.ledgerTopic).map((l) => l.kind);
+  const count = (kind: string) => kinds.filter((k) => k === kind).length;
+  if (count("service-change") < 1) return "no service-change line";
+  if (count("revenue") < 2) return `${count("revenue")} revenue lines, expected at least 2`;
+  if (count("usdc-cost") < 1) return "no usdc-cost line";
+  return null;
 }

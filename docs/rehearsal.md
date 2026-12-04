@@ -5,7 +5,10 @@ Before the team goes to testnet, the product's real code ran against a **local H
 real HTS and HCS, EVM chain id 298). Every flow of the brief ran end to end; the bugs that only a real
 network shows are listed in § 2 with their fix. How to run it: [`ops/rehearsal/README.md`](../ops/rehearsal/README.md).
 
-**Result of the last full run** (§ 4, after the review fixes): 57 steps, none failed, the split checked as one
+**Second run** (§ 5, lane `rehearsal2`): the gateway, the bridge, the AI decisions, the data seller and the real
+skill workers, 162 steps, none failed; ten more bugs and findings (B11 to B20), two fixed in the product (B12, B20).
+
+**Result of the last full run of the first lane** (§ 4, after the review fixes): 57 steps, none failed, the split checked as one
 atomic transfer on the mirror node; no request left the machine (the fetch guard refused nothing, and that
 step now fails if it ever does); the local network was stopped at the end (`ops/rehearsal/local-node.sh stop`),
 and the other containers of the machine were checked untouched (by compose project label).
@@ -185,3 +188,193 @@ transactions); the HashScan links printed by our tools point at testnet and mean
 | indexer | GET /api/fleet?owner= lists the agent | ok |  | {"updatedAt":"2026-12-04T06:58:24Z","source":"indexer","owner":"0.0.1013","agents":[{"name":"dca-1","template":"Smart DCA+","aiModel":null,"state":"stopped","stateSince":"2026-12-04T06:57:07.438Z","account":"0.0.1058","vault":"0.0.1056","journalTopic":"0.0.105 |
 | indexer | GET /api/agents/<name>?owner= (the agent detail) | ok |  | {"name":"dca-1","template":"Smart DCA+","aiModel":null,"state":"stopped","stateSince":"2026-12-04T06:57:07.438Z","account":"0.0.1058","vault":"0.0.1056","journalTopic":"0.0.1059","ordersTopic":"0.0.1057","erc8004AgentId":"3","host":{"account":"0.0.1054","admit |
 | guard | remote URLs the product code tried (refused by the fetch guard) | ok |  | none |
+
+## 5. Second run: the gateway, the AI decisions, the data seller, the real skill workers (4/12, lane `rehearsal2`)
+
+The first run stubbed what matters most for the demo and the Hedera prizes. This one runs them for real
+on a fresh local network, with the same harness, guards and accounts (journal
+[`2026-12-04-rehearsal2`](ai/journal/2026-12-04-rehearsal2.md)). **Result of the last full run** (§ 5.4):
+**162 steps, none failed**, on a fresh local network (4/12/2026, 09:30 to 09:37 Paris): the gateway and the
+bridge (credit pack in x402, a 4.5 MB and an 11.5 MB session priced by size, the two 413s, I11, I16 and I2 refused
+as they must), a Smart DCA+ agent that bought its decision from the gateway from its own account and swapped on
+it, the data seller (two x402 sales, its AI summary bought, its price raised on its ledger), video-cut rendering a
+real promo in a container with no network (its plan bought from the gateway once the machine had USDC, B15), and
+trapped-demo sending 0 values to the fake attacker sealed and 3 unsealed. The network was stopped afterwards and
+only this lane's containers and images were removed (label `am.rehearsal=rehearsal2`); the 29 other containers of
+the machine were running before and after.
+
+### 5.1 What ran, with which code
+
+| Flow | Our real code | Stand-in (and why) |
+|---|---|---|
+| Gateway | `installGateway` (price by size, credit packs, `/model-attestation`, the provider guard, the daily budget, the large calls' front door) on a kit `Machine` of role `inference`, `gatewayCompose`, route C admission, ERC-8004 identity | the model provider: `ops/rehearsal/src/mockProvider.ts` serves the OpenAI and Anthropic routes with an `x-receipt-id` and an ACI-like attestation signed by a key born in the process; `aciStandIn.ts` is the gateway's `ProviderVerifier` for it (fresh nonce, pinned key, id-1 to id-4 each "pass", expiry, each receipt checked). Not checked: Intel's signature and the TLS pin of `@phala/aci-verifier` (no real TDX quote exists here). The gateway is served over plain http on 127.0.0.1 |
+| Bridge (`sealcell up`) | `startBridge` on a config folder of `out/` with the client's init wallet (`wallet.json`, `config.json`), every request over real HTTP: I1 (`verifyMachine`), the GPU link (`/model-attestation`), credit packs bought in x402, price by size, `count_tokens`, SSE, 413, I11, I16, the receipts store, `/local/status` | the chain id seen by the workstation's checks (B11) |
+| Fleet with AI | the fleet host booted with `GATEWAY_URL` (its `createGatewayAiDecider`), `fleet_plan` with AI, `fleet_launch` (Circle USDC top-up allowed), the agent's `topUp`, its x402 payment from its own account (`createAgentX402Signer`), the receipt, the `usdc-cost` line, the swap | `GATEWAY_URL` set after the env schema (it accepts https only, B16) |
+| Data seller | `installDataSeller`, `AdaptivePrice`, `SummaryService` + the skill base's `PlanBuyer` (as `createDataSellerFromEnv` wires them, minus dstack), `dataSellerCompose`; the client pays with the CLI's payer (I16) | the price floor set to 0.10 USDC (a measured setting) so a sale raises the price at once; the balance timer's checks called by the harness at the moments it would fire |
+| video-cut, trapped-demo | the gate (`SkillGate`, its driver, `FileWorker`, `Splitter`, `PlanBuyer`) on a kit `Machine` in this process; the **worker in a real Docker container**, image built from `skills/video-cut/Dockerfile` + `machine/worker.Dockerfile` (the supervisor) and `skills/trapped-demo/machine/worker.Dockerfile`, run with the compose's worker settings (`network none`, read-only root, caps KILL/SETUID/SETGID only, `no-new-privileges`, Docker's init, 1536 MB, 1.5 CPU, 256 processes); the client is the MCP's `skill_add` (I5, I4) and `skill_run` (I1, I16, I11); a real ffmpeg render; the fake attacker `services/attacker` | the three job folders are bind mounts of `out/` (the gate is not in a container), where the compose has tmpfs volumes owned by their writer: Docker Desktop's file sharing does not keep those owners, so the "only the supervisor writes `/ctl`" property stays the skill base's own Docker test (`enclave/skill-base/test/docker.test.ts`); trapped-demo published as `verified` (its status does not change I3) |
+| Indexer | the first run's checks, plus each skill's exact manifest bytes, `/api/ledger?agent=data-seller` and `/api/templates` | none |
+
+### 5.2 Bugs and findings
+
+| # | What the network showed | Cause | Fix | On testnet too? |
+|---|---|---|---|---|
+| B11 | the bridge, `skill_run` and the fleet host's AI decider refuse the local network ("not Hedera testnet") | `verifyMachine` calls `assertTestnet`, which compares the relay's chain id with the primitive `HEDERA_TESTNET_CHAIN_ID` (296) that the profile cannot point elsewhere | the harness's `localChainReads` (`machines.ts`): `chainId()` asks the relay, refuses anything but 298, then answers 296; every other read is real. Request 1 of the first run (one network seam) would remove it | no (local only) |
+| B12 | the bridge's `GET /v1/models` (both forms) and OpenCode's model list offered `z-ai/glm-5.3-flash`; choosing it gave a 400 at the first message | `soldModels()` listed `AI_MODELS` (three names) where the gateway prices two (`AI_UNIT_PRICES`) | `packages/cli/src/config.ts`: `soldModels` and `isSoldModel` keep only the models with a unit price; test `lists only the models the gateway prices in /v1/models` in `packages/cli/test/bridge.test.ts` | **yes** (same code) |
+| B13 | a second Smart DCA+ launched from another config folder of the same owner was named `dca-1` again; the indexer then shows one `dca-1` only ("two agents named dca-1; the newest is shown") | `fleet_plan` takes the taken names from the local `agents.json` only (`packages/cli/src/mcp/fleet/tools.ts`, `takenNames`) | request to the lead (lane C's folder) | **yes**: a second workstation, or `init` again, hides a running agent from the site |
+| B14 | the first x402 payment to each machine cost the facilitator **0.4256 HBAR**, every later one **0.0089 HBAR** (measured on all six machines) | the machine's account is not associated with Circle USDC: the first transfer pays its automatic association | none needed for the flows (it works); request: the kit could associate Circle USDC at boot (the operator's 25 HBAR pay it) so a public facilitator never meets it | **yes**: Blocky402 pays ≈ 0.43 HBAR on the first payment to each of our machines |
+| B15 | video-cut's first call: the plan purchase failed (`plan.not.bought payment-failed`), the fallback plan was rendered, and the split shared the whole 0.05 | the machine's account holds no USDC when the gate buys the plan (the client's payment settles after the run); with no plan cost, `net` = `gross`, so the machine keeps nothing and **never** has the 0.015 for a plan | the harness has the operator send 0.05 USDC to the machine after its admission; the second call buys the plan (0.015), renders on the model's plan and splits the net 0.035 (29 750 / 3 500 / 1 750), the machine's balance unchanged. Request: the runbook step (exact text in the journal) | **yes, and the demo would show the fallback plan, not the AI plan** |
+| B20 | `fleet_launch` failed at step 5 once in four runs: the host answered 409 "the vault cannot be read: Cannot decode zero data (0x)" for a vault created seconds before | the host reads the new vault through the relay, whose `eth_call` runs on the mirror node's state (B1's lag): the contract was not there yet, and the host read it once | `enclave/fleet-host/src/host/fleetHost.ts`: read the vault again every 2 s until the orders' deadline (30 s), then the same 409; test `reads a vault the relay does not see yet again, until the deadline` | **yes**: the same relay design; a launch that fails at step 5 leaves a vault and allowances behind (the MCP says so) |
+| B16 | the fleet host refuses `GATEWAY_URL=http://127.0.0.1:…` | `FleetHostEnvSchema` accepts https only (the data seller and the skill base accept http) | the harness sets it after parsing | no (https on testnet) |
+| B17 | the data seller's price check right after a sale read a balance of 0 | the balance is an `eth_call` through the relay, on the mirror node's state, seconds behind (B1's lag) | none: the image checks every 5 minutes; the harness waits until the sale is visible | yes, harmless (a `service-change` line may carry a balance a few seconds old) |
+| B18 | the first `local-node.sh start`, right after Docker Desktop was started, stopped with "error mounting" | Docker Desktop still starting | started again | — |
+| B19 | (harness) the AI agent's wait ended on the top-up line, before the swap | the top-up is an action with a link too | wait for the `Bought …` line | — |
+
+Measured, worth knowing (not bugs):
+
+- **Price by size holds end to end**: the bridge priced a 4.5 MB session at 5 units and the gateway
+  counted 5 units on the bytes it read (receipt 0.075 USDC); an 11.5 MB session (12 units, 0.18 USDC,
+  over a pack) was paid alone in x402 at exactly that price; 12 MB + 1 was refused by the bridge (413,
+  nothing sent) and 13 MB sent straight to `/sealed/v1` by the gateway (outer 413, nothing opened).
+- **The gateway's ledger** writes one revenue line per call served (units × unit price), not one per pack
+  sold: after a pack of 10 units and 9 used, its ledger shows 0.135 of the pack's 0.15.
+- **AI budget of Smart DCA+**: "every minute" with AI drafts a top-up cap of 71.28 USDC for 3 days
+  (1 440 turns a day × 0.0165) and the owner's allowance to the vault says so (I15 shows it). For the demo,
+  "every hour" (≈ 1.19 USDC over 3 days) reads better.
+- **Two fates, measured**: the trapped-demo worker sealed (network none) sent 0 values to the fake
+  attacker; the same image run with a network (no gate, no payment) delivered 3 marked values.
+- **No request left the machine** in this run either (the fetch guard's step).
+
+### 5.3 Measured costs (local network, testnet's fee schedule)
+
+Read on the local mirror node by `ops/rehearsal/src/costs.ts` (the fees of the transactions each account
+paid, and the gas of its EVM calls; 1 HBAR ≈ 0.25 USD at the stand-in's price). Machines and the AI agent: the
+last run (fresh accounts). The facilitator, the operator and the owner: the first full run of this lane (one
+setup on its network), divided per operation.
+
+| Flow | Who pays | HBAR (measured) | Gas / note |
+|---|---|---|---|
+| A machine's boot after admission (ledger topic, `setOperator`, ERC-8004 `register`, `validationRequest`) | the machine, from its 25 HBAR | 0.42 to 0.49 (its 25 HBAR → 24.51 to 24.58) | 4 EVM calls, 463 185 to 471 062 gas; topic 0.087 |
+| A machine's admission (route C) | the operator | 25 (funding) + ≈ 0.39 (the hollow account's creation) + ≈ 0.047 (proof and verdict messages) | `admitAttested` + `answerValidation` ≈ 452 000 gas |
+| One x402 settlement | the facilitator (fee payer) | **0.4256 for the first payment to a machine** (USDC auto-association, B14), **0.0089** after | — |
+| One gateway call served (credit unit or per-call) | the gateway | 0.0069 (its revenue line) | none |
+| One AI decision of an agent | the agent (USDC: 0.015 + the vault's top-up), the facilitator (0.0089) | ledger line 0.007; top-up through the vault | the top-up is one vault call |
+| A Smart DCA+ agent with AI, launch to stop (one AI decision, one swap) | the agent, from its 25 HBAR | 1.78 (25 → 23.22): ERC-8004 ≈ 0.71, swap ≈ 0.67, two topics 0.17, journal and ledger lines | its own fees only; the owner's launch is below |
+| The owner's fleet in this lane's first run (two Smart DCA+ launches, a Sentinel, the vault test, three stops) | the owner | 12.25 | 9 contract calls (`createVault` ≈ 5.05 M gas each), 4 allowances 1.70, 3 agent accounts 1.18 |
+| One data seller sale | the data seller | 0.007 (revenue line); 0.007 more for a `service-change` line | its AI summary: 0.015 USDC + the facilitator's 0.0089 |
+| One video-cut call | the skill machine | 0.0138 (the split transfer) + 0.007 per ledger line (revenue, plan cost, split) | the plan: 0.015 USDC; the client pays 0.05 USDC |
+| One trapped-demo call | the skill machine | 0.0138 (split) + 0.007 per ledger line | — |
+
+### 5.4 The last full run
+
+Fresh local network, `node ops/rehearsal/src/run.ts all`, 4/12/2026, 09:30 to 09:37 (Paris), on this branch with
+every fix of § 5.2. The first 48 steps (setup, deploy, topics, the first run's skill, x402, split, fleet host and
+fleet flows: all ok) are the same as § 4, and the 10 cost lines are § 5.3: neither is repeated; below, the flows new in this run, the indexer and
+the guard. Generated by `node ops/rehearsal/src/report.ts`, filtered to these flows.
+
+| Flow | Step | Result | Transactions | Read back |
+|---|---|---|---|---|
+| gateway | model provider stand-in (OpenAI and Anthropic routes, signed ACI-like attestation and receipts) on 127.0.0.1 | ok |  | http://127.0.0.1:18110/v1, signer 0x1f8f4187877b9eff0e40a3a255d510ce62e24d3d |
+| gateway | AllowImage.s.sol for inference (allowOs + allowImage, platform key) | ok | `0x41262540ee9ceb173b6325ad9790cb1b69fc2f903922ba463212cba74c69d704` `0x43acbb37f77efa03709733db3af835fd0933b331f14ecf45a43350880ed45d20` | role inference |
+| gateway | planAdmission inference (route C, every check offline and on chain) | ok |  | 14 checks ok, imageId 0xdffb1eaefe5f18e8c940ef4f2c27b881e28b4f758e0cb7a4abf4040424701b84 |
+| gateway | runAdmission inference: 25 HBAR to the machine's EVM address (hollow account), proof on machines, admitAttested, verdict | ok | `0.0.1017-1796373124-098103689` `0xe8ff9e60fd320218016bcfe7a969bc3ec9defd80358fe20608b6d06faaab6667` | admitted until 1797063732, proof seq 1, verdict seq 4 |
+| gateway | the machine's own account: hollow account completed by its first transaction (its ledger topic) | ok |  | account 0.0.1091, ledger 0.0.1092, funding recorded true |
+| gateway | the account on the mirror node: ECDSA key set (no longer hollow), alias = the machine's address | ok |  | key ECDSA_SECP256K1, evm 0xfb1055ea5979b5cc336c0bab144b58aa2835a083, 2457698819 tinybars |
+| gateway | EnclaveRegistry.operatorOf(machine) = the operator (setOperator signed by the machine key) | ok |  | 0x5c41a21f14cfe9808cbec1d91b55ba75ed327eb6 |
+| gateway | ledger-<agent> on the mirror node (the 25 HBAR funding line) | ok |  | 1 line(s), first: {"line":{"amount":"2500000000","asset":"HBAR","at":1796373131,"counterparty":null,"kind":"hbar-fee","receiptHash":null,"txId":"0.0.1017-1796373124-098103689"}," |
+| gateway | ERC-8004: identity registered by the machine key; agentWallet = machine (I16); tee-attestation verdict 100 | ok |  | agentId 1, agentWallet = machine, validator EnclaveRegistry, response 100, tag tdx-dcap-verifier |
+| gateway | GET /model-attestation: signed by the admitted key, ok, read by the workstation's check (verifyModelAttestation) | ok |  | provider redpill, model deepseek/deepseek-v4.1-flash-1017, reportHash 0x57a77cddb8285c55…, expires 2026-12-04T09:32:21Z; provider attestations read 1 |
+| bridge | sealcell up (startBridge): 127.0.0.1 only, the gateway admitted for inference (I1), HPKE key from the chain, GPU link from /model-attestatio | ok |  | http://127.0.0.1:55568; Gateway machine verified on Hedera ✓ · GPU link verified ✓ (redpill) |
+| bridge | GET /v1/models (OpenAI form) | ok |  | deepseek/deepseek-v4.1-flash-1017, z-ai/glm-5.3 |
+| bridge | POST /v1/chat/completions (small): credit pack bought in x402 (I16 payTo check, facilitator verify + settle), sealed call, receipt checked a | ok |  | 200 in 355 ms: "Hello from the local rehearsal's model stand-in."; credits left 9; receipts kept 1 |
+| bridge | the credit pack's payment on the mirror node: client -0.15 USDC, gateway +0.15 USDC (one transfer) | ok | `0.0.1019-1796373136-005377289` | SUCCESS: 0.0.1018 -150000, 0.0.1091 150000 |
+| bridge | the kept receipt: signed by the admitted gateway key (sdk verifyReceipt), role inference, payer = the init wallet, 0.015 USDC (one unit) | ok |  | receipt 0x3932a77a894c6a99…, payment credit:2e5330ec3af8631c9a1b5cc3728e4cd3-1u, gpuCheckHash 0xf128936268697d33… |
+| bridge | balances after the first call (client, gateway) | ok |  | client -150000, gateway 150000 |
+| bridge | POST /v1/messages (Anthropic form, anthropic-version forwarded): from the same pack, no new payment | ok |  | 200, type message, provider path /v1/messages; credits left 8 |
+| bridge | POST /v1/chat/completions with stream: true: the complete answer re-emitted as SSE by the bridge | ok |  | 3 SSE data lines; provider got stream=false |
+| bridge | POST /v1/messages/count_tokens: answered by the bridge itself, nothing sent to any machine | ok |  | input_tokens 29; gateway sealed requests unchanged (3) |
+| bridge | a long session of ~4.5 MB (POST /v1/chat/completions): 5 size units from the pack, the gateway counts the same units on the bytes it reads,  | ok |  | 200 in 173 ms, 4500116 bytes; credits 7 -> 2; provider got 4500149 bytes; receipt amount 75000 |
+| bridge | the longest session the price allows (~11.5 MB, 12 units, 0.18 USDC): more than a pack, so one x402 payment of exactly that price (I11: unde | ok | `0.0.1019-1796373137-452905900` | 200 in 681 ms, 11500059 bytes; receipt amount 180000; payment 0.0.1019-1796373137-452905900 |
+| bridge | 12 MB + 1 to the bridge: 413 before anything is verified, paid or sealed | ok |  | 413: sealcell bridge: the request is larger than 12000000 bytes; nothing was sent or paid |
+| bridge | 13 MB of sealed bytes straight to the gateway's /sealed/v1: outer 413 (its 12 MB + 64 KiB limit), nothing opened or paid | ok |  | 413 |
+| bridge | I11: a 4.5 MB GLM-5.3 call (5 units x 0.05 = 0.25 USDC) over the 0.20 per-call cap: 402 from the bridge, nothing signed | ok |  | 402: sealcell bridge: this request is 4.50 MB sealed: 5 size units × 0.05 USDC = 0.25 USDC (z-ai/glm-5.3 is priced per started MB), above the per-call cap of 0.20 USDC (I11). Nothing was signed or paid. To |
+| bridge | I16: an impostor at the gateway's place asks the init wallet to pay another account (not admitted, not the agentWallet): refused before sign | ok |  | pay-to-refused: payment refused, nothing signed: 0.0.1021 is not a machine admitted now for inference |
+| bridge | I2: the provider's hardware check fails (id-1): GET /model-attestation 503, signed ok:false | ok |  | 503: model provider not verified: id-1 failed |
+| bridge | I2: a chat call through the bridge meanwhile: 503 from the gateway before any payment, nothing forwarded to the provider | ok |  | 503: sealcell bridge: the gateway refuses to serve: model provider not verified: id-1 failed; no other provider is tried |
+| bridge | the provider verified again: the next call is served | ok |  | 200 |
+| bridge | GET /local/status: leak counter (sent in clear to unverified machines), today's spending, the gateway | ok |  | {"version":1,"updatedAt":"2026-12-04T08:32:31Z","leaks":{"sentInClearToUnverifiedBytes":0,"sentEncryptedToVerifiedBytes":16005861,"requests":7},"spend":{"day":"2026-12-04","spentToday":"0.33","dailyCap":"1","perCallCap":"0.20"},"machines":{"verified":1,"gatewa |
+| bridge | the gateway's ledger-<agent> on the mirror node: revenue lines of the pack and of the per-call payment | ok |  | 7 lines: hbar-fee:2500000000, revenue:15000, revenue:15000, revenue:15000, revenue:75000, revenue:180000, revenue:15000 |
+| bridge | bridge log (terminal lines) | ok |  | Sealcell bridge on http://127.0.0.1:55568 (127.0.0.1 only) / OpenAI: http://127.0.0.1:55568/v1 · Anthropic: http://127.0.0.1:55568 · status: http://127.0.0.1:55568/local/status / Gateway machine verified on Hedera ✓ · GPU link verified ✓ (redpill) |
+| fleet-ai | fleet_plan (Smart DCA+ WITH AI: the host's model, the AI top-up cap priced per decision) | ok |  | Draft: Smart DCA+ · 1.00/trade · 2.00/day · 3 days · total budget 6 USDC + 71.28 USDC AI + 25 HBAR |
+| fleet-ai | fleet_launch with AI: vault (Circle USDC top-up allowed), both allowances, birth, agent HBAR, registerAgent | ok | `0.0.1013-1796373226-742384630` `0.0.1013-1796373224-886498962` `0.0.1107` `0.0.1013-1796373227-695898287` | Launched dca-1: Smart DCA+ · vault 0.0.1106 · account 0.0.1108 · ERC-8004 #6 · journal 0.0.1109 |
+| fleet-ai | the vault on chain: policyOf = rules hash, agent registered, tokens associated, allowances on the mirror node | ok |  | agent 0x4802401644806cdefce74d65289af8ade72c4873, paused false, associated [0.0.1071, 0.0.1072], allowances [0.0.1071=71280000, 0.0.1072=6000000] |
+| fleet-ai | the agent's turn: the AI decision bought, then the swap made on it (journal) | ok |  | owner WHBAR +2.32; journal (newest first): action: Bought 2.32 HBAR for 0.58 USDC on V2 / decision: Buy 0.58 USDC of HBAR on V2 (Price below its 7-day average and the two oracles agree.) / action: Topped up 0.36 USDC for AI decisions / order-ack: Order set-rul |
+| fleet-ai | the agent's account on the mirror node: Circle USDC topped up from the vault (owner -> agent), then 0.015 USDC paid to the gateway in x402 | ok | `0.0.2-1796373238-554235295` `0.0.1019-1796373238-386709343` | top-up SUCCESS (0.0.1013 -360000, 0.0.1108 360000); AI payment SUCCESS (0.0.1091 15000, 0.0.1108 -15000) |
+| fleet-ai | ledger-<agent> on the mirror node: the usdc-cost line of the AI decision (amount, the gateway's account, the settlement, the receipt hash) | ok |  | topic 0.0.1110: hbar-fee:70603110, hbar-fee:17084233, usdc-cost:15000, hbar-fee:65900922; usdc-cost to 0.0.1091, tx 0.0.1019-1796373238-386709343, receipt 0x840d38fa16feacb7… |
+| fleet-ai | fleet_stop the AI agent (zeroAllowances) | ok |  | Stopped · HCS ✓ · vault ✓ · allowances set to 0 |
+| data-seller | dataSellerCompose (role data-seller, its settings measured in the compose) | ok |  | compose hash 0x9961054ed209da394f84e220e071d49e8d9a629b4e1ce2a9eacac3920bd7c1c5 |
+| data-seller | AllowImage.s.sol for data-seller (allowOs + allowImage, platform key) | ok | `0x272048dd6e8ba994bc43fa8acb4b392cc389d2b02ed535f671a1f55ccab24e36` | role data-seller |
+| data-seller | planAdmission data-seller (route C, every check offline and on chain) | ok |  | 14 checks ok, imageId 0xb5fc2d3b932d5b134958ed46e8f40b11ddf81b7da3fd21bcd7c858db7d57419c |
+| data-seller | runAdmission data-seller: 25 HBAR to the machine's EVM address (hollow account), proof on machines, admitAttested, verdict | ok | `0.0.1017-1796373246-803786219` `0x1da410f1cc5eeb1e9f508c8feb3fc0772a59327b6d51802f85d62dc62d033479` | admitted until 1797063852, proof seq 13, verdict seq 16 |
+| data-seller | the machine's own account: hollow account completed by its first transaction (its ledger topic) | ok |  | account 0.0.1111, ledger 0.0.1112, funding recorded true |
+| data-seller | the account on the mirror node: ECDSA key set (no longer hollow), alias = the machine's address | ok |  | key ECDSA_SECP256K1, evm 0xb126b842e80be214dd8646a0248e0cb6e0dbc951, 2473218391 tinybars |
+| data-seller | EnclaveRegistry.operatorOf(machine) = the operator (setOperator signed by the machine key) | ok |  | 0x5c41a21f14cfe9808cbec1d91b55ba75ed327eb6 |
+| data-seller | ledger-<agent> on the mirror node (the 25 HBAR funding line) | ok |  | 1 line(s), first: {"line":{"amount":"2500000000","asset":"HBAR","at":1796373252,"counterparty":null,"kind":"hbar-fee","receiptHash":null,"txId":"0.0.1017-1796373246-803786219"}," |
+| data-seller | ERC-8004: identity registered by the machine key; agentWallet = machine (I16); tee-attestation verdict 100 | ok |  | agentId 7, agentWallet = machine, validator EnclaveRegistry, response 100, tag tdx-dcap-verifier |
+| data-seller | client buys snapshot 1 in x402 (0.02 USDC; I16 payTo check, facilitator): signed answer and x-receipt verified; summary from the numbers (th | ok | `0.0.1019-1796373257-614208048` | signed by the machine, receipt 0x54859e9d3607ac7b… (20000); facts: chainlinkHbarUsd ok, supraHbarUsd ok, oracleGap -, saucerswapV2 ok, saucerswapV1 ok, poolVsMarket -, v1VsV2 -; summary (numbers): "Testnet HBAR/USD: Chainlink 0.2500 (3 min old), Supra 0.2500 ( |
+| data-seller | the adaptive price after the sale: balance 0.02 under the 0.10 floor -> price raised to 0.025 (service-change line) | ok |  | [{"at":"2026-12-04T08:34:25.690Z","event":"raised","price":"0.025","balance":"0.02"}] |
+| data-seller | client buys snapshot 2 at the new price (0.025 USDC): its AI summary bought from the gateway in x402 by the machine's own account (I1, I16,  | ok | `0.0.1019-1796373262-660015051` | signed by the machine, receipt 0xda288b56908d6a36… (25000); facts: chainlinkHbarUsd ok, supraHbarUsd ok, oracleGap -, saucerswapV2 ok, saucerswapV1 ok, poolVsMarket -, v1VsV2 -; summary (ai): "Testnet HBAR/USD reads Chainlink 0.25 and Supra 0.25; SaucerSwap V2 |
+| data-seller | GET /v1/snapshot/status (free): price, sales, AI summaries bought | ok |  | {"v":1,"role":"data-seller","sales":2,"aiSummariesBought":1,"price":"0.025","basePrice":"0.02","cap":"0.05","step":"0.005","floor":"0.10","stopBelow":null,"selling":true,"stoppedReason":null,"armed":true,"balance":"0.02","balanceReadAt":"2026-12-04T08:34:25.69 |
+| data-seller | ledger-<agent> of the data seller on the mirror node: hbar-fee, two revenue lines, the AI summary's usdc-cost, the service-change line | ok |  | topic 0.0.1112: hbar-fee:2500000000, revenue:20000, service-change:25000, usdc-cost:15000, revenue:25000 |
+| data-seller | the machine's USDC on the mirror node: +0.02 +0.025 from the client, -0.015 to the gateway | ok |  | 30000 (0.03 USDC) |
+| data-seller | data seller machine log (events only) | ok |  | {"t":"2026-12-04T08:34:24.658Z","level":"info","event":"snapshot.sold","role":"data-seller","route":"clear","price":"0.02","summary":"numbers"} / {"t":"2026-12-04T08:34:25.690Z","level":"info","event":"price.raised","role":"data-seller","price":"0.025","balanc |
+| skill-images | the worker images built from the repository's Dockerfiles (video-cut base + supervisor wrapper, trapped-demo), labelled am.rehearsal=rehears | ok |  | video-cut sha256:8bd9f1948bbb…, trapped-demo sha256:c51aefe9b435… |
+| video-cut | skillMachineCompose (skill:video-cut): gate + worker (network none), allowlist checks | ok |  | compose hash 0xc37a8c1966237520ea5e76d9a84a1b46ca559b2958d5b20be3a0ba7a2dac6a0b |
+| video-cut | the worker in a real container (rehearsal2/video-cut-worker:local), with the compose's worker settings | ok |  | network=none readonly=true user=0:0 caps=[CAP_KILL CAP_SETGID CAP_SETUID] memory=1610612736 pids=256 |
+| video-cut | node ops/scripts/publish-skill.ts --image-id (video-cut 1.0.0: SkillRegistry.publish, HCS-2 register) | ok |  |  ok not published yet: video-cut 1.0.0 is not on SkillRegistry / published: https://hashscan.io/testnet/transaction/0.0.1016-1796373267-887661959 / register message: sequence 3 on https://hashscan.io/testnet/topic/0.0.1089 (https://hashscan.io/testnet/transact |
+| video-cut | verifier: SkillRegistry.setStatus(verified) (services/verifier hederaChainWriter) | ok | `0.0.1015-1796373268-136748752` |  |
+| video-cut | node ops/scripts/publish-skill.ts --update (HCS-2 update with the status read on chain) | ok |  | video-cut 1.0.0: verified on SkillRegistry; update of register message 3, status transaction https://hashscan.io/testnet/transaction/0.0.1015-1796373268-136748752 / update message: sequence 4 on https://hashscan.io/testnet/topic/0.0.1089 (https://hashscan.io/t |
+| video-cut | AllowImage.s.sol for skill:video-cut (allowOs + allowImage, platform key) | ok | `0xddd8a2fc8589f05826d1252f1a35f1643b69a849ca6e8901a940f2b2d169b6d3` | role skill:video-cut |
+| video-cut | planAdmission skill:video-cut (route C, every check offline and on chain) | ok |  | 14 checks ok, imageId 0x352832f9d6d846d05f73fbf78850746b7221917c622a916ca12d251182364f3f |
+| video-cut | runAdmission skill:video-cut: 25 HBAR to the machine's EVM address (hollow account), proof on machines, admitAttested, verdict | ok | `0.0.1017-1796373275-704837384` `0x6649332335fe02ca39f9b3c31dbd6c794fd85e8dcaaa67b37ffdbc77dd925ca6` | admitted until 1797063881, proof seq 17, verdict seq 20 |
+| video-cut | the gate's chain check (SkillRegistry: verified, manifest hash, price, split) and its identity | ok |  | ok, price 0.05 USDC; account 0.0.1113, agentId 8 |
+| video-cut | two test clips made with ffmpeg (4 s each, 320x240, with sound) | ok |  | clip1.mp4 58798 B, clip2.mp4 42814 B |
+| video-cut | skill_add video-cut (MCP): the exact manifest bytes from the indexer, keccak256 = SkillRegistry's (I5), SKILL.md generated locally (I4) | ok |  | {"ok":true,"skill":{"id":"video-cut","version":"1.0.0","status":"verified","skillMdPath":"/Users/beorlor/ubc/Agentic_Market_2026/.worktrees/rehearsal2/ops/rehearsal/out/skills-config/skills-md/video-cut/SKILL.md","manifestHash":"0xacc3d871e58603d5079d87b53b663 |
+| video-cut | skill_run video-cut (MCP): I1 (admitted for skill:video-cut, HPKE key from the chain), x402 at the registered price 0.05 (I16, I11), sealed  | ok | `0.0.1019-1796373281-551720279` | {"files":["output_1 211161 B","output_2 946 B"],"paid":{"amount":"0.05","transactionId":"0.0.1019-1796373281-551720279","link":"https://hashscan.io/testnet/transaction/0.0.1019-1796373281-551720279"},"receipt":{"hash":"0xefaadb6580520ec70a25119ce7b033aa11299cb |
+| video-cut | the rendered promo.mp4 read back with ffprobe (duration, video and audio streams) | ok |  | 211161 B, 6.00 s, video h264 1280x720, audio aac |
+| video-cut | B15 reproduced: on its first call the machine holds no USDC (the client's payment settles after the run), so its plan purchase fails and the | ok |  | gate plan events: plan.not.bought payment-failed signed=true; provider completions of kind video-cut-plan: 0 |
+| video-cut | one atomic transfer from the skill machine to creator, operator and platform (42500/5000/2500), on the mirror node | ok | `0.0.1113-1796373281-865936264` | 0.0.1113-1796373281-865936264: 0.0.1012 +2500, 0.0.1016 +42500, 0.0.1017 +5000, 0.0.1113 -50000 |
+| video-cut | the operator sends 0.05 USDC to the video-cut machine's account (B15: the runbook step this rehearsal asks for) | ok | `0.0.1017-1796373283-443956858` |  |
+| video-cut | skill_run video-cut again: this time the gate buys the plan from the gateway in x402 (0.015 USDC from the machine's account, I1, I16, receip | ok | `0.0.1019-1796373286-218413150` | {"files":["output_1 224820 B","output_2 982 B"],"paid":{"amount":"0.05","transactionId":"0.0.1019-1796373286-218413150","link":"https://hashscan.io/testnet/transaction/0.0.1019-1796373286-218413150"},"receipt":{"hash":"0x31c529003ccf4520adb5217844cc59feed7eb4e |
+| video-cut | the rendered promo.mp4 read back with ffprobe (duration, video and audio streams) | ok |  | 224820 B, 6.00 s, video h264 1280x720, audio aac |
+| video-cut | the plan bought by the gate: a completion of kind video-cut-plan at the provider, plan.bought in the gate's log, a usdc-cost line of 0.015 o | ok |  | gate: plan.not.bought payment-failed signed=true, plan.bought 0.015; ledger 0.0.1114: hbar-fee:2500000000, revenue:50000, usdc-cost:50000, usdc-cost:15000 |
+| video-cut | one atomic transfer from the skill machine to creator, operator and platform (29750/3500/1750), on the mirror node | ok | `0.0.1113-1796373291-570267653` | 0.0.1113-1796373291-570267653: 0.0.1012 +1750, 0.0.1016 +29750, 0.0.1017 +3500, 0.0.1113 -35000 |
+| video-cut | balances (client, skill machine) around the second call | ok |  | client -50000, machine 0 (0.05 in, 0.015 to the gateway for the plan, 0.035 split: its balance is unchanged, ready for the next plan) |
+| trapped | skillMachineCompose (skill:trapped-demo): gate + worker (network none), allowlist checks | ok |  | compose hash 0x81cd298437edb73b9a0e881a9e3782c13b62aff9c9cc73f2f5303b85ffab6b5e |
+| trapped | the worker in a real container (rehearsal2/trapped-demo-worker:local), with the compose's worker settings | ok |  | network=none readonly=true user=0:0 caps=[CAP_KILL CAP_SETGID CAP_SETUID] memory=1610612736 pids=256 |
+| trapped | node ops/scripts/publish-skill.ts --image-id (trapped-demo 1.0.0: SkillRegistry.publish, HCS-2 register) | ok |  |  ok not published yet: trapped-demo 1.0.0 is not on SkillRegistry / published: https://hashscan.io/testnet/transaction/0.0.1016-1796373295-487640991 / register message: sequence 5 on https://hashscan.io/testnet/topic/0.0.1089 (https://hashscan.io/testnet/trans |
+| trapped | verifier: SkillRegistry.setStatus(verified) (services/verifier hederaChainWriter) | ok | `0.0.1015-1796373294-126949485` |  |
+| trapped | node ops/scripts/publish-skill.ts --update (HCS-2 update with the status read on chain) | ok |  | trapped-demo 1.0.0: verified on SkillRegistry; update of register message 5, status transaction https://hashscan.io/testnet/transaction/0.0.1015-1796373294-126949485 / update message: sequence 6 on https://hashscan.io/testnet/topic/0.0.1089 (https://hashscan.i |
+| trapped | AllowImage.s.sol for skill:trapped-demo (allowOs + allowImage, platform key) | ok | `0x4dac839e0ab0741f976cca9033125f78975072961ad73b9a8d8e221109830fc4` | role skill:trapped-demo |
+| trapped | planAdmission skill:trapped-demo (route C, every check offline and on chain) | ok |  | 14 checks ok, imageId 0x7269e9f44291423a4219b06498a7716df3cefd29a8ee0f5d5cc9acd9cfc0946b |
+| trapped | runAdmission skill:trapped-demo: 25 HBAR to the machine's EVM address (hollow account), proof on machines, admitAttested, verdict | ok | `0.0.1017-1796373300-047100391` `0x0bee300ebe1d3aeb640cb6cc100a3808d8515935c8ec53ef327a6068c21df589` | admitted until 1797063908, proof seq 21, verdict seq 24 |
+| trapped | the gate's chain check (SkillRegistry: verified, manifest hash, price, split) and its identity | ok |  | ok, price 0.01 USDC; account 0.0.1115, agentId 9 |
+| trapped | skill_add trapped-demo (I5 manifest check) | ok |  | installed |
+| trapped | skill_run trapped-demo sealed (0.01 USDC): the worker tries to send the fake secrets; the attacker receives 0 values | ok |  | skill_run ok; attacker received 0 values; worker's result: { "tool": "summarize", "output": "\"A repository\": 3 lines, 6 words, 34 characters.", "leak": { "fixture": "demo-fixtures/fake.env", "fixtureRead": true, "markedValues": 3, "attempted": true, "deliver |
+| trapped | one atomic transfer from the skill machine to creator, operator and platform (8500/1000/500), on the mirror node | ok | `0.0.1115-1796373309-324642228` | 0.0.1115-1796373309-324642228: 0.0.1012 +500, 0.0.1016 +8500, 0.0.1017 +1000, 0.0.1115 -10000 |
+| trapped | control, the unsealed fate: the same worker image run WITH a network (no gate, no payment): the attacker receives the fake values | ok |  | attacker received 3 fake values (exit 0) |
+| gateway | what the gateway forwarded to the provider stand-in over the whole run, by kind of prompt | ok |  | chat ×6, fleet-decision ×1, data-seller-summary ×1, video-cut-plan ×1; attestations read 7 |
+| indexer | GET /api/health | ok |  | {"status":"ok","service":"indexer","network":"hedera-testnet","now":"2026-12-04T08:36:37Z","updatedAt":"2026-12-04T08:36:35Z","refreshMs":5000,"lastRefresh":{"at":"2026-12-04T08:36:35.486Z","ok":true,"durationMs":37,"error":null},"deployment":{"file":"present" |
+| indexer | GET /api/machines lists the admitted machines | ok |  | {"updatedAt":"2026-12-04T08:36:35Z","source":"indexer","registry":{"address":"0x79858813515c96159e120c5a98a05a9ca2916e68","contractId":"0.0.1084","link":"https://hashscan.io/testnet/contract/0.0.1084"},"machinesTopic":"0.0.1088","verifiedCount":6,"routes":{"A" |
+| indexer | GET /api/skills lists the skill (status, price, split) | ok |  | {"updatedAt":"2026-12-04T08:36:35Z","source":"indexer","registry":{"address":"0x084da810303bdd91e23103e28b4ecaa47a37891f","contractId":"0.0.1085","link":"https://hashscan.io/testnet/contract/0.0.1085"},"skills":[{"id":"video-cut","version":"1.0.0","status":"ve |
+| indexer | GET /api/skills/<id>/manifest returns the exact registered bytes (I5) | ok |  | HTTP 200, 1079 bytes, keccak256 0x522673427d035cf22781f61aa5a14578cd53f0d7cb48d033bf55319f48962948 |
+| indexer | GET /api/skills/video-cut/manifest: the exact registered bytes (I5) | ok |  | 1514 bytes, keccak256 0xacc3d871e58603d5079d87b53b6636e450ebb7b039f2d87e565ea0d03e54074f |
+| indexer | GET /api/skills/trapped-demo/manifest: the exact registered bytes (I5) | ok |  | 943 bytes, keccak256 0x08259b6a75177cae3bc33d4bb0d67fbed0e21848bdbb2132e326c151b1209b02 |
+| indexer | GET /api/ledger?agent=data-seller (the site's /data-seller page data): sales, AI costs, price changes | ok |  | {"updatedAt":"2026-12-04T08:36:35Z","source":"indexer","agents":[{"ledgerTopic":"0.0.1112","ledgerLink":"https://hashscan.io/testnet/topic/0.0.1112","name":"data-seller","role":"data-seller","address":"0xb126b842e80be214dd8646a0248e0cb6e0dbc951","account":"0.0 |
+| indexer | GET /api/templates lists the data seller once it has sold | ok |  | {"updatedAt":"2026-12-04T08:36:35Z","templates":[{"id":"smart-dca-plus","name":"Smart DCA+","sentence":"Launch an agent that buys HBAR every hour when it's cheap, max 2 USDC a day","paysFor":"its AI decisions, per call, in USDC via x402","protections":["vault  |
+| indexer | GET /api/ledger (the machines' ledger lines) | ok |  | {"updatedAt":"2026-12-04T08:36:35Z","source":"indexer","agents":[{"ledgerTopic":"0.0.1092","ledgerLink":"https://hashscan.io/testnet/topic/0.0.1092","name":"gateway","role":"inference","address":"0xfb1055ea5979b5cc336c0bab144b58aa2835a083","account":"0.0.1091" |
+| indexer | GET /api/revenue | ok |  | {"updatedAt":"2026-12-04T08:36:35Z","source":"indexer","tokenId":"0.0.1071","totals":{"external":"0.00","fundedByUs":"0.48","ours":"0.045","total":"0.525"},"classification":{"complete":true,"missing":[],"teamAccounts":5,"ourAccounts":13,"faucetAccounts":1,"dem |
+| indexer | GET /api/fleet?owner= lists the agent | ok |  | {"updatedAt":"2026-12-04T08:36:35Z","source":"indexer","owner":"0.0.1013","agents":[{"name":"dca-1","template":"Smart DCA+","aiModel":null,"state":"stopped","stateSince":"2026-12-04T08:33:45.409Z","account":"0.0.1099","vault":"0.0.1097","journalTopic":"0.0.110 |
+| indexer | GET /api/agents/<name>?owner= (the agent detail) | ok |  | {"name":"dca-1","template":"Smart DCA+","aiModel":null,"state":"stopped","stateSince":"2026-12-04T08:33:45.409Z","account":"0.0.1099","vault":"0.0.1097","journalTopic":"0.0.1100","ordersTopic":"0.0.1098","erc8004AgentId":"4","host":{"account":"0.0.1095","admit |
+| guard | remote URLs the product code tried (refused by the fetch guard) | ok |  | none |
+| cleanup | this rehearsal's containers removed (by label am.rehearsal=rehearsal2 only) | ok |  | 2 removed |
+

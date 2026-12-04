@@ -38,6 +38,33 @@ export async function deployPkg(): Promise<Deploy> {
 }
 
 export const localRelays = [{ url: REHEARSAL_ENV.HEDERA_JSON_RPC_URL, label: "local relay" }];
+
+/**
+ * The workstation's chain reads (`chainReadsFrom` of `packages/cli`) on the local relay. Our clients
+ * refuse any chain but 296 (`assertTestnet` compares with the primitive `HEDERA_TESTNET_CHAIN_ID`,
+ * which the profile cannot point elsewhere): here `chainId()` asks the relay, refuses anything but
+ * the local 298, and then answers 296. Every other read is the real one. Docs: rehearsal.md B11.
+ */
+export async function localChainReads(contracts: { enclaveRegistry: string; skillRegistry: string | null; receiptVotes: string | null }): Promise<import("../../../packages/cli/src/chain.ts").ChainReads> {
+  const cli = await import("../../../packages/cli/src/chain.ts");
+  const sdk = await import("@am/sdk");
+  const reads = cli.chainReadsFrom({ rpc: localRpc(), mirror: localMirror(), contracts, identityRegistry: sdk.HEDERA_TESTNET_EXTERNAL.erc8004.identity });
+  return {
+    ...reads,
+    async chainId() {
+      const id = await reads.chainId();
+      if (id !== 298) throw new Error(`the local relay answers chain ${id}, not 298: refused`);
+      return sdk.HEDERA_TESTNET_CHAIN_ID;
+    },
+  };
+}
+
+/** Serves a fetch handler on 127.0.0.1 (`@hono/node-server`, the gateway's own copy). */
+export async function serveFetch(fetchFn: (request: Request) => Response | Promise<Response>, port: number): Promise<{ close(): void }> {
+  const { serve } = await import("../../../enclave/gateway/node_modules/@hono/node-server/dist/index.mjs");
+  const server = serve({ fetch: fetchFn, port, hostname: "127.0.0.1" });
+  return { close: () => void server.close() };
+}
 export const localRpc = () => createJsonRpcClient({ relays: localRelays, timeoutMs: 60_000 });
 export const localMirror = () => createMirrorNodeClient({ baseUrl: REHEARSAL_ENV.MIRROR_NODE_URL });
 
@@ -54,6 +81,8 @@ export async function bootMachine(input: {
   serve?: boolean;
   /** Start the boot right away (default true). */
   start?: boolean;
+  /** More of the kit's `MachineConfig` (the gateway's 12 MB limit, a skill's limits, per-payer bounds). */
+  config?: { maxSealedBytes?: number; maxInFlightPerPayer?: number; requestTimeoutMs?: number; maxConcurrentSealed?: number; services?: Array<{ name: string; endpoint: string }>; name?: string };
 }): Promise<LocalMachine & { log: ReturnType<Kit["createLogger"]> }> {
   const k = await kit();
   const keys = await k.createMachineKeys();
@@ -70,9 +99,13 @@ export async function bootMachine(input: {
       imageVersion: "0.1.0-rehearsal",
       publicUrl: url,
       enclaveRegistry: input.enclaveRegistry,
-      identity: { name: `rehearsal ${input.role}`, description: "A machine of the local rehearsal (mock TEE).", services: [{ name: "x402", endpoint: `${url}/sealed/v1` }] },
+      identity: { name: input.config?.name ?? `rehearsal ${input.role}`, description: "A machine of the local rehearsal (mock TEE).", services: input.config?.services ?? [{ name: "x402", endpoint: `${url}/sealed/v1` }] },
       pollMs: { funding: 1500, admission: 2000, retry: 2000 },
       operator: input.operator.evmAddress,
+      ...(input.config?.maxSealedBytes !== undefined ? { maxSealedBytes: input.config.maxSealedBytes } : {}),
+      ...(input.config?.maxInFlightPerPayer !== undefined ? { maxInFlightPerPayer: input.config.maxInFlightPerPayer } : {}),
+      ...(input.config?.requestTimeoutMs !== undefined ? { requestTimeoutMs: input.config.requestTimeoutMs } : {}),
+      ...(input.config?.maxConcurrentSealed !== undefined ? { maxConcurrentSealed: input.config.maxConcurrentSealed } : {}),
     },
     {
       keys,
