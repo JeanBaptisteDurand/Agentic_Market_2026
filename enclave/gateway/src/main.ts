@@ -13,11 +13,13 @@
  * | `REDPILL_COST_PER_DAY_FLUSH_MS` | one day | how often the off-chain costs are declared |
  * | `SITE_URL` | none | our site, for the machine's page in the ERC-8004 file |
  */
+import { createServer } from "node:http";
 import { BRAND } from "@am/sdk";
-import { CostMeter, createLogger, createMachineFromEnv, readMachineEnv, scheduleCostLines, serveMachine } from "@am/enclave-kit";
+import { CostMeter, createLogger, createMachineFromEnv, readMachineEnv, scheduleCostLines } from "@am/enclave-kit";
+import { serve } from "@hono/node-server";
 import { CreditBook } from "./credits.ts";
 import { GatewayEnvSchema } from "./env.ts";
-import { installGateway } from "./gateway.ts";
+import { GATEWAY_MACHINE_LIMITS, installGateway } from "./gateway.ts";
 import { createAciVerifier, ProviderGuard } from "./provider.ts";
 
 async function main(): Promise<void> {
@@ -41,6 +43,8 @@ async function main(): Promise<void> {
       },
       maxInFlightPerPayer: 20,
       requestTimeoutMs: 120_000,
+      // Long coding sessions: 12 MB AI bodies (the large calls wait in the front door's own pool).
+      ...GATEWAY_MACHINE_LIMITS,
     },
     env,
     log,
@@ -48,9 +52,11 @@ async function main(): Promise<void> {
   const guard = new ProviderGuard({ verifier: createAciVerifier({ baseURL: gw.REDPILL_BASE_URL, acceptedComposeHashes: gw.REDPILL_ACCEPTED_COMPOSE_HASHES }), log });
   const credits = new CreditBook({ machine: machine.keys.address, signer: machine.keys.account, requireProof: gw.CREDIT_PROOF === "required" });
   const costs = new CostMeter();
-  installGateway({ machine, guard, credits, costs, log, upstream: { baseURL: gw.REDPILL_BASE_URL, apiKey: gw.REDPILL_API_KEY }, receiptAudit: gw.RECEIPT_AUDIT });
+  const front = installGateway({ machine, guard, credits, costs, log, upstream: { baseURL: gw.REDPILL_BASE_URL, apiKey: gw.REDPILL_API_KEY }, receiptAudit: gw.RECEIPT_AUDIT });
   scheduleCostLines({ ledger: machine.ledger, meter: costs, fixed: [{ vendor: "phala", microUsdPerDay: env.VM_COST_MICRO_USD_PER_DAY }], periodMs: gw.REDPILL_COST_PER_DAY_FLUSH_MS });
-  serveMachine(machine, env.PORT, log);
+  // As the kit's serveMachine, but serving the front door (the large calls' pool) before the machine's app.
+  serve({ fetch: front.fetch, port: env.PORT, createServer });
+  log.info("machine.listening", { port: env.PORT, role: machine.config.role });
   void guard.ensure();
   await machine.start();
 }

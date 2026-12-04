@@ -19,7 +19,7 @@ import { responseHashOf, signDocument, signMachineReceipt, type InnerResult, typ
 import type { EthCall } from "@am/fleet-host";
 import type { Context } from "hono";
 import type { Hex } from "viem";
-import type { AdaptivePrice } from "./pricing.ts";
+import { priceChangeLine, type AdaptivePrice } from "./pricing.ts";
 import { takeSnapshot, type SnapshotFacts, type SnapshotLimits, type SnapshotSources } from "./snapshot.ts";
 import type { Summary, SummaryService } from "./summary.ts";
 
@@ -97,6 +97,15 @@ export function installDataSeller(options: DataSellerOptions): DataSeller {
   const { machine, pricing, summary, log } = options;
   const now = options.now ?? Date.now;
   const state = { sales: 0 };
+
+  // Every price change, stop and resume goes on the machine's own ledger (a service-change line: no money moves).
+  pricing.onChange((change) => {
+    try {
+      machine.ledger.append(priceChangeLine(change, SNAPSHOT_PATH));
+    } catch {
+      log.error("ledger.line.invalid");
+    }
+  });
 
   const price = (resource: string, mimeType?: string): Price => ({
     amount: pricing.price,

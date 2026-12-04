@@ -24,6 +24,7 @@ export * from "./contracts/agentsJson.ts";
 export * from "./contracts/fleetTools.ts";
 export * from "./contracts/bridgeStatus.ts";
 export * from "./contracts/erc8004.ts";
+export * from "./contracts/measurement.ts";
 
 // Hedera ids, links and amounts
 export * from "./ids.ts";

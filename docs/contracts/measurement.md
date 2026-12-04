@@ -1,0 +1,44 @@
+# The published measurement (`results.json`)
+
+What one scripted coding session sends out of the machine, before (to its usual provider) and
+after (through the bridge): spec S4 § 1, ARCHITECTURE F8, the method in
+[`docs/measurement.md`](../measurement.md). Written by `demo/measurement` (`measure publish --out
+web/public/measurement/results.json`), read by the site's measurement page
+(`web/src/pages/Measurement.tsx`, `VITE_MEASUREMENT_URL`). Both import `MeasurementSchema` from
+`@am/sdk` (moved from the page on 4/12, same shape).
+
+- `version`: `1`. A writer may add fields (the measurement adds `requests`, `distinctRepoLines`,
+  `distinctRepoBytes`, `testKeys`, `exampleValues`, `toReview`, `timedOut`, `bytesFromAgent`,
+  `exitCode`, `retry`, `scanners`, `protocol`): a reader ignores them (zod drops unknown keys), so
+  they never break the page. A new required field is a version 2.
+- `repos[]` (20 at most), each with:
+  - `before`: `bytesToProvider` (every byte of every request to the provider), `filesSent` (files
+    of the repository whose content went out), `secretsFound` (real secrets only: the fixture's
+    fake keys; test keys and example values are counted apart, in the extras);
+  - `after`: `bytesInClearToUnverified` (must be 0), `bytesSealed` (encrypted to machines
+    verified on Hedera, before encryption).
+- `limits`: what the measurement does not say, one sentence each (300 characters at most).
+- `scriptsUrl`: where to read and rerun the scripts; `url` and `commit` pin each repository.
+
+<!-- schema: MeasurementSchema -->
+```json
+{
+  "version": 1,
+  "publishedAt": "2026-12-05T12:00:00Z",
+  "task": "Read the project and add a 'Local setup' section to the README.",
+  "agent": "Claude Code 2.1.333",
+  "model": "before: claude-sonnet-4-5; after: deepseek/deepseek-v4.1-flash-1017",
+  "repos": [
+    {
+      "name": "gin-gonic/gin",
+      "url": "https://github.com/gin-gonic/gin",
+      "commit": "0123456789abcdef0123456789abcdef01234567",
+      "before": { "bytesToProvider": 812345, "filesSent": 14, "secretsFound": 0 },
+      "after": { "bytesInClearToUnverified": 0, "bytesSealed": 798002 },
+      "requests": 9
+    }
+  ],
+  "limits": ["One task per repository, run once; another task sends other files."],
+  "scriptsUrl": "https://github.com/JeanBaptisteDurand/Agentic_Market_2026/tree/main/demo/measurement"
+}
+```

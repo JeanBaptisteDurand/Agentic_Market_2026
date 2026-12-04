@@ -2,22 +2,31 @@
  * The local bridge's HTTP API (spec S3 § 2), served on 127.0.0.1 only:
  * - `GET /v1/models` (OpenAI form; Anthropic form when the client sends `anthropic-version`);
  * - `POST /v1/chat/completions` (OpenAI, with `stream`) and `POST /v1/messages` (Anthropic);
+ * - `POST /v1/messages/count_tokens` (Anthropic): an estimate computed here, never sent anywhere
+ *   (`countTokens.ts`);
  * - `GET /local/status` (the read-only status JSON of the panel's band) and `GET /local/leaks`.
  *
  * Guards, before any route: the `Host` header must be `127.0.0.1:<port>` or `localhost:<port>`
- * (DNS rebinding), a browser `Origin` must be local, a POST must be JSON, and a body is
- * 1 MB at most. No header of the client is forwarded: the inner request carries only the
- * credit token (and, for `/v1/messages`, the Anthropic version and beta flags).
+ * (DNS rebinding), a browser `Origin` must be local, a POST must be JSON, and a body is read as a
+ * stream under its route's limit: 12 MB for the AI routes (`AI_REQUEST_MAX_BYTES`: a coding agent
+ * resends its whole history every turn), 1 MB for every other route; over it, 413 before anything
+ * is verified, paid or sealed. No header of the client is forwarded: the inner request carries
+ * only the credit token (and, for `/v1/messages`, the Anthropic version and beta flags, 4 KB at
+ * most each).
  */
-import { BRAND } from "@am/sdk";
+import { AI_REQUEST_MAX_BYTES, BRAND } from "@am/sdk";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { soldModels } from "../config.ts";
-import { BridgeError, type GatewayClient } from "./gateway.ts";
+import { estimateInputTokens } from "./countTokens.ts";
+import { BridgeError, MAX_FORWARDED_HEADER_BYTES, type GatewayClient } from "./gateway.ts";
 import { SSE_HEADERS, anthropicMessageToSse, openAiCompletionToSse } from "./sse.ts";
 
-/** Spec S3 § 2: a request of 1 MB at most. */
+/** Spec S3 § 2: a request of 1 MB at most, on every route but the AI ones. */
 export const MAX_REQUEST_BYTES = 1_000_000;
+
+/** The AI routes: their body may reach `AI_REQUEST_MAX_BYTES` (12 MB), read as a stream. */
+export const AI_ROUTES: ReadonlySet<string> = new Set(["/v1/chat/completions", "/v1/messages", "/v1/messages/count_tokens"]);
 
 export type BridgeAppDeps = {
   port: number;
@@ -61,7 +70,10 @@ export function createBridgeApp(deps: BridgeAppDeps): Hono {
     }
     return next();
   });
-  app.use("*", bodyLimit({ maxSize: MAX_REQUEST_BYTES, onError: (c) => fail(c, 413, "request-too-large", `the request is larger than ${MAX_REQUEST_BYTES} bytes`) }));
+  const limited = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => fail(c, 413, "request-too-large", `the request is larger than ${maxSize} bytes; nothing was sent or paid`) });
+  const aiLimit = limited(AI_REQUEST_MAX_BYTES);
+  const otherLimit = limited(MAX_REQUEST_BYTES);
+  app.use("*", (c, next) => (c.req.method === "POST" && AI_ROUTES.has(c.req.path) ? aiLimit : otherLimit)(c, next));
 
   app.get("/v1/models", (c) => {
     const models = soldModels();
@@ -94,7 +106,9 @@ export function createBridgeApp(deps: BridgeAppDeps): Hono {
     if (path === "/v1/messages") {
       for (const name of ["anthropic-version", "anthropic-beta"]) {
         const value = c.req.header(name);
-        if (value !== undefined) headers[name] = value;
+        if (value === undefined) continue;
+        if (Buffer.byteLength(value) > MAX_FORWARDED_HEADER_BYTES) return fail(c, 400, "invalid-request", `the ${name} header is longer than ${MAX_FORWARDED_HEADER_BYTES} bytes`);
+        headers[name] = value;
       }
     }
     let result;
@@ -114,6 +128,12 @@ export function createBridgeApp(deps: BridgeAppDeps): Hono {
 
   app.post("/v1/chat/completions", (c) => relay(c, "/v1/chat/completions"));
   app.post("/v1/messages", (c) => relay(c, "/v1/messages"));
+  // An estimate, computed here: the body is never sent to any machine (countTokens.ts).
+  app.post("/v1/messages/count_tokens", async (c) => {
+    const body = await readJson(c);
+    if (body instanceof Response) return body;
+    return c.json({ input_tokens: estimateInputTokens(body) }, 200, { "cache-control": "no-store" });
+  });
 
   app.get("/local/status", async (c) => c.json((await deps.status()) as Record<string, unknown>, 200, { "cache-control": "no-store" }));
   app.get("/local/leaks", async (c) => c.html(await deps.leaksPage(), 200, { "cache-control": "no-store" }));

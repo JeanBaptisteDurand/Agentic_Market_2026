@@ -8,27 +8,9 @@ import { spawn } from "node:child_process";
 import { BRAND } from "@am/sdk";
 import type { Env, ResolvedConfig } from "../config.ts";
 import { readBridgeToken } from "../wallets.ts";
+import { claudeEnv } from "./claudeEnv.ts";
 
-export type ClaudeOptions = { port: number; token: string; model: string; disableBetas: boolean };
-
-/** The environment of the coding assistant's process. */
-export function claudeEnv(base: Env, options: ClaudeOptions): Env {
-  return {
-    ...base,
-    ANTHROPIC_BASE_URL: `http://127.0.0.1:${options.port}`,
-    ANTHROPIC_AUTH_TOKEN: options.token,
-    ANTHROPIC_API_KEY: "",
-    ANTHROPIC_MODEL: options.model,
-    // Every model slot points to the sealed model: no request goes out for another one.
-    ANTHROPIC_DEFAULT_OPUS_MODEL: options.model,
-    ANTHROPIC_DEFAULT_SONNET_MODEL: options.model,
-    ANTHROPIC_DEFAULT_HAIKU_MODEL: options.model,
-    ANTHROPIC_SMALL_FAST_MODEL: options.model,
-    CLAUDE_CODE_SUBAGENT_MODEL: options.model,
-    CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: "1",
-    ...(options.disableBetas ? { CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: "1" } : {}),
-  };
-}
+export { claudeEnv, type ClaudeOptions } from "./claudeEnv.ts";
 
 export type ClaudeDeps = {
   fetch: typeof globalThis.fetch;

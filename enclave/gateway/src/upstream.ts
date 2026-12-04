@@ -6,8 +6,8 @@
  * - No streaming through the seal in v1: `stream` is forced to false (the bridge re-emits SSE).
  * - Limits: 8 192 output tokens at most (`max_tokens` and `max_completion_tokens` are capped, and
  *   set when absent), one completion per request (`n`, `best_of` and the log-probability fields
- *   are removed: each would multiply what one call costs); the request is 1 MB at most (the sealed
- *   envelope); 120 s at most (the signal).
+ *   are removed: each would multiply what one call costs); the request is 12 MB at most (the sealed
+ *   envelope, `GATEWAY_MACHINE_LIMITS`); 120 s at most (the signal).
  * - RedPill's budget exhausted (`402 insufficient_quota`) becomes a clear 503, never a silent
  *   switch to another provider.
  * - The API key comes from the encrypted environment and only ever goes in the upstream header.

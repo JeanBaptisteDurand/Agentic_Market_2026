@@ -29,13 +29,19 @@ sealcell leaks
 ## The bridge (`up`)
 
 `127.0.0.1:8402` only. `Host` must be `127.0.0.1:<port>` or `localhost:<port>` (DNS rebinding);
-a web page's `Origin` and a non-JSON POST are refused; a body is 1 MB at most.
+a web page's `Origin` and a non-JSON POST are refused; a body is read as a stream under 12 MB on the
+AI routes (`AI_REQUEST_MAX_BYTES`: a coding agent resends its whole history every turn) and 1 MB on
+every other route, `413` above it before anything is verified, paid or sealed
+(docs/contracts/enclave-api.md, "Request size"). The price stays per call, whatever the size.
 
 - `GET /v1/models` (OpenAI form, or Anthropic form with `anthropic-version`);
 - `POST /v1/chat/completions` and `POST /v1/messages`: sealed to the gateway (COMMON.md wire
   format) with a credit token (`x-credit-token`) and its proof of possession (`x-credit-proof`,
   the init wallet's EIP-191 signature); the answer is opened, its receipt checked against the
   admitted key and appended to `receipts.jsonl`; `stream: true` is re-emitted as SSE locally;
+- `POST /v1/messages/count_tokens`: an **estimate** computed by the bridge itself
+  (`src/bridge/countTokens.ts`, on the high side), never sent to any machine, in the Anthropic shape
+  `{ "input_tokens": n }`;
 - `GET /local/status`: the sdk's `BridgeStatus` (leak counter, today's spending, the gateway);
 - `GET /local/leaks`: the leak page.
 
@@ -59,10 +65,18 @@ Environment overrides: `SEALCELL_CONFIG_DIR`, `SEALCELL_GATEWAY_URL`, `SEALCELL_
 The default relays are Hashio, then `https://296.rpc.thirdweb.com`: the package never carries a
 keyed URL.
 
+## Package exports (for other packages of the workspace)
+
+- `@am/cli/mcp/fleet`: the `fleet_*` MCP tools (lane C);
+- `@am/cli/gateway-client`: the gateway client's checks and sealed format, reused by the fleet host;
+- `@am/cli/claude-env`: `claudeEnv`, the coding assistant's environment the launcher sets (every
+  model slot on the sealed model), and `CLAUDE_ENV_CONNECTION_VARIABLES`; the measurement
+  (`demo/measurement`) sets its "after" run with it.
+
 ## Develop
 
 ```
 pnpm --filter @am/cli typecheck
-pnpm --filter @am/cli test        # offline: fake chain, gateway, skill gate, facilitator, binaries
+pnpm --filter @am/cli test        # offline: fake chain, gateway, skill gate, facilitator, binaries; test/bridgeGateway.test.ts runs the real gateway in-process
 node packages/cli/src/cli.ts help # Node 22.18+ runs the TypeScript sources directly
 ```

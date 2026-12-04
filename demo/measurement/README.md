@@ -20,7 +20,7 @@ stores a header. Tests never run an agent and never touch the network.
 | `src/fixture.ts` | the fabricated repository with a FAKE `.env` (key-shaped values derived from a public seed, names marked `SEALCELL_FAKE_KEY_…`) |
 | `src/protocol.ts` | the frozen protocol: the 5 repositories and their commits, task A, the settings, the known false positives, the limits |
 | `src/run.ts`, `src/cli.ts` | the runner: plan (dry run), prepare, before, after, analyze, publish |
-| `src/results.ts` | the results file, in the site's `MeasurementSchema` (version 1) plus extra fields the site ignores |
+| `src/results.ts` | the results file: `MeasurementSchema` of `@am/sdk` (version 1, read by the site) plus extra fields the site ignores |
 
 ## Commands
 

@@ -1,12 +1,13 @@
 /**
  * The runner, end to end, offline: local git repositories, a fake agent (never the real one), a
- * fake provider and a fake bridge on 127.0.0.1. The results file is parsed with the site's own
- * `MeasurementSchema`.
+ * fake provider and a fake bridge on 127.0.0.1. The results file is parsed with the site's
+ * `MeasurementSchema` (of `@am/sdk`).
  */
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { BridgeStatus } from "@am/sdk";
+import { CLAUDE_ENV_CONNECTION_VARIABLES, claudeEnv } from "@am/cli/claude-env";
+import { MeasurementSchema, type BridgeStatus } from "@am/sdk";
 import { afterEach, describe, expect, it } from "vitest";
 import { fixtureFiles, fixtureSecrets } from "../src/fixture.ts";
 import { FIXTURE_NAME, REPOS, SETTINGS, TASK_A, type RepoSpec } from "../src/protocol.ts";
@@ -142,19 +143,19 @@ describe("the runner", () => {
     });
   });
 
-  it("sets the after run's model variables exactly as the product's launcher (packages/cli claudeEnv)", async () => {
-    const launcherPath = pathToFileURL(resolve(import.meta.dirname, "../../../packages/cli/src/commands/claude.ts")).href;
-    const launcher = (await import(/* @vite-ignore */ launcherPath)) as {
-      claudeEnv(base: Record<string, string>, o: { port: number; token: string; model: string; disableBetas: boolean }): Record<string, string>;
-    };
+  it("sets the after run exactly as the product's launcher (claudeEnv of @am/cli), but the address and the credentials", () => {
     for (const disableBetas of [false, true]) {
-      const product = launcher.claudeEnv({}, { port: 8402, token: "t", model: "sealed-model", disableBetas });
+      const product = claudeEnv({}, { port: 8402, token: "t", model: "sealed-model", disableBetas });
       const ours = agentEnv({ shell: {}, baseUrl: "http://127.0.0.1:1", configDir: "/c", key: "k", bridge: { model: "sealed-model", disableBetas } });
-      // every variable of the launcher that names a model or switches a model feature
-      const modelVars = Object.keys(product).filter((k) => !["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"].includes(k));
-      expect(modelVars.length).toBeGreaterThanOrEqual(BRIDGE_MODEL_SLOTS.length + 1);
-      for (const k of modelVars) expect(ours[k]).toBe(product[k]);
-      expect(Object.keys(ours).filter((k) => k.includes("MODEL") || k.includes("BETAS")).sort()).toEqual(modelVars.sort());
+      const connection: readonly string[] = CLAUDE_ENV_CONNECTION_VARIABLES;
+      const launcherVars = Object.keys(product).filter((k) => !connection.includes(k));
+      // every model slot and model switch of the launcher, with the launcher's value
+      expect(launcherVars.filter((k) => k.endsWith("_MODEL")).length).toBeGreaterThanOrEqual(6);
+      for (const k of launcherVars) expect(ours[k], k).toBe(product[k]);
+      // and nothing else of the agent's own settings: the address (our relay), a placeholder key, the config folder, telemetry off
+      const own = ["ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR", "DISABLE_TELEMETRY", "DISABLE_ERROR_REPORTING", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"];
+      expect(Object.keys(ours).sort()).toEqual([...launcherVars, ...own].sort());
+      expect(BRIDGE_MODEL_SLOTS).toEqual(launcherVars.filter((k) => k.endsWith("_MODEL")));
     }
   });
 
@@ -248,10 +249,8 @@ describe("the runner", () => {
     expect(results.repos[0]?.after).toMatchObject({ exitCode: 0, retry: false });
     expect(results.publishedAt).toBe("2026-12-04T12:00:00Z");
 
-    // the site's own schema (web/src/pages/Measurement.tsx) accepts the file as it is
-    const sitePath = pathToFileURL(resolve(import.meta.dirname, "../../../web/src/pages/Measurement.tsx")).href;
-    const site = (await import(/* @vite-ignore */ sitePath)) as { MeasurementSchema: { safeParse(v: unknown): { success: boolean } } };
-    expect(site.MeasurementSchema.safeParse(JSON.parse(await readFile(out, "utf8"))).success).toBe(true);
+    // the site's schema (MeasurementSchema of @am/sdk, imported by web/src/pages/Measurement.tsx) accepts the file as it is
+    expect(MeasurementSchema.safeParse(JSON.parse(await readFile(out, "utf8"))).success).toBe(true);
 
     // no key and no secret value anywhere in the work folder's outputs but the raw recordings
     const outputs = (await allFilesText(join(work, "sessions"))).split("\n--- ").filter((f) => !f.includes("/bodies/"));

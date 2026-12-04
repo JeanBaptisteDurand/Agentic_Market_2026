@@ -288,7 +288,7 @@ export function LedgerView({ ledger }: { ledger: LedgerResponse }) {
         {ledger.lines.map((l) => (
           <li key={`${l.ledgerTopic}-${l.sequence}`} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2 text-[0.95rem]">
             <span className="tabular font-semibold">
-              {l.kind === "revenue" ? "+" : "−"}
+              {l.kind === "revenue" ? "+" : l.kind === "service-change" ? "" : "−"}
               {l.amount} {l.asset}
             </span>
             <span>{KIND[l.kind]}</span>
@@ -318,4 +318,5 @@ const KIND: Record<LedgerResponse["lines"][number]["kind"], string> = {
   "usdc-cost": "paid in USDC on Hedera",
   "hbar-fee": "network fees",
   "offchain-cost": "cost paid off chain",
+  "service-change": "new price or stop/resume (no money moved)",
 };

@@ -6,7 +6,7 @@
  *   the admitted key, the answer opened, its receipt checked and kept, the counters updated.
  * No silent fallback: when the gateway refuses or fails, the client gets a clear error.
  */
-import { BRAND, hashBody, toLongZeroAddress } from "@am/sdk";
+import { AI_REQUEST_MAX_BYTES, AI_SEALED_MAX_BYTES, BRAND, hashBody, toLongZeroAddress } from "@am/sdk";
 import { z } from "zod";
 import type { ChainReads } from "../chain.ts";
 import { isSoldModel, soldModels } from "../config.ts";
@@ -22,6 +22,9 @@ import {
 import { PaymentRefusedError, type X402Payer } from "../payments.ts";
 import { readTextIfExists, writeAtomic } from "../secureFile.ts";
 import { SEALED_PATH, checkReceipt, openInner, sealInner, type ReceiptCheck } from "../sealed.ts";
+
+/** The Anthropic version and beta headers the bridge forwards: 4 KB at most each (the sealed wrapping's budget, `AI_SEALED_MAX_BYTES`). */
+export const MAX_FORWARDED_HEADER_BYTES = 4096;
 
 /** Re-check the admission and the GPU link this often (spec S3 § 2). */
 export const REVERIFY_MS = 10 * 60_000;
@@ -278,12 +281,21 @@ export function createGatewayClient(deps: GatewayDeps): GatewayClient {
       if (typeof model !== "string" || !isSoldModel(model)) {
         throw new BridgeError(400, "unknown-model", `model ${JSON.stringify(model)} is not sold by the gateway; use one of: ${soldModels().map((m) => m.id).join(", ")}`);
       }
-      const handle = await deps.getPayer().catch((error: unknown) => {
-        throw new BridgeError(503, "wallet", error instanceof Error ? error.message : String(error));
-      });
       const forwarded: Record<string, unknown> = { ...body };
       delete forwarded.stream;
       delete forwarded.stream_options;
+      // The body as sealed (it may differ from what the client sent): 12 MB at most, checked
+      // before the wallet is opened, any credit is bought or anything is sealed.
+      const forwardedBytes = Buffer.byteLength(JSON.stringify(forwarded), "utf8");
+      if (forwardedBytes > AI_REQUEST_MAX_BYTES) {
+        throw new BridgeError(413, "request-too-large", `the request is larger than ${AI_REQUEST_MAX_BYTES} bytes; nothing was sent or paid`);
+      }
+      for (const [name, value] of Object.entries(headers)) {
+        if (Buffer.byteLength(value) > MAX_FORWARDED_HEADER_BYTES) throw new BridgeError(400, "invalid-request", `the ${name} header is longer than ${MAX_FORWARDED_HEADER_BYTES} bytes`);
+      }
+      const handle = await deps.getPayer().catch((error: unknown) => {
+        throw new BridgeError(503, "wallet", error instanceof Error ? error.message : String(error));
+      });
 
       for (let attempt = 0; attempt < 2; attempt++) {
         const credit = await ensureCredit(model, machine, handle);
@@ -297,6 +309,8 @@ export function createGatewayClient(deps: GatewayDeps): GatewayClient {
           headers: { "x-credit-token": credit.token, ...(proof !== null ? { "x-credit-proof": proof } : {}), ...headers },
           body: forwarded,
         });
+        // Cannot happen with the checks above (body ≤ 12 MB, headers bounded); never send what the gateway would refuse.
+        if (message.sealed.message.length > AI_SEALED_MAX_BYTES) throw new BridgeError(413, "request-too-large", `the sealed request is larger than ${AI_SEALED_MAX_BYTES} bytes; nothing was sent`);
         await deps.leaks.recordEncrypted(machine, message.plaintext.length);
         let response: Response;
         try {
@@ -313,7 +327,12 @@ export function createGatewayClient(deps: GatewayDeps): GatewayClient {
           await credits.drop(credit.token);
           continue;
         }
-        if (response.status === 503) throw new BridgeError(503, "gateway-refused", "the gateway refuses to serve: its model provider is not verified now (I2); no other provider is tried");
+        if (response.status === 503) {
+          // The kit answers a full machine with Retry-After; every other 503 is a refusal to serve (I2, not admitted).
+          if (response.headers.get("retry-after") !== null) throw new BridgeError(503, "gateway-busy", "the gateway is busy with other requests; retry in a few seconds (nothing was paid)");
+          throw new BridgeError(503, "gateway-refused", "the gateway refuses to serve: its model provider is not verified now (I2); no other provider is tried");
+        }
+        if (response.status === 413) throw new BridgeError(413, "request-too-large", "the gateway refused the request as too large; nothing was paid");
         if (response.status !== 200) throw new BridgeError(502, "gateway-error", `the gateway answered HTTP ${response.status}; no other provider is tried`);
         let inner;
         try {
