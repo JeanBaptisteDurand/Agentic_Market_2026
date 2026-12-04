@@ -47,6 +47,12 @@ export const GateConfigSchema = z.strictObject({
       price: BaseUnits.default(15_000n),
       /** At most this much spent on plans per UTC day (base units). */
       dailyCap: BaseUnits.default(1_000_000n),
+      /**
+       * Plans a payer may leave unpaid per UTC day (bought for a call that was then not charged:
+       * the render failed, or the payment did not settle); beyond it, that payer's calls get the
+       * fallback plan, so nobody can burn the daily cap for free.
+       */
+      unpaidPerPayerDaily: z.number().int().min(0).max(1_000).default(3),
       model: z.string().max(120).optional(),
     })
     .optional(),

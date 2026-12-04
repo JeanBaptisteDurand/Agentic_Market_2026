@@ -145,6 +145,15 @@ The worker never gets a network; the gate buys for it, between two commands:
      (`plan.dailyCap`, 1 USDC);
    - the gateway's receipt is checked (signer, role, payer = this machine, amount, request and
      response hashes); the purchase becomes a `usdc-cost` line.
+   - **per payer**: a plan bought for a call that is then not charged (the render failed, the
+     payment did not settle) stays "unpaid" for that payer until the UTC day ends; a payer with
+     `plan.unpaidPerPayerDaily` (3) unpaid plans gets the fallback plan, nothing bought, so nobody
+     can burn the daily cap for free. A charged call frees its plan.
+   - **after signing**: a purchase whose settlement id is known is a cost with its line, even when
+     the answer is not usable; one whose outcome is unknown (the paid call failed, no settlement id)
+     is counted as a cost of the call (the split stays on the safe side) with no line, and logged
+     (`plan.cost.unconfirmed`); a 402 on the paid call, or an inner error without a settlement, is
+     not a cost.
    An unusable answer, or a refused purchase, gives video-cut's deterministic fallback plan.
 3. `render`: `/in/job.json` gets the plan; the worker writes `/out/promo.mp4` and `/out/report.json`.
 

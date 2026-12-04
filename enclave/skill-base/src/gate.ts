@@ -26,7 +26,7 @@ import { singleDriver } from "./drivers/single.ts";
 import type { Driver } from "./drivers/types.ts";
 import { InputError, parseRunInputs, type RunInputs } from "./inputs.ts";
 import type { SettledEvent, SettlingPaymentGate } from "./payments.ts";
-import { PlanPurchaseError, type PlanBuyer, type Purchase } from "./plan.ts";
+import { PlanPurchaseError, UnpaidPlans, type PlanBuyer, type Purchase } from "./plan.ts";
 import type { Splitter } from "./split.ts";
 import { SlotBusyError, WorkerSlot, type FileWorker } from "./worker.ts";
 
@@ -49,9 +49,13 @@ export function loadDriver(name: LoadedSkill["config"]["driver"]): Promise<Drive
 type RunContext = {
   inputs: RunInputs;
   record: SkillRecord;
-  /** What this call cost on chain (the AI plan), base units. */
+  /** What this call cost on chain (the AI plan, confirmed or possibly paid), base units. */
   costs: bigint;
   purchases: Purchase[];
+  /** The payer's EVM address (from the kit, once the payment is verified). */
+  payer: string | null;
+  /** Plans bought for this call and counted as unpaid for its payer until it settles. */
+  unpaidPlans: number;
 };
 
 export type ChainCheck = { ok: true; record: SkillRecord; checkedAt: number } | { ok: false; reason: string; checkedAt: number };
@@ -94,6 +98,7 @@ export class SkillGate {
   readonly #now: () => number;
   readonly #byRequest = new WeakMap<InnerRequest, RunContext>();
   readonly #byPrice = new WeakMap<Price, RunContext>();
+  readonly #unpaid: UnpaidPlans;
   #check: ChainCheck = { ok: false, reason: "not checked yet", checkedAt: 0 };
   #checking: Promise<ChainCheck> | null = null;
 
@@ -102,11 +107,12 @@ export class SkillGate {
     this.#driver = options.driver;
     this.#slot = new WorkerSlot({ maxWaiting: options.skill.config.maxWaiting });
     this.#now = options.now ?? Date.now;
+    this.#unpaid = new UnpaidPlans(options.skill.config.plan?.unpaidPerPayerDaily ?? 0, this.#now);
     options.payments.onSettled = (event) => this.#settled(event);
     options.machine.sealedRoute(RUN_PATH, {
       price: (request) => this.#price(request),
       available: () => this.#available(),
-      handle: (request, context) => this.#handle(request, context.signal),
+      handle: (request, context) => this.#handle(request, context.signal, context.payer?.evmAddress ?? null),
     });
     options.machine.app.get("/skill", (c) => c.json(this.describe()));
   }
@@ -171,15 +177,16 @@ export class SkillGate {
         output: { v: 1, status: 200, body: { outputs: {} }, receipt: { signer: "0x…" } },
       },
     };
-    const context: RunContext = { inputs, record: check.record, costs: 0n, purchases: [] };
+    const context: RunContext = { inputs, record: check.record, costs: 0n, purchases: [], payer: null, unpaidPlans: 0 };
     this.#byRequest.set(request, context);
     this.#byPrice.set(price, context);
     return price;
   }
 
-  async #handle(request: InnerRequest, signal: AbortSignal): Promise<InnerResult> {
+  async #handle(request: InnerRequest, signal: AbortSignal, payer: string | null): Promise<InnerResult> {
     const context = this.#byRequest.get(request);
     if (!context) return { status: 400, body: { error: { code: "invalid-input", message: "the run request was not read" } } };
+    context.payer = payer;
     const { skill, worker, log } = this.#o;
     const started = this.#now();
     const work = this.#slot.use(async () => {
@@ -211,21 +218,40 @@ export class SkillGate {
 
   async #buyPlan(context: RunContext, body: Record<string, unknown>, signal: AbortSignal): Promise<string> {
     const buyer = this.#o.planBuyer!;
+    // no payer known (a free call): nothing is bought for it
+    if (context.payer === null || !this.#unpaid.allowed(context.payer)) {
+      this.#o.log.info("plan.not.bought", { code: "over-payer-cap", signed: false });
+      throw new PlanPurchaseError("over-payer-cap", "this payer left too many plans unpaid today: fallback plan", true);
+    }
     try {
       const { text, purchase } = await buyer.buy(body, signal);
       this.#recordPurchase(context, purchase);
       return text;
     } catch (error) {
-      const purchase = (error as { purchase?: Purchase } | null)?.purchase;
-      if (purchase) this.#recordPurchase(context, purchase);
-      if (error instanceof PlanPurchaseError) this.#o.log.info("plan.not.bought", { code: error.code, signed: !error.nothingSigned });
+      if (error instanceof PlanPurchaseError) {
+        if (error.purchase) this.#recordPurchase(context, error.purchase);
+        else if (error.unconfirmed > 0n) {
+          // maybe paid, no settlement id: a cost of this call (the split stays on the safe side), no line
+          context.costs += error.unconfirmed;
+          this.#countUnpaid(context);
+          this.#o.log.warn("plan.cost.unconfirmed", { amount: error.unconfirmed.toString() });
+        }
+        this.#o.log.info("plan.not.bought", { code: error.code, signed: !error.nothingSigned });
+      }
       throw error;
     }
+  }
+
+  #countUnpaid(context: RunContext): void {
+    if (context.payer === null) return;
+    this.#unpaid.bought(context.payer);
+    context.unpaidPlans++;
   }
 
   #recordPurchase(context: RunContext, purchase: Purchase): void {
     context.costs += purchase.amount;
     context.purchases.push(purchase);
+    this.#countUnpaid(context);
     try {
       this.#o.machine.ledger.append(purchase.line);
     } catch {
@@ -236,6 +262,8 @@ export class SkillGate {
   #settled(event: SettledEvent): void {
     const context = this.#byPrice.get(event.price);
     if (!context) return;
+    // the call was charged: its plans are paid for
+    if (context.payer !== null) for (; context.unpaidPlans > 0; context.unpaidPlans--) this.#unpaid.paid(context.payer);
     const paymentTx = normalizeTransactionId(event.transaction);
     if (paymentTx === null) {
       this.#o.log.error("split.unqueued", { reason: "settlement without a transaction id" });

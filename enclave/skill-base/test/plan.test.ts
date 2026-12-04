@@ -63,4 +63,16 @@ describe("the plan purchase for the worker", () => {
     expect(scheme.signed).toHaveLength(0);
     expect(g.calls).toHaveLength(0);
   });
+
+  it("a paid call that fails after signing leaves its amount unconfirmed (a cost, never forgotten)", async () => {
+    const g = await mockGateway("{}");
+    const broken = (async (url: string | URL | Request, init?: RequestInit) => {
+      if (new Headers(init?.headers).has("payment-signature")) throw new TypeError("connection reset");
+      return g.fetch(url, init);
+    }) as typeof globalThis.fetch;
+    const { buyer, scheme } = await planBuyerFor({ ...g, fetch: broken });
+    const error = await buyer.buy(REQUEST).catch((e: unknown) => e);
+    expect(error).toMatchObject({ code: "payment-failed", nothingSigned: false, unconfirmed: 15_000n, purchase: null });
+    expect(scheme.signed).toHaveLength(1);
+  });
 });

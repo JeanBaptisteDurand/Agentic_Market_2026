@@ -27,17 +27,17 @@ if (mode === "analyze") {
 }
 `;
 
-async function videoCutMachine(answer: string, commands: Parameters<typeof createSkillTestMachine>[0]["commands"], workerEnv?: Record<string, string>) {
+async function videoCutMachine(answer: string, commands: Parameters<typeof createSkillTestMachine>[0]["commands"], workerEnv?: Record<string, string>, options: { skill?: typeof skill; fetch?: (g: Awaited<ReturnType<typeof mockGateway>>) => typeof globalThis.fetch } = {}) {
   const g = await mockGateway(answer);
   const scheme = countingScheme();
-  const reads = fakeReads({ manifestHash: skill.manifestHash, gatewayAddress: g.address, gatewayAccount: g.account, gatewayHpke: g.hpke });
+  const reads = fakeReads({ manifestHash: (options.skill ?? skill).manifestHash, gatewayAddress: g.address, gatewayAccount: g.account, gatewayHpke: g.hpke });
   const t = await createSkillTestMachine({
-    skill,
+    skill: options.skill ?? skill,
     commands,
     reads,
     ...(workerEnv ? { workerEnv } : {}),
     planBuyer: (_machine, r, log) =>
-      new PlanBuyer({ gatewayUrl: "https://gateway.example", reads: r, scheme: () => scheme, machineAddress: PLAN_PAYER.address, price: 15_000n, daily: new DailySpend(1_000_000n), log, fetch: g.fetch }),
+      new PlanBuyer({ gatewayUrl: "https://gateway.example", reads: r, scheme: () => scheme, machineAddress: PLAN_PAYER.address, price: 15_000n, daily: new DailySpend(1_000_000n), log, fetch: options.fetch ? options.fetch(g) : g.fetch }),
   });
   return { t, g, scheme };
 }
@@ -106,6 +106,44 @@ describe("video-cut on the skill base", () => {
     expect(scheme.signed).toHaveLength(1);
     await t.machine.ledger.flush();
     expect(ledgerLines(t.hedera).filter((l) => l.kind === "usdc-cost" && l.amount === "15000")).toHaveLength(1);
+  });
+
+  it("stops buying plans for a payer who leaves them unpaid (calls not charged), not for the others", async () => {
+    // render fails when the target is 7 s: the call is not charged, the plan stays unpaid
+    const script = await workerScript(FAKE_VIDEO_CUT.replace('if (mode === "analyze") {', 'if (mode === "render" && job.targetSeconds === 7) process.exit(1);\nif (mode === "analyze") {'));
+    const gateJson = { ...JSON.parse(readFileSync(path.join(repo, "skills/video-cut/machine/gate.json"), "utf8")) };
+    gateJson.plan = { ...gateJson.plan, unpaidPerPayerDaily: 2 };
+    const capped = loadSkill(gateJson, new Uint8Array(readFileSync(path.join(repo, "skills/video-cut/manifest.json"))));
+    const { t, scheme } = await videoCutMachine(PLAN, ({ inDir, outDir }) => ({ analyze: [node, script, "analyze", inDir, outDir], render: [node, script, "render", inDir, outDir] }), undefined, { skill: capped });
+    const failing = { skill: "video-cut", version: "1.0.0", inputs: { clips: [fileEntry("a.mp4", "video/mp4", "x")], seconds: "7" } };
+    for (let i = 0; i < 3; i++) {
+      const { inner } = await callRun(t.machine, failing, { payer: "0.0.8001" });
+      expect(inner!.status).toBe(500);
+    }
+    // two plans bought, the third call got the fallback (nothing signed for it)
+    expect(scheme.signed).toHaveLength(2);
+    expect(t.facilitator.settled).toHaveLength(0);
+    // another payer still gets a bought plan
+    const { inner } = await callRun(t.machine, { ...failing, inputs: { ...failing.inputs, seconds: "10" } }, { payer: "0.0.8002" });
+    expect(inner!.status).toBe(200);
+    expect(scheme.signed).toHaveLength(3);
+  });
+
+  it("counts a plan paid with no settlement id as a cost of the call: the split is on the net, no plan line", async () => {
+    const script = await workerScript(FAKE_VIDEO_CUT);
+    const { t, scheme } = await videoCutMachine(PLAN, ({ inDir, outDir }) => ({ analyze: [node, script, "analyze", inDir, outDir], render: [node, script, "render", inDir, outDir] }), undefined, {
+      fetch: (g) => (async (url: string | URL | Request, init?: RequestInit) => {
+        if (new Headers(init?.headers).has("payment-signature")) throw new TypeError("connection reset");
+        return g.fetch(url, init);
+      }) as typeof globalThis.fetch,
+    });
+    const { inner } = await callRun(t.machine, { skill: "video-cut", version: "1.0.0", inputs: { clips: [fileEntry("a.mp4", "video/mp4", "x")], seconds: "10" } });
+    expect(inner!.status).toBe(200);
+    expect(scheme.signed).toHaveLength(1);
+    await t.splitter.flush();
+    await t.machine.ledger.flush();
+    expect(ledgerLines(t.hedera).filter((l) => l.kind === "usdc-cost" && l.amount === "15000")).toHaveLength(0);
+    expect(t.transfers.sent[0]!.legs.reduce((sum, l) => sum + l.amount, 0n)).toBe(35_000n);
   });
 
   const tools = ["ffmpeg", "ffprobe"].every((tool) => spawnSync(tool, ["-version"], { stdio: "ignore" }).status === 0);

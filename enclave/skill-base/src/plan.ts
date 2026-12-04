@@ -37,6 +37,7 @@ export type PlanRefusalCode =
   | "unexpected-amount"
   | "pay-to-refused"
   | "over-daily-cap"
+  | "over-payer-cap"
   | "payment-failed"
   | "bad-answer";
 
@@ -45,10 +46,19 @@ export class PlanPurchaseError extends Error {
   readonly code: PlanRefusalCode;
   /** True when the machine signed nothing. */
   readonly nothingSigned: boolean;
-  constructor(code: PlanRefusalCode, message: string, nothingSigned: boolean) {
+  /** A purchase that settled although the answer is not usable (it is a cost, with its line). */
+  readonly purchase: Purchase | null;
+  /**
+   * Signed and sent, outcome unknown (no settlement id): the amount that may have been paid. The
+   * gate counts it as a cost of the call (the split stays on the safe side) without a ledger line.
+   */
+  readonly unconfirmed: bigint;
+  constructor(code: PlanRefusalCode, message: string, nothingSigned: boolean, after: { purchase?: Purchase; unconfirmed?: bigint } = {}) {
     super(message);
     this.code = code;
     this.nothingSigned = nothingSigned;
+    this.purchase = after.purchase ?? null;
+    this.unconfirmed = after.purchase ? 0n : (after.unconfirmed ?? 0n);
   }
 }
 
@@ -101,6 +111,57 @@ export class DailySpend {
   get spent(): bigint {
     this.#today();
     return this.#spent;
+  }
+}
+
+/**
+ * Plans bought for calls that were not charged, per payer and UTC day, in memory: a payer over the
+ * limit gets the fallback plan (nothing bought) until the day ends.
+ */
+export class UnpaidPlans {
+  readonly #limit: number;
+  readonly #now: () => number;
+  #day = "";
+  readonly #count = new Map<string, number>();
+
+  constructor(limit: number, now: () => number = Date.now) {
+    this.#limit = limit;
+    this.#now = now;
+  }
+
+  #today(): void {
+    const day = new Date(this.#now()).toISOString().slice(0, 10);
+    if (day !== this.#day) {
+      this.#day = day;
+      this.#count.clear();
+    }
+  }
+
+  /** True while `payer` may still trigger a plan purchase today. */
+  allowed(payer: string): boolean {
+    this.#today();
+    return (this.#count.get(payer.toLowerCase()) ?? 0) < this.#limit;
+  }
+
+  /** A plan was bought for one of `payer`'s calls (unpaid until `paid`). */
+  bought(payer: string): void {
+    this.#today();
+    const key = payer.toLowerCase();
+    this.#count.set(key, (this.#count.get(key) ?? 0) + 1);
+  }
+
+  /** That call was charged: its plan no longer counts. */
+  paid(payer: string): void {
+    this.#today();
+    const key = payer.toLowerCase();
+    const left = (this.#count.get(key) ?? 0) - 1;
+    if (left > 0) this.#count.set(key, left);
+    else this.#count.delete(key);
+  }
+
+  unpaid(payer: string): number {
+    this.#today();
+    return this.#count.get(payer.toLowerCase()) ?? 0;
   }
 }
 
@@ -250,35 +311,45 @@ export class PlanBuyer {
     if (held === null) throw new PlanPurchaseError("payment-failed", "the payment was not checked", true);
     this.signed.push({ amount: held.amount, payTo: held.payTo });
 
+    // from here on the machine signed: a failure either names its settlement (a purchase with its
+    // line) or leaves the amount unconfirmed (a cost of the call, no line)
+    const unconfirmed = (code: PlanRefusalCode, message: string) => new PlanPurchaseError(code, message, false, { unconfirmed: held.amount });
     let paid: Response;
     try {
       paid = await post({ "payment-signature": payment });
     } catch {
-      // signed and sent: it may have settled, so it stays counted
-      throw new PlanPurchaseError("payment-failed", "the paid call failed after signing", false);
+      throw unconfirmed("payment-failed", "the paid call failed after signing");
     }
     if (paid.status === 402) {
       this.#o.daily.release(held.amount);
       throw new PlanPurchaseError("payment-failed", "the gateway refused the payment", false);
     }
-    if (paid.status !== 200) throw new PlanPurchaseError("payment-failed", `the gateway answered HTTP ${paid.status}`, false);
     const txId = settlementOf(paid);
+    const payee = held.payTo;
+    const lineWithout = (tx: string) => LedgerLineSchema.parse({ kind: "usdc-cost", amount: held.amount.toString(), asset: "USDC", counterparty: payee, txId: tx, receiptHash: null, at: Math.floor(this.#now() / 1000) });
+    const failed = (code: PlanRefusalCode, message: string) =>
+      txId === null ? unconfirmed(code, message) : new PlanPurchaseError(code, message, false, { purchase: { amount: held.amount, txId, payee, receipt: null, line: lineWithout(txId) } });
+    if (paid.status !== 200) throw failed("payment-failed", `the gateway answered HTTP ${paid.status}`);
     let inner;
     try {
       inner = await sealed.openResponse(new Uint8Array(await paid.arrayBuffer()));
     } catch {
-      throw new PlanPurchaseError("bad-answer", "the gateway's answer cannot be opened", false);
+      throw failed("bad-answer", "the gateway's answer cannot be opened");
     }
     const receipt = await this.#checkReceipt(inner.receipt, gateway.address, sealed.plaintext, inner.body);
-    if (inner.status !== 200) throw new PlanPurchaseError("bad-answer", `the gateway's inner status is ${inner.status}`, false);
-    if (txId === null) throw new PlanPurchaseError("bad-answer", "the gateway's answer names no settlement", false);
-    const answer = ChatAnswerSchema.safeParse(inner.body);
-    const payee = held.payTo;
-    const line = receipt !== null
-      ? ledgerLineFromReceipt(receipt, { kind: "usdc-cost", counterparty: payee })
-      : LedgerLineSchema.parse({ kind: "usdc-cost", amount: held.amount.toString(), asset: "USDC", counterparty: payee, txId, receiptHash: null, at: Math.floor(this.#now() / 1000) });
+    if (txId === null) {
+      // an inner error is never charged (enclave-api.md): nothing was paid
+      if (inner.status >= 400) {
+        this.#o.daily.release(held.amount);
+        throw new PlanPurchaseError("bad-answer", `the gateway's inner status is ${inner.status} (not charged)`, false);
+      }
+      throw unconfirmed("bad-answer", "the gateway's answer names no settlement");
+    }
+    const line = receipt !== null ? ledgerLineFromReceipt(receipt, { kind: "usdc-cost", counterparty: payee }) : lineWithout(txId);
     const purchase: Purchase = { amount: held.amount, txId, payee, receipt, line };
-    if (!answer.success) throw Object.assign(new PlanPurchaseError("bad-answer", "the gateway's answer has no text", false), { purchase });
+    if (inner.status !== 200) throw new PlanPurchaseError("bad-answer", `the gateway's inner status is ${inner.status}`, false, { purchase });
+    const answer = ChatAnswerSchema.safeParse(inner.body);
+    if (!answer.success) throw new PlanPurchaseError("bad-answer", "the gateway's answer has no text", false, { purchase });
     this.#o.log.info("plan.bought", { tx: txId, amount: formatUsdc(held.amount), receipt: receipt !== null });
     return { text: answer.data.choices[0]!.message.content, purchase };
   }

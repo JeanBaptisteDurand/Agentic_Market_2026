@@ -40,7 +40,8 @@ export function countingScheme(): SchemeNetworkClient & { signed: PaymentRequire
     signed: [] as PaymentRequirements[],
     async createPaymentPayload(x402Version: number, requirements: PaymentRequirements) {
       self.signed.push(requirements);
-      return { x402Version, payload: { transaction: "mock-ok", payer: PLAN_PAYER.account } };
+      // a nonce per signature, as a real signed transaction differs each time (the replay guard)
+      return { x402Version, payload: { transaction: "mock-ok", payer: PLAN_PAYER.account, nonce: self.signed.length } };
     },
   };
   return self;
