@@ -10,7 +10,8 @@ import { z } from "zod";
 import { REHEARSAL_DIR } from "./env.ts";
 import { hideInResults } from "./results.ts";
 
-export const TOOL_ACCOUNT_CONFIG = `${REHEARSAL_DIR}.local/tool/node_modules/@hashgraph/hedera-local/build/configuration/accountConfiguration.json`;
+/** Where `local-node.sh` installed the tool: `REHEARSAL_HOME` as for that script, else `ops/rehearsal/.local`. */
+export const TOOL_ACCOUNT_CONFIG = `${(process.env["REHEARSAL_HOME"] ?? `${REHEARSAL_DIR}.local`).replace(/\/+$/, "")}/tool/node_modules/@hashgraph/hedera-local/build/configuration/accountConfiguration.json`;
 
 const AccountConfigSchema = z.object({
   privateKeysECDSA: z.array(z.string()),

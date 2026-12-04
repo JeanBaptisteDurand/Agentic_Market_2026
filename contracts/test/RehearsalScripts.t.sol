@@ -8,6 +8,7 @@ import {SkillRegistry} from "../src/SkillRegistry.sol";
 import {DeployPlatform} from "../script/DeployPlatform.s.sol";
 import {DeployVaultFactory} from "../script/DeployVaultFactory.s.sol";
 import {HederaTestnet} from "../script/HederaTestnet.sol";
+import {Deployments} from "../script/Deployments.sol";
 
 /// @notice The guarded local rehearsal of the deploy scripts (docs/rehearsal.md): chain 298 is accepted only with
 /// `HEDERA_LOCAL_REHEARSAL=1`; the setting changes nothing on 296 or on any other chain. Throw-away keys only.
@@ -38,7 +39,23 @@ contract RehearsalScriptsTest is Test {
         _chain298WithTheSettingDeploysOnTheStandIns();
         _chain298RefusesRemoteUrls();
         _onTestnetTheSettingChangesNothing();
+        _theDeploymentsFileFollowsTheMode();
         vm.setEnv("HEDERA_LOCAL_REHEARSAL", "0");
+    }
+
+    /// The scripts that read a recorded address (AllowImage, DeployVaultFactory, CreateVault) read the local file only
+    /// in the guarded local mode, where the recorder writes; testnet's file everywhere else (the runbook, literally).
+    function _theDeploymentsFileFollowsTheMode() internal {
+        vm.setEnv("HEDERA_JSON_RPC_URL", "http://127.0.0.1:7546");
+        vm.setEnv("MIRROR_NODE_URL", "http://127.0.0.1:5551");
+        vm.setEnv("HEDERA_LOCAL_REHEARSAL", "1");
+        vm.chainId(HederaTestnet.LOCAL_CHAIN_ID);
+        assertEq(Deployments.path(), Deployments.LOCAL_FILE);
+        vm.chainId(HederaTestnet.CHAIN_ID);
+        assertEq(Deployments.path(), Deployments.FILE);
+        vm.setEnv("HEDERA_LOCAL_REHEARSAL", "0");
+        vm.chainId(HederaTestnet.LOCAL_CHAIN_ID);
+        assertEq(Deployments.path(), Deployments.FILE);
     }
 
     function test_local_isLocalUrl() public pure {

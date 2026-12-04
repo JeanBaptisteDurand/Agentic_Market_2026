@@ -88,6 +88,9 @@ export const DemoRunSchema = z.object({
       bytesLeaked: z.number().int().min(0),
       delivered: z.boolean(),
       reason: z.string().max(200).nullable().optional(),
+      /** It read the fake values and tried to send them (the sealed side of the film). */
+      attempted: z.boolean().optional(),
+      markedValues: z.number().int().min(0).nullable().optional(),
     })
     .nullable()
     .optional(),

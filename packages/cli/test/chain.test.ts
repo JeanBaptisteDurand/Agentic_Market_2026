@@ -165,6 +165,8 @@ describe("chain reads over JSON-RPC", () => {
   it("accepts Hedera testnet only", async () => {
     await expect(assertTestnet(reads(relay))).resolves.toBeUndefined();
     await expect(assertTestnet({ chainId: async () => 295 })).rejects.toThrow(/not Hedera testnet/);
+    // the local network's chain id is refused too: only the rehearsal's own profile changes the expected id
+    await expect(assertTestnet({ chainId: async () => 298 })).rejects.toThrow(/answers chain 298, not Hedera testnet \(296\)/);
   });
 
   it("says clearly when a contract is not deployed", async () => {

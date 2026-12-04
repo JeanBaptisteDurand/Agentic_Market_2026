@@ -348,7 +348,8 @@ export async function fleetAiFlow(ctx: FleetContext, host: LocalMachine, gateway
     step: "the agent's turn: the AI decision bought, then the swap made on it (journal)",
     ok: bought > 0n,
     readback: `owner WHBAR +${formatUnits(bought, 8)}; journal (newest first): ${rows.slice(0, 6).map((r) => `${r.type ?? "?"}: ${r.decision}${r.reason ? ` (${r.reason})` : ""}`).join(" | ").slice(0, 700)}`,
-    ...(bought > 0n ? {} : { detail: `host log: ${aiLines}`.slice(0, 600) }),
+    // on a failure, what the host did last (any event) and the agent's own status: the reason is then in the report
+    ...(bought > 0n ? {} : { detail: `host log: ${aiLines || host.logs.filter((l) => !/"event":"fleet\.request"/.test(l)).slice(-6).join(" | ")}; status: ${JSON.stringify(await tools.call("fleet_status", { agent: launched.id }).catch(() => null)).slice(0, 700)}`.slice(0, 1600) }),
   });
   await step(flow, "the agent's account on the mirror node: Circle USDC topped up from the vault (owner -> agent), then 0.015 USDC paid to the gateway in x402", async () => {
     const usdcId = sdk.HEDERA_TESTNET_EXTERNAL.usdc.tokenId;

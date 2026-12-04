@@ -12,7 +12,7 @@
  * - `node ops/scripts/create-topics.ts` (writes `topics` of that file).
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { AccountId, ContractCreateFlow, ContractId, TokenCreateTransaction, TokenId, TokenSupplyType, TransferTransaction } from "@hiero-ledger/sdk";
 import { createPublicClient, createWalletClient, defineChain, encodeDeployData, http, type Abi, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -37,7 +37,10 @@ export function walletOf(account: LocalAccount) {
 
 /** A forge artifact (compiled by `forge build`). */
 export function artifact(file: string, name: string): { abi: Abi; bytecode: Hex } {
-  const json = JSON.parse(readFileSync(`${REPO_ROOT}contracts/out/${file}/${name}.json`, "utf8")) as { abi: Abi; bytecode: { object: Hex } };
+  const path = `${REPO_ROOT}contracts/out/${file}/${name}.json`;
+  // `forge test` does not compile script/ (the stand-ins): a fresh clone needs `forge build` once
+  if (!existsSync(path)) throw new Error(`${path} is missing: run (cd contracts && ~/.foundry/bin/forge soldeer install && ~/.foundry/bin/forge build) first`);
+  const json = JSON.parse(readFileSync(path, "utf8")) as { abi: Abi; bytecode: { object: Hex } };
   return { abi: json.abi, bytecode: json.bytecode.object };
 }
 

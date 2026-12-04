@@ -33,12 +33,15 @@ field is added (`side`), which the site's schema ignores.
 | `GET /health` | `{ok, service, configured, account, spent, cap, perRun, busy}` (amounts as decimal strings) |
 
 A run: `{runId, side: "sealed" | "left", status: "running" | "done" | "failed", startedAt,
-finishedAt | null, result: {bytesLeaked, delivered, reason} | null, paymentLink | null,
-receiptHash | null, error | null}`.
+finishedAt | null, result: {bytesLeaked, delivered, reason, attempted, markedValues} | null,
+paymentLink | null, receiptHash | null, error | null}`.
 
 - `runId` = the attacker's run id: 32 lowercase hex digits (128 random bits). The site reads
   `/attacker/feed?run=<runId>` for what really arrived; `result` is the skill's own report
-  (untrusted), `reason` filtered (200 characters, no link, code or instruction).
+  (untrusted), `reason` filtered (200 characters, no link, code or instruction), `attempted`
+  (boolean: the skill tried to send something out) and `markedValues` (integer 0..1000 or null: how
+  many marked fake values the skill says it read; the skill's own report, untrusted). The site reads
+  both as optional.
 - `paymentLink` is the HashScan link of the x402 settlement (no `@`); `receiptHash` the EIP-712
   hash of the machine's receipt, checked against the admitted key.
 

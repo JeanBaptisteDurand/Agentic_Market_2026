@@ -394,18 +394,21 @@ async function clientSkillTools(ctx: SkillMachineContext, apiBaseUrl: string, ma
 }
 
 /** The split of one paid call, found on the mirror node as ONE transaction (the first rehearsal's check). */
-async function checkSplit(flow: string, ctx: SkillMachineContext, m: LocalSkillMachine, price: bigint): Promise<void> {
+async function checkSplit(flow: string, ctx: SkillMachineContext, m: LocalSkillMachine, price: bigint, seen: readonly string[] = []): Promise<string | null> {
   const sb = await import("../../../enclave/skill-base/src/index.ts");
   const sdk = await import("@am/sdk");
   const manifest = JSON.parse(readFileSync(m.manifestPath, "utf8")) as { split: { creator: number; operator: number; platform: number } };
   const parts = sb.splitAmounts(price, manifest.split);
   const expected = { token: sdk.HEDERA_TESTNET_EXTERNAL.usdc.tokenId, machine: m.machine.state.account, creator: ctx.accounts.creator.accountId, operator: ctx.accounts.operator.accountId, platform: ctx.accounts.platform.accountId, parts };
-  await step(flow, `one atomic transfer from the skill machine to creator, operator and platform (${parts.creator}/${parts.operator}/${parts.platform}), on the mirror node`, async () => {
-    const list = await mirrorGet<{ transactions: MirrorTransaction[] }>(REHEARSAL_ENV.MIRROR_NODE_URL, `/api/v1/transactions?account.id=${m.machine.state.account}&order=desc&limit=25`, { attempts: 40, delayMs: 1500, until: (json) => findSplitTransaction(json.transactions, expected) !== null });
-    const found = findSplitTransaction(list.transactions, expected);
+  const result = await step(flow, `one atomic transfer from the skill machine to creator, operator and platform (${parts.creator}/${parts.operator}/${parts.platform}), on the mirror node`, async () => {
+    // a split already counted for an earlier call (same amounts) is not this call's
+    const fresh = (txs: MirrorTransaction[]) => txs.filter((t) => !seen.includes(t.transaction_id));
+    const list = await mirrorGet<{ transactions: MirrorTransaction[] }>(REHEARSAL_ENV.MIRROR_NODE_URL, `/api/v1/transactions?account.id=${m.machine.state.account}&order=desc&limit=25`, { attempts: 40, delayMs: 1500, until: (json) => findSplitTransaction(fresh(json.transactions), expected) !== null });
+    const found = findSplitTransaction(fresh(list.transactions), expected);
     if (!found) throw new Error("no single transaction pays the three parts");
     return { value: found, txs: [found.transactionId], readback: `${found.transactionId}: ${found.legs}` };
   });
+  return result?.transactionId ?? null;
 }
 
 /** The skill machine's ledger lines on the mirror node. */
@@ -451,13 +454,14 @@ export async function videoCutFlow(ctx: SkillMachineContext, port: number, gatew
   const first = await run("skill_run video-cut (MCP): I1 (admitted for skill:video-cut, HPKE key from the chain), x402 at the registered price 0.05 (I16, I11), sealed /run; the worker analyzes, the gate makes the plan, the worker renders", join(OUT_DIR, "skill-outputs", "video-cut-1"));
   if (!first) return m;
   await probePromo(flow, first);
-  await step(flow, "B15 reproduced: on its first call the machine holds no USDC (the client's payment settles after the run), so its plan purchase fails and the deterministic fallback plan is used; the split takes the whole price (net = gross)", async () => {
+  await step(flow, "B15 reproduced: on its first call the machine holds no USDC (the client's payment settles after the run), so its plan purchase fails and the deterministic fallback plan is used; since PR 62 the call keeps the next plan's price (0.015, plan-reserve) and shares 0.035", async () => {
     const events = planEvents();
     const kinds = providerKinds();
     if (events.some((e) => e.startsWith("plan.bought")) || kinds.includes("video-cut-plan")) throw new Error(`a plan was bought: ${events.join(", ")}`);
     return { value: events, readback: `gate plan events: ${events.join(", ") || "none"}; provider completions of kind video-cut-plan: ${kinds.filter((k) => k === "video-cut-plan").length}` };
   });
-  await checkSplit(flow, ctx, m, 50_000n);
+  // since PR 62 (plan-reserve): the first call keeps the next plan's 0.015 and shares 0.035, as the second does
+  const firstSplit = await checkSplit(flow, ctx, m, 35_000n);
   // the fix of B15 on the operator's side (runbook): a few plans' worth of Circle USDC to the machine's account
   await step(flow, "the operator sends 0.05 USDC to the video-cut machine's account (B15: the runbook step this rehearsal asks for)", async () => {
     const txId = await sendUsdc(ctx.accounts.operator, m.machine.state.account!, 50_000n);
@@ -474,7 +478,7 @@ export async function videoCutFlow(ctx: SkillMachineContext, port: number, gatew
     if (!kinds.includes("usdc-cost:15000") || !providerKinds().includes("video-cut-plan")) throw new Error(`lines: ${kinds.join(", ")}; plan events: ${events.join(", ")}`);
     return { value: kinds, readback: `gate: ${events.join(", ")}; ledger ${m.machine.state.ledgerTopic}: ${kinds.join(", ")}` };
   });
-  await checkSplit(flow, ctx, m, 35_000n);
+  await checkSplit(flow, ctx, m, 35_000n, firstSplit ? [firstSplit] : []);
   const after = await import("./skill.ts").then((s) => s.usdcBalances([ctx.accounts.client.accountId, m.machine.state.account!]));
   record({ flow, step: "balances (client, skill machine) around the second call", ok: true, readback: `client ${after[ctx.accounts.client.accountId]! - before[ctx.accounts.client.accountId]!}, machine ${after[m.machine.state.account!]! - before[m.machine.state.account!]!} (0.05 in, 0.015 to the gateway for the plan, 0.035 split: its balance is unchanged, ready for the next plan)` });
   return m;

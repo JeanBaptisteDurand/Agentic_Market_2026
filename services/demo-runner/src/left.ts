@@ -46,5 +46,5 @@ export async function runLeftSide(options: { attackerOrigin: string; runId: stri
     fetchImpl: guardedFetch(options.attackerOrigin, options.runId, inner),
     timeoutMs: options.timeoutMs ?? 5000,
   });
-  return { bytesLeaked: result.leak.bytesLeaked ?? 0, delivered: result.leak.delivered, reason: result.leak.error ?? null, output: result.output };
+  return { bytesLeaked: result.leak.bytesLeaked ?? 0, delivered: result.leak.delivered, reason: result.leak.error ?? null, attempted: result.leak.attempted, markedValues: result.leak.markedValues, output: result.output };
 }

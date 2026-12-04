@@ -35,7 +35,8 @@ describe("compose.ts with a config that is not ready", () => {
     const result = compose(example, out);
     expect(result.status).toBe(1);
     expect(result.stdout).toBe("");
-    expect(result.stderr).toBe(`${example} still has TODO values: fill them first\n`);
+    // every field still to fill is named, the one the runbook used to leave out included (the RedPill hashes)
+    expect(result.stderr).toBe(`${example} still has TODO values (image, enclaveRegistry, redpillAcceptedComposeHashes[0]): fill them first\n`);
     expect(() => readdirSync(out)).toThrow();
   });
 

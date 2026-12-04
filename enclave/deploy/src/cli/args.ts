@@ -1,10 +1,26 @@
 /** Small helpers shared by the operator CLIs. */
 import { readFileSync } from "node:fs";
 
-/** Reads a JSON config file; refuses values still marked TODO. */
+/** The paths of the string values still marked TODO (`image`, `extraEnv.GATEWAY_URL`, `redpillAcceptedComposeHashes[0]`). */
+export function todoFields(value: unknown, path = ""): string[] {
+  if (typeof value === "string") return /todo/i.test(value) ? [path || "(the value)"] : [];
+  if (Array.isArray(value)) return value.flatMap((v, i) => todoFields(v, `${path}[${i}]`));
+  if (typeof value === "object" && value !== null) return Object.entries(value).flatMap(([k, v]) => todoFields(v, path ? `${path}.${k}` : k));
+  return [];
+}
+
+/** Reads a JSON config file; refuses values still marked TODO, naming each one. */
 export function readJsonConfig(path: string): Record<string, unknown> {
   const text = readFileSync(path, "utf8");
-  if (/"[^"]*todo[^"]*"/i.test(text)) throw new Error(`${path} still has TODO values: fill them first`);
+  if (/"[^"]*todo[^"]*"/i.test(text)) {
+    let fields: string[] = [];
+    try {
+      fields = todoFields(JSON.parse(text));
+    } catch {
+      // not JSON: the generic message
+    }
+    throw new Error(`${path} still has TODO values${fields.length ? ` (${fields.join(", ")})` : ""}: fill them first`);
+  }
   const value = JSON.parse(text) as unknown;
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(`${path} is not a JSON object`);
   return value as Record<string, unknown>;

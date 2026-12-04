@@ -178,6 +178,13 @@ type ThresholdOrderState = {
 const SWAPPED_TOPIC0 = encodeEventTopics({ abi: AGENT_VAULT_ABI, eventName: "Swapped" })[0] as Hex;
 
 const UNREGISTERED_GIVE_UP_SECONDS = 2 * 3600;
+/**
+ * A turn that finds the agent not yet registered in its vault is tried again this soon, not a whole cadence later:
+ * `registerAgent` is the launch's last step and the relay reads the mirror node's state, seconds behind (B1, B20), so
+ * the first turn right after activation often misses it. Measured on the local rehearsal (docs/rehearsal.md § 7.4):
+ * an AI agent at "every 10 minutes" bought nothing for 10 minutes; at the default "every hour", an hour.
+ */
+export const UNREGISTERED_RETRY_SECONDS = 10;
 /** A threshold order without a reference at launch must set one within this of its first registered check. */
 const REFERENCE_WITHIN_SECONDS = 3600;
 const ERROR_TEXT = (e: unknown): string => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").slice(0, 160);
@@ -911,7 +918,9 @@ export function createFleetHost(options: FleetHostOptions) {
       if (nowS() - record.bornAt > UNREGISTERED_GIVE_UP_SECONDS) {
         await journal(record, { v: 1, type: "error", turn: null, reason: storedReason("The owner did not register this agent in its vault within 2 hours; stopping.") });
         await stopAgent(record, null);
+        return;
       }
+      record.nextTurnAt = nowS() + Math.min(UNREGISTERED_RETRY_SECONDS, record.checkSeconds);
       return;
     }
     if (gate.paused || record.pausedByOrder) return;
@@ -1079,7 +1088,9 @@ export function createFleetHost(options: FleetHostOptions) {
       if (nowS() - record.bornAt > UNREGISTERED_GIVE_UP_SECONDS) {
         await journal(record, { v: 1, type: "error", turn: null, reason: storedReason("The owner did not register this agent in its vault within 2 hours; stopping.") });
         await closeOrder(record, "Not registered in time: the order closes.");
+        return;
       }
+      record.nextTurnAt = nowS() + Math.min(UNREGISTERED_RETRY_SECONDS, record.checkSeconds);
       return;
     }
     // The Sentinel's pause (or the owner's) wins: nothing is read or sent while paused.

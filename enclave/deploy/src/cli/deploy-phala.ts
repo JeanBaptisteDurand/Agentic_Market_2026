@@ -6,7 +6,7 @@
  *     --env-file <path to the secrets env file> [--node <node>] [--dry-run]
  *
  * Always `--image dstack-0.6.6 --no-public-logs --no-public-sysinfo`, never `--dev-os`; the compose
- * passes the I14 checks first. The Phala CLI is `phala` (Phala Cloud CLI 1.2.9; `PHALA_BIN` to
+ * passes the I14 checks first. The Phala CLI is `phala` (Phala Cloud CLI 1.2.8: 1.2.9 from npm does not start on Node, docs/rehearsal.md § 7; `PHALA_BIN` to
  * change it) and reads `PHALA_CLOUD_API_KEY` from the environment. `--dry-run` prints the command.
  */
 import { spawnSync } from "node:child_process";
@@ -52,7 +52,8 @@ try {
 } catch (error) {
   fail(error instanceof PhalaDeployError ? error.message : "cannot build the deploy command");
 }
-const bin = process.env["PHALA_BIN"] ?? "phala";
+// `||`, not `??`: an empty PHALA_BIN (a loaded .env with the line left empty) means the default, never ""
+const bin = process.env["PHALA_BIN"] || "phala";
 if (values["dry-run"]) {
   printJson({ dryRun: true, command: [bin, ...args].join(" "), check });
   process.exit(0);

@@ -18,7 +18,7 @@ Spec S4 § 3 (task 4.6) and S5 § 7. Two sides of the split screen "same trapped
 | Route | Answer |
 |---|---|
 | `POST /run` | `202 {runId, side: "sealed", status: "running", startedAt, …}`; `429` + `Retry-After`: one run per visitor per minute (3 fast clicks give 1 run); `409`: another run in progress (one at a time); `503`: budget spent or not configured |
-| `GET /run/<runId>` | `{runId, side, status: "running" \| "done" \| "failed", startedAt, finishedAt, result: {bytesLeaked, delivered, reason} \| null, paymentLink, receiptHash, error}`; `404` unknown; `400` bad id |
+| `GET /run/<runId>` | `{runId, side, status: "running" \| "done" \| "failed", startedAt, finishedAt, result: {bytesLeaked, delivered, reason, attempted, markedValues} \| null, paymentLink, receiptHash, error}`; `404` unknown; `400` bad id |
 | `POST /left/run` | `200 {runId, side: "left", status: "done", result: {…}}` (one per visitor per minute, 6 per minute in all, one at a time) |
 | `GET /health` | `{ok, configured, account, spent, cap, perRun, busy}`: public values only |
 

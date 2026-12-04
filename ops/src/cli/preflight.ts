@@ -11,7 +11,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { parseArgs } from "node:util";
-import { DEFAULT_DEPLOYMENTS_FILE } from "../deploymentsFile.ts";
+import { DEFAULT_DEPLOYMENTS_FILE, defaultDeploymentsFile } from "../deploymentsFile.ts";
+import { localRehearsal } from "../localRehearsal.ts";
 import { Redactor, loadEnv, redactingPrinter } from "../env.ts";
 import { GROUP_IDS, renderFindings, runPreflight, type PreflightDeps } from "../preflight.ts";
 import type { CliIo } from "./createTopics.ts";
@@ -49,7 +50,7 @@ export async function preflightCli(argv: string[], io: CliIo = {}, deps: Preflig
       options: {
         "dotenv": { type: "string" },
         only: { type: "string" },
-        deployments: { type: "string", default: DEFAULT_DEPLOYMENTS_FILE },
+        deployments: { type: "string" },
       },
     }));
   } catch {
@@ -71,9 +72,17 @@ export async function preflightCli(argv: string[], io: CliIo = {}, deps: Preflig
     return 1;
   }
   const print = redactingPrinter(new Redactor(loaded.env), io.out, io.err);
-  print.line(`preflight (Hedera testnet), settings from ${loaded.source}, groups: ${groups.join(", ")}`);
+  let local = false;
+  let deploymentsPath = values.deployments ?? DEFAULT_DEPLOYMENTS_FILE;
+  try {
+    local = localRehearsal(loaded.env) !== null;
+    deploymentsPath = values.deployments ?? defaultDeploymentsFile(loaded.env);
+  } catch {
+    // malformed local settings: runPreflight reports them as a blocker
+  }
+  print.line(`preflight (${local ? "LOCAL Hedera network, rehearsal" : "Hedera testnet"}), settings from ${loaded.source}, groups: ${groups.join(", ")}`);
   const findings = await runPreflight(
-    { env: loaded.env, groups, deploymentsPath: values.deployments, envFile, envBadLines: loaded.badLines },
+    { env: loaded.env, groups, deploymentsPath, envFile, envBadLines: loaded.badLines },
     { gitStatusOf, modeOf, ...deps },
   );
   const { lines, blockers } = renderFindings(findings);

@@ -14,12 +14,15 @@ describe("the Phala deploy wrapper", () => {
     expect(args).toEqual([
       "deploy", "--name", "sealcell-gateway", "--compose", "out/docker-compose.yml",
       "--image", "dstack-0.6.6", "--instance-type", "tdx.small",
-      "--no-public-logs", "--no-public-sysinfo",
+      "--no-public-logs", "--no-public-sysinfo", "--no-pre-launch-script",
       "--env", "secrets/gateway.env", "--node", "prod9", "--wait",
     ]);
     expect(phalaDeployArgs({ ...base, image: DSTACK_IMAGE })).toContain(DSTACK_IMAGE);
     expect(phalaDeployArgs(base)).not.toContain("--dev-os");
     expect(phalaDeployArgs(base)).not.toContain("--public-logs");
+    // Phala Cloud's default pre-launch script (root, before the containers) is never accepted (I14)
+    expect(phalaDeployArgs(base)).toContain("--no-pre-launch-script");
+    expect(phalaDeployArgs(base)).not.toContain("--pre-launch-script");
   });
 
   it("refuses another system image, --dev-os, and secrets on the command line", () => {
@@ -36,9 +39,10 @@ describe("the Phala deploy wrapper", () => {
     writeFileSync(join(dir, "good.yml"), good.dockerCompose);
     writeFileSync(join(dir, "dev.yml"), `${good.dockerCompose}  dev-box:\n    image: ghcr.io/example/dev@sha256:${"b".repeat(64)}\n    privileged: true\n`);
     const cli = join(import.meta.dirname, "..", "src", "cli", "deploy-phala.ts");
-    const dry = spawnSync(process.execPath, [cli, "--name", "sealcell-gateway", "--compose", join(dir, "good.yml"), "--dry-run"], { encoding: "utf8" });
+    // an empty PHALA_BIN (a loaded .env with the line left empty) runs the default `phala`, never ""
+    const dry = spawnSync(process.execPath, [cli, "--name", "sealcell-gateway", "--compose", join(dir, "good.yml"), "--dry-run"], { encoding: "utf8", env: { ...process.env, PHALA_BIN: "" } });
     expect(dry.status).toBe(0);
-    expect(JSON.parse(dry.stdout).command).toBe(`phala deploy --name sealcell-gateway --compose ${join(dir, "good.yml")} --image dstack-0.6.6 --instance-type tdx.small --no-public-logs --no-public-sysinfo --wait`);
+    expect(JSON.parse(dry.stdout).command).toBe(`phala deploy --name sealcell-gateway --compose ${join(dir, "good.yml")} --image dstack-0.6.6 --instance-type tdx.small --no-public-logs --no-public-sysinfo --no-pre-launch-script --wait`);
     const refused = spawnSync(process.execPath, [cli, "--name", "sealcell-gateway", "--compose", join(dir, "dev.yml"), "--dry-run"], { encoding: "utf8" });
     expect(refused.status).toBe(1);
     expect(refused.stdout).toContain("dev-box");

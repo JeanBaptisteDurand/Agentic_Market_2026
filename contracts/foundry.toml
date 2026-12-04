@@ -17,7 +17,7 @@ optimizer_runs = 200
 via_ir = true
 bytecode_hash = "none"
 # Scripts read the vault rules files and the recorded deployments; they never write files.
-fs_permissions = [{ access = "read", path = "./script" }, { access = "read", path = "../deployments" }]
+fs_permissions = [{ access = "read", path = "./script" }, { access = "read", path = "../deployments" }, { access = "read", path = "../ops/rehearsal/out" }]
 
 [fuzz]
 runs = 256

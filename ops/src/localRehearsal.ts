@@ -16,7 +16,8 @@
  * answers chain id 298 (a tunnel from localhost to a real network answers 296 or 295 and is
  * refused) and that the mirror node lists the local node (see localLive.ts for what is not
  * checked: a deliberate port forward of the consensus node's gRPC port alone). Only
- * create-topics and publish-skill know this mode (`assertNetwork`); every other script refuses it
+ * create-topics, publish-skill and associate-usdc (`assertNetwork`, then `assertLocalNetworkLive`
+ * before any read or send) and the read-only preflight know this mode; every other script refuses it
  * (`assertTestnet`). Without the setting, nothing changes: the scripts are testnet only, as before.
  */
 import { NetworkRefused, setting, type Env } from "./env.ts";

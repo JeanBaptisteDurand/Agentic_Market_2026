@@ -7,13 +7,18 @@
  * - Logs and system information stay private: always `--no-public-logs --no-public-sysinfo` (the
  *   CLI defaults both to public), and the compose says the same (measured).
  * - Never `--dev-os` (it adds the `dev-box` SSH container, I14).
+ * - Always `--no-pre-launch-script`: without it Phala Cloud puts its own default pre-launch script in the
+ *   app-compose (the CLI's help: "an empty file uses the Phala Cloud default"), a script that runs as root
+ *   before the containers: the admission refuses it (I14) and the compose hash is not the one our builder
+ *   printed (read in the CLI 1.2.8 bundle, 4/12: the field is set to "" only with this flag).
  * - Secrets only through an env file (`-e <file>`, encrypted by the CLI for the VM); a
  *   `KEY=VALUE` on the command line would show in the process list, so it is refused.
  * - The compose passes the I14 checks first.
  *
  * Flags of `phala deploy` (Phala Cloud CLI docs, read 3/12): `-n/--name`, `-c/--compose`,
  * `-e/--env`, `--image`, `-t/--instance-type`, `--disk-size`, `--node`, `--kms`,
- * `--public-logs/--no-public-logs`, `--public-sysinfo/--no-public-sysinfo`, `--dev-os`, `--wait`.
+ * `--public-logs/--no-public-logs`, `--public-sysinfo/--no-public-sysinfo`, `--dev-os`, `--wait`,
+ * `--no-pre-launch-script` (CLI 1.2.8; 1.2.9 from npm does not start on Node, docs/rehearsal.md § 7).
  */
 export const DSTACK_IMAGE = "dstack-0.6.6";
 export const INSTANCE_TYPES = ["tdx.small", "tdx.medium", "tdx.large", "tdx.xlarge"] as const;
@@ -60,6 +65,7 @@ export function phalaDeployArgs(input: PhalaDeployInput): string[] {
     input.instanceType,
     "--no-public-logs",
     "--no-public-sysinfo",
+    "--no-pre-launch-script",
     ...(input.envFile ? ["--env", input.envFile] : []),
     ...(input.node ? ["--node", input.node] : []),
     ...(input.diskSize ? ["--disk-size", input.diskSize] : []),
