@@ -80,7 +80,11 @@ hashStruct(receipt) = keccak256(abi.encode(
 (`ledger-line.receiptHash`, hcs-messages.md) and what `ReceiptVotes` records so that a receipt
 votes only once (I10), across redeployments too: each `ReceiptVotes` names the one it replaces
 (`previous`), and `isUsed(hash)` asks the whole chain (read `isUsed`, not `used`, which only
-knows this deployment).
+knows this deployment); the deploy script then retires the old one (`retire(successor)`), which
+refuses every vote from then on (`successor()` is non-zero; its reads keep working). The new one
+refuses every vote until that retirement ("not open until the previous one is retired to it"), so
+one deployment takes votes at a time. Vote on the deployment named in
+`deployments/hedera-testnet.json`, the newest.
 
 **Test vector** (the digest changes with the product name; today `sealcell`):
 
@@ -143,7 +147,8 @@ It travels as canonical JSON (sorted keys, no spaces: `signedReceiptToJson`), on
 - **`ReceiptVotes`** (done, on `main`): recomputes the digest from the fields, recovers the
   signer, checks `wasAdmitted(signer, role)` and `!isRevoked(signer)` with a `skill:` role,
   `payer == msg.sender` and that the digest has not voted yet in it or any deployment it replaces
-  (`isUsed`); the vote weight is `amount`. A receipt of a skill version since `rejected` or
+  (`isUsed`), and refuses every vote once retired or before its `previous` is retired to it; the
+  vote weight is `amount`. A receipt of a skill version since `rejected` or
   `revoked` still votes (it stands on a real payment).
 - **The machine** (lane A, E): one receipt per paid call, one ledger line per receipt
   (`ledgerLineFromReceipt`); for a call served from a credit pack, the line's `txId` is the

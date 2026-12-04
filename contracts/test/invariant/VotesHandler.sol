@@ -5,9 +5,12 @@ import {ReceiptVotes} from "../../src/ReceiptVotes.sol";
 import {SkillRegistry} from "../../src/SkillRegistry.sol";
 import {RegistryFixture} from "../utils/RegistryFixture.sol";
 
-/// @notice Stateful fuzzing handler of `ReceiptVotes` across three deployments (each names the one it
-/// replaces), I10. Receipts are drawn from small pools (payers, amounts, nonces), so the same receipt comes
-/// back often: as a replay, on another deployment, with a malleated signature, from another caller.
+/// @notice Stateful fuzzing handler of `ReceiptVotes` across up to three deployments, I10. The move is part of
+/// the run, as the deploy script does it in two transactions: `deployNext` deploys a deployment that names the
+/// open one (it stays closed: "pending"), then `retireToNext` retires the open one to it, which opens it. Votes land
+/// on each deployment while it is open, are tried on it while it is pending and after it is retired.
+/// Receipts are drawn from small pools (payers, amounts, nonces), so the same receipt comes back often: as a
+/// replay, on another deployment, with a malleated signature, from another caller.
 ///
 /// Signers: machine A and machine B (admitted for `skill:video-cut`; B can be revoked), machine C (never
 /// admitted), machine D (admitted for `inference` only). Violations are counted, never reverted.
@@ -16,10 +19,16 @@ contract VotesHandler is RegistryFixture {
     uint256 internal constant V_WEIGHT = 1;
     uint256 internal constant V_SIGNER = 2;
     uint256 internal constant V_CALLER = 3;
-    /// @dev A receipt that voted on a newer deployment voted again on an older one: the KNOWN BUG of I10 (journal
-    /// 2026-12-04-fuzzsol, Requests to the lead 1). Kept apart from `V_ONCE` so that CI stays green until the fix.
+    /// @dev A receipt that voted on a newer deployment voted again on an older one (I10 across deployments; found
+    /// by this suite, journal 2026-12-04-fuzzsol, fixed by `retire`, journal 2026-12-04-retire).
     uint256 public constant V_BACKWARD = 4;
-    uint256 public constant KINDS = 5;
+    /// @dev A retirement that should not have happened: by someone other than the deployer, a second one, or to a
+    /// successor that does not name the deployment; or the deployer's own move refused.
+    uint256 public constant V_RETIRE = 5;
+    /// @dev A vote accepted by a deployment that is not the open one: retired, or pending (deployed, its previous
+    /// one not retired to it yet), the window between the two transactions of a move (review of 2026-12-04).
+    uint256 public constant V_CLOSED = 6;
+    uint256 public constant KINDS = 7;
     uint256 public constant DEPLOYMENTS = 3;
     uint256 internal constant SECP256K1_N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141;
     string internal constant ROLE = "skill:video-cut";
@@ -28,6 +37,10 @@ contract VotesHandler is RegistryFixture {
     string[KINDS] internal _firstViolation;
 
     ReceiptVotes[DEPLOYMENTS] internal deployments;
+    /// @notice How many deployments exist (1 to 3) and the index of the open one (the newest that is not
+    /// pending: `deployed - 1`, or `deployed - 2` between `deployNext` and `retireToNext`).
+    uint256 public deployed;
+    uint256 public open;
     address[4] internal machines;
     uint256[4] internal machinePks;
     address[3] internal payers;
@@ -42,7 +55,7 @@ contract VotesHandler is RegistryFixture {
     uint256[DEPLOYMENTS] public gWeight;
     uint256[DEPLOYMENTS] public gWeightedSum;
     /// @notice Votes tried on an older deployment with a receipt that already voted on a newer one, and how many
-    /// were accepted (each acceptance is the I10 known bug, flagged `V_BACKWARD`).
+    /// were accepted (each acceptance breaks I10, flagged `V_BACKWARD`).
     uint256 public backwardTried;
     uint256 public backwardVotes;
 
@@ -55,6 +68,15 @@ contract VotesHandler is RegistryFixture {
 
     uint256 public reachedVotes;
     uint256 public reachedRevocations;
+    /// @notice Retirements tried that the contract must refuse (all of them: see `tryRetire`).
+    uint256 public retireTried;
+    /// @notice Moves done (the open deployment retired to the next one), and votes tried on a deployment that was
+    /// not the open one (retired or pending), whatever the outcome.
+    uint256 public moves;
+    uint256 public closedTried;
+    /// @notice Votes tried on the open deployment with a receipt that voted only on earlier ones (carried over a
+    /// move: it must be refused through `isUsed`, which asks `previous`), whatever the outcome.
+    uint256 public carriedTried;
 
     function setUp() public override {
         RegistryFixture.setUp();
@@ -86,11 +108,9 @@ contract VotesHandler is RegistryFixture {
         bytes32 inferenceImage = allowRole("inference", composeHash);
         admitC(machines[3], "inference", inferenceImage);
 
+        // The handler is the deployer of every deployment: only it can retire them.
         deployments[0] = new ReceiptVotes(registry, ReceiptVotes(address(0)));
-        deployments[1] = new ReceiptVotes(registry, deployments[0]);
-        deployments[2] = new ReceiptVotes(registry, deployments[1]);
-        _retireIfPossible(0, 1);
-        _retireIfPossible(1, 2);
+        deployed = 1;
     }
 
     // ================================================================ actions
@@ -129,8 +149,9 @@ contract VotesHandler is RegistryFixture {
     }
 
     /// @notice A receipt that voted on a newer deployment, voted by its payer on an older one where it has not
-    /// voted. I10 says it must be refused; today it is accepted (the known bug). Never reverts once tried, so the
-    /// attempts are counted whatever the outcome: the reach test asserts the state is tried, not its result.
+    /// voted. I10 says it must be refused (the older one is retired; before `retire` existed it was accepted). Never
+    /// reverts once tried, so the attempts are counted whatever the outcome: the reach test asserts the state is
+    /// tried, not its result.
     function voteAgainOnAnOlderDeployment(uint256 idxSeed, uint256 depSeed, uint256 rating) external {
         uint256 n = _past.length;
         if (n == 0) revert("no vote yet");
@@ -152,6 +173,58 @@ contract VotesHandler is RegistryFixture {
         try votes.vote(p.receipt, p.signature, r8) returns (bytes32 h) {
             _afterVote(p.receipt, m, p.receipt.payer, d, r8, h, digest, before);
         } catch {}
+    }
+
+    /// @notice The first transaction of a move: the deployer deploys the next deployment, naming the open one. It
+    /// stays pending (it refuses votes) until `retireToNext`. Now and then, at most one pending at a time.
+    function deployNext(uint256 seed) external {
+        if (seed % 2 != 0) revert("skipped: move now and then");
+        if (deployed == DEPLOYMENTS || deployed > open + 1) revert("skipped: no room, or one already pending");
+        deployments[deployed] = new ReceiptVotes(registry, deployments[open]);
+        ++deployed;
+    }
+
+    /// @notice The second transaction of a move: the deployer retires the open deployment to the pending one,
+    /// which opens it. The deployer's own move must never be refused (that would block the votes).
+    function retireToNext() external {
+        if (deployed == open + 1) revert("skipped: nothing pending");
+        try deployments[open].retire(deployments[open + 1]) {
+            ++open;
+            ++moves;
+        } catch {
+            _flag(V_RETIRE, "the deployer could not retire the open deployment to the one that replaces it");
+        }
+    }
+
+    /// @notice A retirement that must be refused: by a payer, a stranger, the platform or a deployment, of any
+    /// deployment, to a successor that names it or not (a squatter a stranger deployed naming the open one
+    /// included); or by the deployer itself, of a deployment already retired or pending, or of the open one to a
+    /// successor that does not name it. Never reverts once tried.
+    function tryRetire(uint256 callerSeed, uint256 depSeed, uint256 targetSeed) external {
+        uint256 c = callerSeed % 6;
+        address caller = c < 3 ? payers[c] : (c == 3 ? stranger : (c == 4 ? platform : address(this)));
+        uint256 n = deployed;
+        uint256 d = depSeed % n;
+        uint256 t = targetSeed % (n + 1);
+        ReceiptVotes target;
+        if (t == n) {
+            vm.prank(stranger);
+            target = new ReceiptVotes(registry, deployments[open]);
+        } else {
+            target = deployments[t];
+        }
+        // The deployer retiring the open one to a successor that names it is the move itself (`retireToNext`, or
+        // a squatter the deployer would pick on purpose: trusted, journal Decisions 3).
+        if (caller == address(this) && d == open && address(target.previous()) == address(deployments[d])) {
+            revert("skipped: the deployer's own move");
+        }
+        ReceiptVotes successorBefore = deployments[d].successor();
+        ++retireTried;
+        vm.prank(caller);
+        try deployments[d].retire(target) {
+            _flag(V_RETIRE, "a retirement that should have been refused succeeded");
+        } catch {}
+        if (deployments[d].successor() != successorBefore) _flag(V_RETIRE, "a deployment's successor changed");
     }
 
     /// @notice The platform revokes machine B (or, rarely, A): their receipts stop counting.
@@ -179,6 +252,7 @@ contract VotesHandler is RegistryFixture {
     }
 
     function deploymentAt(uint256 d) external view returns (ReceiptVotes) {
+        require(d < deployed, "not deployed");
         return deployments[d];
     }
 
@@ -194,6 +268,19 @@ contract VotesHandler is RegistryFixture {
         ReceiptVotes votes = deployments[d];
         ReceiptVotes.Tally memory before = votes.tallyOf("video-cut");
         bytes32 digest = votes.receiptDigest(r);
+        uint256 seen = votedOn[digest];
+        bool carried = seen != 0 && seen >> d == 0;
+        if (d != open || carried) {
+            // A closed deployment (retired or pending) must refuse, and so must the open one for a receipt that
+            // voted before the move; the attempt is counted whatever the outcome.
+            if (d != open) ++closedTried;
+            else ++carriedTried;
+            vm.prank(caller);
+            try votes.vote(r, sig, rating) returns (bytes32 hc) {
+                _afterVote(r, m, caller, d, rating, hc, digest, before);
+            } catch {}
+            return;
+        }
         vm.prank(caller);
         bytes32 h = votes.vote(r, sig, rating);
         _afterVote(r, m, caller, d, rating, h, digest, before);
@@ -221,6 +308,7 @@ contract VotesHandler is RegistryFixture {
         uint256 seen = votedOn[digest];
         if (seen & (1 << d) != 0) _flag(V_ONCE, "a receipt voted twice on one deployment");
         if (seen & ((1 << d) - 1) != 0) _flag(V_ONCE, "a receipt voted again on a newer deployment");
+        if (d != open) _flag(V_CLOSED, "a deployment that is retired or pending accepted a vote");
         if (seen >> (d + 1) != 0) {
             ++backwardVotes;
             _flag(V_BACKWARD, "a receipt that voted on a newer deployment voted again on an older one");
@@ -276,18 +364,10 @@ contract VotesHandler is RegistryFixture {
         return 4;
     }
 
-    /// @dev The latest deployment six times in ten, else one of the two older ones.
-    function _deployment(uint256 seed) internal pure returns (uint256) {
+    /// @dev The open deployment six times in ten, the newest (pending, if one is) two in ten, else any.
+    function _deployment(uint256 seed) internal view returns (uint256) {
         uint256 c = seed % 10;
-        return c < 6 ? 2 : (c < 8 ? 1 : 0);
-    }
-
-    /// @dev Once the I10 fix lands (`retire(successor)`, journal 2026-12-04-fuzzsol, Requests to the lead 1), the
-    /// deployer retires each deployment when it chains the next, as the deploy script will. Today `ReceiptVotes`
-    /// has no `retire` and the call does nothing.
-    function _retireIfPossible(uint256 older, uint256 newer) internal {
-        (bool ok,) = address(deployments[older]).call(abi.encodeWithSignature("retire(address)", deployments[newer]));
-        ok;
+        return c < 6 ? open : (c < 8 ? deployed - 1 : (seed / 10) % deployed);
     }
 
     function _flag(uint256 kind, string memory why) internal {

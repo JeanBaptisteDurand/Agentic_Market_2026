@@ -80,6 +80,30 @@ contract DeployScriptsTest is Test {
         assertEq(enclaveRegistry.validity(), 8 days);
     }
 
+    /// I10 across deployments: a redeploy names the ReceiptVotes it replaces and retires it right after (the next
+    /// transaction of the same run), which opens the new one.
+    function test_deployPlatform_aRedeployRetiresThePreviousReceiptVotes() public {
+        (,, ReceiptVotes first) = new DeployPlatform().run();
+        assertEq(first.deployer(), platform);
+        (EnclaveRegistry enclaveRegistry,, ReceiptVotes second) = new DeployPlatform().deployReplacing(first);
+        assertEq(address(second.previous()), address(first));
+        assertEq(address(second.registry()), address(enclaveRegistry));
+        assertEq(address(first.successor()), address(second), "the previous deployment is retired to the new one");
+        assertEq(address(second.successor()), address(0), "the new deployment is open");
+        assertEq(second.deployer(), platform);
+    }
+
+    /// A previous ReceiptVotes the platform key did not deploy cannot be retired by it: the script stops before
+    /// broadcasting, so no new deployment chains to an old one that stays open.
+    function test_deployPlatform_refusesAPreviousItCannotRetire() public {
+        (,, ReceiptVotes first) = new DeployPlatform().run();
+        vm.prank(makeAddr("another key"));
+        ReceiptVotes foreign = new ReceiptVotes(first.registry(), ReceiptVotes(address(0)));
+        DeployPlatform script = new DeployPlatform();
+        vm.expectRevert(bytes("ReceiptVotes: only the deployer retires"));
+        script.deployReplacing(foreign);
+    }
+
     function test_createVault_fromTheExampleRulesFile() public {
         (EnclaveRegistry enclaveRegistry,,) = new DeployPlatform().run();
         vm.setEnv("ENCLAVE_REGISTRY_ADDRESS", vm.toString(address(enclaveRegistry)));

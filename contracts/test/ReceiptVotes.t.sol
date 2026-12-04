@@ -182,11 +182,13 @@ contract ReceiptVotesTest is RegistryFixture {
         bytes32 receiptHash = votes.vote(r, sig, 5);
 
         ReceiptVotes next = new ReceiptVotes(registry, votes);
-        ReceiptVotes third = new ReceiptVotes(registry, next);
-        assertTrue(third.isUsed(receiptHash), "used two deployments back");
+        votes.retire(next);
         vm.prank(payer);
         vm.expectRevert(bytes("ReceiptVotes: receipt already used"));
         next.vote(r, sig, 5);
+        ReceiptVotes third = new ReceiptVotes(registry, next);
+        next.retire(third);
+        assertTrue(third.isUsed(receiptHash), "used two deployments back");
         vm.prank(payer);
         vm.expectRevert(bytes("ReceiptVotes: receipt already used"));
         third.vote(r, sig, 5);
@@ -205,6 +207,169 @@ contract ReceiptVotesTest is RegistryFixture {
         // A contract without `isUsed` (here the registry itself).
         vm.expectRevert();
         new ReceiptVotes(registry, ReceiptVotes(address(registry)));
+        // A previous one already retired to another deployment: this one could never open.
+        ReceiptVotes newer = new ReceiptVotes(registry, votes);
+        votes.retire(newer);
+        vm.expectRevert(bytes("ReceiptVotes: the previous one is already retired"));
+        new ReceiptVotes(registry, votes);
+    }
+
+    // ---------------------------------------------------------------- I10 across deployments: the old one retires
+
+    event Retired(ReceiptVotes indexed successor);
+
+    /// I10 (found by the invariant fuzzing, journal 2026-12-04-fuzzsol): a receipt that voted on the newest
+    /// deployment cannot vote on an older one, because the older one is retired when the newer one replaces it.
+    function test_I10_anOlderDeploymentRefusesAReceiptThatVotedOnANewerOne() public {
+        ReceiptVotes newer = new ReceiptVotes(registry, votes);
+        votes.retire(newer);
+        ReceiptVotes.Receipt memory r = _receipt(50_000, keccak256("n1"));
+        bytes memory sig = _sign(r, skillMachinePk);
+
+        vm.startPrank(payer);
+        newer.vote(r, sig, 5);
+        vm.expectRevert(bytes("ReceiptVotes: retired, vote on the newest deployment"));
+        votes.vote(r, sig, 1);
+        vm.stopPrank();
+
+        assertEq(newer.tallyOf("video-cut").votes, 1);
+        assertEq(votes.tallyOf("video-cut").votes, 0, "the older deployment counted a receipt already used");
+    }
+
+    /// No vote is lost or counted twice in the move: what voted before the retirement stays counted where it
+    /// voted and stays used for the successor; the reads of the retired deployment do not change.
+    function test_I10_retirementKeepsTheVotesAndTheReads() public {
+        ReceiptVotes.Receipt memory r = _receipt(50_000, keccak256("before"));
+        bytes memory sig = _sign(r, skillMachinePk);
+        vm.prank(payer);
+        bytes32 h = votes.vote(r, sig, 4);
+        ReceiptVotes.Tally memory before = votes.tallyOf("video-cut");
+        uint256 averageBefore = votes.averageRatingX100("video-cut");
+
+        ReceiptVotes newer = new ReceiptVotes(registry, votes);
+        vm.expectEmit(true, false, false, false, address(votes));
+        emit Retired(newer);
+        votes.retire(newer);
+
+        assertEq(address(votes.successor()), address(newer));
+        assertEq(address(newer.successor()), address(0), "the newest is not retired");
+        ReceiptVotes.Tally memory afterT = votes.tallyOf("video-cut");
+        assertEq(afterT.votes, before.votes);
+        assertEq(afterT.distinctPayers, before.distinctPayers);
+        assertEq(afterT.totalWeight, before.totalWeight);
+        assertEq(afterT.weightedRatingSum, before.weightedRatingSum);
+        assertEq(votes.averageRatingX100("video-cut"), averageBefore);
+        assertTrue(votes.used(h) && votes.isUsed(h) && votes.hasVoted(keccak256("video-cut"), payer));
+        assertEq(votes.receiptDigest(r), h);
+
+        // The receipt used before the move cannot vote again on the successor; a fresh one votes there.
+        vm.startPrank(payer);
+        vm.expectRevert(bytes("ReceiptVotes: receipt already used"));
+        newer.vote(r, sig, 4);
+        vm.stopPrank();
+        ReceiptVotes.Receipt memory fresh = _receipt(50_000, keccak256("after"));
+        bytes memory freshSig = _sign(fresh, skillMachinePk);
+        vm.prank(payer);
+        newer.vote(fresh, freshSig, 2);
+        assertEq(newer.tallyOf("video-cut").votes, 1);
+    }
+
+    /// No window in the move (review of 2026-12-04): the deploy and the retirement are two transactions, and in
+    /// between the new deployment refuses every vote, so a receipt cannot vote on the new one and then on the old
+    /// one that is still open. Exactly one deployment takes votes at any time.
+    function test_I10_aNewDeploymentIsClosedUntilThePreviousIsRetiredToIt() public {
+        ReceiptVotes newer = new ReceiptVotes(registry, votes);
+        ReceiptVotes.Receipt memory r = _receipt(50_000, keccak256("in the window"));
+        bytes memory sig = _sign(r, skillMachinePk);
+
+        vm.startPrank(payer);
+        vm.expectRevert(bytes("ReceiptVotes: not open until the previous one is retired to it"));
+        newer.vote(r, sig, 5);
+        // The old one is still the open one: the receipt votes there, once.
+        votes.vote(r, sig, 1);
+        vm.stopPrank();
+
+        votes.retire(newer);
+        vm.startPrank(payer);
+        vm.expectRevert(bytes("ReceiptVotes: receipt already used"));
+        newer.vote(r, sig, 5);
+        vm.expectRevert(bytes("ReceiptVotes: retired, vote on the newest deployment"));
+        votes.vote(r, sig, 1);
+        vm.stopPrank();
+        assertEq(votes.tallyOf("video-cut").votes, 1);
+        assertEq(newer.tallyOf("video-cut").votes, 0, "counted twice in the move");
+
+        ReceiptVotes.Receipt memory fresh = _receipt(50_000, keccak256("after the move"));
+        bytes memory freshSig = _sign(fresh, skillMachinePk);
+        vm.prank(payer);
+        newer.vote(fresh, freshSig, 3);
+        assertEq(newer.tallyOf("video-cut").votes, 1);
+    }
+
+    function test_retire_onlyTheDeployer() public {
+        ReceiptVotes newer = new ReceiptVotes(registry, votes);
+        address[3] memory others = [payer, platform, address(newer)];
+        for (uint256 i; i < others.length; ++i) {
+            vm.prank(others[i]);
+            vm.expectRevert(bytes("ReceiptVotes: only the deployer retires"));
+            votes.retire(newer);
+        }
+        assertEq(votes.deployer(), address(this));
+        assertEq(address(votes.successor()), address(0));
+    }
+
+    function test_retire_onlyOnce() public {
+        ReceiptVotes newer = new ReceiptVotes(registry, votes);
+        ReceiptVotes other = new ReceiptVotes(registry, votes);
+        votes.retire(newer);
+        vm.expectRevert(bytes("ReceiptVotes: already retired"));
+        votes.retire(other);
+        vm.expectRevert(bytes("ReceiptVotes: already retired"));
+        votes.retire(newer);
+        assertEq(address(votes.successor()), address(newer));
+    }
+
+    /// The successor must name this deployment as its `previous`: not a deployment that replaces another one, not
+    /// a first deployment, not an account, not a contract without `previous`, not zero, not itself.
+    function test_retire_onlyToASuccessorThatNamesThisOne() public {
+        ReceiptVotes newer = new ReceiptVotes(registry, votes);
+        ReceiptVotes first = new ReceiptVotes(registry, ReceiptVotes(address(0)));
+        ReceiptVotes ofAnother = new ReceiptVotes(registry, newer);
+        vm.expectRevert(bytes("ReceiptVotes: the successor does not replace this one"));
+        votes.retire(first);
+        vm.expectRevert(bytes("ReceiptVotes: the successor does not replace this one"));
+        votes.retire(ofAnother);
+        vm.expectRevert(bytes("ReceiptVotes: the successor does not replace this one"));
+        votes.retire(votes);
+        vm.expectRevert();
+        votes.retire(ReceiptVotes(address(0)));
+        vm.expectRevert();
+        votes.retire(ReceiptVotes(makeAddr("an account, not a contract")));
+        vm.expectRevert();
+        votes.retire(ReceiptVotes(address(registry)));
+        assertEq(address(votes.successor()), address(0));
+    }
+
+    /// Anyone can deploy a ReceiptVotes that names ours as `previous`; that gives them no way to retire ours, so
+    /// the newest deployment keeps taking votes.
+    function test_retire_aStrangersSuccessorCannotBlockTheNewest() public {
+        address stranger = makeAddr("stranger");
+        vm.prank(stranger);
+        ReceiptVotes squatter = new ReceiptVotes(registry, votes);
+        assertEq(squatter.deployer(), stranger);
+        vm.prank(stranger);
+        vm.expectRevert(bytes("ReceiptVotes: only the deployer retires"));
+        votes.retire(squatter);
+
+        ReceiptVotes.Receipt memory r = _receipt(50_000, keccak256("still open"));
+        bytes memory sig = _sign(r, skillMachinePk);
+        // The squatter never opens, so it cannot take the receipt either.
+        vm.prank(payer);
+        vm.expectRevert(bytes("ReceiptVotes: not open until the previous one is retired to it"));
+        squatter.vote(r, sig, 5);
+        vm.prank(payer);
+        votes.vote(r, sig, 5);
+        assertEq(votes.tallyOf("video-cut").votes, 1);
     }
 
     // ---------------------------------------------------------------- REST-5: a key votes only for its own role
