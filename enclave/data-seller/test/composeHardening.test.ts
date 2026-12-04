@@ -1,11 +1,9 @@
 /**
- * Invariant audit (docs/invariants.md, I14, gap H1), for the data seller's compose: the same
- * cases as `enclave/deploy/test/composeHardening.test.ts` for the gateway and the fleet host.
- * `checkDockerCompose` is a list of refusals here, not an allowlist, so the settings below, each
- * giving a container root over the VM (its keys, its dstack socket), pass today. Defense in depth:
- * only the exact compose hash we build is allowed on chain. Fix proposed in
- * docs/ai/journal/2026-12-04-invariants.md. When the check is tightened, these turn red: change
- * `it.fails` to `it`.
+ * I14 hardening (docs/invariants.md, gap H1, closed), for the data seller's compose: the main
+ * cases of `enclave/deploy/test/composeHardening.test.ts` (the gateway and the fleet host, with
+ * the bypasses of a key list). `checkDockerCompose` checks every machine service against an
+ * allowlist: each setting below, giving a container root over the VM (its keys, its dstack
+ * socket) or a door out, is refused, and the compose we build still passes.
  */
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -44,6 +42,15 @@ const escapes: Array<[string, (s: Service) => void]> = [
   ["the VM's root folder mounted (/:/host)", (s) => void (s["volumes"] = [...((s["volumes"] as unknown[]) ?? []), "/:/host"])],
   ["userns_mode: host", (s) => void (s["userns_mode"] = "host")],
   ["cgroup: host", (s) => void (s["cgroup"] = "host")],
+  ["device_cgroup_rules", (s) => void (s["device_cgroup_rules"] = ["c 1:1 rwm"])],
+  ["cgroup_parent", (s) => void (s["cgroup_parent"] = "/")],
+  ["volumes_from another container", (s) => void (s["volumes_from"] = ["other"])],
+  ["runtime", (s) => void (s["runtime"] = "runc")],
+  ["an extra security_opt", (s) => void (s["security_opt"] = ["no-new-privileges:true", "apparmor:unconfined"])],
+  ["network_mode: bridge", (s) => void (s["network_mode"] = "bridge")],
+  ["privileged as the string 'yes'", (s) => void (s["privileged"] = "yes")],
+  ["the long form of a bind mount", (s) => void (s["volumes"] = [...((s["volumes"] as unknown[]) ?? []), { type: "bind", source: "/", target: "/host" }])],
+  ["a YAML merge key", (s) => void (s["<<"] = { cap_add: ["SYS_ADMIN"] })],
 ];
 
 describe("I14 hardening (H1): the data seller's compose check refuses every way out of a container", () => {
@@ -56,7 +63,7 @@ describe("I14 hardening (H1): the data seller's compose check refuses every way 
   });
 
   for (const [label, change] of escapes) {
-    it.fails(`data-seller: refuses ${label} (fails today: H1)`, async () => {
+    it(`data-seller: refuses ${label}`, async () => {
       expect(checkDockerCompose(withService(await built(), change), { role: DATA_SELLER_ROLE }).ok).toBe(false);
     });
   }

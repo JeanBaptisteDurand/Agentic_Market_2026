@@ -331,7 +331,7 @@ export function createGatewayClient(deps: GatewayDeps): GatewayClient {
       paid = await handle.payer.fetchPaying(
         `${deps.gatewayUrl}/v1/credits`,
         { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ model }) },
-        { role: "inference", agentId: machine.agentId },
+        { role: "inference", agentId: machine.agentId, payee: machine.address },
       );
     } catch (error) {
       if (error instanceof PaymentRefusedError) throw new BridgeError(402, error.code, error.message);
@@ -542,7 +542,7 @@ export function createGatewayClient(deps: GatewayDeps): GatewayClient {
       paid = await handle.payer.fetchPaying(
         `${deps.gatewayUrl}${SEALED_PATH}`,
         { method: "POST", headers: { "content-type": "application/octet-stream" }, body: message.sealed.message as Uint8Array<ArrayBuffer> },
-        { role: "inference", agentId: machine.agentId, exactAmount: price, exactAmountSource: `of this request's size (${formatMegabytes(message.sealed.message.length)})` },
+        { role: "inference", agentId: machine.agentId, payee: machine.address, exactAmount: price, exactAmountSource: `of this request's size (${formatMegabytes(message.sealed.message.length)})` },
       );
     } catch (error) {
       if (error instanceof PaymentRefusedError) throw new BridgeError(402, error.code, error.message);

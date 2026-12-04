@@ -1,4 +1,5 @@
 import { isHashscanUrl, hashscanTransactionUrl, receiptHash } from "@am/sdk";
+import { decodePaymentRequiredHeader, encodePaymentRequiredHeader } from "@x402/core/http";
 import { describe, expect, it } from "vitest";
 import { PlanPurchaseError } from "../src/plan.ts";
 import { mockGateway, planBuyerFor } from "./gateway.ts";
@@ -41,6 +42,38 @@ describe("the plan purchase for the worker", () => {
     const { buyer, scheme } = await planBuyerFor(g, { reads });
     await expect(buyer.buy(REQUEST)).rejects.toMatchObject({ code: "pay-to-refused", nothingSigned: true });
     expect(scheme.signed).toHaveLength(0);
+  });
+
+  it("refuses before signing a gateway that names another admitted machine's identity and account (I16, H4)", async () => {
+    const g = await mockGateway("{}");
+    // Another machine admitted for inference, whose ERC-8004 identity 999 has it as agent wallet.
+    const other = { address: "0x4444444444444444444444444444444444444444", account: "0.0.9444" };
+    const honest = fakeReads({ gatewayAddress: g.address, gatewayAccount: g.account, gatewayHpke: g.hpke });
+    const reads = {
+      ...honest,
+      isAdmitted: async (address: string, role: string) => address.toLowerCase() === other.address || (await honest.isAdmitted(address, role)),
+      evmAddressOf: async (accountId: string) => (accountId === other.account ? other.address : honest.evmAddressOf(accountId)),
+      agentWalletOf: async (agentId: bigint) => (agentId === 999n ? other.address : honest.agentWalletOf(agentId)),
+    } as typeof honest;
+    // The gateway lies in the clear: its /attestation names identity 999, its 402 names the other account.
+    const lying = (async (url: string | URL | Request, init?: RequestInit) => {
+      const response = await g.fetch(url, init);
+      const path = new URL(String(url)).pathname;
+      if (path === "/attestation") return Response.json({ ...((await response.json()) as Record<string, unknown>), erc8004: { agentId: "999" } });
+      const header = response.headers.get("payment-required");
+      if (response.status !== 402 || header === null) return response;
+      const required = decodePaymentRequiredHeader(header);
+      const swapped = { ...required, accepts: required.accepts.map((a) => ({ ...a, payTo: other.account })) };
+      const headers = new Headers(response.headers);
+      headers.set("payment-required", encodePaymentRequiredHeader(swapped));
+      return new Response(await response.text(), { status: 402, headers });
+    }) as typeof globalThis.fetch;
+    const { buyer, scheme } = await planBuyerFor({ ...g, fetch: lying }, { reads });
+    const error = await buyer.buy(REQUEST).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(PlanPurchaseError);
+    expect(error).toMatchObject({ code: "pay-to-refused", nothingSigned: true, message: expect.stringMatching(/not the key the gateway sealed for/) });
+    expect(scheme.signed).toHaveLength(0);
+    expect(g.calls).toHaveLength(0);
   });
 
   it("refuses any other amount than the plan price, and stops at the daily cap", async () => {
