@@ -589,6 +589,50 @@ describe("fleet host", () => {
     });
   });
 
+  describe("the AI top-up and the owner's allowance", () => {
+    it("cuts the top-up to the owner's remaining allowance to the vault, so a last small top-up still goes through", async () => {
+      const asked: boolean[] = [];
+      host = newHost({
+        ai: {
+          model: AI_MODEL,
+          async decide(_request, agent) {
+            // 0.36 asked, 0.015 needed: only 0.28 of allowance is left (a 7-day budget after 7 top-ups).
+            asked.push(await agent.topUp(360_000n, 15_000n));
+            // Under one decision's price left: nothing is sent at all.
+            asked.push(await agent.topUp(360_000n, 15_000n));
+            return { ok: false, reason: "test" };
+          },
+        },
+      });
+      const { address } = await activate();
+      await register(address);
+      world.ownerUsdc.allowances.set(VAULT, 280_000n);
+      await turn();
+      expect(asked).toEqual([true, false]);
+      const topUps = world.sent.filter((s) => s.fn === "topUp");
+      expect(topUps).toHaveLength(1);
+      expect(topUps[0]!.args[0]).toBe(280_000n);
+      expect(topUps[0]!.outcome.status).toBe("success");
+    });
+
+    it("cuts the top-up to the owner's balance too", async () => {
+      host = newHost({
+        ai: {
+          model: AI_MODEL,
+          async decide(_request, agent) {
+            await agent.topUp(360_000n, 15_000n);
+            return { ok: false, reason: "test" };
+          },
+        },
+      });
+      const { address } = await activate();
+      await register(address);
+      world.ownerUsdc.balance = 50_000n;
+      await turn();
+      expect(world.sent.filter((s) => s.fn === "topUp").map((s) => s.args[0])).toEqual([50_000n]);
+    });
+  });
+
   describe("the Sentinel", () => {
     async function sentinel() {
       const ordersTopic = "0.0.8101";
