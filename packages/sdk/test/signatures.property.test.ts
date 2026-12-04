@@ -10,7 +10,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";
 import { birthCertificateHash, signBirthCertificate, verifyBirthCertificate } from "../src/birthCertificate.ts";
 import type { BirthCertificate } from "../src/contracts/birthCertificate.ts";
-import type { Receipt } from "../src/contracts/receipt.ts";
+import { ReceiptSchema, type Receipt } from "../src/contracts/receipt.ts";
 import { receiptHash, signReceipt, signedReceiptFromJson, signedReceiptToJson, verifyReceipt } from "../src/receipts.ts";
 
 const runs = (n: number) => Math.max(1, Math.round(n * Number(process.env.PROPERTY_SCALE ?? 1)));
@@ -26,6 +26,8 @@ const skillId = fc.stringMatching(/^[a-z][a-z0-9]{0,8}(-[a-z0-9]{1,6}){0,2}$/);
 const semver = fc.tuple(fc.nat(99), fc.nat(99), fc.nat(99)).map(([a, b, c]) => `${a}.${b}.${c}`);
 /** A uint256 amount above zero (the largest included). */
 const amount = fc.oneof(fc.bigInt({ min: 1n, max: 10n ** 9n }), fc.bigInt({ min: 1n, max: 2n ** 256n - 1n }), fc.constant(2n ** 256n - 1n)).map(String);
+/** Any amount the base-units shape allows (up to 78 digits), 2^256 and above included: a change to one of them must be refused too. */
+const anyAmount = fc.oneof(amount, fc.bigInt({ min: 2n ** 256n, max: 10n ** 78n - 1n }).map(String), fc.constant((2n ** 256n).toString()));
 const payment = fc.oneof(
   fc.tuple(fc.nat(), fc.integer({ min: 1, max: 999_999_999_999 }), fc.nat(999_999_999)).map(([n, s, ns]) => `0.0.${n}-${s}-${String(ns).padStart(9, "0")}`),
   fc.stringMatching(/^(credit|session):[0-9A-Za-z_-]{8,64}$/),
@@ -44,7 +46,7 @@ const receipt: fc.Arbitrary<Receipt> = fc
 const receiptChange = fc.oneof(
   fc.record({ field: fc.constant("roleAndVersion" as const), value: roleAndVersion }),
   fc.record({ field: fc.constantFrom("payer" as const), value: address }),
-  fc.record({ field: fc.constant("amount" as const), value: amount }),
+  fc.record({ field: fc.constant("amount" as const), value: anyAmount }),
   fc.record({ field: fc.constant("payment" as const), value: payment }),
   fc.record({ field: fc.constantFrom("requestHash" as const, "responseHash" as const, "gpuCheckHash" as const, "nonce" as const), value: bytes32 }),
   fc.record({ field: fc.constant("timestamp" as const), value: unixSeconds }),
@@ -117,18 +119,31 @@ describe("receipts (properties)", () => {
     );
   });
 
-  // BUG (the property above fails when its amounts are drawn up to the schema's 78 digits instead of
-  // below 2^256; see "Requests to the lead" in docs/ai/journal/2026-12-04-fuzzts.md): the
-  // receipt schema accepts any base-units string of up to 78 digits, but `amount` is a uint256,
-  // so 10^77 · 2 and above make `receiptHash` (viem) throw IntegerOutOfRangeError: `verifyReceipt`
-  // throws instead of returning { ok: false }. The bridge's `checkReceipt` and the skill plan's
-  // receipt check get an exception from a machine's answer. Shrunk counterexample: amount = 2^256.
-  it.fails("verifyReceipt refuses (never throws) a receipt whose amount is 2^256", async () => {
+  // Was a bug (docs/ai/journal/2026-12-04-fuzzts.md, bug 1): the schema took any base-units string of up
+  // to 78 digits, so an amount of 2^256 or more made `receiptHash` (viem) throw inside `verifyReceipt`.
+  // The schema now refuses it, and `verifyReceipt` returns { ok: false } on anything it cannot check.
+  it("verifyReceipt refuses (never throws) a receipt whose amount is 2^256", async () => {
     const account = privateKeyToAccount(`0x${"01".padStart(64, "0")}`);
     const r: Receipt = { version: 1, role: "inference", skillVersion: "", payer: `0x${"11".repeat(20)}`, amount: "1", payment: "credit:abcdefgh", requestHash: `0x${"22".repeat(32)}`, responseHash: `0x${"33".repeat(32)}`, gpuCheckHash: `0x${"00".repeat(32)}`, timestamp: 0, nonce: `0x${"44".repeat(32)}` };
     const signed = await signReceipt(r, account);
     const verified = await neverThrows(() => verifyReceipt({ ...signed, receipt: { ...r, amount: (2n ** 256n).toString() } }));
     expect(verified.ok).toBe(false);
+    expect(ReceiptSchema.safeParse({ ...r, amount: (2n ** 256n).toString() }).success).toBe(false);
+    expect(ReceiptSchema.safeParse({ ...r, amount: "9".repeat(78) }).success).toBe(false);
+    expect(ReceiptSchema.safeParse({ ...r, amount: (2n ** 256n - 1n).toString() }).success).toBe(true);
+  });
+
+  it("verifyReceipt never throws on any input (random values, or a signed receipt with any field replaced by anything)", async () => {
+    const account = privateKeyToAccount(`0x${"01".padStart(64, "0")}`);
+    const base = await signReceipt({ version: 1, role: "inference", skillVersion: "", payer: `0x${"11".repeat(20)}`, amount: "1", payment: "credit:abcdefgh", requestHash: `0x${"22".repeat(32)}`, responseHash: `0x${"33".repeat(32)}`, gpuCheckHash: `0x${"00".repeat(32)}`, timestamp: 0, nonce: `0x${"44".repeat(32)}` }, account);
+    const fields = Object.keys(base.receipt);
+    await fc.assert(
+      fc.asyncProperty(fc.oneof(fc.anything(), fc.record({ field: fc.constantFrom(...fields), value: fc.anything() }).map(({ field, value }) => ({ ...base, receipt: { ...base.receipt, [field]: value } }))), async (input) => {
+        const verified = await neverThrows(() => verifyReceipt(input));
+        expect(typeof verified.ok).toBe("boolean");
+      }),
+      { numRuns: runs(300) },
+    );
   });
 });
 

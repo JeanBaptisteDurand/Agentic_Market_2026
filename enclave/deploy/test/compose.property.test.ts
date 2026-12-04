@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { Document, isMap, isPair, isScalar, isSeq, parseDocument, visit, type Node, type YAMLMap } from "yaml";
+import { Document, isMap, isScalar, isSeq, parseDocument, visit, type Node, type YAMLMap } from "yaml";
 import { appComposeFor, fleetHostCompose, gatewayCompose } from "../src/compose.ts";
 import { checkAppCompose, checkDockerCompose } from "../src/composeCheck.ts";
 
@@ -43,23 +43,15 @@ const commentText = fc.string({ unit: fc.constantFrom("a", "z", " ", ":", "-", "
 
 type Gen = fc.GeneratorValue;
 
-/**
- * The maps whose key order the check needs today (see the it.fails below: the skill worker's
- * `logging` is compared by key order). `reorder: "but-worker-logging"` leaves them as written, so
- * that a reordered skill compose is refused only for what was inserted in it.
- */
-const ORDER_KEPT_UNDER = ["services", "worker", "logging"];
-const pathKeys = (path: readonly unknown[]) => path.filter(isPair).map((p) => (isScalar(p.key) ? String(p.key.value) : ""));
-const keepsOrder = (path: readonly unknown[]) => ORDER_KEPT_UNDER.every((k, i) => pathKeys(path)[i] === k);
-/** Every key order, but the skill worker's logging (until the check compares it by value). */
-const REORDER = "but-worker-logging" as const;
+/** Every key order (the skill worker's `logging` is compared by value since fuzzts bug 5 was fixed). */
+const REORDER = true;
 
 /** Rewrites a YAML document in a random but equivalent way (same value for any YAML 1.2 reader). */
-function restyle(text: string, g: Gen, options: { reorder: boolean | "but-worker-logging" }): string {
+function restyle(text: string, g: Gen, options: { reorder: boolean }): string {
   const doc = parseDocument(text);
   visit(doc, {
-    Map(_key, map, path) {
-      if (options.reorder === true || (options.reorder === "but-worker-logging" && !keepsOrder(path))) {
+    Map(_key, map) {
+      if (options.reorder) {
         const items = [...map.items];
         map.items = [];
         while (items.length > 0) map.items.push(items.splice(g(fc.nat, items.length - 1), 1)[0]!);
@@ -123,23 +115,36 @@ describe("the compose check, on equivalent rewrites of our own composes (propert
     );
   });
 
-  // BUG (requests to the lead): the skill worker's `logging` is compared with JSON.stringify, which
-  // depends on key order, so the skill compose with its worker's logging keys in another order
-  // (the same file for Docker) is refused: "worker: logging must stay json-file in the machine".
-  // Shrunk counterexample of "the skill compose with keys in any order is accepted": the worker's
-  // `logging.options` written `max-file` before `max-size`. Refusing is safe (fail closed) but a
-  // compose written by hand, or by another YAML library, would not be admitted.
-  it.fails("accepts the skill machine's compose with its keys in any order (worker logging options reordered)", () => {
+  // Was a bug (docs/ai/journal/2026-12-04-fuzzts.md, bug 5): the worker's `logging` was compared with
+  // JSON.stringify, so the same compose with `max-file` before `max-size` was refused. It is now compared
+  // by value (sorted keys, exact values); any other value is still refused.
+  it("accepts the skill machine's compose with its keys in any order (worker logging options reordered)", () => {
     const doc = parseDocument(SKILL_COMPOSE);
     const options = doc.getIn(["services", "worker", "logging", "options"]) as YAMLMap;
     options.items.reverse();
+    (doc.getIn(["services", "worker", "logging"]) as YAMLMap).items.reverse();
     expect(accepted(doc.toString({ lineWidth: 0 }), "skill:trapped-demo")).toEqual({ ok: true, errors: [] });
+    // compared by value: any other value, key or type is still refused
+    const changes: Array<[string, unknown]> = [
+      ["driver", "local"],
+      ["options", { "max-size": "10m" }],
+      ["options", { "max-size": "10m", "max-file": 3 }],
+      ["options", { "max-size": "100m", "max-file": "3" }],
+      ["options", { "max-size": "10m", "max-file": "3", compress: "true" }],
+      ["options", ["max-size=10m", "max-file=3"]],
+      ["extra", "x"],
+    ];
+    for (const [key, value] of changes) {
+      const changed = parseDocument(SKILL_COMPOSE);
+      changed.setIn(["services", "worker", "logging", key], value);
+      expect(accepted(changed.toString({ lineWidth: 0 }), "skill:trapped-demo").errors, `${key}: ${JSON.stringify(value)}`).toContain("worker: logging must stay json-file in the machine");
+    }
   });
 
-  it("accepts every machine's compose with its keys in any order, but the skill worker's logging", () => {
+  it("accepts every machine's compose with its keys in any order", () => {
     fc.assert(
       fc.property(machine, fc.gen(), ({ role, text }, g) => {
-        // the order the check needs is kept (see the it.fails above); the forbidden insertions below use the same restyle
+        // the forbidden insertions below use the same restyle, so every refusal comes from the insertion
         expect(accepted(restyle(text, g, { reorder: REORDER }), role)).toEqual({ ok: true, errors: [] });
       }),
       { numRuns: runs(300) },

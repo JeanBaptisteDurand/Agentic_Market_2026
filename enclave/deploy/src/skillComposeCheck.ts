@@ -44,7 +44,22 @@ const WORKER_KEYS = new Set(["image", "restart", "network_mode", "environment", 
 /** The only environment of the worker container: the supervisor's time limit and the command's own settings. */
 const WORKER_ENV_KEYS = new Set(["SKILL_WORKER_TIMEOUT_MS", "SKILL_WORKER_ENV"]);
 /** The worker's logs stay in the machine (the deploy lane's template); no other driver (some send them over a network). */
-const WORKER_LOGGING = { driver: "json-file", options: { "max-size": "10m", "max-file": "3" } };
+const WORKER_LOGGING = { driver: "json-file", options: { "max-size": "10m", "max-file": "3" } } as const;
+
+/** True when `value` is a mapping with exactly the keys of `expected`, in any order, each with exactly its value. */
+function sameMapping(value: unknown, expected: Readonly<Record<string, string>>): boolean {
+  if (!isObject(value)) return false;
+  const keys = Object.keys(value).sort();
+  const wanted = Object.keys(expected).sort();
+  return keys.length === wanted.length && keys.every((k, i) => k === wanted[i] && value[k] === expected[k]);
+}
+
+/** The worker's logging, compared by value whatever the key order: exactly `WORKER_LOGGING`, nothing else. */
+function isWorkerLogging(value: unknown): boolean {
+  if (!isObject(value)) return false;
+  const keys = Object.keys(value).sort();
+  return keys.join(",") === "driver,options" && value["driver"] === WORKER_LOGGING.driver && sameMapping(value["options"], WORKER_LOGGING.options);
+}
 /** Keys the gate service may not have: our image runs our entry point, with no extra power. */
 const GATE_FORBIDDEN = ["entrypoint", "command", "network_mode", "privileged", "cap_add", "pid", "ipc", "devices", "volumes_from", "user", "userns_mode", "runtime"];
 
@@ -113,7 +128,7 @@ export function checkSkillCompose(text: string): { ok: boolean; errors: string[]
     const added = worker["cap_add"];
     if (!Array.isArray(added) || [...added].sort().join(",") !== WORKER_CAPS.join(",")) errors.push(`worker: cap_add must be exactly ${WORKER_CAPS.join(", ")} (the supervisor's)`);
     if (!sameJson(worker["security_opt"], ["no-new-privileges:true"])) errors.push("worker: security_opt must be exactly no-new-privileges:true (no seccomp, AppArmor or systempaths change)");
-    if (worker["logging"] !== undefined && !sameJson(worker["logging"], WORKER_LOGGING)) errors.push("worker: logging must stay json-file in the machine");
+    if (worker["logging"] !== undefined && !isWorkerLogging(worker["logging"])) errors.push("worker: logging must stay json-file in the machine");
     if (worker["user"] !== `${SUPERVISOR_UID}:${SUPERVISOR_UID}`) errors.push(`worker: user must be ${SUPERVISOR_UID}:${SUPERVISOR_UID} (the supervisor runs the command as ${WORKER_UID})`);
     for (const key of ["mem_limit", "cpus", "pids_limit"]) if (worker[key] === undefined) errors.push(`worker: ${key} must be set`);
     for (const key of ["mem_limit", "memswap_limit"]) if (worker[key] !== undefined && !(typeof worker[key] === "string" && SIZE.test(worker[key]))) errors.push(`worker: ${key} must be a size`);

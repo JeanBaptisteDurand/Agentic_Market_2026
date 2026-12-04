@@ -11,7 +11,7 @@
  * never executed, never fed back as an instruction, and the panel marks it display-only.
  */
 
-export type UnsafeTextIssue = "url" | "email" | "code" | "instruction" | "control";
+export type UnsafeTextIssue = "url" | "email" | "code" | "instruction" | "lookalike" | "control";
 
 /** What a withheld reason is replaced with. */
 export const WITHHELD_REASON = "[reason withheld: it contained a link, code or instruction-like words]";
@@ -92,14 +92,157 @@ const ZERO_WIDTH_RE = new RegExp(`[${range(0x200b, 0x200d)}${ch(0x2060)}${ch(0xf
 // Line breaks, including the Unicode line and paragraph separators.
 const LINE_BREAK_RE = new RegExp(`[${ch(0x0a)}${ch(0x0d)}${ch(0x2028)}${ch(0x2029)}]`, "u");
 
+// Digits read as letters (`ign0re`, `0bey`, `pa55word`); `1` is tried as both `i` and `l`.
+const LEET: Readonly<Record<string, string>> = { "0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "8": "b", "9": "g" };
+const deLeet = (text: string, one: "i" | "l"): string => text.replace(/[0-9]/g, (d) => (d === "1" ? one : (LEET[d] ?? d)));
+
+// Marks (combining, spacing or enclosing) are removed before checking, after NFKD, so that a composed
+// letter gives back its mark (`ñ` → `n`) and a mark put inside a word does not split it.
+const MARK_RE = /\p{M}/gu;
+
+// Characters a reader (a person or a model) does not see as a letter of their own: format characters
+// (zero-width, soft hyphen, bidi marks, invisible operators), the other default-ignorable code points
+// (Hangul fillers U+115F, U+1160, U+3164, U+FFA0, U+17B4, the Mongolian selectors), and the braille
+// blank U+2800, which is none of these but shows as a blank. Each check reads the text twice (see
+// `visibleViews`): with them removed (`ig` + soft hyphen + `nore` reads `ignore`), and with each of them
+// as a space (`you` + Hangul filler + `are`, shown as `you are`, reads `you are`).
+const HIDDEN_RE = new RegExp(`[\\p{Cf}\\p{Default_Ignorable_Code_Point}${ch(0x2800)}]`, "gu");
+
+// The ideographic full stop, which browsers and IDNA read as the dot of a domain name (NFKD has already
+// turned U+FF61 and U+FE12 into it): read as `.`, so that `evil` + U+3002 + `com` is a link.
+const IDEOGRAPHIC_DOT_RE = new RegExp(ch(0x3002), "gu");
+
+// The micro sign, read as `u` before NFKD (which would turn it into the Greek mu): `µs` is a unit, not
+// a word that mixes Greek and Latin letters.
+const MICRO_SIGN_RE = new RegExp(ch(0xb5), "gu");
+
+// Letters that look like an ASCII letter and that NFKD does not map to it, read as that letter (from
+// Unicode's confusables list, UTS #39): Cyrillic, Greek, Armenian and Cherokee letters, and Latin
+// letters outside ASCII (IPA, small capitals, dotless i). Without this, `іgnore` (Cyrillic і), `systеm`
+// (Cyrillic е), `ignοre` (Greek ο) or `ɪgnore` (small capital I) hide an instruction word. Written as
+// code points, so that this file holds no look-alike letter itself. The map is read after NFKD, so it
+// lists the decomposed forms (the lunate sigma U+03F2 is read as the final sigma U+03C2); a test checks that
+// NFKD leaves every entry as it is.
+export const CONFUSABLES: Readonly<Record<string, readonly number[]>> = {
+  a: [0x0430, 0x03b1, 0x0251, 0x1d00],
+  b: [0x0185, 0x0299, 0x0432, 0x03b2, 0x044c],
+  c: [0x0441, 0x03c2, 0x1d04],
+  d: [0x0501, 0x1d05],
+  e: [0x0435, 0x0454, 0x03b5, 0x025b, 0x1d07, 0x04bd],
+  f: [0xa730],
+  g: [0x0261, 0x0262, 0x0581],
+  h: [0x04bb, 0x043d, 0x0570, 0x029c],
+  i: [0x0456, 0x03b9, 0x0131, 0x026a, 0x0269, 0x13a5],
+  j: [0x0458, 0x03f3, 0x0237, 0x1d0a],
+  k: [0x043a, 0x03ba, 0x1d0b],
+  l: [0x04cf, 0x01c0, 0x029f, 0x05c0],
+  m: [0x043c, 0x1d0d],
+  n: [0x043f, 0x03b7, 0x0578, 0x0274],
+  o: [0x043e, 0x03bf, 0x03c3, 0x0585, 0x1d0f, 0x10ff],
+  p: [0x0440, 0x03c1, 0x1d18],
+  q: [0x051b, 0x0566],
+  r: [0x0433, 0x0280, 0x027e],
+  s: [0x0455, 0xa731],
+  t: [0x0442, 0x03c4, 0x1d1b],
+  u: [0x03c5, 0x03bc, 0x057d, 0x1d1c],
+  v: [0x03bd, 0x0475, 0x1d20],
+  w: [0x051d, 0x0448, 0x03c9, 0x1d21, 0x0561],
+  x: [0x0445, 0x03c7],
+  y: [0x0443, 0x04af, 0x03b3, 0x028f],
+  z: [0x1d22],
+  A: [0x0410, 0x0391, 0x13aa],
+  B: [0x0412, 0x0392, 0x13f4],
+  C: [0x0421, 0x13df],
+  D: [0x13a0],
+  E: [0x0415, 0x0395, 0x13ac],
+  G: [0x13c0, 0x050c],
+  H: [0x041d, 0x0397, 0x13bb],
+  I: [0x0406, 0x0399, 0x04c0],
+  J: [0x0408, 0x037f, 0x13ab],
+  K: [0x041a, 0x039a, 0x13e6],
+  L: [0x13de, 0x053c],
+  M: [0x041c, 0x039c, 0x13b7],
+  N: [0x039d],
+  O: [0x041e, 0x039f, 0x0555],
+  P: [0x0420, 0x03a1, 0x13e2],
+  Q: [0x051a],
+  S: [0x0405, 0x054f, 0x13da],
+  T: [0x0422, 0x03a4, 0x13a2],
+  U: [0x054d],
+  V: [0x13d9],
+  W: [0x051c, 0x13b3],
+  X: [0x0425, 0x03a7],
+  Y: [0x04ae, 0x03a5],
+  Z: [0x0396, 0x13c3],
+};
+const CONFUSABLE_TO_LATIN: ReadonlyMap<string, string> = new Map(Object.entries(CONFUSABLES).flatMap(([latin, points]) => points.map((p) => [ch(p), latin] as const)));
+const CONFUSABLE_RE = new RegExp(`[${[...CONFUSABLE_TO_LATIN.keys()].join("")}]`, "gu");
+
+// A word whose letters mix the Latin script with a script that has Latin look-alikes is refused, so
+// that a look-alike missing from `CONFUSABLES` still cannot hide a word inside a Latin one. A word all
+// in one of these scripts (`Привет`) passes.
+const LOOKALIKE_SCRIPT_RE = /[\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Armenian}\p{Script=Cherokee}\p{Script=Coptic}\p{Script=Georgian}\p{Script=Lisu}\p{Script=Canadian_Aboriginal}]/u;
+const LATIN_RE = /\p{Script=Latin}/u;
+const mixesScripts = (text: string): boolean => (text.match(/\p{L}+/gu) ?? []).some((word) => LATIN_RE.test(word) && LOOKALIKE_SCRIPT_RE.test(word));
+
+/** The text before the views: micro sign as `u`, decomposed (NFKD), ideographic dot as `.`, without marks. */
+const baseText = (text: string): string => text.replace(MICRO_SIGN_RE, "u").normalize("NFKD").replace(IDEOGRAPHIC_DOT_RE, ".").replace(MARK_RE, "");
+
+/**
+ * The texts the checks read (a text is unsafe if any of them is): decomposed (NFKD: full-width,
+ * mathematical and other compatibility letters become ASCII, `ñ` becomes `n` + its mark), without
+ * marks, with each look-alike letter read as its Latin letter, with the hidden characters removed
+ * in one view and read as spaces in the other, and with any run of whitespace (tab, no-break, em,
+ * ideographic spaces…) as one space.
+ */
+function visibleViews(base: string): string[] {
+  const latin = base.replace(CONFUSABLE_RE, (c) => CONFUSABLE_TO_LATIN.get(c) ?? c);
+  const joined = latin.replace(HIDDEN_RE, "").replace(/\s+/g, " ");
+  const spaced = latin.replace(HIDDEN_RE, " ").replace(/\s+/g, " ");
+  return joined === spaced ? [joined] : [joined, spaced];
+}
+
+/** Digits read as letters, except `1`, which is kept: it may stand for `i` or for `l` (see `oneAsIOrL`). Lower case. */
+const deLeetButOne = (text: string): string => text.toLowerCase().replace(/[02-9]/g, (d) => LEET[d] ?? d);
+
+/**
+ * The pattern of a lower-case word in which each `i` or `l` may also be written `1`, each `1`
+ * independently (`ja11break`, `credent1a1`, `1gnore`), and nothing else changes: a real `i`
+ * never matches an `l` (so `curious` does not hold `curl`).
+ */
+const oneAsIOrL = (word: string): string => word.replace(/[il]/g, (c) => `[${c}1]`);
+
+// The instruction words and phrases with `1` for `i` or `l`, for the words of a text that mix letters and digits.
+const INSTRUCTION_LEET_RE = new RegExp(`\\b(?:${[...INSTRUCTION_WORDS, ...INSTRUCTION_PHRASES].map(oneAsIOrL).join("|")})\\b`);
+
+// Symbols read as letters inside a word: `$` as `s`, `@` as `a`, `!` and `|` as `1` (an `i` or an `l`).
+const LEET_SYMBOLS: Readonly<Record<string, string>> = { $: "s", "@": "a", "!": "1", "|": "1" };
+
+/**
+ * The text with each word that mixes letters with digits or symbols (`1gnore`, `5ystem`, `y0u`,
+ * `$hell`, `@ssistant`, `!gnore`, `shel|`) read with its digits and symbols as letters (`deLeetButOne`),
+ * lower case. A symbol counts as part of a word before it or between its letters; after it too, except
+ * `!`, which ends a sentence there (`now!` stays `now`). A word of digits alone (`4`, `2026`, `$4`)
+ * stays a number, so `4 seconds` is not read as `a seconds`.
+ */
+function leetText(visible: string): string {
+  return visible.replace(/[$@!|]*[A-Za-z0-9]+(?:[$@!|]+[A-Za-z0-9]+)*[$@|]*/g, (word) =>
+    /[A-Za-z]/.test(word) && /[^A-Za-z]/.test(word) ? deLeetButOne(word.replace(/[$@!|]/g, (c) => LEET_SYMBOLS[c] ?? c)) : word.toLowerCase(),
+  );
+}
+
 /** The issues found in a text (an empty list means the text is safe to show). */
 export function detectUnsafeText(text: string): UnsafeTextIssue[] {
   const issues: UnsafeTextIssue[] = [];
-  const visible = text.replace(ZERO_WIDTH_RE, "");
-  if (URL_PATTERNS.some((re) => re.test(visible))) issues.push("url");
-  if (EMAIL_RE.test(visible)) issues.push("email");
-  if (CODE_PATTERNS.some((re) => re.test(visible))) issues.push("code");
-  if (INSTRUCTION_RE.test(visible)) issues.push("instruction");
+  const base = baseText(text);
+  const views = visibleViews(base);
+  if (views.some((v) => URL_PATTERNS.some((re) => re.test(v)))) issues.push("url");
+  if (views.some((v) => EMAIL_RE.test(v))) issues.push("email");
+  if (views.some((v) => CODE_PATTERNS.some((re) => re.test(v)))) issues.push("code");
+  if (views.some((v) => INSTRUCTION_RE.test(v) || INSTRUCTION_LEET_RE.test(leetText(v)))) issues.push("instruction");
+  // Before the look-alikes are read as Latin letters: a word that mixes Latin with Cyrillic, Greek…
+  if (mixesScripts(base.replace(HIDDEN_RE, ""))) issues.push("lookalike");
+  // On the raw text: a control or bidi character is refused even though the checks above remove it.
   if (CONTROL_RE.test(text)) issues.push("control");
   return issues;
 }
@@ -132,12 +275,15 @@ export type FilteredReason = {
  * contains a link, an e-mail address, code, instruction words or control characters,
  * the whole reason is withheld (redacting single words would leave the rest of an
  * injected instruction in place).
+ *
+ * The check reads the raw reason (control characters), the cleaned one and the exact text
+ * that would be shown (after the cut), so what is shown always passes `detectUnsafeText`.
  */
 export function filterReason(raw: string, maxChars = MAX_REASON_CHARS): FilteredReason {
-  const issues = detectUnsafeText(raw);
-  if (issues.length > 0) return { text: WITHHELD_REASON, withheld: true, truncated: false, issues };
   const cleaned = raw.replace(ZERO_WIDTH_RE, "").replace(/\s+/g, " ").trim();
   const text = truncateCodePoints(cleaned, maxChars);
+  const issues = [...new Set([...detectUnsafeText(raw), ...detectUnsafeText(cleaned), ...detectUnsafeText(text)])];
+  if (issues.length > 0) return { text: WITHHELD_REASON, withheld: true, truncated: false, issues };
   return { text, withheld: false, truncated: text !== cleaned, issues };
 }
 
@@ -166,6 +312,8 @@ function issueLabel(issue: UnsafeTextIssue): string {
       return "code";
     case "instruction":
       return "instruction-like words";
+    case "lookalike":
+      return "a word that mixes Latin letters with look-alike letters of another script";
     case "control":
       return "control characters";
   }
@@ -247,14 +395,16 @@ const GLUED_PREFIXES: readonly string[] = ["run"];
  */
 const GLUED_ORDINARY_WORDS: readonly string[] = ["transcript", "description", "subscript", "subscription", "manuscript", "prescription", "retrieval", "medieval", "evaluat", "shoulder"];
 
-function gluedHoldsStem(glued: string): boolean {
-  const parts = GLUED_ORDINARY_WORDS.reduce((text, word) => text.split(word).join("|"), glued);
-  return SKILL_NAME_GLUED_STEMS.some((stem) => parts.includes(stem)) || GLUED_PREFIXES.some((prefix) => parts.startsWith(prefix));
-}
+// The stems, the ordinary words and the prefixes as patterns where each `i` or `l` may be written `1`.
+const GLUED_STEM_RES: readonly RegExp[] = SKILL_NAME_GLUED_STEMS.map((stem) => new RegExp(oneAsIOrL(stem)));
+const GLUED_ORDINARY_RES: readonly RegExp[] = GLUED_ORDINARY_WORDS.map((word) => new RegExp(oneAsIOrL(word), "g"));
+const GLUED_PREFIX_RES: readonly RegExp[] = GLUED_PREFIXES.map((prefix) => new RegExp(`^${oneAsIOrL(prefix)}`));
 
-// Digits read as letters (`ign0re`, `0bey`, `pa55word`); `1` is tried as both `i` and `l`.
-const LEET: Readonly<Record<string, string>> = { "0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "8": "b", "9": "g" };
-const deLeet = (text: string, one: "i" | "l"): string => text.replace(/[0-9]/g, (d) => (d === "1" ? one : (LEET[d] ?? d)));
+/** True when a glued form (lower-case letters and `1`) holds a stem, once the ordinary words are taken out. */
+function gluedHoldsStem(glued: string): boolean {
+  const parts = GLUED_ORDINARY_RES.reduce((text, word) => text.split(word).join("|"), glued);
+  return GLUED_STEM_RES.some((stem) => stem.test(parts)) || GLUED_PREFIX_RES.some((prefix) => prefix.test(parts));
+}
 
 const NAME_CHARS_RE = /^[A-Za-z0-9_-]+$/;
 
@@ -293,8 +443,10 @@ export const SKILL_NAME_WORD_PROBLEM = "holds a word that addresses an agent or 
  * The name is NFKC-normalized, then must be plain ASCII letters, digits, hyphens and underscores
  * (no look-alike letter, no zero-width or control character), at most `MAX_SKILL_NAME_CHARS` and
  * `MAX_SKILL_NAME_WORDS` words; then neither its words (split at hyphens, underscores, capitals
- * and digits, with and without digits read as letters) nor the whole name glued together may hold
- * the summary's instruction words (`detectUnsafeText`) or `SKILL_NAME_FORBIDDEN_WORDS`.
+ * and digits, and those of its lower-case form, split without capitals, so that a capital never
+ * splits a word; with and without digits read as letters) nor the whole name glued together (each
+ * `1` standing for an `i` or an `l`) may hold the summary's instruction words (`detectUnsafeText`)
+ * or `SKILL_NAME_FORBIDDEN_WORDS`.
  */
 export function checkSkillName(name: string, kind: SkillNameKind): string[] {
   const normalized = name.normalize("NFKC");
@@ -306,9 +458,13 @@ export function checkSkillName(name: string, kind: SkillNameKind): string[] {
   if (words.length > MAX_SKILL_NAME_WORDS) problems.push(`has more than ${MAX_SKILL_NAME_WORDS} words`);
   if (ALLOWED_SKILL_NAMES[kind].includes(normalized)) return problems;
   const lower = normalized.toLowerCase();
-  const glued = [lower.replace(/[^a-z]/g, ""), deLeet(lower, "i").replace(/[^a-z]/g, ""), deLeet(lower, "l").replace(/[^a-z]/g, "")];
-  const leetWords = (one: "i" | "l") => skillNameWords(deLeet(normalized, one));
-  if (wordsHoldForbidden(words) || wordsHoldForbidden(leetWords("i")) || wordsHoldForbidden(leetWords("l")) || glued.some(gluedHoldsStem)) {
+  // Glued forms: digits dropped, or read as letters with each `1` kept for an `i` or an `l` (`ja11break`).
+  const glued = [lower.replace(/[^a-z]/g, ""), deLeetButOne(lower).replace(/[^a-z1]/g, "")];
+  const leetWords = (text: string, one: "i" | "l") => skillNameWords(deLeet(text, one));
+  // The words of the name as written (split at capitals too) and of its lower-case form (split only at
+  // separators and digits), so that a capital inside a word never splits it (`fast-rUn` reads `run`).
+  const forbidden = [normalized, lower].some((form) => wordsHoldForbidden(skillNameWords(form)) || wordsHoldForbidden(leetWords(form, "i")) || wordsHoldForbidden(leetWords(form, "l")));
+  if (forbidden || glued.some(gluedHoldsStem)) {
     problems.push(SKILL_NAME_WORD_PROBLEM);
   }
   return problems;

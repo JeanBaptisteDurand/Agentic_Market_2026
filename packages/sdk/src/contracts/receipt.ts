@@ -22,6 +22,11 @@ import {
 
 const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
+/** 2^256: `amount` is a `uint256` in the EIP-712 type, so it must stay below. */
+const UINT256_LIMIT = 2n ** 256n;
+/** True for a decimal string of at most 78 digits whose value fits a `uint256` (never throws, never parses a long string). */
+const fitsUint256 = (a: string): boolean => /^\d{1,78}$/.test(a) && BigInt(a) < UINT256_LIMIT;
+
 /** The receipt format version (`version` field). */
 export const RECEIPT_VERSION = 1;
 
@@ -47,8 +52,8 @@ export const ReceiptSchema = z
     skillVersion: z.string().max(40),
     /** The payer's EVM address (lowercase); `ReceiptVotes` requires it to be the voter. */
     payer: LowercaseAddressSchema,
-    /** What the call cost, in Circle USDC base units (6 decimals); above 0. */
-    amount: BaseUnitsSchema.refine((a) => a !== "0", "a receipt is for a paid call"),
+    /** What the call cost, in Circle USDC base units (6 decimals); above 0 and below 2^256 (a `uint256`). */
+    amount: BaseUnitsSchema.refine((a) => a !== "0", "a receipt is for a paid call").refine(fitsUint256, "a receipt amount is a uint256 (below 2^256)"),
     payment: PaymentSchema,
     /** sha256 of the request body, in clear (before HPKE). */
     requestHash: Bytes32Schema,
