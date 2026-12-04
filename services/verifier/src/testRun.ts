@@ -20,7 +20,14 @@ import type { RunOutput } from "./types.ts";
 export type TestFile = { name: string; kind: "text" | "video" };
 
 export type TestPlan = {
-  args: string[];
+  /** The mode the test runs (its command is the worker's for that mode). */
+  mode: string;
+  /**
+   * The worker's commands per mode (argv), when the plan names them: the commands the supervisor
+   * runs in the skill machine (`SKILL_WORKER_COMMANDS` of the wrapper stage). Null: the package's
+   * own exec-form `ENTRYPOINT` + `CMD`, as mode `run`.
+   */
+  modes: Record<string, string[]> | null;
   files: TestFile[];
   job: Record<string, unknown>;
   expectOutputs: string[];
@@ -41,8 +48,10 @@ export async function readPlan(skillId: string, dir = PLANS_DIR): Promise<TestPl
     return null;
   }
   const json = JSON.parse(text) as Partial<TestPlan>;
+  const modes = json.modes && typeof json.modes === "object" ? Object.fromEntries(Object.entries(json.modes).map(([k, v]) => [k, Array.isArray(v) ? v.map(String) : []])) : null;
   return {
-    args: Array.isArray(json.args) ? json.args.map(String) : [],
+    mode: typeof json.mode === "string" ? json.mode : "run",
+    modes,
     files: Array.isArray(json.files) ? (json.files as TestFile[]) : [],
     job: json.job && typeof json.job === "object" ? json.job : {},
     expectOutputs: Array.isArray(json.expectOutputs) ? json.expectOutputs.map(String) : [],
@@ -66,7 +75,7 @@ export function derivePlan(manifest: SkillManifest): TestPlan | null {
     files.push(file);
     job[input.name] = [file.name];
   }
-  return { args: [], files, job, expectOutputs: [] };
+  return { mode: "run", modes: null, files, job, expectOutputs: [] };
 }
 
 export interface TestInputMaker {
@@ -108,7 +117,7 @@ export type TestRunOutcome = {
 };
 
 /** Runs the plan in the sandbox. Throws only for the verifier's own failures (no input could be made). */
-export async function runTestPlan(options: { plan: TestPlan; imageRef: string; sandbox: SandboxRunner; inputs: TestInputMaker; timeoutMs?: number }): Promise<TestRunOutcome> {
+export async function runTestPlan(options: { plan: TestPlan; command: string[]; imageRef: string; sandbox: SandboxRunner; inputs: TestInputMaker; timeoutMs?: number }): Promise<TestRunOutcome> {
   const { plan } = options;
   const work = await mkdtemp(join(tmpdir(), "verifier-run-"));
   const inDir = join(work, "in");
@@ -125,7 +134,7 @@ export async function runTestPlan(options: { plan: TestPlan; imageRef: string; s
     }
     await writeFile(join(inDir, "job.json"), `${JSON.stringify(plan.job)}\n`, { mode: 0o644 });
 
-    const result = await options.sandbox.run({ imageRef: options.imageRef, inDir, outDir, args: plan.args, timeoutMs: options.timeoutMs ?? 120_000 });
+    const result = await options.sandbox.run({ imageRef: options.imageRef, inDir, outDir, command: options.command, timeoutMs: options.timeoutMs ?? 120_000 });
 
     const outputs: RunOutput[] = [];
     const texts: string[] = [result.stdout, result.stderr];

@@ -12,20 +12,19 @@
  *    payer (the kit), one call at a time on the worker (`WorkerSlot`);
  * 4. the driver writes the inputs in `/in`, runs the worker, reads `/out`; an answer of status
  *    400 or more is not charged;
- * 5. the kit settles, signs the receipt, writes the revenue line; then this gate queues the
- *    split: ONE transfer from the machine's account to the creator, the operator and the
+ * 5. the kit settles, signs the receipt, writes the revenue line, then calls this route's
+ *    `settled` hook, where this gate queues the split: ONE transfer from the machine's account to the creator, the operator and the
  *    platform (recipients and parts from the chain), and one ledger line.
  *
  * Logs hold sizes, codes and durations only, never an input or an output.
  */
 import { parseUsdc, formatUsdc, hashscanAccountUrl, hashscanTopicUrl, type SkillStatus } from "@am/sdk";
-import { normalizeTransactionId, type InnerRequest, type InnerResult, type Logger, type Machine, type Price } from "@am/enclave-kit";
+import { normalizeTransactionId, type InnerRequest, type InnerResult, type Logger, type Machine, type Price, type SettledPayment } from "@am/enclave-kit";
 import type { GateChainReads, SkillRecord } from "./chain.ts";
 import type { LoadedSkill } from "./config.ts";
 import { singleDriver } from "./drivers/single.ts";
 import type { Driver } from "./drivers/types.ts";
 import { InputError, parseRunInputs, type RunInputs } from "./inputs.ts";
-import type { SettledEvent, SettlingPaymentGate } from "./payments.ts";
 import { PlanPurchaseError, UnpaidPlans, type PlanBuyer, type Purchase } from "./plan.ts";
 import type { Splitter } from "./split.ts";
 import { SlotBusyError, WorkerSlot, type FileWorker } from "./worker.ts";
@@ -64,7 +63,6 @@ export type SkillGateOptions = {
   machine: Machine;
   /** The skill's driver (`loadDriver(skill.config.driver)`). */
   driver: Driver;
-  payments: SettlingPaymentGate;
   skill: LoadedSkill;
   reads: GateChainReads;
   worker: FileWorker;
@@ -97,7 +95,6 @@ export class SkillGate {
   readonly #slot: WorkerSlot;
   readonly #now: () => number;
   readonly #byRequest = new WeakMap<InnerRequest, RunContext>();
-  readonly #byPrice = new WeakMap<Price, RunContext>();
   readonly #unpaid: UnpaidPlans;
   #check: ChainCheck = { ok: false, reason: "not checked yet", checkedAt: 0 };
   #checking: Promise<ChainCheck> | null = null;
@@ -108,11 +105,14 @@ export class SkillGate {
     this.#slot = new WorkerSlot({ maxWaiting: options.skill.config.maxWaiting });
     this.#now = options.now ?? Date.now;
     this.#unpaid = new UnpaidPlans(options.skill.config.plan?.unpaidPerPayerDaily ?? 0, this.#now);
-    options.payments.onSettled = (event) => this.#settled(event);
+    if (options.machine.maxSealedBytes < options.skill.maxSealedBytes) {
+      throw new Error(`the machine reads ${options.machine.maxSealedBytes} sealed bytes at most; this skill needs ${options.skill.maxSealedBytes} (MachineConfig.maxSealedBytes)`);
+    }
     options.machine.sealedRoute(RUN_PATH, {
       price: (request) => this.#price(request),
       available: () => this.#available(),
       handle: (request, context) => this.#handle(request, context.signal, context.payer?.evmAddress ?? null),
+      settled: (request, event) => this.#settled(request, event),
     });
     options.machine.app.get("/skill", (c) => c.json(this.describe()));
   }
@@ -179,7 +179,6 @@ export class SkillGate {
     };
     const context: RunContext = { inputs, record: check.record, costs: 0n, purchases: [], payer: null, unpaidPlans: 0 };
     this.#byRequest.set(request, context);
-    this.#byPrice.set(price, context);
     return price;
   }
 
@@ -259,9 +258,12 @@ export class SkillGate {
     }
   }
 
-  #settled(event: SettledEvent): void {
-    const context = this.#byPrice.get(event.price);
+  /** The kit's post-settlement hook: once per settled payment of a `/run` call. */
+  #settled(request: InnerRequest, event: SettledPayment): void {
+    const context = this.#byRequest.get(request);
     if (!context) return;
+    // a request is split once, whatever calls this again
+    this.#byRequest.delete(request);
     // the call was charged: its plans are paid for
     if (context.payer !== null) for (; context.unpaidPlans > 0; context.unpaidPlans--) this.#unpaid.paid(context.payer);
     const paymentTx = normalizeTransactionId(event.transaction);
@@ -269,7 +271,7 @@ export class SkillGate {
       this.#o.log.error("split.unqueued", { reason: "settlement without a transaction id" });
       return;
     }
-    this.#o.splitter.enqueue({ paymentTx, gross: event.price.amount, costs: context.costs, creatorAddress: context.record.creator, bps: context.record.split });
+    this.#o.splitter.enqueue({ paymentTx, gross: event.amount, costs: context.costs, creatorAddress: context.record.creator, bps: context.record.split });
   }
 
   /** `GET /skill`: what this machine sells, its parts, and its recent splits (public facts only). */

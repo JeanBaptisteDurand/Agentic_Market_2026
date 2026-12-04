@@ -32,18 +32,30 @@ describe("the drivers are loaded on demand", () => {
     const result = spawnSync(process.execPath, ["--import", pathToFileURL(hook).href, "--input-type=module", "-e", script], { cwd: path.resolve(import.meta.dirname, ".."), encoding: "utf8", timeout: 60_000 });
     expect(result.status, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout.trim().split("\n").at(-1)!)).toEqual({ single: "function", videoCut: "not in this image" });
-  });
+  }, 60_000);
 });
 
-describe("the sealed input ceiling (review: video-cut's 30 MB do not fit in one sealed call yet)", () => {
-  it("warns for video-cut's manifest, not for trapped-demo's", async () => {
+describe("the sealed body limit of a skill machine (from its manifest)", () => {
+  it("is about 42 MB for video-cut (its 30 MB of clips in base64, envelope included) and the kit's 1 MB for trapped-demo", async () => {
     const { readFileSync } = await import("node:fs");
+    const { MAX_SEALED_BYTES } = await import("@am/enclave-kit");
     const { loadSkill } = await import("../src/config.ts");
-    const { inputCeilingWarning, SEALED_INPUT_CEILING } = await import("../src/runtime.ts");
     const repo = path.resolve(import.meta.dirname, "../../..");
     const load = (id: string) => loadSkill(JSON.parse(readFileSync(path.join(repo, `skills/${id}/machine/gate.json`), "utf8")), new Uint8Array(readFileSync(path.join(repo, `skills/${id}/manifest.json`))));
-    expect(SEALED_INPUT_CEILING).toBeLessThan(750_000);
-    expect(inputCeilingWarning(load("video-cut"))).toMatchObject({ ceiling: SEALED_INPUT_CEILING });
-    expect(inputCeilingWarning(load("trapped-demo"))).toBeNull();
+    const videoCut = load("video-cut");
+    const base64 = Math.ceil(videoCut.manifest.permissions.maxInputBytes / 3) * 4;
+    expect(videoCut.maxSealedBytes).toBeGreaterThan(base64);
+    expect(videoCut.maxSealedBytes).toBeLessThan(45 * 1024 * 1024);
+    expect(videoCut.maxSealedBytes).toBeGreaterThan(40 * 1024 * 1024);
+    expect(load("trapped-demo").maxSealedBytes).toBe(MAX_SEALED_BYTES);
+  });
+
+  it("refuses a manifest whose inputs need more than the kit's ceiling", async () => {
+    const { echoSkill, manifestBytes } = await import("./helpers.ts");
+    const big = manifestBytes({
+      tool: { name: "copy", inputs: [{ name: "docs", type: "files", mediaTypes: ["text/plain"], maxCount: 2, maxTotalBytes: 60 * 1024 * 1024 }], outputs: [{ name: "copy", type: "file", mediaType: "text/plain" }] },
+      permissions: { network: "none", files: "in/out", maxInputBytes: 60 * 1024 * 1024 },
+    });
+    expect(() => echoSkill({}, big)).toThrow(/sealed body/);
   });
 });

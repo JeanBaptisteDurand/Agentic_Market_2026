@@ -75,7 +75,21 @@ const RunBodySchema = z.strictObject({
   run: z.string().regex(/^[0-9a-f]{32}$/).optional(),
 });
 
-const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+/**
+ * Standard padded base64, checked in one pass without a regular expression (a regex with a
+ * repeated group overflows the stack on a 40 MB string: video-cut's clips).
+ */
+export function isPaddedBase64(data: string): boolean {
+  if (data.length % 4 !== 0) return false;
+  const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
+  const end = data.length - padding;
+  for (let i = 0; i < end; i++) {
+    const c = data.charCodeAt(i);
+    const ok = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 43 || c === 47;
+    if (!ok) return false;
+  }
+  return true;
+}
 
 export function mediaTypeAllowed(type: string, allowed: readonly string[]): boolean {
   return allowed.some((a) => a === type || (a.endsWith("/*") && type.startsWith(a.slice(0, -1))));
@@ -124,7 +138,7 @@ export function parseRunInputs(body: unknown, manifest: SealedManifest): RunInpu
       totalBytes += size;
       if (inputBytes > input.maxTotalBytes) throw new InputError(`${input.name} is larger than ${input.maxTotalBytes} bytes`);
       if (totalBytes > manifest.permissions.maxInputBytes) throw new InputError(`the inputs are larger than ${manifest.permissions.maxInputBytes} bytes`);
-      if (data.length !== Math.ceil(size / 3) * 4 || !BASE64.test(data)) throw new InputError(`${input.name}[${index}] is not ${size} bytes of base64`);
+      if (data.length !== Math.ceil(size / 3) * 4 || !isPaddedBase64(data)) throw new InputError(`${input.name}[${index}] is not ${size} bytes of base64`);
       const bytes = new Uint8Array(Buffer.from(data, "base64"));
       if (bytes.length !== size) throw new InputError(`${input.name}[${index}] is not ${size} bytes`);
       list.push({ name: `${input.name}-${index + 1}${extension}`, mediaType, bytes });

@@ -10,13 +10,13 @@ reports, which the creator's command, run as 10001, cannot write).
 |---|---|
 | `src/gate.ts` | the sealed route `/run`: chain check (I5), inputs before payment, price from `SkillRegistry`, one call at a time, the split hook, `GET /skill` |
 | `src/inputs.ts` | the `/run` body against the manifest; the gate renames every file |
+| `src/config.ts` | the gate config and the manifest, checked together; the machine's sealed body limit from the manifest (`sealedBodyLimit`, video-cut ≈ 42 MB) |
 | `src/worker.ts` | the file channel to the supervisor, safe reads and writes, the worker slot |
 | `worker/supervisor.ts` | the worker's entry point (root, three capabilities): one command per request as 10001, time limit, kill and clean-up between calls (`/out`, `/tmp`, shared memory, System V IPC), done report in `/ctl` (Node built-ins only) |
 | `src/drivers/` | `single` (one command) and `video-cut` (analyze, plan purchase, render) |
 | `src/plan.ts` | the gate buys for the worker: sealed x402 call to the gateway, I1, I16, exact price, daily cap |
-| `src/split.ts`, `src/hederaTransfers.ts` | one atomic USDC transfer per settled payment, recipients and parts from the chain, one ledger line |
-| `src/payments.ts` | the kit's `PaymentGate` with a hook after settlement |
-| `src/runtime.ts`, `src/main.ts` | the real wiring (environment, dstack, Hedera, relays, facilitators) |
+| `src/split.ts`, `src/hederaTransfers.ts` | one atomic USDC transfer per settled payment (the kit's `settled` hook of `/run`), recipients and parts from the chain, one ledger line |
+| `src/runtime.ts`, `src/main.ts` | the real wiring: the kit's `createMachineFromEnv` with the skill's sealed body limit, then the gate |
 | `src/compose.ts`, `src/cli/compose.ts` | the skill machine compose and its allowlist checks (operator side, `@am/skill-base/compose`) |
 
 ```sh

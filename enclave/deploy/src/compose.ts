@@ -209,32 +209,8 @@ export function fleetHostCompose(input: FleetHostComposeInput): BuiltCompose {
   return build("fleet-host", input.name, yaml, secrets);
 }
 
-export type SkillComposeInput = CommonMachineInput & {
-  skillId: string;
-  /** The gate (our code: network, x402, ledger). */
-  gateImage: string;
-  /** The worker built by the verifier from the creator's source (I13): no network (I3). */
-  workerImage: string;
-};
-
-/** A sealed skill (role `skill:<id>`): the gate, and the worker without network (lane E's images). */
-export function skillCompose(input: SkillComposeInput): BuiltCompose {
-  if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(input.skillId)) throw new ComposeError("skillId must be kebab-case");
-  const port = input.port ?? DEFAULT_PORT;
-  const role = `skill:${input.skillId}`;
-  const secrets = [...OPTIONAL_SECRETS.filter((s) => !(s === "PUBLIC_URL" && input.publicUrl)), ...(input.secrets ?? [])];
-  const yaml = dockerComposeYaml(
-    {
-      gate: {
-        image: input.gateImage,
-        ports: [`${port}:${port}`],
-        environment: { ...commonEnv(input, port), ROLE: role, ...secretRefs(secrets) },
-        dstackSocket: true,
-        volumes: ["jobs-in:/in", "jobs-out:/out"],
-      },
-      worker: { image: input.workerImage, networkNone: true, volumes: ["jobs-in:/in:ro", "jobs-out:/out"] },
-    },
-    ["jobs-in", "jobs-out"],
-  );
-  return build(role, input.name, yaml, secrets);
-}
+/*
+ * A sealed skill (role `skill:<id>`) has its own compose builder, on these helpers:
+ * `skillMachineCompose` of `@am/skill-base/compose` (the gate and the worker behind its supervisor,
+ * limits, users, tmpfs volumes). `src/cli/compose.ts --role skill` runs it.
+ */

@@ -21,10 +21,25 @@ import { z } from "zod";
 export const SEALED_PATH = "/sealed/v1";
 export const SEALED_AAD_TEXT = "POST /sealed/v1";
 export const SEALED_AAD = new TextEncoder().encode(SEALED_AAD_TEXT);
-/** A request is 1 MB at most (spec S2 § 2, lesson of ArcHive); the inner JSON adds its wrapping. */
+/** A request is 1 MB at most by default (spec S2 § 2, lesson of ArcHive); the inner JSON adds its wrapping. */
 export const MAX_INNER_BODY_BYTES = 1_000_000;
 /** The sealed message: the inner request, plus `enc` (32 bytes), the AEAD tag (16) and the wrapping. */
 export const MAX_SEALED_BYTES = MAX_INNER_BODY_BYTES + 16 * 1024;
+/** What `HPKE` adds to a plaintext (`enc` and the AEAD tag), plus the outer wrapping kept for it. */
+export const SEALED_OVERHEAD_BYTES = 16 * 1024;
+/**
+ * The largest sealed body any machine may accept (`MachineConfig.maxSealedBytes`): a role that
+ * declares more (a skill whose manifest takes large files) is refused at start. 64 MiB.
+ */
+export const MAX_SEALED_BYTES_CEILING = 64 * 1024 * 1024;
+
+/** Checks a per-machine sealed body limit: an integer from `MAX_SEALED_BYTES` to `MAX_SEALED_BYTES_CEILING`. */
+export function checkSealedLimit(maxBytes: number): number {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < MAX_SEALED_BYTES || maxBytes > MAX_SEALED_BYTES_CEILING) {
+    throw new RangeError(`a sealed body limit is ${MAX_SEALED_BYTES} to ${MAX_SEALED_BYTES_CEILING} bytes`);
+  }
+  return maxBytes;
+}
 
 export class SealedEnvelopeError extends Error {
   override name = "SealedEnvelopeError";
@@ -63,9 +78,13 @@ export function responseHashOf(body: unknown): Hex {
   return hashBody(JSON.stringify(body ?? null));
 }
 
-/** Opens a sealed request with the machine's in-memory HPKE key. Throws `SealedEnvelopeError` (outer 400). */
-export async function openSealedRequest(hpke: HpkeKeyPair, message: Uint8Array): Promise<OpenedSealedRequest> {
-  if (message.length > MAX_SEALED_BYTES) throw new SealedEnvelopeError("sealed request too large");
+/**
+ * Opens a sealed request with the machine's in-memory HPKE key. Throws `SealedEnvelopeError` (outer 400).
+ * `maxBytes`: the machine's limit (`MachineConfig.maxSealedBytes`), `MAX_SEALED_BYTES` by default.
+ */
+export async function openSealedRequest(hpke: HpkeKeyPair, message: Uint8Array, options: { maxBytes?: number } = {}): Promise<OpenedSealedRequest> {
+  const maxBytes = options.maxBytes === undefined ? MAX_SEALED_BYTES : checkSealedLimit(options.maxBytes);
+  if (message.length > maxBytes) throw new SealedEnvelopeError("sealed request too large");
   let opened: Awaited<ReturnType<typeof openRequest>>;
   try {
     opened = await openRequest(hpke, message, { info: DEFAULT_HPKE_INFO, aad: SEALED_AAD });

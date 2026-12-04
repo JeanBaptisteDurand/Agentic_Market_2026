@@ -8,6 +8,7 @@
  * and again every few minutes, that its keccak256 is the hash `SkillRegistry` holds for this
  * id and version (I5), that the status is `verified` or `flagged`, and that the price matches.
  */
+import { MAX_SEALED_BYTES, MAX_SEALED_BYTES_CEILING, SEALED_OVERHEAD_BYTES } from "@am/enclave-kit";
 import { SkillManifestSchema } from "@am/sdk";
 import { keccak256, type Hex } from "viem";
 import { z } from "zod";
@@ -63,9 +64,36 @@ export class ConfigError extends Error {
   override name = "ConfigError";
 }
 
+/** Room kept per file entry of `/run` for its name (255 characters, JSON-escaped), media type and size. */
+export const RUN_FILE_ENTRY_BYTES = 4096;
+/** Room kept for the inner request's own fields (`v`, `method`, `path`, `headers`, `skill`, `version`, `run`). */
+export const RUN_ENVELOPE_BYTES = 16 * 1024;
+
+/**
+ * The sealed body limit of a skill machine, from its manifest: the most input bytes it takes
+ * (`permissions.maxInputBytes`) in base64 (each file padded to 4 characters), every file entry's
+ * wrapping, every text input JSON-escaped at worst (12 bytes a character), the inner request's
+ * fields and the HPKE envelope. Never under the kit's default (1 MB): a small skill keeps it.
+ * video-cut: ≈ 42 MB. Throws `ConfigError` above the kit's ceiling (64 MiB).
+ */
+export function sealedBodyLimit(manifest: SealedManifest): number {
+  let files = 0;
+  let texts = 0;
+  for (const input of manifest.tool.inputs) {
+    if (input.type === "files") files += input.maxCount;
+    else texts += 12 * input.maxLength + 64;
+  }
+  const base64 = Math.ceil(manifest.permissions.maxInputBytes / 3) * 4 + 4 * files;
+  const limit = Math.max(MAX_SEALED_BYTES, base64 + files * RUN_FILE_ENTRY_BYTES + texts + RUN_ENVELOPE_BYTES + SEALED_OVERHEAD_BYTES);
+  if (limit > MAX_SEALED_BYTES_CEILING) throw new ConfigError(`the manifest's inputs need a sealed body of ${limit} bytes, over the kit's ${MAX_SEALED_BYTES_CEILING}`);
+  return limit;
+}
+
 export type LoadedSkill = {
   config: GateConfig;
   manifest: SealedManifest;
+  /** The machine's sealed body limit (`sealedBodyLimit` of the manifest). */
+  maxSealedBytes: number;
   /** The exact bytes, and their keccak256 (what `SkillRegistry` must hold). */
   manifestBytes: Uint8Array;
   manifestHash: Hex;
@@ -94,5 +122,5 @@ export function loadSkill(configJson: unknown, manifestBytes: Uint8Array): Loade
     if (!manifest.tool.outputs.some((o) => o.name === name)) throw new ConfigError(`the gate config names an output the manifest does not have: ${name}`);
   }
   if (c.driver === "video-cut" && c.plan === undefined) throw new ConfigError("the video-cut driver needs the plan settings");
-  return { config: c, manifest, manifestBytes, manifestHash: keccak256(manifestBytes) };
+  return { config: c, manifest, maxSealedBytes: sealedBodyLimit(manifest), manifestBytes, manifestHash: keccak256(manifestBytes) };
 }

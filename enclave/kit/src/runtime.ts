@@ -61,6 +61,18 @@ export function readMachineEnv(env: Record<string, string | undefined> = process
   return parsed.data;
 }
 
+/** The JSON-RPC relays of a machine, in order: `HEDERA_JSON_RPC_URL`, the keyed backup, then the sdk's last resort. */
+export function machineRelays(env: MachineEnv): ReturnType<typeof serverRelays> {
+  const relays = serverRelays(env.HEDERA_JSON_RPC_BACKUP_URL ?? null);
+  relays[0] = { url: env.HEDERA_JSON_RPC_URL, label: "primary" };
+  return relays;
+}
+
+/** The relay URLs alone (for the viem and hiero clients a role adds). */
+export function machineRpcUrls(env: MachineEnv): string[] {
+  return machineRelays(env).map((r) => (typeof r === "string" ? r : r.url));
+}
+
 /** A machine with its real edges: dstack, Hedera (hiero SDK and mirror node), the relays, the facilitators. */
 export async function createMachineFromEnv(
   config: Omit<MachineConfig, "publicUrl" | "imageVersion" | "enclaveRegistry" | "operator">,
@@ -70,8 +82,7 @@ export async function createMachineFromEnv(
   const keys = await createMachineKeys();
   if (env.TEE === "mock") log.warn("machine.tee.mock", { reason: "no TEE: this machine can never be admitted" });
   const attester = env.TEE === "mock" ? createMockAttester({ dstackVersion: "mock" }) : createDstackAttester(env.DSTACK_ENDPOINT ? { endpoint: env.DSTACK_ENDPOINT } : {});
-  const relays = serverRelays(env.HEDERA_JSON_RPC_BACKUP_URL ?? null);
-  relays[0] = { url: env.HEDERA_JSON_RPC_URL, label: "primary" };
+  const relays = machineRelays(env);
   const rpc = createJsonRpcClient({ relays });
   const admission: AdmissionReader = env.ENCLAVE_REGISTRY
     ? createAdmissionReader({ rpc, enclaveRegistry: env.ENCLAVE_REGISTRY })
@@ -80,7 +91,7 @@ export async function createMachineFromEnv(
   const mirror = createMirrorNodeClient({ baseUrl: env.MIRROR_NODE_URL });
   let machine: Machine | null = null;
   const payments = new PaymentGate({ facilitators: facilitatorsFromUrls(env.FACILITATOR_URLS), payTo: () => machine?.payTo ?? null, log });
-  const rpcUrls = relays.map((r) => (typeof r === "string" ? r : r.url));
+  const rpcUrls = machineRpcUrls(env);
   machine = await Machine.create(
     { ...config, publicUrl: env.PUBLIC_URL ?? null, imageVersion: env.IMAGE_VERSION, enclaveRegistry: env.ENCLAVE_REGISTRY ?? null, operator: env.MACHINE_OPERATOR ?? null },
     {
@@ -98,7 +109,7 @@ export async function createMachineFromEnv(
   return machine;
 }
 
-/** Serves a machine's app on a port (Node's HTTP server, 1 MB bodies are read by the routes). */
+/** Serves a machine's app on a port (Node's HTTP server; the routes read bodies under their own limits). */
 export function serveMachine(machine: Machine, port: number, log: Logger): { close(): void } {
   const server = serve({ fetch: machine.app.fetch, port, createServer });
   log.info("machine.listening", { port, role: machine.config.role });
