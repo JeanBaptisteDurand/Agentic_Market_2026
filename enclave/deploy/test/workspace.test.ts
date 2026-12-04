@@ -24,8 +24,12 @@ describe("the workspace packages a machine image keeps", () => {
   it("keeps no skill, service or CLI in the gateway's image, and follows run-time dependencies only (not devDependencies)", () => {
     const gateway = runtimeClosure(packages, "@am/gateway");
     expect(gateway).toEqual(["enclave/gateway", "enclave/kit", "packages/sdk"]);
-    // the fleet host's @am/cli is a devDependency: not in its image
-    expect(runtimeClosure(packages, "@am/fleet-host")).not.toContain("packages/cli");
+    // the fleet host imports @am/cli at run time (kept: the old Dockerfile deleted packages/cli);
+    // its devDependencies (@am/gateway, @am/enclave-deploy) are not in its image
+    const fleet = runtimeClosure(packages, "@am/fleet-host");
+    expect(fleet).toContain("packages/cli");
+    expect(fleet).not.toContain("enclave/gateway");
+    expect(fleet).not.toContain("enclave/deploy");
     expect(() => runtimeClosure(packages, "@am/nope")).toThrow(/not a workspace package/);
   });
 
