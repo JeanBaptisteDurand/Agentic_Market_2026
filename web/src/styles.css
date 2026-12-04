@@ -28,7 +28,8 @@
   --ink: #152238;
   --muted: #56627a;
   --rule: #d0d7cf;
-  --seal: #0b7a5c;
+  /* 4.9:1 on seal-soft, 5.6:1 on paper (WCAG AA for the small badge text). */
+  --seal: #09704f;
   --seal-soft: #d6ece3;
   --caution: #94580a;
   --caution-soft: #f4e6cf;

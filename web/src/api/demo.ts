@@ -8,7 +8,8 @@ import type { Health, LedgerResponse, MachinesResponse, OwnersResponse, RevenueR
 import type { ApiClient, Loaded } from "./client.ts";
 
 export const DEMO_OWNER = "0.0.7019100";
-const UPDATED = "2026-12-05T08:21:30Z";
+export const DEMO_UPDATED = "2026-12-05T08:21:30Z";
+const UPDATED = DEMO_UPDATED;
 const RULES_HASH = "0x2b396c994e0b2a1f954cfc1938ae73a51425db73bb8c3964477d550743abd882";
 const tx = (ref: string) => `https://hashscan.io/testnet/transaction/${ref}`;
 
@@ -268,6 +269,25 @@ export const demoSkillDetail: SkillDetail = {
   versions: [{ version: "1.0.0", status: "verified", publishedAt: "2026-12-04T04:53:20.000Z", publishLink: tx("1796360000.000000000") }],
 };
 
+/** The flagged skill of the trapped-skill demo: admitted on purpose, sealed it can do nothing with what it reads. */
+export const demoTrappedDetail: SkillDetail = {
+  ...trapped,
+  updatedAt: UPDATED,
+  source: "indexer",
+  manifestHash: "0x8888888888888888888888888888888888888888888888888888888888888888",
+  packageHash: "0x9999999999999999999999999999999999999999999999999999999999999999",
+  imageId: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  measuredImageId: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  measuredPackageHash: "0x9999999999999999999999999999999999999999999999999999999999999999",
+  reportHash: "0x7777777777777777777777777777777777777777777777777777777777777777",
+  fingerprints: { imageMatches: true, packageMatches: true },
+  idReassigned: null,
+  manifest: null,
+  ledgerTopic: null,
+  recentReceipts: [],
+  versions: [{ version: "1.0.0", status: "flagged", publishedAt: "2026-12-04T04:53:20.000Z", publishLink: tx("1796362000.000000000") }],
+};
+
 export const demoLedger: LedgerResponse = {
   updatedAt: UPDATED,
   source: "indexer",
@@ -363,7 +383,57 @@ const fleetAgent: FleetResponse["agents"][number] = {
   alerts: [],
 };
 
-export const demoFleet: FleetResponse = { updatedAt: UPDATED, source: "indexer", owner: DEMO_OWNER, agents: [fleetAgent] };
+const ORDER_RULES_HASH = "0x8f0c6a7d2e4b19c35a7e0d1f6b2c48a9e3d75f1062b8c4a9d0e7f3b51c6a2d84";
+const PATH_V2 = "0x0000000000000000000000000000000000001549000bb80000000000000000000000000000000000003ad2";
+const PATH_V1 = "0x00000000000000000000000000000000000015490000000000000000000000000000000000003ad2";
+
+/** A threshold order: it buys once when the price falls under its threshold; above the soft limit, the owner approves that exact swap first. */
+const orderAgent: FleetResponse["agents"][number] = {
+  name: "order-1",
+  template: "Threshold order",
+  aiModel: null,
+  state: "running",
+  stateSince: "2026-12-05T07:40:00Z",
+  account: "0.0.7019511",
+  vault: "0.0.7019512",
+  journalTopic: "0.0.7019513",
+  ordersTopic: "0.0.7019514",
+  erc8004AgentId: "213",
+  host: fleetAgent.host,
+  budget: {
+    tokens: [{ tokenId: "0.0.5449", symbol: "USDC", spentToday: "0.00", dailyCap: "2.00", maxPerOperation: "2.00", allowanceLeft: "2.00" }],
+    aiSpentToday: null,
+    topUpDailyCap: null,
+    hbarBalance: "24.80",
+  },
+  policyHash: ORDER_RULES_HASH,
+  isStopped: false,
+  lastAction: { text: "Asked the owner to approve one swap of 2.00 USDC", at: "2026-12-05T08:12:40Z", link: tx("0.0.7019511-1796458360-000000000") },
+  nextTurn: "2026-12-05T08:25:00Z",
+  alerts: [],
+};
+
+/** The Sentinel: no vault, no budget; it can only pause the agents it watches. */
+const sentinelAgent: FleetResponse["agents"][number] = {
+  name: "sentinel-1",
+  template: "Sentinel",
+  aiModel: null,
+  state: "running",
+  stateSince: "2026-12-05T07:42:00Z",
+  account: "0.0.7019601",
+  vault: null,
+  journalTopic: "0.0.7019602",
+  ordersTopic: "0.0.7019603",
+  erc8004AgentId: null,
+  host: fleetAgent.host,
+  budget: { tokens: [], aiSpentToday: null, topUpDailyCap: null, hbarBalance: "24.95" },
+  lastAction: { text: "Read dca-1 and order-1: within their rules", at: "2026-12-05T08:20:00Z", link: tx("0.0.7019601-1796458800-000000000") },
+  nextTurn: "2026-12-05T08:25:00Z",
+  alerts: [],
+  watching: ["dca-1", "order-1"],
+};
+
+export const demoFleet: FleetResponse = { updatedAt: UPDATED, source: "indexer", owner: DEMO_OWNER, agents: [fleetAgent, orderAgent, sentinelAgent] };
 
 export const demoAgent: AgentDetail = {
   ...fleetAgent,
@@ -415,6 +485,72 @@ export const demoAgent: AgentDetail = {
   },
 };
 
+export const demoOrderAgent: AgentDetail = {
+  ...orderAgent,
+  updatedAt: UPDATED,
+  source: "indexer",
+  owner: DEMO_OWNER,
+  rules: {
+    version: 1,
+    template: "threshold-order",
+    tokens: [{ token: "0x0000000000000000000000000000000000001549", dailyCap: 2000000, maxPerOp: 2000000, softLimit: 1000000 }],
+    topUpToken: "0x0000000000000000000000000000000000001549",
+    topUpDailyCap: 0,
+    recipients: [],
+    routerV2: "0x0000000000000000000000000000000000159398",
+    routerV1: "0x0000000000000000000000000000000000004b40",
+    endsAt: 1796947200,
+    guardian: "0x00000000000000000000000000000000006b1c51",
+    swapRoutes: [
+      { venue: "V2", path: PATH_V2, minRate: 0 },
+      { venue: "V1", path: PATH_V1, minRate: 0 },
+    ],
+  },
+  rulesHash: ORDER_RULES_HASH,
+  reference: { price: "0.0506", triggerPrice: "0.0500", source: "born", at: "2026-12-05T07:40:05Z", link: tx("1796456405.000000000") },
+  journal: [
+    { at: "2026-12-05T08:12:40Z", decision: "Asked the owner to approve one swap of 2.00 USDC", reason: null, aiModel: null, link: tx("0.0.7019511-1796458360-000000000"), type: "approval-request", sequence: 6 },
+    { at: "2026-12-05T08:12:35Z", decision: "Price under the threshold: buy 2.00 USDC of HBAR", reason: "HBAR at 0.0497 USD, threshold 0.0500; both oracles agree within 0.3%.", aiModel: null, link: tx("1796458355.000000000"), type: "decision", sequence: 5 },
+    { at: "2026-12-05T07:40:10Z", decision: "Order set: buy 2.00 USDC of HBAR under 0.0500 USD", reason: null, aiModel: null, link: tx("1796456410.000000000"), type: "order-ack", sequence: 2 },
+  ],
+  refusals: [],
+  approvals: [
+    {
+      id: "7",
+      amount: "2.00",
+      symbol: "USDC",
+      expiresAt: "2026-12-05T09:12:40.000Z",
+      status: "pending",
+      tokenId: "0.0.5449",
+      action: "swap",
+      swap: { venue: "V2", path: PATH_V2, tokenIn: "0.0.5449", tokenOut: "0.0.15058", symbolOut: "WHBAR", minimumOut: "39.10" },
+    },
+  ],
+  links: {
+    vault: "https://hashscan.io/testnet/contract/0.0.7019512",
+    identity: "https://hashscan.io/testnet/contract/0.0.6400000",
+    hostAdmission: tx("0.0.7019001-1796374800-000000001"),
+    orders: "https://hashscan.io/testnet/topic/0.0.7019514",
+    journal: "https://hashscan.io/testnet/topic/0.0.7019513",
+  },
+};
+
+export const demoSentinel: AgentDetail = {
+  ...sentinelAgent,
+  updatedAt: UPDATED,
+  source: "indexer",
+  owner: DEMO_OWNER,
+  rules: null,
+  rulesHash: null,
+  journal: [
+    { at: "2026-12-05T08:20:00Z", decision: "Read dca-1 and order-1: within their rules", reason: null, aiModel: null, link: tx("0.0.7019601-1796458800-000000000"), type: "action", sequence: 9 },
+    { at: "2026-12-05T07:45:00Z", decision: "TEST reading: would pause dca-1", reason: "A test reading asked by the owner: the pause was not sent.", aiModel: null, link: tx("0.0.7019601-1796456700-000000000"), isTest: true, type: "alert", sequence: 3 },
+  ],
+  refusals: [],
+  approvals: [],
+  links: { vault: null, identity: null, hostAdmission: tx("0.0.7019001-1796374800-000000001"), orders: "https://hashscan.io/testnet/topic/0.0.7019603", journal: "https://hashscan.io/testnet/topic/0.0.7019602" },
+};
+
 export const demoTemplates: TemplatesResponse = {
   updatedAt: UPDATED,
   templates: [
@@ -443,22 +579,79 @@ export const demoTemplates: TemplatesResponse = {
       aiModel: null,
       liveAgentUrl: null,
     },
+    // The threshold order, the green light and the Sentinel in the API's words
+    // (services/api/src/templates.ts, TEMPLATE_CATALOG): the demo shows only what the live site would.
+    {
+      id: "threshold-order",
+      name: "Threshold order",
+      sentence: "Buy 1 USDC of HBAR if it drops 1 % below now, until Sunday",
+      paysFor: "only the swap it makes, once",
+      protections: ["two oracles must agree", "one execution, then it stops", "vault caps per token and per day"],
+      pricePerAction: null,
+      aiModel: null,
+      liveAgentUrl: null,
+    },
+    {
+      id: "green-light",
+      name: "Green light",
+      sentence: "Buy 1.5 USDC of HBAR if it drops 1 % below now, until Sunday. Above 1 USDC, ask me first.",
+      paysFor: "nothing beyond the spends you approve",
+      protections: ["above the soft limit, nothing runs without your approval", "an approval expires after 30 minutes"],
+      pricePerAction: null,
+      aiModel: null,
+      liveAgentUrl: null,
+    },
+    {
+      id: "sentinel",
+      name: "Sentinel",
+      sentence: "Watch my agents and pause any of them if the oracles disagree or it spends too fast",
+      paysFor: "nothing: it can only pause",
+      protections: ["it can pause, never spend, resume or change the rules", "only the owner resumes"],
+      pricePerAction: null,
+      aiModel: null,
+      liveAgentUrl: null,
+    },
   ],
 };
 
-export const demoOwners: OwnersResponse = { updatedAt: UPDATED, source: "indexer", owners: [{ owner: DEMO_OWNER, agents: ["dca-1"] }] };
+export const demoOwners: OwnersResponse = { updatedAt: UPDATED, source: "indexer", owners: [{ owner: DEMO_OWNER, agents: ["dca-1", "order-1", "sentinel-1"] }] };
 
-const ok = <T,>(data: T): Promise<Loaded<T>> => Promise.resolve({ kind: "ok", data });
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/;
+
+/**
+ * The example data moved in time by `deltaMs`: every ISO time, and the rules' `endsAt` (unix
+ * seconds). Used so that the demo reads "2 min ago", not "in 1 d", on the day it is shown.
+ */
+export function shiftDates<T>(value: T, deltaMs: number): T {
+  if (deltaMs === 0) return value;
+  const walk = (v: unknown, key: string): unknown => {
+    if (typeof v === "string" && ISO.test(v)) {
+      const moved = new Date(Date.parse(v) + deltaMs).toISOString();
+      return v.includes(".") ? moved : moved.replace(/\.\d{3}Z$/, "Z");
+    }
+    if (typeof v === "number" && key === "endsAt") return v + Math.round(deltaMs / 1000);
+    if (Array.isArray(v)) return v.map((x) => walk(x, ""));
+    if (v !== null && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x, k)]));
+    return v;
+  };
+  return walk(value, "") as T;
+}
+
 const none = (what: string): Promise<Loaded<never>> => Promise.resolve({ kind: "not-found", message: `The demo data has no ${what}.` });
 
-/** The example data as a client, flagged `demo`. */
-export function createDemoClient(): ApiClient {
+/**
+ * The example data as a client, flagged `demo`. With `now`, its times are moved so that the
+ * newest one is `now` (the site does this; the tests keep the fixed times).
+ */
+export function createDemoClient(options: { now?: number } = {}): ApiClient {
+  const delta = options.now === undefined ? 0 : options.now - Date.parse(DEMO_UPDATED);
+  const ok = <T,>(data: T): Promise<Loaded<T>> => Promise.resolve({ kind: "ok", data: shiftDates(data, delta) });
   return {
     demo: true,
     health: () => ok(demoHealth),
     machines: () => ok(demoMachines),
     skills: () => ok(demoSkills),
-    skill: (id) => (id === "video-cut" ? ok(demoSkillDetail) : none(`skill ${id}`)),
+    skill: (id) => (id === "video-cut" ? ok(demoSkillDetail) : id === "trapped-demo" ? ok(demoTrappedDetail) : none(`skill ${id}`)),
     ledger: (query = {}) => {
       const agents = query.agent === undefined ? demoLedger.agents : demoLedger.agents.filter((a) => a.name === query.agent || a.account === query.agent || a.ledgerTopic === query.agent);
       if (agents.length === 0) return none(`sealed agent ${query.agent}`);
@@ -468,7 +661,10 @@ export function createDemoClient(): ApiClient {
     },
     revenue: () => ok(demoRevenue),
     fleet: (owner) => ok(owner === DEMO_OWNER ? demoFleet : { ...demoFleet, owner, agents: [] }),
-    agent: (name, owner) => (name === "dca-1" && owner === DEMO_OWNER ? ok(demoAgent) : none(`agent ${name}`)),
+    agent: (name, owner) => {
+      const detail = owner === DEMO_OWNER ? { "dca-1": demoAgent, "order-1": demoOrderAgent, "sentinel-1": demoSentinel }[name] : undefined;
+      return detail ? ok(detail) : none(`agent ${name}`);
+    },
     templates: () => ok(demoTemplates),
     owners: () => ok(demoOwners),
   };

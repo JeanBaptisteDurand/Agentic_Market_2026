@@ -37,6 +37,42 @@ Before anything is deployed, every page says so ("not deployed yet", "not publis
 invented number. Example data only with `?demo=1` (kept for the tab, `?demo=0` leaves it) or a
 build with `VITE_DEMO_DATA=1`, always under a banner that says so.
 
+## How to check the site
+
+In a real browser, every page at 1440 px and 390 px, light and dark, in demo mode and in its
+"not deployed yet" state (run on 4 Dec 2026: 112 of 112 views clean, see
+`docs/ai/journal/2026-12-04-siteqa.md`).
+
+```sh
+pnpm --filter @am/web build && pnpm --filter @am/web preview   # http://localhost:4173, same proxies as dev
+pnpm --filter @am/api start            # without deployments/hedera-testnet.json: every route says "not deployed"
+pnpm --filter @am/attacker start       # the trapped page's left side
+pnpm --filter @am/demo-runner start    # "Try it": without its key it says it cannot run now
+# the browser and the accessibility rules, in a folder of their own (not dependencies of the site)
+npm install --prefix /tmp/site-check playwright-core@1.63.0 axe-core@4.11.0
+npx --prefix /tmp/site-check playwright-core install chromium-headless-shell   # into Playwright's cache only
+SITE_CHECK_TOOLS=/tmp/site-check node web/scripts/check-site.ts /tmp/site-shots
+```
+
+For each view it keeps a full-page screenshot (outside the repository) and reports the console
+(our code logs nothing), every answer of 400 or more with its URL (only two are expected: a `503`
+from `/api/...` before deployment and the `404` of `/measurement/results.json` before publication;
+a missing script or font is reported), any failed request or request to another origin,
+horizontal overflow, axe (WCAG 2.1 A and AA, best practices: contrast, names, landmarks, headings),
+a layout shift over 0.1, and, at 1440 px, every tab stop (each element marked as it is reached,
+until focus leaves the page or comes back) without a focus ring or a name. Exit code 1 if
+anything is found.
+
+The pages it opens: `/`, `/proofs`, `/skills`, `/skills/video-cut` (verified),
+`/skills/trapped-demo` (flagged), an unknown skill, `/agents`, `/agents/dca-1` (Smart DCA+),
+`/agents/order-1` (a threshold order with a swap waiting for the owner), `/agents/sentinel-1`
+(the Sentinel), an agent without `?owner=`, `/templates`, `/data-seller`, `/inference`,
+`/trapped`, `/measurement`, an unknown path; each with `?demo=1` (owner `0.0.7019100`), then the
+same pages live, before anything is deployed. By hand, also: the theme button (system, light,
+dark), a copy button, the owner form with a wrong id, "Try it", and the skip link.
+
+In demo mode the example times are moved to the moment the page opens, so they read "2 min ago".
+
 ## Settings (build time, none is a secret)
 
 `VITE_API_BASE_URL` (same origin by default), `VITE_ATTACKER_URL` (`/attacker/`),

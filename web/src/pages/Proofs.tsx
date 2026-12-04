@@ -22,10 +22,12 @@ export function ProofsPage() {
   const polled = usePolled(() => api.machines(), "proofs");
   return (
     <div>
+      {polled.data === null ? <PageTitle>Machines verified on Hedera</PageTitle> : null}
       <Gate polled={polled} what="the machines">
         {(data) => <ProofsView data={data} />}
       </Gate>
-      {polled.data === null ? <VerifySteps data={null} /> : null}
+      {/* Shown once the first answer is in, so that it does not jump down under the notice. */}
+      {polled.data === null && polled.latest !== null ? <VerifySteps data={null} /> : null}
     </div>
   );
 }

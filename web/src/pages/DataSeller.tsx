@@ -33,16 +33,7 @@ export function DataSellerPage() {
         </Gate>
       </Section>
 
-      {ledger.data === null && ledger.latest?.kind === "not-found" ? (
-        <Section title="Its books">
-          <p className="text-muted">It has not written its books on Hedera yet: its sales, costs and prices appear here from its first line.</p>
-        </Section>
-      ) : (
-        <Gate polled={ledger} what="its books">
-          {(data) => <SellerBooks ledger={data} />}
-        </Gate>
-      )}
-
+      {/* Before the books, which arrive last: nothing static sits under them to jump down. */}
       <Section title="How another agent buys a snapshot">
         <ul className="max-w-[70ch] list-disc space-y-2 pl-5">
           <li>
@@ -53,6 +44,16 @@ export function DataSellerPage() {
           <li>A price that is stale or missing is said so, never invented; nothing is charged when every fact is missing.</li>
         </ul>
       </Section>
+
+      {ledger.data === null && ledger.latest?.kind === "not-found" ? (
+        <Section title="Its books">
+          <p className="text-muted">It has not written its books on Hedera yet: its sales, costs and prices appear here from its first line.</p>
+        </Section>
+      ) : (
+        <Gate polled={ledger} what="its books">
+          {(data) => <SellerBooks ledger={data} />}
+        </Gate>
+      )}
     </div>
   );
 }

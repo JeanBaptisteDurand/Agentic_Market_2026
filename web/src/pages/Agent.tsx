@@ -28,21 +28,45 @@ export function AgentPage({ name, owner }: { name: string; owner: string | null 
   if (!validOwner) {
     return (
       <div>
-        <PageTitle>{name}</PageTitle>
+        <PageTitle>
+          <span className="font-mono">{name}</span>
+        </PageTitle>
         <Unavailable result={{ kind: "failed", message: "This page needs the owner's account: add ?owner=0.0.1234 to its address, or open it from the agents page." }} what="this agent" />
       </div>
     );
   }
   return (
-    <Gate polled={polled} what="this agent">
-      {(detail) => <AgentView detail={detail} />}
-    </Gate>
+    <>
+      {polled.data === null ? (
+        <PageTitle>
+          <span className="font-mono">{name}</span>
+        </PageTitle>
+      ) : null}
+      <Gate polled={polled} what="this agent">
+        {(detail) => <AgentView detail={detail} />}
+      </Gate>
+    </>
   );
 }
 
 export function AgentView({ detail: a }: { detail: AgentDetail }) {
   const rulesMatch = a.rulesHash !== null && a.policyHash != null ? a.rulesHash === a.policyHash : null;
   const isSentinel = a.vault === null && a.watching !== undefined;
+  // A spend waiting for the owner comes first: it is what the owner (and a judge) must see.
+  const waiting = a.approvals.some((x) => (x.status ?? "pending") === "pending");
+  const approvals =
+    a.approvals.length > 0 ? (
+      <Section title={waiting ? "Waiting for the owner's approval" : "Large spends and the owner's approval"} aside="the vault keeps the exact terms">
+        <ul className="m-0 list-none space-y-3 p-0">
+          {a.approvals.map((x) => (
+            <li key={x.id}>
+              <ApprovalText row={x} />
+            </li>
+          ))}
+        </ul>
+        <p className="mt-3 text-sm text-muted">Only the owner can approve, from Claude Code, within 1 hour of the request; the agent then has 30 minutes to make exactly that spend.</p>
+      </Section>
+    ) : null;
   return (
     <div>
       <PageTitle
@@ -100,9 +124,10 @@ export function AgentView({ detail: a }: { detail: AgentDetail }) {
         </div>
       ) : null}
 
-      <div className="mt-10 grid gap-x-12 gap-y-2 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+      <div className="mt-10 grid gap-x-12 gap-y-12 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         <div className="min-w-0">
-          <Section title="Today's spend against its caps" aside={a.vault ? "the vault's rolling 24 h" : null}>
+          {waiting ? approvals : null}
+          <Section title={a.vault === null ? "What it spends" : "Today's spend against its caps"} aside={a.vault ? "the vault's rolling 24 h" : null}>
             {a.vault === null ? (
               <div className="space-y-2">
                 <p>It spends nothing: it has no vault, no allowance and buys no AI decision.</p>
@@ -182,7 +207,7 @@ export function AgentView({ detail: a }: { detail: AgentDetail }) {
               ))}
             </ol>
             {a.journal.length === 0 ? <p className="text-muted">The journal is empty.</p> : null}
-            <p className="mt-3 text-sm text-muted">The 20 newest entries. A reason is written by the agent's AI from market data, filtered before it is stored and again here, and shown for reading only.</p>
+            <p className="mt-3 text-sm text-muted">The 20 newest entries. A reason comes from the agent (from its AI and market data, when it has an AI), is filtered before it is stored and again here, and is shown for reading only.</p>
           </Section>
 
           {a.refusals.length > 0 ? (
@@ -201,22 +226,23 @@ export function AgentView({ detail: a }: { detail: AgentDetail }) {
             </Section>
           ) : null}
 
-          {a.approvals.length > 0 ? (
-            <Section title="Large spends and the owner's approval" aside="the vault keeps the exact terms">
-              <ul className="m-0 list-none space-y-3 p-0">
-                {a.approvals.map((x) => (
-                  <li key={x.id}>
-                    <ApprovalText row={x} />
-                  </li>
-                ))}
-              </ul>
-              <p className="mt-3 text-sm text-muted">Only the owner can approve, from Claude Code, within 1 hour of the request; the agent then has 30 minutes to make exactly that spend.</p>
-            </Section>
-          ) : null}
+          {waiting ? null : approvals}
         </div>
 
         <aside className="min-w-0">
           <Section title="Its rules">
+            {a.reference ? (
+              <p className="tabular mb-3 text-[0.95rem]">
+                Reference <span className="font-semibold">{a.reference.price} USD</span> {a.reference.source === "born" ? "at its start" : "when it was set"}; buys at{" "}
+                <span className="font-semibold">{a.reference.triggerPrice} USD</span> or under.{" "}
+                <span className="text-sm text-muted">
+                  <When iso={a.reference.at} relativeOnly />
+                </span>{" "}
+                <HashscanLink href={a.reference.link} className="text-sm">
+                  on HashScan
+                </HashscanLink>
+              </p>
+            ) : null}
             {isSentinel ? (
               <div className="space-y-2 text-[0.95rem]">
                 <p>A Sentinel has no vault and no budget. It can only pause the vaults of the agents it watches; it never resumes, stops, spends or changes their rules. Only the owner resumes them.</p>
@@ -359,6 +385,17 @@ export function ApprovalText({ row: x }: { row: ApprovalRow }) {
   );
 }
 
+/** An account as its `0.0.x` id (linked) when the address is a long-zero one, else the short address with a copy button. */
+function AddressRef({ address }: { address: string }) {
+  let id: string | null = null;
+  try {
+    id = fromLongZeroAddress(address);
+  } catch {
+    id = null;
+  }
+  return id ? <Id value={id} href={hashscanAccountUrl(id)} /> : <Hash value={address} copy />;
+}
+
 function AgentNames({ names, owner }: { names: readonly string[]; owner: string }) {
   return (
     <>
@@ -378,24 +415,25 @@ const TOKEN_SHORT_NAMES: Record<string, string> = { "0.0.5449": "USDC (SaucerSwa
 
 function RulesView({ rules }: { rules: VaultRules }) {
   return (
-    <div className="space-y-3 text-[0.95rem]">
+    <div className="space-y-3 text-[0.95rem] [overflow-wrap:anywhere]">
       <ul className="m-0 list-none space-y-1 p-0">
         {rules.tokens.map((t) => {
           const id = fromLongZeroAddress(t.token) ?? t.token;
           return (
             <li key={t.token} className="tabular">
               <span className="font-semibold">{TOKEN_NAMES[id] ?? id}</span>: at most {units(t.dailyCap, id === "0.0.15058" ? 8 : 6)} a day, {units(t.maxPerOp, id === "0.0.15058" ? 8 : 6)} per operation
+              {t.softLimit ? <>; above {units(t.softLimit, id === "0.0.15058" ? 8 : 6)}, only once the owner approves that exact spend</> : null}
             </li>
           );
         })}
       </ul>
-      <p className="tabular">Top-up for AI decisions: at most {units(rules.topUpDailyCap)} USDC a day.</p>
+      <p className="tabular">{rules.topUpDailyCap === 0 ? "No top-up: it buys no AI decision." : <>Top-up for AI decisions: at most {units(rules.topUpDailyCap)} USDC a day.</>}</p>
       <p>{rules.recipients.length === 0 ? "May pay no one." : <>May pay only: {rules.recipients.map(addressName).join(", ")}.</>}</p>
       <p>{rules.swapRoutes.length === 0 ? "May not swap." : <>May swap only: {rules.swapRoutes.map(routeText).join("; ")}.</>}</p>
       <p>
         Ends <When iso={new Date(rules.endsAt * 1000).toISOString()} />.
       </p>
-      <p>{rules.guardian === "0x0000000000000000000000000000000000000000" ? "No Sentinel can pause it." : <>Its Sentinel <span className="font-mono">{rules.guardian}</span> can pause it, and do nothing else.</>}</p>
+      <p>{rules.guardian === "0x0000000000000000000000000000000000000000" ? "No Sentinel can pause it." : <>Its Sentinel <AddressRef address={rules.guardian} /> can pause it, and do nothing else.</>}</p>
     </div>
   );
 }
