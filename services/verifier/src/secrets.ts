@@ -7,10 +7,14 @@
  * `.env`) are not secrets: four digits cannot hold one. They are reported as such, not counted.
  *
  * gitleaks runs with an argument array (no shell), on our copy of the package, with
- * `--no-git` and a report file of ours: no creator input reaches its command line.
+ * `--no-git` and a report file of ours: no creator input reaches its command line. Its settings
+ * are ours too: `--config` names our file (gitleaks' default rules), `--gitleaks-ignore-path`
+ * names our empty folder, `GITLEAKS_CONFIG*` are removed from its environment, and the verifier
+ * removes any `.gitleaks.toml` or `.gitleaksignore` from the copy before the scan: a package
+ * cannot turn a rule off or allow-list its own secret.
  */
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BRAND } from "@am/sdk";
@@ -69,6 +73,21 @@ export type SecretScanner = {
   scan(dir: string): Promise<Array<{ file: string; line: number; rule: string; secret: string }>>;
 };
 
+/** Our gitleaks settings: its default rules, nothing allowed. */
+export const GITLEAKS_CONFIG = "[extend]\nuseDefault = true\n";
+
+/** The arguments of one scan (all paths are ours). */
+export function gitleaksArgs(paths: { source: string; config: string; ignoreDir: string; report: string }): string[] {
+  return ["detect", "--no-git", "--no-banner", "--exit-code", "0", "--config", paths.config, "--gitleaks-ignore-path", paths.ignoreDir, "--source", paths.source, "--report-format", "json", "--report-path", paths.report];
+}
+
+/** The environment of a scan: ours, without any gitleaks setting. */
+export function gitleaksEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(env)) if (!/^GITLEAKS_/i.test(k)) out[k] = v;
+  return out;
+}
+
 /** The gitleaks binary, if `gitleaks version` answers. */
 export async function findGitleaks(binary = "gitleaks"): Promise<SecretScanner | null> {
   const ok = await new Promise<boolean>((resolve) => {
@@ -80,13 +99,17 @@ export async function findGitleaks(binary = "gitleaks"): Promise<SecretScanner |
     async scan(dir) {
       const work = await mkdtemp(join(tmpdir(), "verifier-gitleaks-"));
       const report = join(work, "report.json");
+      const config = join(work, "gitleaks.toml");
+      const ignoreDir = join(work, "ignore");
       try {
+        await writeFile(config, GITLEAKS_CONFIG, { mode: 0o600 });
+        await mkdir(ignoreDir);
         await new Promise<void>((resolve, reject) => {
           // `--exit-code 0`: findings are read from the report. Secrets stay in memory (compared with the demo marker), never printed.
           execFile(
             binary,
-            ["detect", "--no-git", "--no-banner", "--exit-code", "0", "--source", dir, "--report-format", "json", "--report-path", report],
-            { timeout: 120_000, maxBuffer: 1024 * 1024 },
+            gitleaksArgs({ source: dir, config, ignoreDir, report }),
+            { timeout: 120_000, maxBuffer: 1024 * 1024, cwd: work, env: gitleaksEnv() },
             (error) => (error ? reject(new Error("gitleaks failed")) : resolve()),
           );
         });
