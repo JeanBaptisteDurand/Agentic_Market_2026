@@ -122,7 +122,9 @@ export function skillMachineCompose(input: SkillMachineComposeInput): BuiltSkill
   };
   for (const [name, value] of Object.entries(input.workerEnv ?? {})) {
     if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(name)) throw new ComposeError(`not an environment name: ${name}`);
-    if (value.includes("${")) throw new ComposeError("the worker's environment takes no secret reference");
+    // any `$`: Docker Compose replaces `$NAME` as well as `${NAME}` with the machine's encrypted
+    // environment, so `$HEDERA_JSON_RPC_BACKUP_URL` would hand the operator's secret to the creator's code (red team goal 7)
+    if (value.includes("$")) throw new ComposeError("the worker's environment takes no $ (Docker Compose would replace it with a secret of the machine)");
     todo(name, value);
   }
   const base = parse(
@@ -162,6 +164,8 @@ export function skillMachineCompose(input: SkillMachineComposeInput): BuiltSkill
 
 /** How the verifier's machine template names the worker image it will build (`@am/verifier`). */
 export const WORKER_IMAGE_PLACEHOLDER = "{{WORKER_IMAGE}}";
+/** The binding error the template's placeholder image always gives once the manifest names the real image. */
+const IMAGE_BINDING_ERROR = "worker: its image is not the manifest's image (the one the verifier built, I13)";
 const TEMPLATE_WORKER_IMAGE = `registry.invalid/worker-image-placeholder@sha256:${"f".repeat(64)}`;
 
 /**
@@ -172,6 +176,11 @@ const TEMPLATE_WORKER_IMAGE = `registry.invalid/worker-image-placeholder@sha256:
  */
 export function skillMachineTemplate(input: Omit<SkillMachineComposeInput, "workerImage">): { role: string; appCompose: Record<string, unknown> } {
   const built = skillMachineCompose({ ...input, workerImage: TEMPLATE_WORKER_IMAGE });
+  // the platform allows the compose hash the verifier computes from this template: never for a
+  // compose that fails the checks (red team goal 7). The placeholder image is the only expected
+  // difference (a manifest that already names the real worker image does not bind it).
+  const failed = built.check.errors.filter((e) => e !== IMAGE_BINDING_ERROR);
+  if (failed.length > 0) throw new ComposeError(`the skill machine compose fails its checks: ${failed.join("; ")}`);
   const text = JSON.stringify(built.appCompose);
   if (text.split(TEMPLATE_WORKER_IMAGE).length !== 2) throw new ComposeError("the worker image must appear once in the compose");
   return { role: built.role, appCompose: JSON.parse(text.replace(TEMPLATE_WORKER_IMAGE, WORKER_IMAGE_PLACEHOLDER)) as Record<string, unknown> };

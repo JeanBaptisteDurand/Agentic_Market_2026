@@ -220,16 +220,18 @@ describe("I15: every spending tool refuses when the dialog does not confirm", ()
 });
 
 describe("orders: pause, resume, stop", () => {
-  it("pause and resume call the vault and write the order, with no dialog", async () => {
+  it("pause calls the vault and writes the order with no dialog; resume asks first (it lets the agent spend again)", async () => {
     const f = fakeFleet();
     const { tools, out } = await launched(f);
     const asked = f.confirmRequests.length;
     const paused = await tools.call("fleet_pause", { agent: "dca-1" });
     expect(paused).toMatchObject({ ok: true, agent: "dca-1", state: "paused", message: "Paused · HCS ✓ · vault ✓" });
     expect(f.vaults.get(VAULT)!.paused).toBe(true);
+    expect(f.confirmRequests.length).toBe(asked);
     const resumed = await tools.call("fleet_resume", { agent: "dca-1" });
     expect(resumed).toMatchObject({ ok: true, state: "running" });
-    expect(f.confirmRequests.length).toBe(asked);
+    expect(f.confirmRequests.length).toBe(asked + 1);
+    expect(f.confirmRequests.at(-1)!.requiredField).toEqual({ kind: "checkbox", name: "confirm", title: "I confirm: resume dca-1" });
     expect(orders(f, out.agent.ordersTopic).map((o) => o.type)).toEqual(["set-rules", "pause", "resume"]);
   });
 

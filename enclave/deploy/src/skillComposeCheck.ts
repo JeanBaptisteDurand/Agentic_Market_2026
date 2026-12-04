@@ -32,8 +32,8 @@ export const WORKER_CAPS = ["KILL", "SETGID", "SETUID"] as const;
  */
 export const GATE_VOLUMES = ["/var/run/dstack.sock:/var/run/dstack.sock", "jobs-in:/in:nocopy", "jobs-out:/out:ro,nocopy", "jobs-ctl:/ctl:ro,nocopy"] as const;
 export const WORKER_VOLUMES = ["jobs-in:/in:ro,nocopy", "jobs-out:/out:nocopy", "jobs-ctl:/ctl:nocopy"] as const;
-/** A compose size (`96m`, `512k`). */
-export const COMPOSE_SIZE = /^\d{1,5}[km]$/;
+/** A compose size (`96m`, `512k`), never zero: Docker's `mem_limit` and tmpfs's `size` read 0 as no limit. */
+export const COMPOSE_SIZE = /^[1-9]\d{0,4}[km]$/;
 const SIZE = COMPOSE_SIZE;
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -72,7 +72,8 @@ function checkWorkerEnv(env: unknown, errors: string[]): void {
   }
   for (const [key, value] of Object.entries(env)) {
     if (!WORKER_ENV_KEYS.has(key)) errors.push(`worker: environment ${key} is not allowed (only ${[...WORKER_ENV_KEYS].join(", ")})`);
-    if (typeof value !== "string" || value.includes("${")) errors.push("worker: no secret in its environment");
+    // any `$`: Docker Compose interpolates `$NAME` as well as `${NAME}` (red team goal 7)
+    if (typeof value !== "string" || value.includes("$")) errors.push("worker: no secret in its environment (no $ at all)");
   }
   const timeout = env["SKILL_WORKER_TIMEOUT_MS"];
   if (timeout !== undefined && !(typeof timeout === "string" && /^\d{4,6}$/.test(timeout) && Number(timeout) >= 1_000 && Number(timeout) <= 600_000)) {
@@ -123,7 +124,7 @@ export function checkSkillCompose(text: string): { ok: boolean; errors: string[]
     if (worker["init"] !== true) errors.push("worker: init must be true (Docker's init as PID 1)");
     if (worker["restart"] !== undefined && worker["restart"] !== "unless-stopped") errors.push("worker: restart must be unless-stopped");
     const tmpfs = worker["tmpfs"];
-    if (tmpfs !== undefined && !(Array.isArray(tmpfs) && tmpfs.length === 1 && typeof tmpfs[0] === "string" && /^\/tmp:size=\d{1,5}[km]$/.test(tmpfs[0]))) errors.push("worker: tmpfs may only be /tmp with a size");
+    if (tmpfs !== undefined && !(Array.isArray(tmpfs) && tmpfs.length === 1 && typeof tmpfs[0] === "string" && /^\/tmp:size=[1-9]\d{0,4}[km]$/.test(tmpfs[0]))) errors.push("worker: tmpfs may only be /tmp with a size");
     if (!sameJson(worker["cap_drop"], ["ALL"])) errors.push("worker: cap_drop must be exactly ALL");
     const added = worker["cap_add"];
     if (!Array.isArray(added) || [...added].sort().join(",") !== WORKER_CAPS.join(",")) errors.push(`worker: cap_add must be exactly ${WORKER_CAPS.join(", ")} (the supervisor's)`);
@@ -150,7 +151,7 @@ export function checkSkillCompose(text: string): { ok: boolean; errors: string[]
   const tmpfsVolume = (name: string, uid: number) => {
     const v = isObject(volumes) ? volumes[name] : undefined;
     const opts = isObject(v) && isObject(v["driver_opts"]) ? v["driver_opts"] : null;
-    const exact = new RegExp(`^size=\\d{1,5}[km],uid=${uid},gid=${uid},mode=0755$`);
+    const exact = new RegExp(`^size=[1-9]\\d{0,4}[km],uid=${uid},gid=${uid},mode=0755$`);
     const ok = isObject(v) && Object.keys(v).sort().join(",") === "driver,driver_opts" && v["driver"] === "local" && opts !== null
       && Object.keys(opts).sort().join(",") === "device,o,type" && opts["type"] === "tmpfs" && opts["device"] === "tmpfs" && typeof opts["o"] === "string" && exact.test(opts["o"]);
     if (!ok) errors.push(`volume ${name}: a local tmpfs owned by ${uid}, mode 0755, nothing else`);

@@ -197,6 +197,7 @@ of `fleet_launch`); it gives up after 2 hours.
 | `not-funded` | 409 | the agent's account has not received its HBAR yet |
 | `wrong-phase` | 409 | e.g. activating an agent that was dropped |
 | `not-admitted` | 503 | the host is not admitted on `EnclaveRegistry` now |
+| `busy` | 503 | more than 4 launches in flight or 20 in the minute (launches are not authenticated, and each reads the chain before it can refuse); `fleet_launch` waits 15 s and tries again, 4 times |
 | `chain-error` | 502 | a Hedera write of the activation failed |
 | `internal` | 500 | anything else (no detail) |
 
@@ -205,8 +206,9 @@ of `fleet_launch`); it gives up after 2 hours.
 - **Orders:** it reads `orders-<agent>` on the mirror node every 5 s and obeys each order once, in
   order, writing an `order-ack`: `set-rules` (accepted only if its hash is the vault's `policyOf()`),
   `pause` / `resume` (the host stops or resumes acting; the vault's own pause is read on chain),
-  `stop`, `test-vault` (a swap of `amount` signed by the agent key **without** the host's rule check:
-  the vault refuses it on chain, and the journal gets a `refusal` with `test: true`), `test-sentinel`
+  `stop`, `test-vault` (a swap of `amount` signed by the agent key **without** the host's rule check,
+  with a minimum output no pool can pay: the vault refuses it on chain, and the journal gets a
+  `refusal` with `test: true`; it can never fill), `test-sentinel`
   (a fake reading marked TEST for a Sentinel; the pause it triggers is real).
 - **Turns** (one recipe per template, `recipes/`): before every action it reads the vault's
   `agent()`, `paused()`, `killed()` and `isStopped()`; a spend also passes the local rule check
@@ -229,7 +231,11 @@ of `fleet_launch`); it gives up after 2 hours.
   heartbeat says "Watching: buys … USDC of HBAR at … USD or under". When the Chainlink price
   is at or under the trigger and the oracles agree, it sends **one** swap of the rules' per-operation
   maximum (the order's amount) on the allowed route that gives more WHBAR, minimum output = the
-  quote − 1 % (its slippage bound); the pool is never compared with the oracles. Any swap sent (made,
+  quote − 1 % (its slippage bound); the pool is never compared with the oracles, only with itself:
+  V1 against V2, and the chosen venue against its own quotes of the order's amount read at the
+  earlier checks (more than 15 % away, `maxPoolDriftBps`: nothing this check, "the pool moved"). Smart
+  DCA+ does the same with its earlier turns' quotes; the quotes of the current turn are never part of
+  their own reference. Any swap sent (made,
   refused by the vault, or of unknown fate) closes the order and stops the agent (`decision` `stop`,
   "Order filled once: closed."); so does its end date (the vault's `endsAt`). Turns of one agent never
   overlap, and the order is marked as firing before the first await of the send. While the vault is
@@ -239,6 +245,9 @@ of `fleet_launch`); it gives up after 2 hours.
   between its check and the approved swap, it sends nothing and keeps the approval for after the
   resume (the vault's 30 minutes). A request whose id is not in the receipt is read back from the
   vault (`pendingRequestOf`, this agent's, unused, same amount); if it cannot be, the order closes.
+- **The Sentinel's acceptance:** a Sentinel that is the guardian of none of its watched vaults 2 h
+  after its birth stops (an `error` line, then `stop`) and frees its slot, as an agent its vault
+  never registered.
 - **`born`** carries `ordersTopic` (the agent's `orders-<agent>`), so readers need not guess it.
 - **Ledger:** an `hbar-fee` line per EVM transaction of the agent (registration, swaps, top-ups,
   refused ones too) and a `usdc-cost` line per AI decision bought (with the gateway's receipt hash;

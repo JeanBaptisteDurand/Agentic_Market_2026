@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { envName, resolveConfig } from "../src/config.ts";
 import { commandRunner } from "../src/init/exec.ts";
 import { runInit, type InitDeps } from "../src/init/index.ts";
+import { CLI_ENTRY } from "../src/init/mcpCommand.ts";
 import { modeOf } from "../src/secureFile.ts";
 import { loadWalletSecret, walletPath } from "../src/wallets.ts";
 import { tempDir } from "./helpers.ts";
@@ -97,7 +98,7 @@ describe("init", () => {
     const oc = await readJson(join(s.openCodeDir, "opencode.json"));
     expect(oc.provider[BRAND.name]).toMatchObject({ npm: "@ai-sdk/openai-compatible", options: { baseURL: "http://127.0.0.1:8402/v1" } });
     expect(oc.provider[BRAND.name].models["deepseek/deepseek-v4.1-flash-1017"]).toEqual({ name: "DeepSeek V4.1 Flash" });
-    expect(oc.mcp[BRAND.name]).toMatchObject({ type: "local", command: ["npx", "--yes", BRAND.name, "mcp"], enabled: true });
+    expect(oc.mcp[BRAND.name]).toMatchObject({ type: "local", command: [process.execPath, CLI_ENTRY, "mcp"], enabled: true });
     expect(oc.providers).toBeUndefined();
     expect(oc.mcp.servers).toBeUndefined();
 
@@ -140,7 +141,7 @@ describe("init", () => {
     expect(oc.theme).toBe("dark");
     expect(oc.mcp.servers.github).toEqual(existing.mcp.servers.github);
     expect(oc.providers[BRAND.name]).toMatchObject({ package: "@opencode/ai/providers/openai-compatible", settings: { baseURL: "http://127.0.0.1:8402/v1" }, env: [] });
-    expect(oc.mcp.servers[BRAND.name]).toMatchObject({ type: "local", command: ["npx", "--yes", BRAND.name, "mcp"] });
+    expect(oc.mcp.servers[BRAND.name]).toMatchObject({ type: "local", command: [process.execPath, CLI_ENTRY, "mcp"] });
     expect(oc.provider).toBeUndefined();
     const backups = (await readdir(s.openCodeDir)).filter((f) => f.includes("backup"));
     expect(backups).toHaveLength(1);

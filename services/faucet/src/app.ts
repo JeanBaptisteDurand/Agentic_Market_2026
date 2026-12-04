@@ -15,7 +15,7 @@
 import { formatHbar, formatUsdc } from "@am/sdk";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { limitKeyOf, socketAddress, type ClientAddress } from "./clientKey.ts";
+import { limitKeyOf, networkKeyOf, socketAddress, type ClientAddress } from "./clientKey.ts";
 import type { FaucetStore } from "./store.ts";
 import { TransferError, type FaucetTransfer } from "./transfer.ts";
 
@@ -30,6 +30,8 @@ export type FaucetOptions = {
   dailyUsdc: bigint;
   /** One grant per client, device and address in this window. */
   windowMs: number;
+  /** Grants per network (an IPv4 /24, an IPv6 /48) in the same window (red team F1). */
+  perNetwork: number;
 };
 
 export const DEFAULT_FAUCET_OPTIONS: FaucetOptions = {
@@ -38,6 +40,7 @@ export const DEFAULT_FAUCET_OPTIONS: FaucetOptions = {
   dailyGrants: 40,
   dailyUsdc: 20_000_000n,
   windowMs: DAY_MS,
+  perNetwork: 3,
 };
 
 export type FaucetAppDeps = {
@@ -105,7 +108,9 @@ export function createFaucetApp(deps: FaucetAppDeps): Hono {
     if (deviceRaw !== undefined && (typeof deviceRaw !== "string" || !DEVICE.test(deviceRaw))) return c.json({ error: "device must be 8 to 64 letters, digits, - or _" }, 400);
     if (deps.transfer === null) return c.json({ error: "the demo credit is not configured on this server" }, 503);
     const transfer = deps.transfer;
-    const client = limitKeyOf(clientAddress(c));
+    const remote = clientAddress(c);
+    const client = limitKeyOf(remote);
+    const network = networkKeyOf(remote);
 
     return lock(async () => {
       const t = now();
@@ -117,6 +122,14 @@ export function createFaucetApp(deps: FaucetAppDeps): Hono {
         c.header("Retry-After", String(Math.max(1, retry)));
         return c.json({ error: "the demo credit was already given to this device, address or network in the last 24 h" }, 429);
       }
+      // one /48 (or /24) holds many clients: a few grants per network and window (red team F1)
+      const networkKey = await deps.store.hashKey("network", network);
+      const networkGrants = (limits.networks?.[networkKey] ?? []).filter((at) => t - at < options.windowMs);
+      if (networkGrants.length >= options.perNetwork) {
+        const retry = Math.ceil((Math.min(...networkGrants) + options.windowMs - t) / 1000);
+        c.header("Retry-After", String(Math.max(1, retry)));
+        return c.json({ error: "the demo credit was already given to several clients of this network in the last 24 h" }, 429);
+      }
       const day = utcDay(t);
       const today = limits.days[day] ?? { grants: 0, usdc: "0" };
       if (today.grants + 1 > options.dailyGrants || BigInt(today.usdc) + options.usdc > options.dailyUsdc) {
@@ -126,6 +139,7 @@ export function createFaucetApp(deps: FaucetAppDeps): Hono {
 
       // Reserve before sending: a crash or an unknown outcome never gives a second grant.
       for (const k of keys) limits.last[k] = t;
+      limits.networks = { ...limits.networks, [networkKey]: [...networkGrants, t] };
       limits.days[day] = { grants: today.grants + 1, usdc: (BigInt(today.usdc) + options.usdc).toString() };
       await deps.store.saveLimits(t, options.windowMs);
 
@@ -135,6 +149,7 @@ export function createFaucetApp(deps: FaucetAppDeps): Hono {
       } catch (error) {
         if (error instanceof TransferError && error.sent === "no") {
           for (const k of keys) delete limits.last[k];
+          limits.networks = { ...limits.networks, [networkKey]: networkGrants };
           limits.days[day] = today;
           await deps.store.saveLimits(t, options.windowMs);
           return c.json({ error: "the transfer did not go through; nothing was sent, try again later" }, 502);

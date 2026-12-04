@@ -439,6 +439,23 @@ describe("skill_run", () => {
     expect(t.gate.log.requests).toEqual([]);
     await t.session.close();
   });
+
+  it("R4-2 (red team): salts every sealed request, so the requestHash a vote publishes cannot confirm a guess of the files", async () => {
+    const t = await installed();
+    for (let i = 0; i < 2; i++) expect((await call(t.session.client, "skill_run", { id: "video-cut", files: [t.clip], instruction: "same" })).structured.ok).toBe(true);
+    const [a, b] = t.gate.log.sealedCalls;
+    // the same files and words twice: the bodies are equal, the sealed requests are not
+    expect(a?.body).toEqual(b?.body);
+    expect(a?.headers["x-request-salt"]).toMatch(/^0x[0-9a-f]{64}$/);
+    expect(a?.headers["x-request-salt"]).not.toBe(b?.headers["x-request-salt"]);
+    const hashes = (await t.receipts.all()).map((r) => r.receipt.requestHash);
+    expect(hashes).toHaveLength(2);
+    expect(hashes[0]).not.toBe(hashes[1]);
+    // what a guesser could hash (the request without our salt) is not what the receipt holds
+    const guess = createHash("sha256").update(JSON.stringify({ v: 1, method: "POST", path: "/run", headers: {}, body: a?.body })).digest("hex");
+    expect(hashes).not.toContain(`0x${guess}`);
+    await t.session.close();
+  });
 });
 
 describe("skill_run: every declared input by name, and the wait", () => {

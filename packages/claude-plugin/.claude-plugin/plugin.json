@@ -16,8 +16,8 @@
   },
   "mcpServers": {
     "sealcell": {
-      "command": "npx",
-      "args": ["--yes", "sealcell", "mcp"]
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/mcp/start.mjs"]
     }
   },
   "userConfig": {

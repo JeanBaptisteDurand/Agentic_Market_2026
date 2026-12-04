@@ -156,6 +156,8 @@ export function fakeHedera(options: { rules?: VaultRules; chainlinkUsd?: bigint;
   const chainlink = { price: options.chainlinkUsd ?? 5_036_552n, count: 2400 };
   let supraPrice = options.supraUsd18 ?? 50_500_000_000_000_000n;
   let mirrorDown = false;
+  /** The two pools: WHBAR base units out per 1 USDC (1e6 base units) in, on V2 and V1 (test S9). */
+  const poolRates = { v2: 42_380_807n, v1: 39_469_369n };
   /** Vault functions whose receipts come back without logs (a receipt read that lost them). */
   const logsDropped = new Set<string>();
 
@@ -242,11 +244,11 @@ export function fakeHedera(options: { rules?: VaultRules; chainlinkUsd?: bigint;
       [DEPLOYMENTS.supraPush]: { abi: SUPRA_PUSH_ABI as never, functions: { getSvalue: () => [1n, 18n, BigInt(clock - 600) * 1000n, supraPrice] } },
       [DEPLOYMENTS.quoterV2]: {
         abi: SAUCERSWAP_QUOTER_V2_ABI as never,
-        functions: { quoteExactInput: (_path: string, amountIn: bigint) => [(amountIn * 42_380_807n) / 1_000_000n, [], [], 0n] },
+        functions: { quoteExactInput: (_path: string, amountIn: bigint) => [(amountIn * poolRates.v2) / 1_000_000n, [], [], 0n] },
       },
       [DEPLOYMENTS.routerV1]: {
         abi: SAUCERSWAP_ROUTER_V1_ABI as never,
-        functions: { getAmountsOut: (amountIn: bigint) => [amountIn, (amountIn * 39_469_369n) / 1_000_000n] },
+        functions: { getAmountsOut: (amountIn: bigint) => [amountIn, (amountIn * poolRates.v1) / 1_000_000n] },
       },
     };
     for (const address of vaults.keys()) all[address] = vaultContract(address) as never;
@@ -355,7 +357,7 @@ export function fakeHedera(options: { rules?: VaultRules; chainlinkUsd?: bigint;
         if (!r) return { revert: "AgentVault: above the soft limit without the owner's approval", logs: [] };
         r.executed = true;
       }
-      const amountOut = venue === 0 ? (amountIn * 42_380_807n) / 1_000_000n : (amountIn * 39_469_369n) / 1_000_000n;
+      const amountOut = venue === 0 ? (amountIn * poolRates.v2) / 1_000_000n : (amountIn * poolRates.v1) / 1_000_000n;
       if (amountOut < minOut) return { revert: "Too little received", logs: [] };
       const topics = encodeEventTopics({ abi: AGENT_VAULT_ABI, eventName: "Swapped", args: { agent: from, tokenIn, tokenOut: WHBAR_ADDRESS } });
       const data = encodeAbiParameters([{ type: "uint8" }, { type: "uint256" }, { type: "uint256" }, { type: "uint256" }], [venue, amountIn, minOut, amountOut]);
@@ -449,6 +451,11 @@ export function fakeHedera(options: { rules?: VaultRules; chainlinkUsd?: bigint;
     },
     /** The owner sends HBAR to an EVM address: a hollow account appears. */
     fund: (address: string, tinybars: bigint, accountId: string) => accounts.set(lower(address), { accountId, balanceTinybars: tinybars }),
+    /** Moves the two pools (WHBAR base units per 1 USDC in): a quote and a swap both follow. */
+    setPoolRates: (v2: bigint, v1: bigint) => {
+      poolRates.v2 = v2;
+      poolRates.v1 = v1;
+    },
     setSupra: (price18: bigint) => {
       supraPrice = price18;
     },

@@ -27,10 +27,9 @@ export type OpenCodeEntries = {
   bridgeBaseUrl: string;
   /** Extra environment for the MCP server (the config folder, when it is not the default one). */
   mcpEnvironment: Record<string, string>;
+  /** The MCP server command (`mcpCommand.ts`): this CLI by absolute paths, never an npm name we do not own. */
+  mcpCommand: string[];
 };
-
-/** The MCP server command; `--yes` so that npx never waits on a question in a stdio server. */
-export const MCP_COMMAND = ["npx", "--yes", BRAND.name, "mcp"];
 
 const models = () => Object.fromEntries(soldModels().map((m) => [m.id, { name: m.name }]));
 
@@ -43,8 +42,8 @@ export function providerEntry(format: OpenCodeFormat, entries: OpenCodeEntries):
 }
 
 export function mcpEntry(format: OpenCodeFormat, entries: OpenCodeEntries): Record<string, unknown> {
-  if (format === "2.x") return { type: "local", command: [...MCP_COMMAND], environment: { ...entries.mcpEnvironment } };
-  return { type: "local", command: [...MCP_COMMAND], enabled: true, environment: { ...entries.mcpEnvironment } };
+  if (format === "2.x") return { type: "local", command: [...entries.mcpCommand], environment: { ...entries.mcpEnvironment } };
+  return { type: "local", command: [...entries.mcpCommand], enabled: true, environment: { ...entries.mcpEnvironment } };
 }
 
 type Json = Record<string, unknown>;

@@ -8,7 +8,7 @@
     {
       "name": "sealcell",
       "source": "./packages/claude-plugin",
-      "description": "Online agents beside the chat: the pane, the band line, the /sealcell command, the MCP server (npx sealcell mcp) and the skills to plan, launch and manage agents."
+      "description": "Online agents beside the chat: the pane, the band line, the /sealcell command, the MCP server (the sealcell CLI that init configured) and the skills to plan, launch and manage agents."
     }
   ]
 }

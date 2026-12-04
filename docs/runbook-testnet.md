@@ -176,9 +176,13 @@ filled configs are never committed.) A TODO left stops it with the fields named
 The Phala CLI: `deploy-phala.ts` runs `phala` (or `PHALA_BIN`). **Phala Cloud CLI 1.2.9 from npm does
 not start on Node** (`ERR_PACKAGE_PATH_NOT_EXPORTED` on `@noble/curves/ed25519`: it pins
 `@noble/curves` 2.4.0, measured 4/12); 1.2.8 starts and has every flag the wrapper uses. In a
-folder of your own, outside the repository: `npm install phala@1.2.8`, then
+folder of your own, outside the repository, with a clean environment and no install scripts
+(your shell already holds the whole `.env`, and a dependency's install script would run with it):
+`env -i PATH="$PATH" HOME="$HOME" npm install --ignore-scripts --no-audit --no-fund phala@1.2.8`, then
 `export PHALA_BIN=<that folder>/node_modules/.bin/phala` and `"$PHALA_BIN" --version`
-(`v1.2.8+…`). No login needed: the CLI reads `PHALA_CLOUD_API_KEY` from the loaded `.env`. Never pass
+(`v1.2.8+…`; if it does not start without its install scripts, install again without
+`--ignore-scripts`, still under `env -i`: not measured offline). `deploy-phala.ts` starts it with
+its `PHALA_*` settings and what a tool needs only, never the rest of the `.env` (red team goal 8, S8-3). No login needed: the CLI reads `PHALA_CLOUD_API_KEY` from the loaded `.env`. Never pass
 the key as an argument (`phala login <key>` puts it in the shell history and the process list); if you
 must log in, use the device flow (`phala login` with no argument). The wrapper
 always passes `--no-pre-launch-script`: without it Phala Cloud adds its default pre-launch script
@@ -488,8 +492,9 @@ curl -sI https://<site domain>/verify-reports/trapped-demo-1.0.0.json | head -1 
 
 ## 12. The demo owner and the demo agent
 
-On the demo workstation, from the repository root (`npx sealcell …` once the npm package is
-published):
+On the demo workstation, from the repository root (never `npx sealcell …` while the npm name is not
+ours: whoever publishes it first would run on this machine; once it is published, only at an exact
+version, `npx sealcell@x.y.z …`):
 
 ```sh
 export SEALCELL_GATEWAY_URL=<gateway URL> SEALCELL_FLEET_HOST_URL=<fleet host URL> SEALCELL_API_URL=https://<site domain>

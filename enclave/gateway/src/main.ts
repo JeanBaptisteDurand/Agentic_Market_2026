@@ -16,7 +16,7 @@
  */
 import { createServer } from "node:http";
 import { BRAND } from "@am/sdk";
-import { CostMeter, createLogger, createMachineFromEnv, readMachineEnv, scheduleCostLines } from "@am/enclave-kit";
+import { CostMeter, createLogger, createMachineFromEnv, DEFAULT_REQUEST_TIMEOUT_MS, readMachineEnv, scheduleCostLines } from "@am/enclave-kit";
 import { serve } from "@hono/node-server";
 import { ProviderBudget } from "./budget.ts";
 import { CreditBook } from "./credits.ts";
@@ -44,7 +44,7 @@ async function main(): Promise<void> {
         ],
       },
       maxInFlightPerPayer: 20,
-      requestTimeoutMs: 120_000,
+      requestTimeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
       // Long coding sessions: 12 MB AI bodies (the large calls wait in the front door's own pool).
       ...GATEWAY_MACHINE_LIMITS,
     },

@@ -3,7 +3,7 @@ import { hashscanAccountUrl, hashscanTopicUrl } from "@am/sdk";
 import type { SkillDetail } from "@am/api/schemas";
 import { Badge, CodeBlock, CopyButton, ExternalLink, Facts, Freshness, Gate, Hash, HashscanLink, Id, Notice, PageTitle, Section, SplitBar, When } from "../components/ui.tsx";
 import { Seal } from "../components/Seal.tsx";
-import { SITE } from "../config.ts";
+import { SITE, cliCommand } from "../config.ts";
 import { useApi, usePolled } from "../hooks.ts";
 import { plural } from "../lib/format.ts";
 import { FINDING, SKILL_STATUS } from "./Skills.tsx";
@@ -32,7 +32,7 @@ function Match({ ok }: { ok: boolean | null }) {
 
 export function SkillView({ skill: s }: { skill: SkillDetail }) {
   const status = SKILL_STATUS[s.status];
-  const install = `npx ${SITE.cli} skill add ${s.id}`;
+  const install = cliCommand(`skill add ${s.id}`);
   return (
     <div>
       <div className="grid gap-8 md:grid-cols-[minmax(0,1fr)_auto]">

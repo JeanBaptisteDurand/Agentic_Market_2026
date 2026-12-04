@@ -157,6 +157,13 @@ It travels as canonical JSON (sorted keys, no spaces: `signedReceiptToJson`), on
   (`ledgerLineFromReceipt`); for a call served from a credit pack, the line's `txId` is the
   transaction that bought the pack.
 
+**A vote publishes the whole receipt** (`ReceiptVotes.vote` takes it as calldata), so both hashes
+must cover a value the other side cannot know (red team R4-1 and R4-2, `docs/security-review.md`):
+a skill gate adds its own random `salt` (32 bytes, hex) to every answer it charges, so the
+creator's worker cannot grind its outputs until `responseHash` spells bits of the person's files;
+`skill_run` sends a random `x-request-salt` inner header, so nobody can confirm a guess of the
+files sent by hashing it.
+
 ## The birth certificate
 
 | Field | EIP-712 type | Meaning |

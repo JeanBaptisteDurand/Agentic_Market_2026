@@ -17,6 +17,7 @@
  * No confirmation dialog here (I15 is for the fleet only): the caps are the limit. The
  * library's own spend controls are turned off: our hook is the one rule, and it is stricter.
  */
+import { networkText, networkValue } from "./networkText.ts";
 import {
   HEDERA_TESTNET_EXTERNAL,
   checkPayTo,
@@ -144,10 +145,10 @@ export function createX402Payer(options: {
       client.register(X402_NETWORK, new ExactHederaScheme(options.signer));
       client.onBeforePaymentCreation(async ({ selectedRequirements }) => {
         const r: PaymentRequirements = selectedRequirements;
-        if (r.network !== X402_NETWORK) return refuse("wrong-network", `network ${r.network} is not Hedera testnet`);
-        if (r.scheme !== "exact") return refuse("wrong-scheme", `scheme ${r.scheme} is not exact`);
-        if (!USDC_IDS.has(String(r.asset).toLowerCase())) return refuse("wrong-asset", `asset ${String(r.asset)} is not Circle USDC (${HEDERA_TESTNET_EXTERNAL.usdc.tokenId})`);
-        if (typeof r.amount !== "string" || !/^[1-9]\d{0,30}$/.test(r.amount)) return refuse("invalid-amount", `amount ${JSON.stringify(r.amount)} is not a positive integer of base units`);
+        if (r.network !== X402_NETWORK) return refuse("wrong-network", `network ${networkValue(r.network)} is not Hedera testnet`);
+        if (r.scheme !== "exact") return refuse("wrong-scheme", `scheme ${networkValue(r.scheme)} is not exact`);
+        if (!USDC_IDS.has(String(r.asset).toLowerCase())) return refuse("wrong-asset", `asset ${networkValue(r.asset)} is not Circle USDC (${HEDERA_TESTNET_EXTERNAL.usdc.tokenId})`);
+        if (typeof r.amount !== "string" || !/^[1-9]\d{0,30}$/.test(r.amount)) return refuse("invalid-amount", `amount ${networkValue(r.amount)} is not a positive integer of base units`);
         const amount = BigInt(r.amount);
         if (expectation.exactAmount !== undefined && amount !== expectation.exactAmount) {
           return refuse("unexpected-amount", `the machine asks ${formatUsdc(amount)} USDC, the price ${expectation.exactAmountSource ?? "registered on Hedera"} is ${formatUsdc(expectation.exactAmount)} USDC`);
@@ -157,7 +158,7 @@ export function createX402Payer(options: {
         if (!payTo.ok) return refuse("pay-to-refused", payTo.message.replace(/^payment refused, nothing signed: /, ""));
         // I16 (H4): the identity is the machine's own claim; the payee is the key verified on chain.
         if (!/^0x[0-9a-fA-F]{40}$/.test(expectation.payee) || payTo.address !== expectation.payee.toLowerCase()) {
-          return refuse("pay-to-refused", `payTo ${String(r.payTo)} is not the machine that was verified (${expectation.payee})`);
+          return refuse("pay-to-refused", `payTo ${networkValue(r.payTo)} is not the machine that was verified (${expectation.payee})`);
         }
         // I11, reserved under the lock shared with the other process.
         const decision = await options.guard.reserve(amount);
@@ -181,11 +182,13 @@ export function createX402Payer(options: {
         response = await paying(url, init);
       } catch (error) {
         if (state.refusal !== null) throw state.refusal;
-        const reason = error instanceof Error ? error.message : String(error);
+        const raw = error instanceof Error ? error.message : String(error);
+        // The x402 library's message may quote the machine's 402 body (red team goal 3): filtered.
+        const reason = networkText(raw);
         if (state.signingFailed) throw new PaymentRefusedError("payment-failed", `the payment could not be signed: ${reason}`, true);
         if (state.reserved === null) {
           // The 402 offered nothing we can pay (another network or scheme): refused before any check could sign.
-          if (/Failed to create payment payload|Failed to parse payment requirements/.test(reason)) {
+          if (/Failed to create payment payload|Failed to parse payment requirements/.test(raw)) {
             throw new PaymentRefusedError("payment-failed", `payment refused, nothing signed: ${reason}`, true);
           }
           throw error;

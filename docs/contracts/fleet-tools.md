@@ -39,8 +39,13 @@ spec S6 § 4, spec S7 § 6 and § 8.1. Schemas: `FLEET_TOOLS[name].input` and `.
 - The same rule applies to a call from the model and to a button of the panel. The panel never
   sends an amount it chose, nor a confirmation: `fleet_topup` from the panel carries only
   `agent`, and the dialog asks for the amounts.
-- `fleet_pause`, `fleet_resume` and `fleet_stop` do not spend: no I15 dialog. `fleet_stop` takes
-  `zeroAllowances` (the panel asks "Stop for good? Also set its allowances to 0?", box unticked).
+- `fleet_pause` and `fleet_stop` do not spend: no I15 dialog (the safe direction stays one call).
+  `fleet_stop` takes `zeroAllowances` (the panel asks "Stop for good? Also set its allowances to 0?",
+  box unticked).
+- `fleet_resume` spends nothing itself, but it lets a paused agent spend again: since 4/12 (red
+  team, goal 3) it opens the same dialog, with a box to tick ("I confirm: resume dca-1"), so that
+  text from the network (a journal reason, a host's error) cannot get the assistant to undo the
+  owner's or the Sentinel's pause. It answers the same `confirmation-*` codes.
 - `skill_run` and the bridge never open this dialog: they stay under the I11 caps.
 - What we say: "A human confirms in a dialog, and the vault and the network cap the spend anyway."
 
@@ -54,10 +59,10 @@ spec S6 § 4, spec S7 § 6 and § 8.1. Schemas: `FLEET_TOOLS[name].input` and `.
 | `fleet_status` | no | no | P0 | `agent` | `agent`: the same object as one agent of `/api/fleet` (fleet-api.md) |
 | `fleet_logs` | no | yes | P0 | `agent`, `limit?` (1 to 50, default 20) | `agent`, `lines` (journal lines as in `/api/agents/…`, reasons filtered) |
 | `fleet_pause` | no | yes | P0 | `agent` | `agent`, `state`, `hcs` (link of the order), `vault` (link of the vault call, or null), `message` |
-| `fleet_resume` | no | yes | P0 | `agent` | same as `fleet_pause` |
+| `fleet_resume` | no (dialog: a box to tick) | yes | P0 | `agent` | same as `fleet_pause` |
 | `fleet_stop` | no | yes | P0 | `agent`, `zeroAllowances?` | same, plus `allowancesZeroed` and `allowanceLinks` |
 | `fleet_topup` | **yes** | yes | P0 | `agent`, and optionally `saucerUsdc`, `circleUsdc`, `hbar` (the dialog asks for what is missing) | `agent`, `allowances` (`tokenId`, `previous`, `current`, `link`: the one allowance transaction that raised them all, on HashScan), `hbarSent`, `hbarLink` (the HBAR transfer, or null), `vault` (optional, since 4/12: the allowance transaction, or null when none was raised), `links` (optional, since 4/12: every transaction signed, once each, allowances then HBAR, 4 at most; the panel draws them through its safe-link rule), `message` ("Topped up dca-1: 2 changes signed · allowances ✓ · HBAR ✓", naming each transaction signed) |
-| `fleet_test_vault` | **yes** | yes | P0 | `agent`, `amount?` (SaucerSwap USDC, default `"200"`) | `agent`, `hcs`, `vault` (the refused transaction), `outcome` (`refused`, `pending`, `unexpected-success`), `refusedBy` (`vault`, `allowance`, null), `reason`, `message`. An amount the vault's rules allow (≤ the per-operation maximum and what is left of the daily cap) is refused before the dialog, and the host never sends one either: the test swap's minimum output is 1, so an allowed one would be a real swap at any price |
+| `fleet_test_vault` | **yes** | yes | P0 | `agent`, `amount?` (SaucerSwap USDC, default `"200"`) | `agent`, `hcs`, `vault` (the refused transaction), `outcome` (`refused`, `pending`, `unexpected-success`), `refusedBy` (`vault`, `allowance`, null), `reason`, `message`. An amount the vault's rules allow (≤ the per-operation maximum and what is left of the daily cap) is refused before the dialog, and the host never sends one either: the host sends the test swap with a minimum output no pool can pay (`2^256 − 1`), so even a test the vault lets through (a stale reading of the 24 h window) never becomes a real swap |
 | `fleet_test_sentinel` | no | no | P1 | `agent` (the Sentinel) | `agent`, `hcs`, `outcome` (`paused`, `pending`, `no-pause`), `pausedVaults` (`agentAccount`, `link`), `message` |
 | `fleet_approve` | **yes** | yes | P2 | `agent`, `id` (the request id of `approvals[]`) | `agent`, `id`, `vault` (link of `approve(id)`), `message`. Refused before any signature when the request is not the latest of its action, is older than 1 h (`REQUEST_TTL`) or comes from a former agent (the vault would revert). For a large swap, the dialog shows the exact terms the approval binds (tokens, venue, pool fees, minimum output), read from the request's `LargeSwapRequested` event and checked against `requestOf(id).terms`; it refuses when they cannot be read or do not match |
 

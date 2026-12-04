@@ -18,6 +18,7 @@ import {
   consensusTimestampToUnixSeconds,
   decodeHcsMessage,
   deriveAgentState,
+  detectUnsafeText,
   encodeHcsMessage,
   FLEET_TOOLS,
   FleetAgentSchema,
@@ -31,6 +32,7 @@ import {
   hashscanTopicUrl,
   hashscanTransactionUrl,
   HEDERA_TESTNET_EXTERNAL,
+  JsonRpcError,
   JournalMessageSchema,
   OrderMessageSchema,
   parseHbar,
@@ -69,6 +71,7 @@ import {
   type OwnerWalletFile,
   type StoredDraft,
 } from "./files.ts";
+import { networkText } from "../../networkText.ts";
 import { HostCallError, type FleetHostClient } from "./hostClient.ts";
 import { ChainCallError, type Address, type OwnerChain } from "./ownerChain.ts";
 import { AI_BUDGET_MAX, AI_BUDGET_WARN, aiTurnsPerDay, cadenceText, DEFAULT_TURN_SECONDS, rulesAtLaunch, transcribe } from "./plan.ts";
@@ -109,6 +112,12 @@ const SAUCER = HEDERA_TESTNET_EXTERNAL.saucerUsdc;
 const USDC = HEDERA_TESTNET_EXTERNAL.usdc;
 /** HBAR the owner needs on top of the agent's: the vault (≈ 7 HBAR of gas), topics, allowances, calls. */
 const LAUNCH_FEES_TINYBARS = 1_500_000_000n;
+/**
+ * The host answers `busy` while too many launches are in flight or in the minute (red team goal 6,
+ * P5): the vault is already created at that step, so wait and try again instead of wasting it.
+ */
+export const HOST_BUSY_TRIES = 4;
+export const HOST_BUSY_WAIT_MS = 15_000;
 const GAS = { associate: 2_500_000n, pause: 200_000n, kill: 200_000n, register: 600_000n, guardian: 300_000n, approve: 300_000n } as const;
 const txLink = (txId: string) => hashscanTransactionUrl(txId);
 const isoSeconds = (seconds: number) => new Date(seconds * 1000).toISOString().replace(".000Z", "Z");
@@ -117,13 +126,24 @@ function errorText(e: unknown): string {
   return (e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").slice(0, 200);
 }
 
+/** The words of a thrown error that may reach the assistant: the host's and the relays' own words pass `networkText`. */
+function causeText(e: unknown): string {
+  if (e instanceof HostCallError && e.fromHost) {
+    const code = /^[a-z][a-z0-9-]{0,39}$/.test(e.code) && detectUnsafeText(e.code.replace(/-/g, " ")).length === 0 ? e.code : "error";
+    return `${code}: ${networkText(e.message)}`;
+  }
+  if (e instanceof HostCallError) return `${e.code}: ${e.message}`;
+  if (e instanceof JsonRpcError) return `JSON-RPC error ${e.code}: ${networkText(e.message)}`;
+  return errorText(e);
+}
+
 /** Maps a thrown error to the tool's error output. */
 function failFrom(e: unknown, prefix = ""): Failure {
   const lead = prefix === "" ? "" : `${prefix}: `;
-  if (e instanceof HostCallError) return fail("host-unreachable", `${lead}the fleet host answered ${e.code}: ${e.message}`);
+  if (e instanceof HostCallError) return fail("host-unreachable", `${lead}the fleet host answered ${causeText(e)}`);
   if (e instanceof ChainCallError) return fail("chain-error", `${lead}${e.message}${e.txId ? ` (${txLink(e.txId)})` : ""}`);
   if (e instanceof FleetFileError) return fail(/owner\.json/.test(e.message) ? "owner-wallet-missing" : "invalid-input", `${lead}${e.message}`);
-  const text = errorText(e);
+  const text = causeText(e);
   if (/timed out|timeout/i.test(text)) return fail("timeout", `${lead}${text}`);
   if (/mirror node|relay|network|fetch|ECONN|ENOTFOUND/i.test(text)) return fail("network-error", `${lead}${text}`);
   return fail("chain-error", `${lead}${text}`);
@@ -355,6 +375,17 @@ export function createFleetTools(deps: FleetDeps) {
 
   // ------------------------------------------------------------ fleet_launch
 
+  async function launchWhenFree<T>(send: () => Promise<T>): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await send();
+      } catch (e) {
+        if (!(e instanceof HostCallError && e.fromHost && e.code === "busy") || attempt >= HOST_BUSY_TRIES) throw e;
+        await deps.sleep(HOST_BUSY_WAIT_MS);
+      }
+    }
+  }
+
   async function fleet_launch(input: { draftId: string }): Promise<Output<"fleet_launch">> {
     const stored = readDrafts(deps.configDir, deps.now()).find((d) => d.draft.draftId === input.draftId);
     if (!stored) return fail("unknown-draft", `No draft ${input.draftId}: call fleet_plan first.`);
@@ -520,7 +551,7 @@ export function createFleetTools(deps: FleetDeps) {
 
       // 5. The birth, in the fleet host: its key, its certificate citing the vault.
       step(5, "agent born in the host");
-      const born = await host.launch({
+      const born = await launchWhenFree(() => host.launch({
         v: 1,
         name,
         template: stored.templateId,
@@ -533,7 +564,7 @@ export function createFleetTools(deps: FleetDeps) {
         aiModel: stored.aiModelId,
         turnSeconds: stored.turnSeconds,
         ...(isSentinel ? { watch: watched.map((a) => ({ name: a.id, account: a.account, vault: vaultAddressOf(a)! })) } : {}),
-      });
+      }));
       const verified = await verifyBirthCertificate(born.agent.certificate, {
         expectedHost: hostAddress,
         expectedVault: vault?.address ?? ZERO,
@@ -598,7 +629,7 @@ export function createFleetTools(deps: FleetDeps) {
       };
     } catch (e) {
       const so = done.length > 0 ? ` Done so far: ${done.join("; ")}.` : " Nothing was signed.";
-      return failFrom(new Error(`${errorText(e)}.${so}`), `Step ${launch.step} (${launch.stepLabel}) failed`);
+      return failFrom(new Error(`${causeText(e)}.${so}`), `Step ${launch.step} (${launch.stepLabel}) failed`);
     } finally {
       launches.delete(launch.draftId);
       chain.close();
@@ -738,9 +769,21 @@ export function createFleetTools(deps: FleetDeps) {
     const env = ready();
     if (isFailure(env)) return env;
     const vaultAddress = vaultAddressOf(agent);
-    if (kind === "resume" && vaultAddress !== null) {
-      const state = await env.reads.vault(vaultAddress).catch(() => null);
+    if (kind === "resume") {
+      const state = vaultAddress === null ? null : await env.reads.vault(vaultAddress).catch(() => null);
       if (state?.killed || state?.isStopped) return fail("agent-stopped", `${agent.id} is stopped for good (its vault is killed or past its end date): launch a new agent.`);
+      // Resuming lets the agent spend again: the person ticks it in the MCP's dialog (I15), so that a
+      // line of the journal, a skill's text or a host's answer cannot get the assistant to undo the
+      // owner's or the Sentinel's pause on its own (red team goal 3, P1). Pause and stop stay one call.
+      const pausedBy = state?.paused ? (state.guardian !== ZERO ? " Its Sentinel may have paused it: check its alerts first." : "") : "";
+      const refusal = await confirmSpend(deps, {
+        message: [
+          `Resume ${agent.id}: ${agent.vault === null ? "it acts again" : `its vault ${agent.vault} is unpaused, and it may spend again under the rules you accepted at launch`}.${pausedBy}`,
+          "Look at why it was paused (fleet_logs, the pane) before you resume it. Hedera testnet.",
+        ].join("\n"),
+        requiredField: { kind: "checkbox", name: "confirm", title: `I confirm: resume ${agent.id}` },
+      });
+      if (refusal !== null) return refusal;
     }
     const chain = deps.openOwnerChain(wallet);
     try {

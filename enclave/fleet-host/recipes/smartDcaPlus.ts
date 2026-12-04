@@ -276,11 +276,8 @@ export function finishBuy(
   const expectedOut = (venue === "v2" ? quotes.v2 : quotes.v1) as bigint;
 
   // The pool against its own recent quotes (never against an oracle).
-  const perUnit = (expectedOut * TOKEN_IN_UNIT) / plan.amount;
-  const own = poolHistory.filter((s) => s.venue === venue && s.at >= now - DAY && s.at <= now);
-  if (own.length >= 3) {
-    const mean = own.reduce((sum, s) => sum + s.perUnit, 0n) / BigInt(own.length);
-    const drift = gapBps(perUnit, mean);
+  const drift = poolDriftBps(venue, (expectedOut * TOKEN_IN_UNIT) / plan.amount, poolHistory, now);
+  if (drift !== null) {
     data.poolDriftBps = String(drift);
     if (drift > params.maxPoolDriftBps) {
       return noBuy(`The ${VENUE_LABEL[venue]} pool moved ${percent(drift)} from its own recent quotes (limit ${percent(params.maxPoolDriftBps)}); nothing done in doubt.`);
@@ -326,6 +323,20 @@ export function decide(input: DcaInput, params: SmartDcaPlusParams): Decision {
   const plan = planBuy(input, params);
   if (plan.kind === "skip") return plan.decision;
   return finishBuy(plan, input.quotes(plan.amount), params, input.trading, input.poolHistory ?? [], input.now);
+}
+
+/**
+ * How far a venue's quote (`perUnit`, WHBAR base units per whole trading token) is from that
+ * venue's own quotes of the last 24 h, in basis points; null with fewer than 3 of them. Only
+ * quotes read BEFORE this turn count (`at < now`): the host records this turn's quotes before it
+ * decides, and a moved pool must not be part of the reference it is judged against (red team
+ * goal 6, P1: with it in the mean, an 18 % move read as 14 %, under the 15 % bound).
+ */
+export function poolDriftBps(venue: Venue, perUnit: bigint, poolHistory: readonly PoolSample[], now: number): number | null {
+  const own = poolHistory.filter((s) => s.venue === venue && s.at >= now - DAY && s.at < now);
+  if (own.length < 3) return null;
+  const mean = own.reduce((sum, s) => sum + s.perUnit, 0n) / BigInt(own.length);
+  return mean > 0n ? gapBps(perUnit, mean) : null;
 }
 
 /** The pool sample to remember after reading a quote. */

@@ -15,7 +15,8 @@
  * The order's amount is the rules' per-operation maximum of the trading token, and its end date is
  * the rules' `endsAt`: both are in the vault, which refuses anything else. No AI, so no x402
  * purchase: its only vault function is `swap`. The pool is never compared with an oracle (the test
- * pools price HBAR about 47 times above the market, test S9): V1 against V2 only.
+ * pools price HBAR about 47 times above the market, test S9): V1 against V2, and the chosen venue
+ * against its own quotes of the earlier checks (the host quotes the order's amount at each check).
  *
  * Pure: no I/O, no clock, no randomness. Each outcome carries a `status`, so the host writes a
  * journal line only when something changes (plus a heartbeat for the panel).
@@ -25,6 +26,7 @@ import { z } from "zod";
 import type { Address } from "../src/chain/evm.ts";
 import { formatPrice, gapBps, type OraclePrice } from "../src/chain/oracles.ts";
 import { swapPath, type Venue } from "../src/chain/saucerswap.ts";
+import { poolDriftBps, type PoolSample } from "./smartDcaPlus.ts";
 import { percent, type Decision, type JournalData, type RecipeInfo } from "./types.ts";
 
 export const THRESHOLD_ORDER_ID = "threshold-order";
@@ -43,6 +45,12 @@ export const ThresholdOrderParamsSchema = z.strictObject({
   slippageBps: z.number().int().min(1).max(1000).default(100),
   /** V1 and V2 quotes further apart than this: in doubt, nothing (test S9 measured 7.4 %). */
   maxVenueGapBps: bps(10_000).default(2500),
+  /**
+   * The chosen venue's quote further than this from its own quotes of the last 24 h (read at each
+   * check while watching): in doubt, nothing, as Smart DCA+. The trigger price is public, so an
+   * order is the easiest target of a pool moved just as the oracles reach it (red team goal 6, P2).
+   */
+  maxPoolDriftBps: bps(10_000).default(1500),
 });
 export type ThresholdOrderParams = z.output<typeof ThresholdOrderParamsSchema>;
 
@@ -72,6 +80,7 @@ export type OrderStatus =
   | "cap-used"
   | "no-quote"
   | "venue-gap"
+  | "pool-drift"
   | "ended";
 
 export type OrderReference = {
@@ -186,7 +195,13 @@ export type OrderQuotes = { amountIn: bigint; v2: bigint | null; v1: bigint | nu
 const VENUE_LABEL = { v2: "V2", v1: "V1" } as const;
 
 /** Step 3: the venue that gives more WHBAR, and the swap with its minimum output. Pure. */
-export function finishOrder(fire: OrderFire, quotes: OrderQuotes, params: ThresholdOrderParams, trading: OrderTrading): OrderHold | { kind: "buy"; decision: Decision } {
+export function finishOrder(
+  fire: OrderFire,
+  quotes: OrderQuotes,
+  params: ThresholdOrderParams,
+  trading: OrderTrading,
+  pool: { history: readonly PoolSample[]; now: number } = { history: [], now: 0 },
+): OrderHold | { kind: "buy"; decision: Decision } {
   if (quotes.amountIn !== trading.amount) throw new Error("the quotes are not for the order's amount");
   const data: JournalData = { ...fire.data };
   if (quotes.v2 !== null) data.quoteV2 = formatUnits(quotes.v2, WHBAR_DECIMALS);
@@ -209,6 +224,14 @@ export function finishOrder(fire: OrderFire, quotes: OrderQuotes, params: Thresh
   }
   data.venue = venue;
   const expectedOut = (venue === "v2" ? quotes.v2 : quotes.v1) as bigint;
+  // The pool against its own quotes read at the earlier checks (never against an oracle).
+  const drift = poolDriftBps(venue, (expectedOut * 10n ** 6n) / trading.amount, pool.history, pool.now);
+  if (drift !== null) {
+    data.poolDriftBps = String(drift);
+    if (drift > params.maxPoolDriftBps) {
+      return hold("pool-drift", "skip", `The threshold is crossed but the ${VENUE_LABEL[venue]} pool moved ${percent(drift)} from its own recent quotes (limit ${percent(params.maxPoolDriftBps)}); nothing done in doubt.`, data, fire.reference);
+    }
+  }
   const minOut = (expectedOut * BigInt(10_000 - params.slippageBps)) / 10_000n;
   if (minOut <= 0n) return hold("no-quote", "skip", "The quote is too small for a safe minimum output; nothing done in doubt.", data, fire.reference);
   data.minOut = formatUnits(minOut, WHBAR_DECIMALS);

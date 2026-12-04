@@ -1,5 +1,3 @@
-# syntax=docker/dockerfile:1.7
-#
 # One image per machine role, built from the repository root, for example the gateway:
 #
 #   docker build -f enclave/deploy/docker/machine.Dockerfile \
@@ -10,7 +8,11 @@
 # workspace packages stay where pnpm links them (outside node_modules), where Node strips types.
 # The image runs as the non-root user `node`; its compose pins it by digest.
 
-ARG NODE_IMAGE=node:24.23.0-slim
+# node:24.23.0-trixie-slim by its multi-platform digest (linux/amd64 and linux/arm64), the base the
+# verifier already pins (services/verifier/template/Dockerfile): a tag can be pushed again, a digest
+# cannot. No `# syntax=` line either: the builder's own Dockerfile parser, not an image pulled by tag
+# (red team goal 8, S8-4; test ops/test/supplyChain.test.ts).
+ARG NODE_IMAGE=node:24.23.0-trixie-slim@sha256:83079001d4ca6bf276035aa1c7b819b9542fc87a858a4fdc52ccc014bbf92143
 
 FROM ${NODE_IMAGE} AS build
 ARG PACKAGE

@@ -136,8 +136,15 @@ Answer `200` (sealed), inner body:
 ```json
 { "outputs": {
     "promo":  { "mediaType": "video/mp4", "data": "<base64>" },
-    "report": { "mediaType": "application/json", "data": "<base64>" } } }
+    "report": { "mediaType": "application/json", "data": "<base64>" } },
+  "salt": "0x<32 random bytes of the gate>" }
 ```
+
+`salt` (since 4/12, red team R4-1): the gate adds a fresh random value to every answer under 400,
+which the worker never sees, so that the receipt's `responseHash` (published in full by a vote)
+cannot be chosen by the creator's code. Readers ignore it; it is part of the hashed body.
+`skill_run` sends an inner header `x-request-salt` (32 random bytes, hex) for the same reason
+on `requestHash` (R4-2); the gate does not read it.
 
 A `file` output is `{ mediaType (the manifest's), data }`, a `text` output `{ text }`, keyed by
 the manifest's output names; `skill_run` writes them as `<id>-output_<n><ext>` and shows the agent

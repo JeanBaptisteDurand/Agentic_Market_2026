@@ -70,7 +70,7 @@ export async function checkPayTo(input: PayToInput, reads: PayToReads): Promise<
       address = longZeroId === null ? input.payTo : await reads.evmAddressOf(longZeroId);
       if (address === null) return refuse("unknown-account", `${input.payTo} is not a Hedera account`);
     } else {
-      return refuse("invalid-pay-to", `payTo ${JSON.stringify(input.payTo)} is neither an account id nor an EVM address`);
+      return refuse("invalid-pay-to", "payTo is neither an account id nor an EVM address (its value is not quoted: it comes from the machine)");
     }
     const payee = address.toLowerCase() as `0x${string}`;
 

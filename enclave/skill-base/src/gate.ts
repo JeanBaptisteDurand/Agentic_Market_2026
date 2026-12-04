@@ -26,7 +26,14 @@
  * amount; the split's ledger line carries that smaller amount, and `GET /skill` shows `kept`.
  *
  * Logs hold sizes, codes and durations only, never an input or an output.
+ *
+ * Every answer under 400 (the only ones charged, the only ones with a receipt) gets a fresh random
+ * `salt` from the gate (`saltAnswer`), which the worker never sees: the receipt's `responseHash`
+ * covers the whole body, and `skill_rate` publishes the receipt in full (`ReceiptVotes.vote`). A
+ * body the worker could predict would let it grind its outputs until that public hash spells bits
+ * of the person's files (red team R4-1, docs/security-review.md).
  */
+import { randomBytes } from "node:crypto";
 import { parseUsdc, formatUsdc, hashscanAccountUrl, hashscanTopicUrl, type SkillStatus } from "@am/sdk";
 import { normalizeTransactionId, type InnerRequest, type InnerResult, type Logger, type Machine, type Price, type SettledPayment } from "@am/enclave-kit";
 import type { GateChainReads, SkillRecord } from "./chain.ts";
@@ -229,7 +236,7 @@ export class SkillGate {
     // an answer of 400 or more is not charged: the plans bought for it are lost
     if (result.status >= 400) this.#lost(context);
     log.info("skill.run", { status: result.status, bytesIn: context.inputs.totalBytes, ms: this.#now() - started, planCost: context.costs.toString() });
-    return result;
+    return result.status < 400 ? saltAnswer(result) : result;
   }
 
   /** The one plan price (the gate config's), 0 when this skill buys no plan. */
@@ -384,6 +391,21 @@ export class SkillGate {
       failedSplits: splitter.failed.slice(-20).map((f) => ({ paymentTx: f.job.paymentTx, reason: f.reason, tx: f.txId, at: f.at })),
     };
   }
+}
+
+/** The name of the gate's random field in a `/run` answer (docs/contracts/skill-machine.md). */
+export const SALT_FIELD = "salt";
+
+/**
+ * Adds the gate's fresh random salt (32 bytes, hex) to an answer's JSON object: the receipt's
+ * `responseHash` then depends on a value the creator's worker cannot know, so it cannot choose its
+ * outputs to make that public hash carry the person's data (R4-1). A body that is not a JSON
+ * object is left as it is (the drivers only answer objects).
+ */
+export function saltAnswer(result: InnerResult): InnerResult {
+  const body = result.body;
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return result;
+  return { ...result, body: { ...(body as Record<string, unknown>), [SALT_FIELD]: `0x${randomBytes(32).toString("hex")}` } };
 }
 
 /** Resolves with `work`, or rejects as soon as `signal` aborts (the work itself keeps its slot until it ends). */

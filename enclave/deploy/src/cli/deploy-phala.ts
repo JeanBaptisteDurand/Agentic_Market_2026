@@ -7,13 +7,14 @@
  *
  * Always `--image dstack-0.6.6 --no-public-logs --no-public-sysinfo`, never `--dev-os`; the compose
  * passes the I14 checks first. The Phala CLI is `phala` (Phala Cloud CLI 1.2.8: 1.2.9 from npm does not start on Node, docs/rehearsal.md § 7; `PHALA_BIN` to
- * change it) and reads `PHALA_CLOUD_API_KEY` from the environment. `--dry-run` prints the command.
+ * change it) and reads `PHALA_CLOUD_API_KEY` from the environment; it gets only its `PHALA_*` settings
+ * and what a tool needs to run (`phalaChildEnv`), never the rest of a loaded `.env`. `--dry-run` prints the command.
  */
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { checkDockerCompose } from "../composeCheck.ts";
-import { phalaDeployArgs, PhalaDeployError } from "../phala.ts";
+import { phalaChildEnv, phalaDeployArgs, PhalaDeployError } from "../phala.ts";
 import { fail, printJson } from "./args.ts";
 
 const { values } = parseArgs({
@@ -58,5 +59,6 @@ if (values["dry-run"]) {
   printJson({ dryRun: true, command: [bin, ...args].join(" "), check });
   process.exit(0);
 }
-const result = spawnSync(bin, args, { stdio: "inherit" });
+// Only the CLI's own settings and what a tool needs to run: never the rest of a loaded .env (S8-3).
+const result = spawnSync(bin, args, { stdio: "inherit", env: phalaChildEnv(process.env) });
 process.exit(result.status ?? 1);

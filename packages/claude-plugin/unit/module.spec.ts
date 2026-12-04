@@ -48,9 +48,9 @@ describe('the product name', () => {
 })
 
 describe('the manifest and the marketplace', () => {
-  it('declares the MCP server `npx sealcell mcp`, which replaces `claude mcp add` (S7 § 3.1)', () => {
+  it('declares the MCP server (the launcher of the CLI init configured), which replaces `claude mcp add` (S7 § 3.1)', () => {
     expect(Object.keys(manifest.mcpServers)).toEqual([MCP_KEY])
-    expect(manifest.mcpServers[MCP_KEY]).toEqual({ command: 'npx', args: ['--yes', BRAND.name, 'mcp'] })
+    expect(manifest.mcpServers[MCP_KEY]).toEqual({ command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/mcp/start.mjs'] })
   })
 
   it('declares the hosts the module reaches, the placeholder domain included (S7 § 3.3)', () => {

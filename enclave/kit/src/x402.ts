@@ -17,9 +17,9 @@
  * a 402 and never the result.
  *
  * Replays: the machine never trusts the facilitator alone to refuse a payment used twice (its
- * `/verify` is only a preflight). A payment (the scheme payload, the signed transfer) is reserved
- * before `/verify`, so two requests carrying it at once cannot both pass; it is burnt as soon as a
- * settlement is attempted, whatever the answer, and kept 15 minutes (longer than a Hedera
+ * `/verify` is only a preflight). A payment (the Hedera transaction id of the signed transfer, see
+ * `paymentReplayKey`) is reserved before `/verify`, so two requests carrying it at once cannot
+ * both pass; it is burnt as soon as a settlement is attempted, whatever the answer, and kept 15 minutes (longer than a Hedera
  * transaction stays valid, 180 s); it is given back only when nothing was settled (the work
  * failed). A settled transaction id seen before is refused too, before any pack or receipt.
  */
@@ -27,6 +27,7 @@ import { decodePaymentSignatureHeader, encodePaymentRequiredHeader, encodePaymen
 import { HTTPFacilitatorClient, x402ResourceServer, type FacilitatorClient } from "@x402/core/server";
 import type { Network, PaymentPayload, PaymentRequired, PaymentRequirements } from "@x402/core/types";
 import { bazaarResourceServerExtension, declareDiscoveryExtension } from "@x402/extensions/bazaar";
+import { inspectHederaTransaction } from "@x402/hedera";
 import { ExactHederaScheme } from "@x402/hedera/exact/server";
 import { canonicalJson, HEDERA_TESTNET_EXTERNAL } from "@am/sdk";
 import { createHash } from "node:crypto";
@@ -70,7 +71,17 @@ export type VerifiedPayment = {
 
 export type Settlement =
   | { ok: true; transaction: string; payer: string; headers: Record<string, string> }
-  | { ok: false; reason: string; response: Response };
+  | {
+      ok: false;
+      reason: string;
+      response: Response;
+      /**
+       * True when the facilitator answered and refused the settlement (the payer's transfer did not
+       * go through, or named a transaction already settled): the payer's doing. False for a network
+       * error with the facilitator.
+       */
+      refused: boolean;
+    };
 
 export type PaymentGateOptions = {
   facilitators: FacilitatorClient[];
@@ -86,8 +97,24 @@ export type PaymentGateOptions = {
   now?: () => number;
 };
 
-/** One payment's identity: the scheme payload (the signed transfer), whatever wraps it. */
+/**
+ * One payment's identity. A Hedera `exact` payment is a signed transfer: its identity is the
+ * transaction id inside it (Hedera itself refuses an id it has seen), whatever wraps it: another
+ * field next to `transaction`, or its base64 written otherwise (a newline, no padding), would
+ * otherwise be a "new" payment, verified and served again, then fail to settle (red team R1,
+ * docs/security-review.md). Anything that does not decode keeps the canonical JSON of its scheme
+ * payload (the facilitator refuses it anyway).
+ */
 export function paymentReplayKey(payload: PaymentPayload, header: string): string {
+  const transaction = (payload.payload as { transaction?: unknown } | undefined)?.transaction;
+  if (typeof transaction === "string") {
+    try {
+      const inspected = inspectHederaTransaction(transaction);
+      return createHash("sha256").update(`hedera-tx:${inspected.transactionId}`).digest("hex");
+    } catch {
+      // not a Hedera transaction: the payload's JSON below
+    }
+  }
   let text: string;
   try {
     text = canonicalJson(payload.payload);
@@ -282,12 +309,12 @@ export class PaymentGate {
       if (!settled.success || !settled.transaction) {
         const reason = settled.errorReason ?? "settlement failed";
         this.#log.warn("x402.settle.refused", { reason });
-        return { ok: false, reason, response: await this.paymentRequired(price, reason) };
+        return { ok: false, reason, refused: true, response: await this.paymentRequired(price, reason) };
       }
       this.#prune();
       if (this.#settledTx.has(settled.transaction)) {
         this.#log.error("x402.settle.duplicate");
-        return { ok: false, reason: "this transaction was already settled", response: await this.paymentRequired(price, "this payment was already used: sign a new one") };
+        return { ok: false, reason: "this transaction was already settled", refused: true, response: await this.paymentRequired(price, "this payment was already used: sign a new one") };
       }
       this.#settledTx.set(settled.transaction, this.#now() + this.#replayMemoryMs);
       return {
@@ -299,7 +326,7 @@ export class PaymentGate {
     } catch {
       this.#log.warn("x402.settle.failed", { reason: "facilitator error" });
       this.#rotate();
-      return { ok: false, reason: "settlement failed", response: await this.paymentRequired(price, "settlement failed, nothing was charged") };
+      return { ok: false, reason: "settlement failed", refused: false, response: await this.paymentRequired(price, "settlement failed, nothing was charged") };
     }
   }
 }

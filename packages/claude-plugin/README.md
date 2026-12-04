@@ -3,7 +3,7 @@
 One module for Claude Code (spec S7, `docs/specs/S7-panneau-agents.md`). It carries:
 
 - **the mod**: the "Online agents" pane beside the chat, a line in the band above the prompt, toasts and notifications, an alert in the status line, and the `/sealcell` command (`/agents` is taken by Claude Code);
-- **the MCP server declaration**: `npx sealcell mcp`, the server of `packages/cli` (it replaces `claude mcp add`, so the tools are not listed twice);
+- **the MCP server declaration**: `node ${CLAUDE_PLUGIN_ROOT}/mcp/start.mjs`, which runs the server of `packages/cli` that `sealcell init` configured (it replaces `claude mcp add`, so the tools are not listed twice). The launcher runs only the command `init` wrote in the config folder (`mcp-command.json`, 0600: this CLI by absolute paths, or `npx --yes sealcell@x.y.z mcp` when `SEALCELL_PUBLISHED_VERSION` is set to an exact version); with no such file it stops and says to run `init`. It never asks npm for a name: the npm name `sealcell` is not ours yet (red team goal 8, C1). Reserve the name before anyone sets a published version;
 - **two skills**: `launch-online-agent` (one sentence, `fleet_plan`, a draft card, then `fleet_launch`) and `manage-online-agents` (status, journal, pause, resume, stop, top up, the vault test, approve).
 
 **The pane shows public data and signs nothing.** It holds no key and reads no file: its buttons call the module's MCP server, which signs with the owner's wallet. Every fleet spend (launch, top up, try the vault, approve) opens the MCP's confirmation dialog with a mandatory field (rule I15). A human confirms in a dialog, and the vault and the network cap the spend anyway.
@@ -18,7 +18,7 @@ In a terminal session of Claude Code 2.1.292 or newer (tested on 2.1.335; the ty
 /plugin install sealcell --marketplace JeanBaptisteDurand/Agentic_Market_2026
 ```
 
-From a shell: `claude plugin install sealcell --marketplace JeanBaptisteDurand/Agentic_Market_2026`. In the desktop app: + next to the prompt, Plugins, Add marketplace with `JeanBaptisteDurand/Agentic_Market_2026`, then Add plugin. `npx sealcell init` runs the same install. At the freeze, the install line names a git tag (`#v0.x`), not `main`.
+From a shell: `claude plugin install sealcell --marketplace JeanBaptisteDurand/Agentic_Market_2026`. In the desktop app: + next to the prompt, Plugins, Add marketplace with `JeanBaptisteDurand/Agentic_Market_2026`, then Add plugin. `sealcell init` (from a clone: `node packages/cli/src/cli.ts init`) runs the same install, and writes the command the module's MCP server runs; install the module after `init`, or its MCP server says to run it. At the freeze, the install line names a git tag (`#v0.x`), not `main`.
 
 Then type `/reload-plugins` in an open session (or start a new one), and `/sealcell`. For the pane beside the chat, type `/tui fullscreen` once.
 
@@ -80,7 +80,7 @@ The mod calls only the interface, the clock, its state and store, our MCP and HT
 types ./types/index.d.ts declares state: sealcell.fleet, sealcell.ui, sealcell.draft, sealcell.detail
 ./register.tsx hooks: session.start, command.run{command=sealcell}, ui.close{id=online-agents}, tool.call{tool=/"^mcp__(?:plugin_sealcell_)?sealcell__fleet_[a-z_]+$"/}, ui.render{component=Pane, requestId=online-agents}, ui.render{component=AbovePrompt}
 ./register.tsx calls: $.clock.after, $.clock.every, $.clock.now, $.command.register, $.http.fetch, $.mcp.call, $.mcp.connect, $.prompt.fill, $.state.get, $.state.set, $.store.get, $.store.set, $.ui.notify, $.ui.open, $.ui.panes, $.ui.resolve, $.ui.status, $.ui.toast
-mcpServers: sealcell stdio npx ["--yes","sealcell","mcp"]
+mcpServers: sealcell stdio node ["${CLAUDE_PLUGIN_ROOT}/mcp/start.mjs"]
 skills: sealcell:launch-online-agent, sealcell:manage-online-agents
 Hosts: 296.rpc.thirdweb.com (declared), domain-not-chosen.invalid (declared), testnet.hashio.io (declared), testnet.mirrornode.hedera.com (declared)
 ```

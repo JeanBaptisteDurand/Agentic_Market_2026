@@ -86,6 +86,27 @@ describe("POST / (the CLI's demo credit call)", () => {
     expect((await ask(B)).status).toBe(429);
   });
 
+  it("red team F1: one IPv6 /48 (a free tunnel broker gives one) cannot take the day's demo credit, nor one IPv4 /24", async () => {
+    const { ask, setIp, transfer } = await setup();
+    const statuses: number[] = [];
+    for (let i = 0; i < 40; i++) {
+      setIp(`2001:db8:abcd:${(i + 1).toString(16)}::1`); // 40 different /64 of one /48
+      statuses.push((await ask(`0x${(i + 1).toString(16).padStart(40, "a")}`)).status);
+    }
+    // Before the fix: 40 grants (the whole day's cap), and the next visitor got 503.
+    expect(statuses.filter((s) => s === 200)).toHaveLength(3);
+    expect(statuses.slice(3).every((s) => s === 429)).toBe(true);
+    setIp("2001:db8:beef:1::1"); // another /48
+    expect((await ask(C)).status).toBe(200);
+    for (const [i, address] of [A, B, D].entries()) {
+      setIp(`198.51.100.${i + 1}`);
+      expect((await ask(address)).status).toBe(200);
+    }
+    setIp("198.51.100.200");
+    expect((await ask("0x5555555555555555555555555555555555555555")).status).toBe(429);
+    expect(transfer.grants).toHaveLength(7);
+  });
+
   it("stops at the global daily cap (grants and USDC), and serves again the next UTC day", async () => {
     const { ask, setIp, advance } = await setup({ options: { dailyGrants: 2 } });
     for (const [i, address] of [A, B].entries()) {

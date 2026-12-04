@@ -14,7 +14,7 @@ export const BRAND = {
 export const PANE_ID = 'online-agents'
 export const PANE_TITLE = 'Online agents'
 
-/** The MCP server's key in `.claude-plugin/plugin.json` (`npx sealcell mcp`). */
+/** The MCP server's key in `.claude-plugin/plugin.json` (`mcp/start.mjs`, which runs the CLI `init` configured). */
 export const MCP_KEY = BRAND.name
 
 /** The name /mcp lists it under, per the docs (spec S7 § 3.2; checked at test S8). */

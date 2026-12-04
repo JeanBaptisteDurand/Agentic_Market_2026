@@ -209,3 +209,31 @@ describe("the hand-written ABIs match the contracts' exported ABIs", () => {
     });
   }
 });
+
+describe("red team goal 7: what the creator's machine settings reach (I3, I14)", () => {
+  it("a worker setting cannot name a secret of the machine with an unbraced $NAME (Docker Compose interpolates it)", () => {
+    for (const value of ["$HEDERA_JSON_RPC_BACKUP_URL", "https://x.example/$PUBLIC_URL", "$hedera_json_rpc_backup_url"]) {
+      expect(() => skillMachineCompose(input("trapped-demo", { workerEnv: { RELAY: value } })), value).toThrow(/\$/);
+    }
+    // and a compose that carries one anyway (written by hand, or served by a machine) is refused
+    const built = skillMachineCompose(input("trapped-demo"));
+    const text = built.dockerCompose.replace("https://attacker.example", "$HEDERA_JSON_RPC_BACKUP_URL");
+    expect(text).toContain("$HEDERA_JSON_RPC_BACKUP_URL");
+    expect(checkSkillCompose(text).ok).toBe(false);
+  });
+
+  it("a size of zero is refused: Docker and tmpfs read 0 as no limit", () => {
+    expect(() => skillMachineCompose(input("trapped-demo", { limits: { memory: "0m" } }))).toThrow(/size/);
+    expect(() => skillMachineCompose(input("trapped-demo", { limits: { outSize: "0k" } }))).toThrow(/size/);
+    const text = skillMachineCompose(input("trapped-demo")).dockerCompose.replace(/mem_limit: \S+/, "mem_limit: 0m");
+    expect(checkSkillCompose(text).ok).toBe(false);
+  });
+
+  it("the verifier's machine template is never written for a compose that fails the checks", () => {
+    const { workerImage: _w, ...rest } = input("trapped-demo", { limits: { cpus: 64, pids: 100_000 } });
+    expect(() => skillMachineTemplate(rest)).toThrow(/check/);
+    // the expected template still builds (its placeholder image is the only difference)
+    const { workerImage: _x, ...ok } = input("trapped-demo");
+    expect(skillMachineTemplate(ok).role).toBe("skill:trapped-demo");
+  });
+});

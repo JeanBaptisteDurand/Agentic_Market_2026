@@ -130,6 +130,23 @@ An inner status of 400 or more is not charged and has `"receipt": null`. A call 
 gone before the answer (its client gave up during a long call) is not charged either: the kit
 releases the payment instead of settling it.
 
+The work of such a call was done all the same (the gateway paid its model provider for it). So the
+kit bounds it per payer (red team U1 to U3, [`../security-review.md`](../security-review.md)):
+
+- **unpaid work**: a payer that left `unpaidPerPayerDaily` served calls unpaid in a UTC day (5 by
+  default: it hung up before the answer, or its x402 payment was refused at settlement after the
+  work) gets an inner `429` before any work (`Retry-After` until 00:00 UTC, nothing charged,
+  nothing forwarded); a facilitator that cannot be reached does not count against the payer;
+- **one x402 payment of a payer at a time** (`maxX402InFlightPerPayer`, 1): the facilitator's
+  `/verify` checks the payer's balance against one payment and holds nothing, so payments signed
+  at once over one balance would all be served and one paid. The second gets an inner `429`
+  (`Retry-After: 5`, nothing charged); calls in parallel go on a credit pack, whose units are held
+  per call. Paid routes in the clear (`POST /v1/credits`, the data seller's snapshot) answer the
+  same two refusals as an outer `429`.
+- **replays**: an x402 payment is known by the Hedera transaction id of its signed transfer, not by
+  its JSON: the same transfer re-wrapped (another field next to `transaction`, its base64 written
+  otherwise) is refused as already used, before any work (red team R1).
+
 After a settled x402 payment (and the receipt and its revenue line), the kit calls the route's
 `settled(request, { payer, amount, transaction, receipt })` hook once, if the route has one (a
 skill's split); the hook never changes the answer. A call whose work answered under 400 but that
@@ -288,7 +305,8 @@ spent: no pack is sold that could not be served). Answer, once the payment settl
   receipt missing or not verified gives `502`, nothing charged, and the provider is verified again
   before the next call.
 - 20 paid calls in flight per payer (`429` beyond), of which 4 at most over 1 MB (`429` with
-  `Retry-After: 5`, not charged); 12 calls over 1 MB held by the gateway at once, all payers
+  `Retry-After: 5`, not charged), and one x402 payment at a time (above: calls in parallel go on a
+  credit pack); 12 calls over 1 MB held by the gateway at once, all payers
   together (outer `503` with `Retry-After: 5` beyond, before the body is read); 120 s per call (`504`).
 - The body is 12 MB at most (below, "Request size"), **priced by its size** (below, "Price by size").
 - Before forwarding, the call's provider cost is estimated from its size and held against the

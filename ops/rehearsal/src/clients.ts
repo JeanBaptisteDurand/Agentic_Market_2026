@@ -12,7 +12,8 @@
  *   --skip-plugin`) in a temporary HOME and `XDG_CONFIG_HOME`, in the format of the version found.
  * - Every client runs with a refusing proxy in `HTTPS_PROXY` / `HTTP_PROXY` (`NO_PROXY` = 127.0.0.1): any
  *   request a client tries to send elsewhere than the bridge is recorded and refused. `npx` is a stub that
- *   records its call and fails: the MCP entry `init` writes (`npx --yes <name> mcp`) is never run here
+ *   records its call and fails: since red team goal 8 (C1) the MCP entry `init` writes is this CLI by its
+ *   absolute path, so the stub must see no call at all
  *   (the package is not on npm: anyone could publish one under that name).
  * - The bridge's requests are recorded from Node's `http.server.request.start` diagnostics channel
  *   (method, path, status, content type): the bridge itself is not changed.
@@ -717,6 +718,6 @@ async function openCodeRuns(flow: string, version: "v1" | "v2", x: OpenCodeCtx):
   });
   const npx = existsSync(x.npxLog) ? readFileSync(x.npxLog, "utf8").trim().split("\n").filter((l) => l !== "") : [];
   writeFileSync(x.npxLog, "");
-  record({ flow, step: `${label}: the MCP entry init wrote (npx --yes ${x.brand} mcp) was started by OpenCode and stopped by the npx stub (the package is not on npm)`, ok: true, readback: `${npx.length} call(s): ${[...new Set(npx)].join(" | ")}` });
+  record({ flow, step: `${label}: the MCP entry init wrote is this CLI by its absolute path, never an npm name: no call reached the stub of npx (C1)`, ok: npx.length === 0, readback: `${npx.length} call(s)${npx.length > 0 ? `: ${[...new Set(npx)].join(" | ")}` : ""}` });
   record({ flow, step: `${label}: what it wrote in its temporary HOME (nothing anywhere else was given to it)`, ok: true, readback: listTree(home, 3).filter((p) => !p.startsWith("tmp/")).join(" ").slice(0, 500) });
 }

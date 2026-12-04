@@ -7,7 +7,8 @@
  * - `GET /local/status` (the read-only status JSON of the panel's band) and `GET /local/leaks`.
  *
  * Guards, before any route: the `Host` header must be `127.0.0.1:<port>` or `localhost:<port>`
- * (DNS rebinding), a browser `Origin` must be local, a POST must be JSON, and a body is read as a
+ * (DNS rebinding), a browser `Origin` must be local, `Sec-Fetch-Site` (when sent) must be `none` or
+ * `same-origin`, a POST must have the media type `application/json` (not only in a parameter), and a body is read as a
  * stream under its route's limit: 12 MB for the AI routes (`AI_REQUEST_MAX_BYTES`: a coding agent
  * resends its whole history every turn), 1 MB for every other route; over it, 413 before anything
  * is verified, paid or sealed. No header of the client is forwarded: the inner request carries
@@ -20,6 +21,7 @@ import { bodyLimit } from "hono/body-limit";
 import { soldModels } from "../config.ts";
 import { estimateInputTokens } from "./countTokens.ts";
 import { BridgeError, MAX_FORWARDED_HEADER_BYTES, type GatewayClient } from "./gateway.ts";
+import { BRIDGE_NONCE_HEADER, BRIDGE_PROOF_HEADER } from "./proof.ts";
 import { SSE_HEADERS, anthropicMessageToSse, openAiCompletionToSse } from "./sse.ts";
 
 /** Spec S3 § 2: a request of 1 MB at most, on every route but the AI ones. */
@@ -35,6 +37,8 @@ export type BridgeAppDeps = {
   status: () => Promise<unknown>;
   /** The leak page (HTML). */
   leaksPage: () => Promise<string>;
+  /** HMAC of a nonce under the local token (`proof.ts`), null without a token: proves to `claude` that this is the bridge. */
+  prove?: (nonce: string) => Promise<string | null>;
 };
 
 type Flavor = "openai" | "anthropic";
@@ -53,6 +57,11 @@ function fail(c: Context, status: number, code: string, message: string): Respon
   return c.json(errorBody(flavorOf(c.req.path), status, code, message) as Record<string, unknown>, status as 400);
 }
 
+/** True only when the media type (before any parameter) is exactly `application/json`. */
+export function isJsonMediaType(contentType: string | undefined): boolean {
+  return ((contentType ?? "").split(";")[0] ?? "").trim().toLowerCase() === "application/json";
+}
+
 export function createBridgeApp(deps: BridgeAppDeps): Hono {
   const app = new Hono();
   const allowedHosts = new Set([`127.0.0.1:${deps.port}`, `localhost:${deps.port}`]);
@@ -64,8 +73,13 @@ export function createBridgeApp(deps: BridgeAppDeps): Hono {
     if (!allowedHosts.has(host)) return c.json({ error: { message: `${BRAND.name} bridge: refused host`, type: "forbidden-host", code: "forbidden-host" } }, 403);
     const origin = c.req.header("origin");
     if (origin !== undefined && !allowedOrigins.has(origin.toLowerCase())) return fail(c, 403, "forbidden-origin", "requests from web pages are refused");
-    if (c.req.header("sec-fetch-site") === "cross-site") return fail(c, 403, "forbidden-origin", "cross-site requests are refused");
-    if (c.req.method === "POST" && !(c.req.header("content-type") ?? "").toLowerCase().includes("application/json")) {
+    // Only a page of the bridge itself (same-origin) or the person typing the address (none): a page on
+    // another localhost port is "same-site" and sends no Origin on a GET (red team H1).
+    const site = c.req.header("sec-fetch-site");
+    if (site !== undefined && site !== "none" && site !== "same-origin") return fail(c, 403, "forbidden-origin", "requests from other sites are refused");
+    // The media type itself, not a parameter: `text/plain;charset=application/json` is a CORS-safelisted
+    // type a page may send without preflight (red team L1, docs/security-review.md).
+    if (c.req.method === "POST" && !isJsonMediaType(c.req.header("content-type"))) {
       return fail(c, 415, "unsupported-media-type", "send JSON (content-type: application/json)");
     }
     return next();
@@ -135,7 +149,11 @@ export function createBridgeApp(deps: BridgeAppDeps): Hono {
     return c.json({ input_tokens: estimateInputTokens(body) }, 200, { "cache-control": "no-store" });
   });
 
-  app.get("/local/status", async (c) => c.json((await deps.status()) as Record<string, unknown>, 200, { "cache-control": "no-store" }));
+  app.get("/local/status", async (c) => {
+    const nonce = c.req.header(BRIDGE_NONCE_HEADER);
+    const proof = nonce !== undefined && deps.prove ? await deps.prove(nonce) : null;
+    return c.json((await deps.status()) as Record<string, unknown>, 200, { "cache-control": "no-store", ...(proof !== null ? { [BRIDGE_PROOF_HEADER]: proof } : {}) });
+  });
   app.get("/local/leaks", async (c) => c.html(await deps.leaksPage(), 200, { "cache-control": "no-store" }));
 
   app.notFound((c) => fail(c, 404, "not-found", `no route ${c.req.method} ${c.req.path}`));

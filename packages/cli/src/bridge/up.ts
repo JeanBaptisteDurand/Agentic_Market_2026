@@ -11,9 +11,10 @@ import { configPath, type ResolvedConfig } from "../config.ts";
 import { createLeakCounter, createReceiptStore, formatBytes, type LeakTotals } from "../ledger.ts";
 import { createInitWalletSigner, createX402Payer } from "../payments.ts";
 import { createFileSpendGuard } from "../spend.ts";
-import { loadInitWallet } from "../wallets.ts";
+import { loadInitWallet, readBridgeToken } from "../wallets.ts";
 import { createBridgeApp } from "./app.ts";
 import { createGatewayClient, describeGateway, type GatewayClient, type PayerHandle } from "./gateway.ts";
+import { bridgeProof } from "./proof.ts";
 import { buildStatus, statusLine } from "./status.ts";
 
 export type BridgeOverrides = {
@@ -98,6 +99,11 @@ export function createBridgeRuntime(config: ResolvedConfig, overrides: BridgeOve
     gateway,
     status,
     leaksPage: async () => leaksHtml(await status(), await leaks.read()),
+    // Read at each check: `init` may create the token after the bridge started.
+    prove: async (nonce) => {
+      const token = await readBridgeToken(config.configDir);
+      return token === null ? null : bridgeProof(token, nonce);
+    },
   });
   return { app, gateway, status };
 }
