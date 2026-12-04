@@ -36,6 +36,7 @@ import {
   type AccountInfo,
   type CreatedTopic,
   type Mirror,
+  type TopicMessage,
 } from "./chain.ts";
 import { missingForClassification, type PayerRules } from "./classify.ts";
 import type { ApiConfig } from "./config.ts";
@@ -49,7 +50,7 @@ import {
   type OurAccounts,
   type ReadyContract,
 } from "./deployments.ts";
-import { ABIS, argAddress, argBytes32, byChainOrder, type ChainEvent } from "./events.ts";
+import { ABIS, argAddress, argBytes32, byChainOrder, compareTimestamps, type ChainEvent } from "./events.ts";
 import { knownToken, type TokenInfo } from "./format.ts";
 import { loadManifestStore, manifestStoreOf, type ManifestStore } from "./manifests.ts";
 import {
@@ -65,7 +66,7 @@ import {
   type RevenueResponse,
 } from "./schemas.ts";
 import { mapLimit, messageOf } from "./util.ts";
-import { buildFleet, vaultState, type AgentInput, type FleetBuild, type VaultInput } from "./views/fleet.ts";
+import { buildFleet, vaultState, type AgentInput, type FleetBuild, type SentinelInput, type VaultInput } from "./views/fleet.ts";
 import { buildFaucetGrants, buildLedgers, classificationSummary, type LedgerBuild } from "./views/ledger.ts";
 import { approvedSkillImages, buildMachines } from "./views/machines.ts";
 import { buildSkills, type SkillsBuild } from "./views/skills.ts";
@@ -98,6 +99,9 @@ export type IndexerOptions = {
   now?: () => number;
 };
 
+/** A Sentinel's orders topic is created at most this long before its birth (a birth not activated in 30 min is dropped). */
+const SENTINEL_ORDERS_WINDOW_SECONDS = 1800;
+const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 /** A negative lookup (not found yet) is retried after this long. */
 const RETRY_SECONDS = 60;
 /** Balances and allowances are read every this many refreshes. */
@@ -109,6 +113,8 @@ const PARALLEL = 4;
 export const VAULTS_ACTIVE_MAX = 64;
 /** Vaults without an agent read per refresh, in rotation. */
 export const VAULTS_IDLE_PER_REFRESH = 8;
+/** Sentinels (guardians of the vaults read) followed per refresh, those of the newest vaults first. */
+export const SENTINELS_MAX = 16;
 
 type Cached<T> = { value: T; at: number };
 
@@ -279,8 +285,10 @@ export class Indexer implements IndexerView {
     if (machines) machines.machines = keepValid(machines.machines, MachineSchema, issues, "machine");
 
     // 3. The vaults, their agents, journals and orders.
-    const { agents, agentOwners } =
-      factory && factoryLogs ? await this.readFleet(factoryLogs.named("VaultCreated"), now, slow, issues) : { agents: [], agentOwners: new Map<string, string>() };
+    const { agents, sentinels, agentOwners } =
+      factory && factoryLogs
+        ? await this.readFleet(factoryLogs.named("VaultCreated"), now, slow, issues)
+        : { agents: [], sentinels: [], agentOwners: new Map<string, string>() };
 
     // 4. The faucet's grants (its public USDC transfers) and the revenue classes (I12).
     const usdcTokenId = d.external.usdc.tokenId;
@@ -396,6 +404,7 @@ export class Indexer implements IndexerView {
         now,
         updatedAt,
         agents,
+        sentinels,
         machines: machines?.machines ?? [],
         tokens: (tokenId) => this.tokenInfo(tokenId),
         identityRegistryId: this.identityRegistryId.value,
@@ -446,7 +455,7 @@ export class Indexer implements IndexerView {
     now: number,
     slow: boolean,
     issues: string[],
-  ): Promise<{ agents: AgentInput[]; agentOwners: Map<string, string> }> {
+  ): Promise<{ agents: AgentInput[]; sentinels: SentinelInput[]; agentOwners: Map<string, string> }> {
     const all = created.flatMap((e) => {
       try {
         return [{ e, address: argAddress(e, "vault"), owner: argAddress(e, "owner") }];
@@ -496,13 +505,15 @@ export class Indexer implements IndexerView {
       return last ? [last] : [];
     });
     const agentOwners = new Map<string, string>();
+    // Its agents and its guardians (the Sentinels the owner chose): their payments are the owner's.
     const everRegistered = everRead.flatMap((vault) =>
       vault.ownerAccount === null
         ? []
         : vault.events.flatMap((e) => {
-            if (e.name !== "AgentRegistered") return [];
+            if (e.name !== "AgentRegistered" && e.name !== "GuardianSet") return [];
             try {
-              return [{ agent: argAddress(e, "agent"), owner: vault.ownerAccount! }];
+              const agent = argAddress(e, e.name === "AgentRegistered" ? "agent" : "guardian");
+              return agent === ZERO_ADDRESS ? [] : [{ agent, owner: vault.ownerAccount! }];
             } catch {
               return [];
             }
@@ -563,7 +574,98 @@ export class Indexer implements IndexerView {
         return last ? { ...last, vault } : null;
       },
     );
-    return { agents: inputs.filter((x): x is AgentInput => x !== null), agentOwners };
+    const sentinels = await this.readSentinels(known, now, slow, issues);
+    return { agents: inputs.filter((x): x is AgentInput => x !== null), sentinels, agentOwners };
+  }
+
+  /**
+   * The Sentinels: each non-zero guardian of the vaults read (`GuardianSet`, the newest vaults
+   * first, `SENTINELS_MAX` at most), with its journal (the first topic it created), its birth
+   * certificate checked (signed by the host it names, vault = the zero address), its HBAR, and
+   * its orders topic (`sentinelOrdersTopic`).
+   */
+  private async readSentinels(vaults: readonly VaultInput[], now: number, slow: boolean, issues: string[]): Promise<SentinelInput[]> {
+    const watched = new Map<`0x${string}`, VaultInput[]>();
+    for (const vault of vaults) {
+      const guardian = vaultState(vault).guardian;
+      if (guardian) watched.set(guardian, [...(watched.get(guardian) ?? []), vault]);
+    }
+    if (watched.size > SENTINELS_MAX) issues.push(`${watched.size} vaults' guardians: only ${SENTINELS_MAX} are followed`);
+    const guardians = [...watched.keys()].slice(0, SENTINELS_MAX);
+    const read = await mapLimit(guardians, PARALLEL, async (address): Promise<SentinelInput | null> => {
+      const result = await this.entity(issues, `the Sentinel ${address}`, async (): Promise<SentinelInput> => {
+        const base: SentinelInput = { address, account: null, journalTopic: null, journal: [], ordersTopic: null, hbarTinybars: null, certificateOk: null, watched: watched.get(address)! };
+        const info = await this.account(address, now);
+        if (!info) return base;
+        if (slow || !this.balances.has(info.account)) await this.refreshBalance(info.account);
+        const journalTopic = (await this.firstTopics(info, now))[0]?.topicId ?? null;
+        const journal = journalTopic ? (await this.pollTopic(journalTopic)).messages : [];
+        const first = journal[0];
+        const born = JournalMessageSchema.safeParse(first?.json);
+        let certificateOk: boolean | null = null;
+        let ordersTopic: string | null = null;
+        if (born.success && born.data.type === "born" && journalTopic && first) {
+          const cached = this.certificates.get(journalTopic);
+          if (cached !== undefined) certificateOk = cached;
+          else {
+            const check = await verifyBirthCertificate(born.data.certificate, { expectedVault: ZERO_ADDRESS });
+            certificateOk = check.ok && check.certificate.agent === address;
+            this.certificates.set(journalTopic, certificateOk);
+          }
+          if (certificateOk) ordersTopic = await this.sentinelOrdersTopic(address, born.data.certificate.certificate, first.consensusTimestamp, journal, now);
+        }
+        return { ...base, account: info.account, journalTopic, journal, ordersTopic, hbarTinybars: this.balances.get(info.account) ?? null, certificateOk };
+      });
+      return result.ok ? result.value : null;
+    });
+    return read.filter((x): x is SentinelInput => x !== null);
+  }
+
+  /**
+   * A Sentinel's `orders-<agent>` topic. `fleet_launch` creates it (owner-paid, step 4) just
+   * before the birth (step 5), and writes no `set-rules` on it; its `born` does not name it. So:
+   * among the topics the owner created in the 30 minutes before the certificate's `bornAt` and
+   * before the journal's `born`, not another agent's orders topic and not starting with
+   * `set-rules`, the newest one whose messages match every `order-ack` the Sentinel journaled
+   * (same sequence, same order type).
+   */
+  private async sentinelOrdersTopic(
+    address: string,
+    certificate: { owner: string; bornAt: number },
+    bornTimestamp: string,
+    journal: readonly TopicMessage[],
+    now: number,
+  ): Promise<string | null> {
+    const known = this.ordersTopicOf.get(address);
+    if (known) return known;
+    const owner = await this.account(certificate.owner, now);
+    if (!owner) return null;
+    const from = `${Math.max(0, certificate.bornAt - SENTINEL_ORDERS_WINDOW_SECONDS)}.000000000`;
+    const key = `${owner.account}@${from}`;
+    let cached = this.createdTopicCache.get(key);
+    if (!cached || now - cached.at > RETRY_SECONDS) {
+      cached = { value: await createdTopics(this.mirror, owner.account, from, { limit: 25 }), at: now };
+      this.createdTopicCache.set(key, cached);
+    }
+    const acks = journal.flatMap((m) => {
+      const p = JournalMessageSchema.safeParse(m.json);
+      return p.success && p.data.type === "order-ack" ? [p.data] : [];
+    });
+    const taken = new Set(this.ordersTopicOf.values());
+    const candidates = cached.value.filter((t) => compareTimestamps(t.consensusTimestamp, bornTimestamp) < 0 && !taken.has(t.topicId)).reverse();
+    for (const candidate of candidates) {
+      const messages = (await this.pollTopic(candidate.topicId)).messages;
+      const firstOrder = OrderMessageSchema.safeParse(messages[0]?.json);
+      if (firstOrder.success && firstOrder.data.type === "set-rules") continue;
+      const matches = acks.every((ack) => {
+        const order = OrderMessageSchema.safeParse(messages.find((m) => m.sequenceNumber === ack.orderSequence)?.json);
+        return order.success && order.data.type === ack.orderType;
+      });
+      if (!matches) continue;
+      this.ordersTopicOf.set(address, candidate.topicId);
+      return candidate.topicId;
+    }
+    return null;
   }
 
   /**

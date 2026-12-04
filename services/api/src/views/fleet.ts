@@ -75,10 +75,31 @@ export type AgentInput = {
   certificateOk: boolean | null;
 };
 
+/**
+ * A Sentinel (P1): an agent without a vault, found as the `guardian` of the vaults it watches
+ * (`setGuardian`, docs/ai/journal/2026-12-03-fleet.md). Its birth certificate names the zero
+ * address as vault, its owner, and is signed by its fleet host.
+ */
+export type SentinelInput = {
+  /** Its key's address: the guardian of the watched vaults. */
+  address: `0x${string}`;
+  account: string | null;
+  journalTopic: string | null;
+  journal: readonly TopicMessage[];
+  ordersTopic: string | null;
+  hbarTinybars: bigint | null;
+  /** The certificate verified (signed by the host it names, vault = zero address); null if not checked. */
+  certificateOk: boolean | null;
+  /** The vaults whose current guardian it is. */
+  watched: readonly VaultInput[];
+};
+
 export type FleetInput = {
   now: number;
   updatedAt: string;
   agents: readonly AgentInput[];
+  /** The Sentinels (guardians of the vaults read); none when absent. */
+  sentinels?: readonly SentinelInput[];
   machines: readonly Machine[];
   tokens: TokenLookup;
   /** The ERC-8004 identity registry's `0.0.x` id (for its link); null if unknown. */
@@ -337,7 +358,7 @@ const LAST_ACTION_TYPES = new Set(["action", "refusal", "decision", "error"]);
 
 export function buildFleet(input: FleetInput): FleetBuild {
   const issues: string[] = [];
-  const rows: Array<{ owner: string; row: FleetAgent; detail: AgentDetail; templateId: string; ran: boolean }> = [];
+  const rows: Array<{ owner: string; row: FleetAgent; detail: AgentDetail; templateId: string; ran: boolean; vaultAddress: string | null }> = [];
   const agentOwners = new Map<string, string>();
 
   for (const a of input.agents) {
@@ -383,7 +404,16 @@ export function buildFleet(input: FleetInput): FleetBuild {
     if (invalid > 0) issues.push(`${label}: ${invalid} journal message(s) not in the journal format were skipped`);
 
     const built = buildAgent(input, a, state, entries, born, vault.ownerAccount);
-    rows.push({ owner: vault.ownerAccount, row: built.row, detail: built.detail, templateId: born.template, ran: built.ran });
+    rows.push({ owner: vault.ownerAccount, row: built.row, detail: built.detail, templateId: born.template, ran: built.ran, vaultAddress: vault.address });
+  }
+
+  // The Sentinels, after the agents they watch (their rows name them).
+  const watchedName = new Map(rows.map((r) => [`${r.owner}|${r.vaultAddress}`, r.row.name]));
+  for (const sentinel of input.sentinels ?? []) {
+    const built = buildSentinel(input, sentinel, watchedName, issues);
+    if (!built) continue;
+    if (sentinel.account) agentOwners.set(sentinel.account, built.owner);
+    rows.push({ owner: built.owner, row: built.row, detail: built.detail, templateId: "sentinel", ran: built.ran, vaultAddress: null });
   }
 
   // Names are unique per owner: keep the newest agent of a name.
@@ -431,17 +461,7 @@ function buildAgent(
   const refusals = entries.filter((e) => e.msg.type === "refusal");
   const unwanted = refusals.filter((e) => e.msg.type === "refusal" && !e.msg.test && now - tsSeconds(e.m.consensusTimestamp) < 86_400);
 
-  // The host and its admission: shown only while it is verified (admitted, not revoked, not
-  // expired, its image still allowed). Otherwise `host` is null and an alert says why.
-  const hosts = input.machines.filter((m) => m.address === state.agent!.host && m.role === "fleet-host");
-  hosts.sort((x, y) => Number(y.verified) - Number(x.verified) || y.expiresAt.localeCompare(x.expiresAt));
-  const hostMachine = hosts[0];
-  const hostVerified = hostMachine !== undefined && hostMachine.verified;
-  const host =
-    hostVerified && hostMachine.account
-      ? { account: hostMachine.account, admittedAt: hostMachine.admittedAt, expiresAt: hostMachine.expiresAt, admissionLink: hostMachine.admissionLink }
-      : null;
-  const hostExpiresAt = hostVerified ? Math.floor(Date.parse(hostMachine.expiresAt) / 1000) : null;
+  const { hostMachine, hostVerified, host, hostExpiresAt } = hostOf(input.machines, state.agent!.host);
 
   // The budget.
   const topUpToken = state.topUp ? tokenIdOfAddress(state.topUp.token) : null;
@@ -489,11 +509,7 @@ function buildAgent(
 
   const alerts: Alert[] = derived.alerts.map((kind) => alertOf(kind, { a, hostMachine, now, unwanted, tokens, lastTurn }));
   if (!hostVerified) {
-    alerts.unshift(
-      hostMachine
-        ? { kind: "other", text: `Its host's admission is ${HOST_STATUS_WORDS[hostMachine.status] ?? "not valid"}`, link: hostMachine.admissionLink }
-        : { kind: "other", text: "Its host is not admitted on Hedera" },
-    );
+    alerts.unshift(hostAlert(hostMachine));
     // A running agent on a host that is not verified is an error to check, never "running".
     if (derived.state === "running") derived.state = "error";
   }
@@ -679,6 +695,188 @@ export function sameRoutes(rules: VaultRules, routes: VaultState["routes"]): boo
   });
 }
 
+/**
+ * The host and its admission: shown only while it is verified (admitted, not revoked, not
+ * expired, its image still allowed). Otherwise `host` is null and the caller says why.
+ */
+function hostOf(machines: readonly Machine[], address: string) {
+  const hosts = machines.filter((m) => m.address === address && m.role === "fleet-host");
+  hosts.sort((x, y) => Number(y.verified) - Number(x.verified) || y.expiresAt.localeCompare(x.expiresAt));
+  const hostMachine: Machine | undefined = hosts[0];
+  const hostVerified = hostMachine !== undefined && hostMachine.verified;
+  const host =
+    hostVerified && hostMachine.account
+      ? { account: hostMachine.account, admittedAt: hostMachine.admittedAt, expiresAt: hostMachine.expiresAt, admissionLink: hostMachine.admissionLink }
+      : null;
+  const hostExpiresAt = hostVerified ? Math.floor(Date.parse(hostMachine.expiresAt) / 1000) : null;
+  return { hostMachine, hostVerified, host, hostExpiresAt };
+}
+
+function hostAlert(hostMachine: Machine | undefined): Alert {
+  return hostMachine
+    ? { kind: "other", text: `Its host's admission is ${HOST_STATUS_WORDS[hostMachine.status] ?? "not valid"}`, link: hostMachine.admissionLink }
+    : { kind: "other", text: "Its host is not admitted on Hedera" };
+}
+
+// ---------------------------------------------------------------- the Sentinel
+
+/**
+ * A Sentinel's row (fleet-api.md: `vault: null`, `watching`): served only when its journal starts
+ * with a valid `born` of the `sentinel` template whose certificate names this key, the zero
+ * address as vault, the watched vaults' owner, and is signed by the host it names (checked by the
+ * indexer: `certificateOk`). It never spends: no budget but its HBAR, no rules, no approvals.
+ * Its state follows its journal (silent for 2 turns: offline) and the owner's orders it obeyed
+ * (`order-ack` of `pause`, `resume`, `stop`).
+ */
+function buildSentinel(
+  input: FleetInput,
+  sen: SentinelInput,
+  watchedName: ReadonlyMap<string, string>,
+  issues: string[],
+): { owner: string; row: FleetAgent; detail: AgentDetail; ran: boolean } | null {
+  const { now, tokens } = input;
+  const label = `the Sentinel ${sen.account ?? sen.address}`;
+  if (!sen.account || !sen.journalTopic) {
+    issues.push(`${label}: its account or its journal topic is not found yet`);
+    return null;
+  }
+  const { entries, invalid } = parseJournal(sen.journal);
+  const first = sen.journal[0];
+  const bornEntry = first && entries[0]?.m === first ? entries[0] : undefined;
+  if (!bornEntry || bornEntry.msg.type !== "born") {
+    issues.push(`${label}: its journal ${sen.journalTopic} does not start with a valid born message`);
+    return null;
+  }
+  const born = bornEntry.msg;
+  const cert = born.certificate.certificate;
+  if (born.template !== "sentinel" || cert.agent !== sen.address || cert.vault !== ZERO_ADDRESS) {
+    issues.push(`${label}: its birth certificate is not a Sentinel's for this key`);
+    return null;
+  }
+  if (sen.certificateOk !== true) {
+    issues.push(sen.certificateOk === false ? `${label}: its birth certificate is not signed by the host it names` : `${label}: its birth certificate is not verified yet`);
+    return null;
+  }
+  // Only the vaults of the certificate's owner (a Sentinel watches one owner's agents).
+  const watched = sen.watched.filter((v) => v.owner === cert.owner && v.ownerAccount !== null);
+  const owner = watched[0]?.ownerAccount ?? null;
+  if (!owner) {
+    issues.push(`${label}: it guards no vault of the owner its certificate names`);
+    return null;
+  }
+  if (!sen.ordersTopic) {
+    issues.push(`${label}: its orders topic is not found yet`);
+    return null;
+  }
+  if (invalid > 0) issues.push(`${label}: ${invalid} journal message(s) not in the journal format were skipped`);
+
+  const turnSeconds = born.turnSeconds;
+  const newest = entries[entries.length - 1]!;
+  const lastJournalAt = tsSeconds(newest.m.consensusTimestamp);
+  const turnEntries = entries.filter((e) => e.msg.type === "decision" || e.msg.type === "action" || e.msg.type === "error");
+  const lastTurn = turnEntries[turnEntries.length - 1];
+  const lastTurnFailed = lastTurn?.msg.type === "error";
+  const { hostMachine, hostVerified, host, hostExpiresAt } = hostOf(input.machines, born.certificate.host);
+
+  const derived = deriveAgentState({
+    now,
+    vault: null,
+    lastJournalAt,
+    turnSeconds,
+    lastTurnFailed,
+    hbarBalanceTinybars: sen.hbarTinybars,
+    hostExpiresAt,
+    unexpectedRefusal: false,
+  });
+  // The owner's last order it obeyed: `stop` ends it, `pause` holds it until `resume`.
+  const acks = entries.filter((e) => e.msg.type === "order-ack" && (e.msg.orderType === "stop" || e.msg.orderType === "pause" || e.msg.orderType === "resume"));
+  const stoppedAt = acks.find((e) => e.msg.type === "order-ack" && e.msg.orderType === "stop");
+  const lastHold = acks.filter((e) => e.msg.type === "order-ack" && e.msg.orderType !== "stop").pop();
+  const pausedAck = lastHold?.msg.type === "order-ack" && lastHold.msg.orderType === "pause" ? lastHold : undefined;
+  let state = derived.state;
+  if (stoppedAt) state = "stopped";
+  else if (pausedAck) state = "paused";
+
+  const alerts: Alert[] = derived.alerts.map((kind) => alertOf(kind, { a: { hbarTinybars: sen.hbarTinybars }, hostMachine, now, unwanted: [], tokens, lastTurn }));
+  if (!hostVerified) {
+    alerts.unshift(hostAlert(hostMachine));
+    if (state === "running") state = "error";
+  }
+
+  const stateSince = (() => {
+    switch (state) {
+      case "stopped":
+        return tsIso(stoppedAt!.m.consensusTimestamp);
+      case "paused":
+        return tsIso(pausedAck!.m.consensusTimestamp);
+      case "offline":
+        return unixToIso(Math.min(now, lastJournalAt + 2 * turnSeconds));
+      case "error":
+        return tsIso((lastTurnFailed && lastTurn ? lastTurn : newest).m.consensusTimestamp);
+      default:
+        return tsIso((lastHold ?? bornEntry).m.consensusTimestamp);
+    }
+  })();
+
+  const lastEntry = [...entries].reverse().find((e) => LAST_ACTION_TYPES.has(e.msg.type) || e.msg.type === "alert");
+  const lastAction = lastEntry
+    ? {
+        text: fitText(journalLine(lastEntry.msg, tokens), 60),
+        at: tsIso(lastEntry.m.consensusTimestamp),
+        link: rowLink(lastEntry),
+        ...(lastEntry.msg.type === "alert" && lastEntry.msg.test ? { isTest: true } : {}),
+      }
+    : null;
+
+  const names = [...new Set(watched.flatMap((v) => watchedName.get(`${owner}|${v.address}`) ?? []))].sort().slice(0, 16);
+  const row: FleetAgent = {
+    name: born.name,
+    template: fitText(templateLabel(born.template), 40),
+    aiModel: null,
+    state,
+    stateSince,
+    account: sen.account,
+    vault: null,
+    journalTopic: sen.journalTopic,
+    ordersTopic: sen.ordersTopic,
+    erc8004AgentId: born.erc8004AgentId,
+    host,
+    budget:
+      sen.hbarTinybars === null ? null : { tokens: [], aiSpentToday: null, topUpDailyCap: null, hbarBalance: fmtAmount(sen.hbarTinybars, HBAR_DECIMALS) },
+    lastAction,
+    nextTurn: state === "running" || state === "error" ? unixToIso(lastJournalAt + turnSeconds) : null,
+    alerts: alerts.slice(0, 16),
+    ...(state === "paused" ? { pausedBy: "owner" as const } : {}),
+    watching: names,
+  };
+  const refusals: RefusalRow[] = entries.flatMap((e) =>
+    e.msg.type === "refusal"
+      ? [{ at: tsIso(e.m.consensusTimestamp), text: refusalText(e.msg, tokens), link: rowLink(e), ...(e.msg.test ? { isTest: true } : {}), refusedBy: e.msg.refusedBy }]
+      : [],
+  );
+  const detail: AgentDetail = {
+    ...row,
+    updatedAt: input.updatedAt,
+    source: "indexer",
+    owner,
+    rules: null,
+    rulesHash: null,
+    journal: [...entries].reverse().slice(0, 20).map((e) => journalRow(e, tokens)),
+    refusals: refusals.reverse().slice(0, 50),
+    approvals: [],
+    links: {
+      vault: null,
+      identity: input.identityRegistryId && born.erc8004AgentId !== null ? hashscanContractUrl(input.identityRegistryId) : null,
+      hostAdmission: host?.admissionLink ?? null,
+      orders: hashscanTopicUrl(sen.ordersTopic),
+      journal: hashscanTopicUrl(sen.journalTopic),
+    },
+  };
+  // It "ran" once it paused a vault for real (not a TEST reading's).
+  const ran = entries.some((e) => e.msg.type === "action" && e.msg.op === "pause");
+  return { owner, row, detail, ran };
+}
+
 const HOST_STATUS_WORDS: Record<string, string> = { revoked: "revoked", expired: "expired", "image-withdrawn": "withdrawn: its image is no longer allowed" };
 
 /** The `born` message: the journal's first (checked by `buildFleet` before it builds the agent). */
@@ -688,7 +886,7 @@ function bornEntry(entries: Entry[]): Entry | undefined {
 
 function alertOf(
   kind: AlertKind,
-  ctx: { a: AgentInput; hostMachine: Machine | undefined; now: number; unwanted: Entry[]; tokens: TokenLookup; lastTurn: Entry | undefined },
+  ctx: { a: Pick<AgentInput, "hbarTinybars">; hostMachine: Machine | undefined; now: number; unwanted: Entry[]; tokens: TokenLookup; lastTurn: Entry | undefined },
 ): Alert {
   switch (kind) {
     case "low-hbar":
