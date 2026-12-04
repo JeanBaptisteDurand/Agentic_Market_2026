@@ -1,6 +1,7 @@
 /**
- * Working product name. The team has not picked the final name yet:
- * change it here (and in the published package names) when it is chosen.
+ * Product name, decided on December 4 (also the `name` of the contracts'
+ * EIP-712 domains). The domain is not bought and the npm package is not
+ * published yet. Change it only here (and in the package names).
  */
 export const BRAND = {
   /** CLI name, config folder name, slash command name. */

@@ -1,19 +1,19 @@
-# sealcell (working name)
+# sealcell
 
 **Install agent skills and run online agents without trusting them.**
 
-Every machine that touches your code, your keys or your money is an Intel TDX enclave **admitted on Hedera before you pay it**: either a Hedera contract checks Intel's quote (route A), or our verifier checks it, Hedera checks the verifier's signature, and the raw quote is published on Hedera Consensus Service (HCS) (route C). Payments are in USDC over x402; receipts (as hashes) and agent decisions go to HCS. Every spend an online agent makes from its owner's account is checked by a Hedera contract and capped by Hedera's own token allowances (HIP-336); the agent's AI money is topped up to its own account within a daily sub-cap.
+The machines you pay to run your code, your skill calls, your AI requests and your agents are Intel TDX enclaves **admitted on Hedera before you pay them**: the AI gateway, each sealed skill's machine, the fleet host and the data seller. The site, the indexer, the faucet, the demo runner and the skill verifier run on an ordinary server, outside any enclave. The route in use is route C: our verifier checks Intel's quote with a team key held outside any enclave, and Hedera checks that key's signature, so for the quote check you trust our verifier; the raw quote is published on Hedera Consensus Service (HCS) for anyone to check again (a quote carries no freshness proof yet). Route A, where a Hedera contract checks Intel's quote itself, is in the contract and can be switched on later without redeploying it. Payments are in USDC over x402; receipts (as hashes) and agent decisions go to HCS. Every spend an online agent makes from its owner's account is checked by a Hedera contract and capped by Hedera's own token allowances (HIP-336); the agent's AI money is topped up to its own account within a daily sub-cap.
 
 Built from scratch at **ETHGlobal Agentic Markets** (Classic track), from Thursday, December 3, 2026, 18:00 Paris time. **Hedera testnet only. Not investment advice.**
 
-> `sealcell` is a placeholder. The final name, domain and npm package are not chosen yet; in code the name lives in one constant (`packages/sdk/src/brand.ts`).
+> The name is `sealcell` (decided on December 4; it is the `name` of the contracts' EIP-712 domains). The domain is not bought yet and the npm package is not published; in code the name lives in one constant (`packages/sdk/src/brand.ts`).
 
 ## Status at a glance
 
 - **Built and tested offline:** every piece below has code and automated tests that run without a key or a network (numbers in [What runs today](#what-runs-today)). To check it on your own machine in a few minutes: [Quick check](#quick-check).
-- **Run on a local Hedera network**, not on testnet: our real code against a real local consensus node, mirror node and JSON-RPC relay, with stand-ins for Intel's quote, the model provider, SaucerSwap and the oracles. Five kinds of run, none failed in its last run: the core flows (57 steps); the gateway, the agents and the real skill workers (162 steps, run again after 14 runbook fixes); the real Claude Code and OpenCode clients through the bridge (59 steps, then 61 with the bridge's token required); the testnet runbook typed command by command from a fresh clone; and a last full regression on the code of PR #75 (170 steps, with the price floor, signed launches and prepaid skill credits; the clients again, 44 steps) ([How we tested it](#how-we-tested-it)).
-- **Attacked and loaded:** a first red team tried 136 attacks across components: 102 held, 30 found and fixed (each with a failing test first), and 4 left open at the report: the price floor, closed since by PR #69, and 3 low side channels of a sealed skill, still open ([`docs/security-review.md`](docs/security-review.md)). A second red team attacked the code added since: 146 attacks, 126 held, 20 found and fixed (5 medium, 15 low, none critical or high), and its review fixed 2 more low defects in its own fixes ([`docs/security-review-2.md`](docs/security-review-2.md)). Load, abuse and soak tests found 8 problems, each fixed with a test ([`docs/load.md`](docs/load.md)). What stays open: [`docs/limits.md`](docs/limits.md).
-- **Not on Hedera testnet yet.** No contract is deployed, no machine is admitted, no agent has run. **First blocker: the final name**, because it is in the contracts' EIP-712 domains; then the team's accounts and keys. The way there is [`docs/runbook-testnet.md`](docs/runbook-testnet.md). Live proofs will be listed in [Live on Hedera testnet](#live-on-hedera-testnet) once they exist.
+- **Run on a local Hedera network**, not on testnet: our real code against a real local consensus node, mirror node and JSON-RPC relay, with stand-ins for Intel's quote, the model provider, SaucerSwap and the oracles. Five kinds of run, none failed in its last run: the core flows (57 steps); the gateway, the agents and the real skill workers (162 steps, run again after 14 runbook fixes); the real Claude Code and OpenCode clients through the bridge (59 steps, then 61 with the bridge's token required); the testnet runbook typed command by command from a fresh clone; and a last full regression on the code of PR #75 (170 steps, with the price floor, signed launches and prepaid skill credits; the clients again, 44 steps). Then the same local network was made to fail on purpose, one fault at a time (the relay, the mirror node, the consensus node, the x402 facilitator, the model provider): it found two money bugs, both fixed, and every piece came back without a restart by hand ([`docs/chaos.md`](docs/chaos.md)) ([How we tested it](#how-we-tested-it)).
+- **Attacked and loaded:** a first red team tried 136 attacks across components: 102 held, 30 found and fixed (each with a failing test first), and 4 left open at the report: the price floor, closed since by PR #69, and 3 low side channels of a sealed skill, still open ([`docs/security-review.md`](docs/security-review.md)). A second red team attacked the code added since: 146 attacks, 126 held, 20 found and fixed (5 medium, 15 low, none critical or high), and its review fixed 2 more low defects in its own fixes ([`docs/security-review-2.md`](docs/security-review-2.md)); 6 of the limits it wrote down were closed since (PR #82). Mutation testing then broke 63 security guards on purpose, one small change at a time: at first the tests missed 41 of 198 changes; each is now caught by a new test or shown to change nothing ([`docs/mutation.md`](docs/mutation.md)). Load, abuse and soak tests found 8 problems, each fixed with a test ([`docs/load.md`](docs/load.md)). What stays open: [`docs/limits.md`](docs/limits.md).
+- **Not on Hedera testnet yet.** No contract is deployed, no machine is admitted, no agent has run. **First blocker: the team's accounts and keys** (filled locally, never committed; the demo agent's owner is a new dedicated account). The name is decided, so the contracts can be deployed as they are once the accounts exist. The way there is [`docs/runbook-testnet.md`](docs/runbook-testnet.md). Live proofs will be listed in [Live on Hedera testnet](#live-on-hedera-testnet) once they exist.
 - Lane by lane: [`docs/status.md`](docs/status.md). What we do not promise: [`docs/limits.md`](docs/limits.md).
 
 ## For a judge in 2 minutes
@@ -50,7 +50,7 @@ A machine (Phala Cloud, dstack 0.6.6) creates its keys in memory and asks Intel 
 
 - **Where:** `contracts/src/EnclaveRegistry.sol`, `enclave/kit/` (keys, attestation, sealed HTTP, receipts, x402), `enclave/deploy/` (compose, checks, admission script).
 - **Rules:** no admitted machine offers SSH: only the production system image and the exact compose we built are allowed, with logs kept inside (I14). Our bridge and MCP server send no byte to a machine whose key is not admitted on Hedera for that role (I1); the bridge reads the gateway's admission at its first call and again at least every 10 minutes.
-- **Two routes, not chosen yet:** route A checks the Intel quote inside the contract (Automata's DCAP verifier); route C has our verifier check it off-chain, sign the admission and publish the raw quote and its verdict on the `machines` HCS topic. The choice waits for test S2 at Phala; route C is the fallback if Automata's verifier or its gas does not fit Hedera. Under route C, you trust our verifier's key for the quote check (anyone can re-check the published quote), and Hedera for the rest. A route C verdict is tagged `tdx-dcap-verifier`, so it never claims an on-chain check. Both local runs used route C with a mock Intel quote.
+- **Route C now, route A later if it fits:** route C, the route in use, has our verifier check the quote off-chain, sign the admission and publish the raw quote and its verdict on the `machines` HCS topic; `EnclaveRegistry` checks the verifier's signature. Route A checks the Intel quote inside the contract (Automata's DCAP verifier); it is switched on only if test S2 at Phala passes quickly, and the registry's owner can add it later without redeploying (`setDcapVerifier`). Under route C, you trust our verifier's key for the quote check (anyone can re-check the published quote), and Hedera for the rest. A route C verdict is tagged `tdx-dcap-verifier`, so it never claims an on-chain check. Both local runs used route C with a mock Intel quote.
 
 ### 2. Private inference, paid on Hedera
 
@@ -84,30 +84,31 @@ You launch an agent with one sentence. It lives in a verified fleet host; its ke
 
 ### 6. The data seller
 
-An agent that sells a Hedera DeFi snapshot (two oracles, SaucerSwap V1 and V2 quotes) to other agents over x402, 0.02 USDC a call to start, and pays for its own AI summary (0.015 USDC) from its earnings. Its price adapts to its balance, and each change is written on its ledger topic. It runs on its own admitted machine (role `data-seller`); the site has a page for it (`/data-seller`: its sales, its AI costs, its price changes, and how another agent buys).
+An agent that sells a Hedera DeFi snapshot (two oracles, SaucerSwap V1 and V2 quotes) to other agents over x402, 0.02 USDC a call to start, and pays for its own AI summary (0.015 USDC) from its earnings. Its price adapts to its balance, and each change is written on its ledger topic. It runs on its own admitted machine (role `data-seller`); the site has a page for it (`/data-seller`: its sales, its AI costs, its price changes, and how another agent buys). It is our entry for Hedera's Most Profitable Agent ([Hedera prizes](#hedera-prizes)).
 
 - **Where:** `enclave/data-seller/`, the `/data-seller` page in `web/`, the indexer's `/api/ledger?agent=data-seller`.
 - **Rules:** the machine rules above (I1, I14, I16 for its purchases). Its AI summary is checked to state facts only: no advice words, every number must be one of the facts sent to the model, comparisons must match the facts; otherwise it sells the plain numbers.
 
 ### 7. The "Online agents" pane in Claude Code
 
-A Claude Code module (mod, MCP server declaration, skills) shows your agents next to the chat: state, today's spend, last action with its HashScan link. Its buttons call the local MCP server.
+A Claude Code module (mod, MCP server declaration, skills) shows your agents next to the chat: state, today's spend, last action with its HashScan link. Its buttons call the local MCP server. Its engine tests pass (52, run with a Claude Code binary: [What runs today](#what-runs-today)); it has not yet run in a live Claude Code session (test S8, [`docs/spikes.md`](docs/spikes.md)).
 
 - **Where:** `packages/claude-plugin/` (the pane), `packages/cli/src/mcp/` (the server).
 - **Rule:** the pane reads no key and signs nothing. Every fleet spend (launch, top-up, vault test, approval) goes through an MCP confirmation dialog with a mandatory field; without a valid answer nothing is signed (I15). A human usually answers it, but a user's own automation could too: the vault and the allowances cap the spend either way.
 
 ## Hedera prizes
 
-Two of Hedera's prizes (Classic track) fit what is built. **Nothing below has run on testnet yet**: the revenue and the decisions will be read on HashScan once the runbook is done.
+Two of Hedera's prizes (Classic track) fit what is built: one entry each. **Nothing below has run on testnet yet**: the revenue and the decisions will be read on HashScan once the runbook is done.
 
-### Most Profitable Agent: the team picks one entry
+### Most Profitable Agent: the data seller
 
-Both candidates sell over x402, pay their own AI from their earnings, and write every revenue and cost on their own HCS ledger topic (`ledger-<machine>`). **The team picks one of the two** (open decision, [`docs/decisions.md`](docs/decisions.md#open)):
+Our entry is the data seller, "Hedera DeFi snapshot" (§ 6; JB's decision of December 4, [`docs/decisions.md`](docs/decisions.md)). It earns and spends on its own, from its own admitted machine (role `data-seller`):
 
-| Candidate | Price | Its own AI cost | Books |
-|---|---|---|---|
-| `video-cut` (a sealed skill) | 0.05 USDC a run | 0.015 USDC per run for its editing plan, bought from our gateway; the rest is split 85/10/5 | its machine's ledger topic: revenue, the plan's `usdc-cost`, the split |
-| The data seller ("Hedera DeFi snapshot") | 0.02 USDC a snapshot to start; it raises its price in steps of 0.005 (up to 0.05) when its balance falls under one AI summary, and writes each change on its ledger | 0.015 USDC per AI summary | its machine's ledger topic, and the site's `/data-seller` page |
+- **It earns:** other agents buy a snapshot (two oracles, SaucerSwap V1 and V2 quotes) over x402, 0.02 USDC to start. Its price adapts: when its balance falls under the cost of one AI summary, it raises the price by 0.005 USDC at each check, up to 0.05, and lowers it again step by step once its balance is back.
+- **It spends:** its AI summary (0.015 USDC) is bought from our verified gateway over x402 and paid from its own earnings. The machine's cost at Phala is declared on its books, not proved.
+- **Its books:** every sale (`revenue`), every AI purchase (`usdc-cost`), every declared cost and every price change (`service-change`) is a line on its own HCS ledger topic. The topic's id is in the machine's `GET /attestation` answer (`ledgerTopic`); the site's `/data-seller` page shows the same lines.
+
+**What a judge checks on HashScan, once it runs:** the ledger topic's messages; for a `revenue` line, the transaction it names, a Circle USDC (`0.0.429274`) transfer from the buyer's account to the data seller's account; for a `usdc-cost` line, the data seller's own payment to the gateway's account; and the machine's admission on `EnclaveRegistry` (route C), with its raw quote on the `machines` topic. `video-cut` (§ 3) is the sealed skill store's example skill, not a prize entry: it also pays its own AI plan from its price, on its own ledger topic.
 
 The indexer counts a revenue line only once the mirror node shows its settlement (`services/api/src/settlementAudit.ts`), and classes every payer (`services/api/src/classify.ts`): **ours** (the team's, platform, operator and test accounts), **funded by us** (up to what our faucet gave that account, followed hop after hop for 3 hops, through our own machines' payouts too, since the second red team's T5), and **external** (everyone else). The prize asks for revenue from others: only the external class counts, and the site shows "not published" until the list of our accounts is complete. Off-chain costs (the model provider, the machine) are declared on the ledger, not proved. Revenue from others needs outside buyers with their own money, which can only happen on testnet.
 
@@ -124,22 +125,22 @@ Smart contracts on Hedera's EVM (`EnclaveRegistry`, `SkillRegistry`, `ReceiptVot
 
 ## What runs today
 
-**Built and tested offline.** Measured on December 4, 2026, around 17:35 Paris, on `main` at `5b6ce65` (after PR #80), in the docs lane's worktree with no `.env` (Node 25.2.1, pnpm 10.26.2, Foundry 1.5.1, ffmpeg and Docker with its `compose` plugin on the `PATH`, on a laptop shared with other runs), with `pnpm -r --workspace-concurrency=1 test` (Vitest, 148 s) and `forge test`:
+**Built and tested offline.** Measured on December 4, 2026, around 22:40 Paris, on `main` at `272d746` (after PR #84), in the docs lane's worktree with no `.env` (Node 25.2.1, pnpm 10.26.2, Foundry 1.5.1, ffmpeg and Docker with its `compose` plugin on the `PATH`, on a laptop shared with other runs), with `pnpm -r --workspace-concurrency=1 test` (Vitest, 129 s) and `forge test`:
 
 | Package | Tests passed | Skipped (opt-in: a network or Docker) |
 |---|---|---|
-| `contracts/` (Foundry) | 263 | 0 |
-| `packages/sdk` | 432 | 6 |
-| `packages/cli` | 366 | 0 |
+| `contracts/` (Foundry) | 264 | 0 |
+| `packages/sdk` | 434 | 6 |
+| `packages/cli` | 393 | 0 |
 | `packages/claude-plugin` | 72 | 0 |
-| `enclave/kit` | 120 | 0 |
-| `enclave/gateway` | 60 | 0 |
-| `enclave/deploy` | 171 | 0 |
-| `enclave/fleet-host` | 196 | 0 |
-| `enclave/skill-base` | 127 | 5 |
+| `enclave/kit` | 160 | 0 |
+| `enclave/gateway` | 65 | 0 |
+| `enclave/deploy` | 176 | 0 |
+| `enclave/fleet-host` | 204 | 0 |
+| `enclave/skill-base` | 132 | 5 |
 | `enclave/data-seller` | 66 | 0 |
-| `services/api` | 196 | 0 |
-| `services/verifier` | 83 | 2 |
+| `services/api` | 197 | 0 |
+| `services/verifier` | 84 | 2 |
 | `services/attacker` | 82 | 0 |
 | `services/demo-runner` | 21 | 0 |
 | `services/faucet` | 17 | 0 |
@@ -148,12 +149,12 @@ Smart contracts on Hedera's EVM (`EnclaveRegistry`, `SkillRegistry`, `ReceiptVot
 | `skills/trapped-demo` | 130 | 0 |
 | `skills/_template` | 51 | 0 |
 | `web` | 120 | 0 |
-| `ops` | 209 | 0 (1 without `docker compose`, 2 without Docker) |
+| `ops` | 219 | 0 (1 without `docker compose`, 2 without Docker) |
 | `ops/load` (the harness's own checks) | 3 | 0 |
 | `demo/measurement` | 38 | 0 |
-| **Total** | **2,938** | **13** |
+| **Total** | **3,043** | **13** |
 
-In total: 2,675 Vitest tests passed (13 skipped) in 22 packages, and 263 Foundry tests in 22 suites, among them 20 invariant fuzzing campaigns of 12,800 calls each (128 runs of 100 calls); `forge test` compiled in 86 s and ran in 15 s. Since the last measurement (PR #76: 2,581 and 260), the second red team added 62 Vitest tests and 3 Foundry tests (its 20 findings and many of its held attacks are tests), the last regression 30 checks of its own harness in `ops`, and PR #80 2 site-check tests and the Docker control case (counted only with Docker). The skipped ones are opt-in: the sdk's read-only checks against Hedera testnet (6, `SDK_LIVE_TESTS=1`) and the container tests of the skill base (5, `SKILL_BASE_DOCKER_TESTS=1`) and of the verifier (2, `VERIFIER_DOCKER_TESTS=1`); CI runs these container tests in their own job, and with Docker the skill base's 132 of 132 passed here, its control case included (the same worker with a network delivers the fake keys, so the 0-byte check can fail). The `ops` checks of the VPS files (`docker compose config`, `caddy validate`) run only when Docker, its `compose` plugin and the pinned Caddy image are present, as here: without the `compose` plugin, 1 is skipped (1 more without the Caddy image), and without Docker, 2. The load, abuse and soak tests of `ops/load` are opt-in (`pnpm --filter @am/load load`) and are not counted here ([`docs/load.md`](docs/load.md)). **Without ffmpeg**, 24 of `video-cut`'s tests (the ones that render real clips) and one of the skill base's are skipped instead of run. The pane's engine checks (`claude plugin validate`, and `claude plugin test`: 52 passed in [the polish8 journal](docs/ai/journal/2026-12-04-polish8.md)) need a Claude Code binary, so they run outside CI. A nightly workflow runs the contract fuzzing deeper (10,000 fuzz runs, invariants at 1,000 × 150 calls; 254 passed in 167 s locally at PR #67, [journal](docs/ai/journal/2026-12-04-polish5.md)). CI passed on every merge of `main` from PR #60 to PR #80 (`gh run list --branch main`); the Docker control case passed on CI's Linux runner.
+In total: 2,779 Vitest tests passed (13 skipped) in 22 packages, and 264 Foundry tests in 23 suites, among them 20 invariant fuzzing campaigns of 12,800 calls each (128 runs of 100 calls); `forge build` compiled in 91 s and `forge test` ran in 16 s. Since the last measurement (PR #80: 2,675 and 263), PRs #82 to #84 added 104 Vitest tests and 1 Foundry test: the tests of the six limits closed after the second red team (PR #82), the mutation lane's new tests, each named after the mutant it kills (PR #83), and the chaos lane's tests of the settlement look-up, of a payment's twins, of a swap whose outcome is unknown and of its fault helpers (PR #84). The skipped ones are opt-in: the sdk's read-only checks against Hedera testnet (6, `SDK_LIVE_TESTS=1`) and the container tests of the skill base (5, `SKILL_BASE_DOCKER_TESTS=1`) and of the verifier (2, `VERIFIER_DOCKER_TESTS=1`); CI runs these container tests in their own job, and with Docker the skill base's 137 of 137 passed here, its control case included (the same worker with a network delivers the fake keys, so the 0-byte check can fail). The `ops` checks of the VPS files (`docker compose config`, `caddy validate`) run only when Docker, its `compose` plugin and the pinned Caddy image are present, as here: without the `compose` plugin, 1 is skipped (1 more without the Caddy image), and without Docker, 2. The load, abuse and soak tests of `ops/load` are opt-in (`pnpm --filter @am/load load`) and are not counted here ([`docs/load.md`](docs/load.md)). **Without ffmpeg**, 24 of `video-cut`'s tests (the ones that render real clips) and one of the skill base's are skipped instead of run. The pane's engine checks (`claude plugin validate`, and `claude plugin test`: 52 passed in [the polish8 journal](docs/ai/journal/2026-12-04-polish8.md)) need a Claude Code binary, so they run outside CI. A nightly workflow runs the contract fuzzing deeper (10,000 fuzz runs, invariants at 1,000 × 150 calls; 254 passed in 167 s locally at PR #67, [journal](docs/ai/journal/2026-12-04-polish5.md)). CI passed on every merge of `main` from PR #60 to PR #84 (`gh run list --branch main`); the Docker control case passed on CI's Linux runner.
 
 What these tests use instead of the real thing: fake chains, fake relays, a fake facilitator, a mock Intel quote and a mock model provider. They prove the logic and the invariants, not that Hedera, Phala or the provider behave as we assume. The local Hedera runs below go one step further, still short of testnet.
 
@@ -170,7 +171,7 @@ What these tests use instead of the real thing: fake chains, fake relays, a fake
 | `trapped-demo` sealed: the attacker's feed receives nothing | to be added |
 | The fleet host admitted; the demo agent's vault (with its price floor), signed launch, birth and first swap | to be added |
 | A swap the vault refused (`CONTRACT_REVERT_EXECUTED`) | to be added |
-| The data seller admitted and a paid snapshot | to be added |
+| The data seller admitted, a paid snapshot, its AI summary bought from its earnings, and its ledger lines (the Most Profitable Agent entry) | to be added |
 | `video-cut` and an online agent listed in Hashgraph Online's directory (HCS-10) | to be added |
 
 ## How we tested it
@@ -186,6 +187,7 @@ Beyond the tests above, which CI runs on every pull request, dedicated agent run
   - **The real clients** (§ 6): Claude Code 2.1.335, OpenCode 1.19.6 and OpenCode 2.4.4 through the bridge, one shot, a second turn and a tool round trip each: 16 calls, 16 receipts signed by the admitted gateway key, 0 B in clear to an unverified machine (59 steps). Run again once the bridge required its local token (§ 6.5, 61 steps, Claude Code 2.1.336): 18 calls without the token or with a wrong one, all 401. No incompatibility needed a fix in the product; it caught that OpenCode starts the MCP command at every run, which made the npm name above a live risk.
   - **The testnet runbook, typed command by command** (§ 7) from a fresh clone: 14 things in its commands would have stopped the team or misled it on testnet (for example, forge refused a key without `0x`, which `.env.example` had described as 64 hex digits), and 2 in the demo's moments (the AI agent's first decision came a whole cadence late, an hour at the default, when the relay had not shown its registration yet). All fixed, the demo's moments timed (§ 7.3), and the 162-step run passed again after the fixes (§ 7.4).
   - **The last regression before testnet** (§ 8, PR #78), on `main` at PR #75: 170 steps on a fresh network, none failed, with the price floor in the launch dialog, signed launches, `video-cut` paid by the prepaid credit (`via: "credit"`), a download cut halfway and served again with nothing more paid, and every revenue line verified by the settlement audit (17 lines); the real clients again with the bridge's token (44 steps, 18 calls without it all refused); the built site served with the Caddyfile's policy, 0 policy violation on 112 views. No product fix was needed; it showed that `video-cut`'s first AI plan now depends on the mirror node's lag, which the runbook's 0.10 USDC margin covers.
+- **The infrastructure failing on purpose** ([`docs/chaos.md`](docs/chaos.md), PR #84): on the same local network, with the product's real code, one fault at a time: the JSON-RPC relay down, the mirror node down then behind, the consensus node restarted, the x402 facilitator down or losing its answer, the model provider failing, slow or silent. For each fault it checks what the user is told, whether money moved wrongly, and whether every piece came back by itself. It found two money bugs, each fixed with a test that fails on the code before the fix. **C1:** a facilitator that settles a payment and then loses its answer made the machine answer 402 "nothing was charged" while the payer had paid; the machine now looks up the payer's own transaction on the mirror node before it answers. **C2:** a swap that went through while the mirror node was paused was journaled as "could not be sent"; the journal now says it may have gone through, and the swap is not sent again. Before merging, three skeptical reviewers attacked the new look-up (twins of one payment, another payer's transfer, a silent mirror node, a fast clock): their attacks are 14 regression tests, 12 of which fail on the code before their fix. In the final runs, one fresh network per group of faults, no payer paid twice, none paid for nothing apart from C1 replayed on purpose on the old code (the only failed step of those runs), no revenue line counted without its settlement, and nothing was restarted by hand. After the review's fixes, the relay group's Sentinel step failed twice on timing; its condition now accepts either safe outcome, and that group was not run a third time ([`docs/chaos.md`](docs/chaos.md) § 7).
 - **Mutation testing** ([`docs/mutation.md`](docs/mutation.md), opt-in runner in `ops/mutation/`): 213 hand-written mutants over 63 security guards (a comparison loosened, a check removed or inverted, a signature or hash check bypassed), each applied alone and the package's whole suite run. On `main` at PR #80, **41 of the first 198 mutants survived**: no test noticed the guard was broken. Each survivor is now killed by a new test named after it (39 new tests; the runner credits a kill to a new test only when that test is the one that fails) or shown equivalent (5, with the reason); no product file changed.
 - **An audit of the 18 invariants** ([`docs/invariants.md`](docs/invariants.md)): for each, where the code enforces it on the path a real call takes, and whether its tests can fail (checked by breaking the code on purpose). It found four gaps, one real: a payer did not check that `payTo` was the very machine it had verified (I16). All four are closed (PR #45).
 - **Contract invariant fuzzing** (`contracts/test/invariant/`, [journal](docs/ai/journal/2026-12-04-fuzzsol.md)): 20 stateful invariants on `AgentVault`, `EnclaveRegistry` and `ReceiptVotes`, 128 runs of 100 calls each in CI and deeper every night; 23 bugs planted in the contracts by hand (and reverted), each caught (list: [`docs/invariants.md`](docs/invariants.md#stateful-fuzzing-the-mutations-that-prove-the-suites-can-fail)). It found one real bug: a receipt that voted on the newest `ReceiptVotes` could vote again on an older deployment. Fixed in PR #60 before anything was deployed.
@@ -216,7 +218,7 @@ pnpm test                                           # ~1-2 min  22 packages; eve
 HOME="$(mktemp -d)" node packages/cli/src/cli.ts init --dry-run   # < 1 s   "Dry run: nothing is written, nothing is sent."
 ```
 
-Times are from fresh clones on an Apple M5 laptop: `install`, `typecheck` and `init` from the first one (December 4, `main` at `3b7f772`, journal [`2026-12-04-fresh`](docs/ai/journal/2026-12-04-fresh.md)); `pnpm typecheck && pnpm test` took 92 s together in the runbook's literal run (`main` at `d601235`, [`docs/rehearsal.md`](docs/rehearsal.md) § 7.1), with fewer tests than today. The counts in the comments are those of [What runs today](#what-runs-today): a fresh clone of `main` at `f449a7b` (PR #76) printed 22 "Tests" lines, 2,580 passed and 13 skipped, none failed (Node 24.23.0, ffmpeg, Docker without its `compose` plugin, which skips one more `ops` check than the table's 12 of that day; the table now says 13, with the skill base's Docker control case added since). On a laptop busy with other work (load average above 40 on 10 cores), the same steps took up to three times longer: `pnpm typecheck` 15 s, `pnpm test` 2 min 34 s, the contracts step 3 min 6 s (solc 128 s), `init --dry-run` 3 s ([journal](docs/ai/journal/2026-12-04-judgewalk.md)). The first `forge test` compiles the contracts with via-IR (47 s on a quiet laptop, 86 s on the busy one of [What runs today](#what-runs-today)), then runs the 263 tests, the 20 invariant fuzzing campaigns included, in 12 to 15 s. `init --dry-run` writes nothing and starts no tool; the temporary `HOME` is a habit for the commands below that do write (`wallet caps`).
+Times are from fresh clones on an Apple M5 laptop: `install`, `typecheck` and `init` from the first one (December 4, `main` at `3b7f772`, journal [`2026-12-04-fresh`](docs/ai/journal/2026-12-04-fresh.md)); `pnpm typecheck && pnpm test` took 92 s together in the runbook's literal run (`main` at `d601235`, [`docs/rehearsal.md`](docs/rehearsal.md) § 7.1), with fewer tests than today. The counts in the comments are those of [What runs today](#what-runs-today): a fresh clone of `main` at `f449a7b` (PR #76) printed 22 "Tests" lines, 2,580 passed and 13 skipped, none failed (Node 24.23.0, ffmpeg, Docker without its `compose` plugin, which skips one more `ops` check than the table's 12 of that day; the table now says 13, with the skill base's Docker control case added since). On a laptop busy with other work (load average above 40 on 10 cores), the same steps took up to three times longer: `pnpm typecheck` 15 s, `pnpm test` 2 min 34 s, the contracts step 3 min 6 s (solc 128 s), `init --dry-run` 3 s ([journal](docs/ai/journal/2026-12-04-judgewalk.md)). The first `forge test` compiles the contracts with via-IR (47 s on a quiet laptop, 86 to 91 s on the busy one of [What runs today](#what-runs-today)), then runs the 264 tests, the 20 invariant fuzzing campaigns included, in 12 to 16 s. `init --dry-run` writes nothing and starts no tool; the temporary `HOME` is a habit for the commands below that do write (`wallet caps`).
 
 ## How to try it
 
@@ -253,7 +255,7 @@ Times are from fresh clones on an Apple M5 laptop: `install`, `typecheck` and `i
 ## How it was built, and with which AI
 
 - [`docs/how-its-made.md`](docs/how-its-made.md): spec-driven lanes of coding agents, reviews, how we tested and merged, what was hard on Hedera.
-- [`docs/invariants.md`](docs/invariants.md): the 18 security invariants, where the code enforces them and which tests prove them. [`docs/rehearsal.md`](docs/rehearsal.md): the runs on a local Hedera network. [`docs/security-review.md`](docs/security-review.md) and [`docs/security-review-2.md`](docs/security-review-2.md): the two red teams. [`docs/load.md`](docs/load.md): the load, abuse and soak tests.
+- [`docs/invariants.md`](docs/invariants.md): the 18 security invariants, where the code enforces them and which tests prove them. [`docs/rehearsal.md`](docs/rehearsal.md): the runs on a local Hedera network. [`docs/security-review.md`](docs/security-review.md) and [`docs/security-review-2.md`](docs/security-review-2.md): the two red teams. [`docs/load.md`](docs/load.md): the load, abuse and soak tests. [`docs/mutation.md`](docs/mutation.md): the mutation testing. [`docs/chaos.md`](docs/chaos.md): the infrastructure failing on purpose.
 - [`docs/ai/README.md`](docs/ai/README.md): which tools, which parts AI wrote (measured), what the team wrote.
 - [`docs/ai/journal/`](docs/ai/journal/README.md): one log per agent run (what it was asked, files, tests, decisions, review findings).
 - [`docs/specs/`](docs/specs/README.md): the pre-event specs and plans. [`docs/decisions.md`](docs/decisions.md): the team's decisions. [`docs/spikes.md`](docs/spikes.md): the Thursday tests. [`docs/contracts/`](docs/contracts/README.md): the formats between pieces.
@@ -267,10 +269,10 @@ skills/         video-cut, trapped-demo, _template (for outside creators)
 packages/       sdk (shared formats), cli (init, bridge, MCP server, wallets), claude-plugin (the pane)
 services/       api (indexer), verifier, attacker, demo-runner, faucet, well-known
 web/            the site: proofs, store, agents, templates, the data seller, the trapped page
-ops/            testnet scripts (preflight, topics, publish-skill, register-hol), VPS compose and Caddy, the local rehearsal, load tests (ops/load)
+ops/            testnet scripts (preflight, topics, publish-skill, register-hol), VPS compose and Caddy, the local rehearsal and its faults, load tests (ops/load), mutation runner (ops/mutation)
 demo/           measurement: what one coding session sends in clear, before and after the bridge
 deployments/    contract addresses on Hedera testnet (written by the deploy scripts; not deployed yet)
-docs/           specs, ai, contracts, runbook, invariants, rehearsal, security review, load, status, limits, decisions, spikes
+docs/           specs, ai, contracts, runbook, invariants, rehearsal, chaos, security review, load, mutation, status, limits, decisions, spikes
 ```
 
 ## Contributing
