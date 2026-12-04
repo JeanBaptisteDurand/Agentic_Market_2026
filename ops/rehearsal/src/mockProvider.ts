@@ -14,6 +14,10 @@
  * - the fleet host's decision prompt (`buildAiMessages`): `{"buy": true, "amount": "<its bound>", …}`;
  * - video-cut's plan prompt (`buildPlanPrompt`): segments over the listed clips, adding up to the target;
  * - the data seller's summary prompt (`summaryRequest`): one sentence with the facts' own numbers;
+ * - a request naming `[rehearsal:read <absolute path>]` that offers a file-reading tool (`Read` in the
+ *   Anthropic form, `read` in the OpenAI form): first a call of that tool on that path, then, once the
+ *   tool's result is in the conversation, a sentence quoting the `REHEARSAL-…` marker it found there
+ *   (the real clients' tool round trip, `clients.ts`);
  * - anything else: a short sentence.
  * No content is logged; the server keeps only counts and sizes.
  */
@@ -33,8 +37,8 @@ export type MockProvider = {
   /** The API key the gateway sends (a fixed rehearsal value: no real provider exists here). */
   apiKey: string;
   mode: MockProviderMode;
-  /** Completions served (both routes), with the size of each request body. */
-  completions: Array<{ path: string; bytes: number; model: string | null; kind: string }>;
+  /** Completions served (both routes), with the size of each request body and its number of messages. */
+  completions: Array<{ path: string; bytes: number; model: string | null; kind: string; messages: number; tools: number }>;
   attestations: number;
   close(): Promise<void>;
 };
@@ -118,6 +122,77 @@ export function summaryAnswer(user: string): string {
   return `Testnet HBAR/USD reads ${oracle("Chainlink", f.chainlinkHbarUsd)} and ${oracle("Supra", f.supraHbarUsd)}; ${v2}.`;
 }
 
+/** The plain answer, for any prompt this stand-in does not recognise. */
+export const PLAIN_ANSWER = "Hello from the local rehearsal's model stand-in.";
+
+/** The marker a real client's prompt carries to ask for the tool round trip. */
+const READ_MARKER = /\[rehearsal:read (\/[^\]\s]+)\]/;
+/** What the file read by the tool carries, quoted back once the tool's result is in the conversation. */
+const FILE_MARKER = /REHEARSAL-[A-Z0-9-]{4,64}/;
+
+/** The names of the tools a body offers (Anthropic `name`, OpenAI `function.name`). */
+function toolNames(body: Record<string, unknown>): string[] {
+  const tools = Array.isArray(body["tools"]) ? (body["tools"] as Array<Record<string, unknown>>) : [];
+  return tools.map((t) => (typeof t["name"] === "string" ? t["name"] : typeof (t["function"] as { name?: unknown } | undefined)?.name === "string" ? (t["function"] as { name: string }).name : "")).filter((n) => n !== "");
+}
+
+/**
+ * The name of the path argument of the client's file-reading tool, read from the schema it sends (OpenCode 1
+ * calls it `filePath`, the coding assistant `file_path`; another version may call it `path`).
+ */
+export function pathArgument(body: Record<string, unknown>, tool: string): string {
+  const tools = Array.isArray(body["tools"]) ? (body["tools"] as Array<Record<string, unknown>>) : [];
+  const found = tools.find((t) => t["name"] === tool || (t["function"] as { name?: unknown } | undefined)?.name === tool);
+  const schema = (found?.["input_schema"] ?? (found?.["function"] as { parameters?: unknown } | undefined)?.parameters ?? {}) as { properties?: Record<string, unknown>; required?: unknown };
+  const properties = Object.keys(schema.properties ?? {});
+  const known = ["filePath", "file_path", "path"].find((k) => properties.includes(k));
+  if (known !== undefined) return known;
+  const required = Array.isArray(schema.required) ? schema.required.filter((r): r is string => typeof r === "string") : [];
+  return required[0] ?? (tool === "Read" ? "file_path" : "filePath");
+}
+
+/**
+ * The tool round trip of a real client (null when the request does not ask for it): a call of the
+ * client's file-reading tool, then, when the conversation carries the tool's result, the marker read.
+ */
+export function toolAnswer(path: string, body: Record<string, unknown>, seq: number): { answer: Record<string, unknown>; kind: string } | null {
+  const messages = Array.isArray(body["messages"]) ? (body["messages"] as Array<Record<string, unknown>>) : [];
+  const flat = JSON.stringify(messages);
+  const file = READ_MARKER.exec(flat)?.[1];
+  if (file === undefined) return null;
+  const anthropic = path === "/v1/messages";
+  const tool = anthropic ? "Read" : "read";
+  if (!toolNames(body).includes(tool)) return null;
+  const hasResult = anthropic ? flat.includes('"tool_result"') : messages.some((m) => m["role"] === "tool");
+  if (hasResult) {
+    // the marker of the file, read from the tool results only (the prompt itself never carries it)
+    const results = anthropic
+      ? messages.flatMap((m) => (Array.isArray(m["content"]) ? (m["content"] as Array<Record<string, unknown>>) : [])).filter((c) => c["type"] === "tool_result")
+      : messages.filter((m) => m["role"] === "tool");
+    const found = FILE_MARKER.exec(JSON.stringify(results))?.[0] ?? "no marker";
+    const text = `The note says ${found}.`;
+    return { kind: "tool-result", answer: anthropic ? anthropicText(seq, body, text) : openAiText(seq, body, text) };
+  }
+  if (anthropic) {
+    return {
+      kind: "tool-call",
+      answer: { id: `msg_${seq}`, type: "message", role: "assistant", model: body["model"], content: [{ type: "text", text: "Reading the note." }, { type: "tool_use", id: `toolu_rehearsal_${seq}`, name: tool, input: { [pathArgument(body, tool)]: file } }], stop_reason: "tool_use", stop_sequence: null, usage: { input_tokens: 10, output_tokens: 10 } },
+    };
+  }
+  return {
+    kind: "tool-call",
+    answer: { id: `chatcmpl-${seq}`, object: "chat.completion", model: body["model"], choices: [{ index: 0, message: { role: "assistant", content: null, tool_calls: [{ id: `call_rehearsal_${seq}`, type: "function", function: { name: tool, arguments: JSON.stringify({ [pathArgument(body, tool)]: file }) } }] }, finish_reason: "tool_calls" }], usage: { prompt_tokens: 10, completion_tokens: 10 } },
+  };
+}
+
+function anthropicText(seq: number, body: Record<string, unknown>, text: string): Record<string, unknown> {
+  return { id: `msg_${seq}`, type: "message", role: "assistant", model: body["model"], content: [{ type: "text", text }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 10, output_tokens: Math.max(1, Math.round(text.length / 4)) } };
+}
+
+function openAiText(seq: number, body: Record<string, unknown>, text: string): Record<string, unknown> {
+  return { id: `chatcmpl-${seq}`, object: "chat.completion", model: body["model"], choices: [{ index: 0, message: { role: "assistant", content: text }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: Math.max(1, Math.round(text.length / 4)) } };
+}
+
 export function answerFor(body: Record<string, unknown>): { text: string; kind: string } {
   const { system, user } = promptOf(body);
   try {
@@ -127,7 +202,7 @@ export function answerFor(body: Record<string, unknown>): { text: string; kind: 
   } catch {
     // a prompt this stand-in cannot read: the plain answer below
   }
-  return { text: "Hello from the local rehearsal's model stand-in.", kind: "chat" };
+  return { text: PLAIN_ANSWER, kind: "chat" };
 }
 
 export async function startMockProvider(port: number): Promise<MockProvider> {
@@ -165,11 +240,18 @@ export async function startMockProvider(port: number): Promise<MockProvider> {
         const raw = await readBody(req, 16 * 1024 * 1024);
         if (raw === null) return send(res, 413, { error: { message: "too large" } });
         const body = JSON.parse(raw.toString("utf8")) as Record<string, unknown>;
+        const messages = Array.isArray(body["messages"]) ? body["messages"].length : 0;
+        const tools = toolNames(body).length;
+        const id = `rcpt-${++receiptSeq}`;
+        const viaTool = toolAnswer(url.pathname, body, receiptSeq);
+        if (viaTool !== null) {
+          self.completions.push({ path: url.pathname, bytes: raw.length, model: typeof body["model"] === "string" ? body["model"] : null, kind: viaTool.kind, messages, tools });
+          return send(res, 200, viaTool.answer, { "x-receipt-id": id });
+        }
         const { text, kind } = answerFor(body);
-        self.completions.push({ path: url.pathname, bytes: raw.length, model: typeof body["model"] === "string" ? body["model"] : null, kind });
+        self.completions.push({ path: url.pathname, bytes: raw.length, model: typeof body["model"] === "string" ? body["model"] : null, kind, messages, tools });
         const input = Math.max(1, Math.round(raw.length / 4));
         const output = Math.max(1, Math.round(text.length / 4));
-        const id = `rcpt-${++receiptSeq}`;
         const answer =
           url.pathname === "/v1/messages"
             ? { id: `msg_${receiptSeq}`, type: "message", role: "assistant", model: body["model"], content: [{ type: "text", text }], stop_reason: "end_turn", usage: { input_tokens: input, output_tokens: output } }
