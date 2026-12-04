@@ -203,6 +203,18 @@ describe("fleet host", () => {
   });
 
   describe("activation", () => {
+    it("activates once when two activations arrive together: one journal, one ledger, one identity", async () => {
+      const born = await launch();
+      world.fund(born.agent.address, 25n * HBAR, "0.0.7019501");
+      const [a, b] = await Promise.all([host.activate(born.agent.address), host.activate(born.agent.address)]);
+      expect(b).toEqual(a);
+      expect(world.sent.filter((s) => s.fn === "register")).toHaveLength(1);
+      expect(world.topicMessages(a.agent.journalTopic).length).toBeGreaterThan(0);
+      expect([...world.topics.keys()].filter((t) => t !== world.ordersTopic)).toEqual([a.agent.journalTopic, a.agent.ledgerTopic]);
+      // A later call answers the same activation.
+      expect(await host.activate(born.agent.address)).toEqual(a);
+    });
+
     it("waits for the owner's HBAR", async () => {
       const born = await launch();
       await expect(host.activate(born.agent.address)).rejects.toMatchObject({ code: "not-funded" });

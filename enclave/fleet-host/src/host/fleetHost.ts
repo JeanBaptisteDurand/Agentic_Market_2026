@@ -133,6 +133,8 @@ type AgentRecord = {
   bornAt: number;
   activateBefore: number;
   activation: ActivateResponse | null;
+  /** The activation in flight: a second call waits for it instead of creating topics and an identity again. */
+  activating: Promise<ActivateResponse> | null;
   writers: AgentWriters | null;
   account: string | null;
   journalTopic: string | null;
@@ -319,6 +321,7 @@ export function createFleetHost(options: FleetHostOptions) {
       bornAt,
       activateBefore: bornAt + ACTIVATE_WITHIN_SECONDS,
       activation: null,
+      activating: null,
       writers: null,
       account: null,
       journalTopic: null,
@@ -357,11 +360,20 @@ export function createFleetHost(options: FleetHostOptions) {
   async function activate(address: string): Promise<ActivateResponse> {
     const record = find(address);
     if (record.activation !== null) return record.activation;
+    // Set before the first await: a concurrent call (any client can seal a fresh request) joins it.
+    if (record.activating !== null) return record.activating;
     if (record.phase !== "born") throw new HostError("wrong-phase", `the agent is ${record.phase}`, 409);
     if (nowS() > record.activateBefore) {
       agents.delete(record.key.address);
       throw new HostError("wrong-phase", "the agent was not activated in time; launch it again", 409);
     }
+    record.activating = activateOnce(record).finally(() => {
+      record.activating = null;
+    });
+    return record.activating;
+  }
+
+  async function activateOnce(record: AgentRecord): Promise<ActivateResponse> {
     // 1. The owner's HBAR created the agent's (hollow) account.
     const deadline = nowMs() + waitFunding;
     let account: string | null = null;
