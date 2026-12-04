@@ -15,13 +15,14 @@ import {
   type Deployments,
   type JournalMessage,
 } from "@am/sdk";
+import { PrivateKey } from "@hiero-ledger/sdk";
 import { decodeFunctionData, keccak256, toBytes, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import type { z } from "zod";
 import { VAULT_FACTORY_ABI, VAULT_OWNER_ABI } from "../abi.ts";
 import type { FleetHostClient, HostActivateAnswer, HostLaunchAnswer } from "../hostClient.ts";
 import type { Address, OwnerChain } from "../ownerChain.ts";
-import type { FleetReads, VaultView } from "../reads.ts";
+import type { FleetReads, OwnerAccountKey, VaultView } from "../reads.ts";
 import { swapTermsHash, type FleetDeps } from "../tools.ts";
 import type { ConfirmAnswer, ConfirmRequest } from "../types.ts";
 
@@ -61,8 +62,12 @@ export const DEPLOYMENTS: Deployments = {
 export type Op = { op: string; fn?: string; args: unknown[] };
 type TopicMessage = { sequenceNumber: number; lastSequenceNumber: number; consensusTimestamp: string; payerAccountId: string; bytes: Uint8Array };
 
-/** A key-shaped string built at run time (never a real key; the fake signer never reads it). */
+/** A key-shaped string built at run time (a fixed test scalar, never a real key): it signs the launches. */
 const fakeKey = () => "ab".repeat(32);
+/** The public key the fake mirror node shows for the owner account (that of `fakeKey`). */
+export const OWNER_PUBLIC_KEY = PrivateKey.fromStringECDSA(fakeKey()).publicKey.toStringRaw().toLowerCase();
+/** The two test pools (test S9): WHBAR base units out per 1 USDC in, on V2 and V1. */
+export const POOL_RATES = { V2: 42_380_807n, V1: 39_469_369n } as const;
 
 /** Request 3's terms: SaucerSwap USDC → WHBAR on V2 (0.3 %), at least 29 WHBAR out. */
 export const SWAP_TERMS = {
@@ -86,6 +91,10 @@ export function fakeFleet(options: { confirm?: (request: ConfirmRequest) => Prom
   const confirmRequests: ConfirmRequest[] = [];
   const opened: string[] = [];
   const vaults = new Map<Address, VaultView>();
+  /** What each route quotes per 1 USDC (null: it does not quote); `quotes` lists the reads. */
+  const pools: { V2: bigint | null; V1: bigint | null } = { ...POOL_RATES };
+  const quotes: Array<{ venue: string; amountIn: bigint }> = [];
+  let ownerKey: OwnerAccountKey | null = { keyType: "ecdsa", publicKey: OWNER_PUBLIC_KEY };
   const allowances = new Map<string, bigint>();
 
   const append = (topicId: string, bytes: Uint8Array, payer: string) => {
@@ -215,6 +224,12 @@ export function fakeFleet(options: { confirm?: (request: ConfirmRequest) => Prom
     isAdmitted: async (address, role) => address === HOST && role === "fleet-host",
     admission: async () => ({ hpkeKey: `0x${"11".repeat(32)}` as Hex, admittedAt: 1_796_300_000, expiresAt: 1_797_000_000 }),
     chainlinkPrice: async () => 5_036_552n,
+    async quote(venue, _path, amountIn) {
+      quotes.push({ venue, amountIn });
+      const rate = pools[venue];
+      return rate === null ? null : (amountIn * rate) / 1_000_000n;
+    },
+    ownerKey: async (id) => (id === OWNER_ACCOUNT ? ownerKey : null),
   };
 
   const deps: FleetDeps = {
@@ -258,6 +273,12 @@ export function fakeFleet(options: { confirm?: (request: ConfirmRequest) => Prom
       clock += ms;
     },
     healthReads,
+    pools,
+    quotes,
+    /** The key the mirror node shows for the owner account (null: none). */
+    setOwnerKey(key: OwnerAccountKey | null) {
+      ownerKey = key;
+    },
     /** The host's AI model, as its health says (to test the drafts and the launch check). */
     setHostModel(model: string | null | undefined, pricePerDecision: bigint | null = null) {
       hostModel = model;

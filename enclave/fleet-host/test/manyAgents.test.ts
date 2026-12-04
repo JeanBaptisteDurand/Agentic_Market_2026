@@ -10,7 +10,7 @@ import { agentKeyFromAccount, type AgentKey } from "../src/host/agentKey.ts";
 import type { AiDecider } from "../src/host/ai.ts";
 import { createFleetHost, TURN_LANES } from "../src/host/fleetHost.ts";
 import type { HostKit } from "../src/kit.ts";
-import { DEPLOYMENTS, fakeHedera, OWNER_ACCOUNT, type FakeHedera } from "./fakeHedera.ts";
+import { DEPLOYMENTS, fakeHedera, OWNER_ACCOUNT, signedLaunch, type FakeHedera } from "./fakeHedera.ts";
 
 const HBAR = 100_000_000n;
 const AI_MODEL = "deepseek/deepseek-v4.1-flash-1017";
@@ -40,11 +40,26 @@ async function fleet(world: FakeHedera, dca: number, ai: AiDecider, hcs = world.
     version: "test",
   };
   const keys: AgentKey[] = Array.from({ length: dca + 1 }, (_, i) => agentKeyFromAccount(privateKeyToAccount(keccak256(toBytes(`many agents test: agent ${i}`)))));
-  const host = createFleetHost({ kit, reads: world.reads, hcs, evm, deployments: DEPLOYMENTS, ai, maxAgents: dca + 1, now: world.now, sleep: async () => world.advance(2), waitMs: { orders: 0, funding: 0 }, createKey: () => keys.shift()! });
+  const host = createFleetHost({
+    kit,
+    reads: world.reads,
+    hcs,
+    evm,
+    deployments: DEPLOYMENTS,
+    ai,
+    maxAgents: dca + 1,
+    // signed launches as in production; one owner holds every agent here: this measures many agents in one host, not the per-owner cap
+    launchAuth: { maxAgentsPerOwner: dca + 1 },
+    now: world.now,
+    sleep: async () => world.advance(2),
+    waitMs: { orders: 0, funding: 0 },
+    createKey: () => keys.shift()!,
+  });
+  const signed = <T extends Record<string, unknown>>(body: T) => signedLaunch(body, hostAccount.address, Math.floor(world.now() / 1000));
   for (let i = 0; i < dca; i++) {
     world.newVault(vaultOf(i), world.rules);
     world.publishOrder(`0.0.${8_500_000 + i}`, { v: 1, type: "set-rules", rulesJson: world.rulesJson, rulesHash: rulesHash(world.rules) });
-    const born = await host.launch({ v: 1, name: `dca-${i}`, template: "smart-dca-plus", ownerAccount: OWNER_ACCOUNT, vault: vaultOf(i), vaultId: `0.0.${7_400_000 + i}`, ordersTopic: `0.0.${8_500_000 + i}`, rulesJson: world.rulesJson, aiModel: AI_MODEL, turnSeconds: 3600 });
+    const born = await host.launch(signed({ v: 1, name: `dca-${i}`, template: "smart-dca-plus", ownerAccount: OWNER_ACCOUNT, vault: vaultOf(i), vaultId: `0.0.${7_400_000 + i}`, ordersTopic: `0.0.${8_500_000 + i}`, rulesJson: world.rulesJson, aiModel: AI_MODEL, turnSeconds: 3600 }));
     const address = born.agent.address.toLowerCase() as `0x${string}`;
     world.fund(address, 25n * HBAR, `0.0.${7_500_000 + i}`);
     await host.activate(address);
@@ -53,7 +68,7 @@ async function fleet(world: FakeHedera, dca: number, ai: AiDecider, hcs = world.
   // the Sentinel last, as in the demo: after the agents it watches
   const ordersTopic = "0.0.8599999";
   const watch = Array.from({ length: Math.min(dca, 4) }, (_, i) => ({ name: `dca-${i}`, account: `0.0.${7_500_000 + i}`, vault: vaultOf(i) }));
-  const born = await host.launch({ v: 1, name: "sentinel-1", template: "sentinel", ownerAccount: OWNER_ACCOUNT, vault: null, ordersTopic, rulesJson: null, aiModel: null, turnSeconds: 1800, watch });
+  const born = await host.launch(signed({ v: 1, name: "sentinel-1", template: "sentinel", ownerAccount: OWNER_ACCOUNT, vault: null, ordersTopic, rulesJson: null, aiModel: null, turnSeconds: 1800, watch }));
   const sentinel = born.agent.address.toLowerCase() as `0x${string}`;
   for (const w of watch) world.vaults.get(w.vault)!.guardian = sentinel;
   world.fund(sentinel, 25n * HBAR, "0.0.7599999");

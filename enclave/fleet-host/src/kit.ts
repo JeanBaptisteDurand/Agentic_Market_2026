@@ -18,6 +18,7 @@ import type { AssembleResult, HpkeKeyPair } from "@am/sdk";
 import type { Hex } from "viem";
 import type { AgentKey } from "./host/agentKey.ts";
 import type { Address, EthCall } from "./chain/evm.ts";
+import type { OwnerAccountKey } from "./host/launchAuth.ts";
 
 export type HostIdentity = {
   address: string;
@@ -80,4 +81,9 @@ export type HostReads = {
    * logs; a contract the mirror node does not know yet has none). Throws when it cannot tell.
    */
   hasLog(contract: Address, topic0: Hex): Promise<boolean>;
+  /**
+   * The key the mirror node shows for an account (`0.0.x`), and its EVM address; null when the
+   * account does not exist. Checks a launch's owner signature (`host/launchAuth.ts`).
+   */
+  ownerKey(accountId: string): Promise<OwnerAccountKey | null>;
 };

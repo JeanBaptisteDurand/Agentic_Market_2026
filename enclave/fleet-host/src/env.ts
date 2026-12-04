@@ -13,6 +13,8 @@
  * | `AI_DAILY_CAP` | none | a host-wide ceiling on one agent's AI spending per UTC day (each agent's own cap is its vault's top-up cap) |
  * | `AGENT_PAGE_BASE_URL` | none | the site's agent pages, for the ERC-8004 card |
  * | `MAX_AGENTS` | 5 | agent slots |
+ * | `MAX_AGENTS_PER_OWNER` | 3 | live agents of one owner account at once |
+ * | `OWNER_ALLOWLIST` | none | comma-separated owner accounts (`0.0.x`) allowed to launch (the demo); none: any owner whose signature checks |
  * | `POLL_MS` | 5000 | the host's tick |
  */
 import { z } from "zod";
@@ -28,6 +30,12 @@ export const FleetHostEnvSchema = z.object({
   AI_DAILY_CAP: z.coerce.bigint().positive().optional(),
   AGENT_PAGE_BASE_URL: z.url({ protocol: /^https$/ }).optional(),
   MAX_AGENTS: z.coerce.number().int().min(1).max(50).default(5),
+  MAX_AGENTS_PER_OWNER: z.coerce.number().int().min(1).max(50).default(3),
+  OWNER_ALLOWLIST: z
+    .string()
+    .regex(/^\s*0\.0\.\d{1,12}(\s*,\s*0\.0\.\d{1,12})*\s*$/)
+    .transform((v) => v.split(",").map((a) => a.trim()))
+    .optional(),
   POLL_MS: z.coerce.number().int().min(500).max(600_000).default(5000),
 });
 export type FleetHostEnv = z.infer<typeof FleetHostEnvSchema>;

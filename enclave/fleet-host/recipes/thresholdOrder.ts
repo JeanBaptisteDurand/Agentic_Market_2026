@@ -26,7 +26,7 @@ import { z } from "zod";
 import type { Address } from "../src/chain/evm.ts";
 import { formatPrice, gapBps, type OraclePrice } from "../src/chain/oracles.ts";
 import { swapPath, type Venue } from "../src/chain/saucerswap.ts";
-import { poolDriftBps, type PoolSample } from "./smartDcaPlus.ts";
+import { floorOutput, poolDriftBps, type PoolSample, type RouteFloors } from "./smartDcaPlus.ts";
 import { percent, type Decision, type JournalData, type RecipeInfo } from "./types.ts";
 
 export const THRESHOLD_ORDER_ID = "threshold-order";
@@ -81,6 +81,7 @@ export type OrderStatus =
   | "no-quote"
   | "venue-gap"
   | "pool-drift"
+  | "under-floor"
   | "ended";
 
 export type OrderReference = {
@@ -201,6 +202,7 @@ export function finishOrder(
   params: ThresholdOrderParams,
   trading: OrderTrading,
   pool: { history: readonly PoolSample[]; now: number } = { history: [], now: 0 },
+  floors: RouteFloors = {},
 ): OrderHold | { kind: "buy"; decision: Decision } {
   if (quotes.amountIn !== trading.amount) throw new Error("the quotes are not for the order's amount");
   const data: JournalData = { ...fire.data };
@@ -232,7 +234,23 @@ export function finishOrder(
       return hold("pool-drift", "skip", `The threshold is crossed but the ${VENUE_LABEL[venue]} pool moved ${percent(drift)} from its own recent quotes (limit ${percent(params.maxPoolDriftBps)}); nothing done in doubt.`, data, fire.reference);
     }
   }
-  const minOut = (expectedOut * BigInt(10_000 - params.slippageBps)) / 10_000n;
+  // The vault's floor (red team goal 6): under it, the order holds and watches again.
+  const floorOut = floorOutput(trading.amount, floors[venue] ?? 0n);
+  if (floorOut > 0n) {
+    if (expectedOut < floorOut) {
+      // Only on this line: a buy line already carries 16 data fields (the sdk's most).
+      data.floorOut = formatUnits(floorOut, WHBAR_DECIMALS);
+      return hold(
+        "under-floor",
+        "skip",
+        `The threshold is crossed but the ${VENUE_LABEL[venue]} pool gives ${formatUnits(expectedOut, WHBAR_DECIMALS)} HBAR, under the vault's price floor of ${formatUnits(floorOut, WHBAR_DECIMALS)}; nothing done (the vault would refuse it).`,
+        data,
+        fire.reference,
+      );
+    }
+  }
+  let minOut = (expectedOut * BigInt(10_000 - params.slippageBps)) / 10_000n;
+  if (minOut < floorOut) minOut = floorOut;
   if (minOut <= 0n) return hold("no-quote", "skip", "The quote is too small for a safe minimum output; nothing done in doubt.", data, fire.reference);
   data.minOut = formatUnits(minOut, WHBAR_DECIMALS);
   const drop = Number(((fire.reference.price - fire.price) * 10_000n) / fire.reference.price);
@@ -257,11 +275,13 @@ export function finishOrder(
 export type OrderInput = OrderCheckInput & {
   /** The venues' quotes for an amount (tests, replays). */
   quotes: (amountIn: bigint) => OrderQuotes;
+  /** The vault's floor of each route (`minRate`). */
+  floors?: RouteFloors;
 };
 
 /** The whole check, when the quotes are known as a function of the amount (tests, replays). */
 export function decide(input: OrderInput, params: ThresholdOrderParams): OrderHold | { kind: "buy"; decision: Decision } {
   const check = checkOrder(input, params);
   if (check.kind === "hold") return check;
-  return finishOrder(check, input.quotes(input.trading.amount), params, input.trading);
+  return finishOrder(check, input.quotes(input.trading.amount), params, input.trading, { history: [], now: input.now }, input.floors ?? {});
 }

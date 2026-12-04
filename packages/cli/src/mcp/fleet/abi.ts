@@ -52,3 +52,9 @@ export const ENCLAVE_REGISTRY_READ_ABI = parseAbi([
 export const CHAINLINK_LATEST_ABI = parseAbi([
   "function latestRoundData() view returns (uint80 roundId, int256 answer, uint256 startedAt, uint256 updatedAt, uint80 answeredInRound)",
 ]);
+
+/** SaucerSwap's quotes (read only): QuoterV2 (`0.0.1390002`) and the V1 RouterV3 (`0.0.19264`), test S9. */
+export const SAUCERSWAP_QUOTE_ABI = parseAbi([
+  "function quoteExactInput(bytes path, uint256 amountIn) returns (uint256 amountOut, uint160[] sqrtPriceX96AfterList, uint32[] initializedTicksCrossedList, uint256 gasEstimate)",
+  "function getAmountsOut(uint256 amountIn, address[] path) view returns (uint256[] amounts)",
+]);

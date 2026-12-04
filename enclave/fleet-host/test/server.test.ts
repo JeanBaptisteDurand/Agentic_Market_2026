@@ -24,6 +24,8 @@ async function setup(serverOptions: { replays?: boolean; fallback?: (request: Re
   };
   const host = createFleetHost({
     kit,
+    // Launches unsigned here: the owner's signature is tested in hardenFleet.test.ts.
+    launchAuth: { required: false, maxAgentsPerOwner: 50 },
     reads: world.reads,
     hcs: world.hcs,
     evm: world.evm,

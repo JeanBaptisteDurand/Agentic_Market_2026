@@ -93,6 +93,22 @@ describe("threshold order recipe", () => {
     expect(swapOf(bought(decide(input({ quotes: (amountIn) => ({ amountIn, v2: null, v1: pool("0.39")(amountIn) }) }), params))).venue).toBe("v1");
   });
 
+  it("the vault's price floor: a minimum output never under it, and a pool under it holds the order (it watches again)", () => {
+    // Half the pools' rate (the MCP's floor), × 1e18 per base unit in: 0.2119 and 0.1973 HBAR per USDC.
+    const floors = { v2: 21_190_403n * 10n ** 12n, v1: 19_734_684n * 10n ** 12n };
+    const swap = swapOf(bought(decide(input({ floors }), params)));
+    expect(swap.minOut).toBeGreaterThanOrEqual((swap.amountIn * floors.v2) / 10n ** 18n);
+    // The quote is above the floor but its 1 % slippage would go under it: the minimum output is the floor.
+    const tight = { v2: (whbar("0.42") * 10n ** 18n) / 10n ** 6n, v1: floors.v1 };
+    expect(swapOf(bought(decide(input({ floors: tight }), params))).minOut).toBe(whbar("0.42"));
+    const held = decide(input({ floors, quotes: (amountIn) => ({ amountIn, v2: pool("0.20")(amountIn), v1: pool("0.19")(amountIn) }) }), params);
+    expect(held).toMatchObject({ kind: "hold", status: "under-floor" });
+    if (held.kind !== "hold") throw new Error("expected a hold");
+    expect(held.decision.actions).toEqual([]);
+    expect(held.decision.reason).toMatch(/under the vault's price floor of 0\.2119\d*; nothing done/);
+    expect(DecisionMessageSchema.safeParse({ v: 1, type: "decision", turn: 1, decision: held.decision.verb, amount: null, tokenId: null, venue: null, reason: held.decision.reason, aiModel: null, aiReceiptHash: null, data: held.decision.data }).success).toBe(true);
+  });
+
   it("exactly at the trigger fires; a hair above waits", () => {
     const trigger = triggerPriceOf(REFERENCE.price, 100);
     expect(decide(input({ chainlink: { price: trigger, updatedAt: NOW - 90 }, supra: { price: trigger, updatedAt: NOW } }), params).kind).toBe("buy");

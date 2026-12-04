@@ -60,6 +60,7 @@ certificate cites the vault (spec S6 § 4, steps 2 to 4).
 | `aiModel` | model id or null | `deepseek/deepseek-v4.1-flash-1017`; ignored for a recipe without AI |
 | `turnSeconds` | 60 to 604800 | the period announced in `born` (3600; shorter in a demo) |
 | `watch` | array, Sentinel only | `{ name, account, vault }` of each watched agent |
+| `auth` | object, required | the owner's signature of this launch (below) |
 
 ```json
 {
@@ -73,23 +74,56 @@ certificate cites the vault (spec S6 § 4, steps 2 to 4).
   "rulesJson": "{\"endsAt\":1796947200,…,\"version\":1}",
   "params": {},
   "aiModel": "deepseek/deepseek-v4.1-flash-1017",
-  "turnSeconds": 3600
+  "turnSeconds": 3600,
+  "auth": { "v": 1, "host": "0x<the host's admitted address>", "expiresAt": 1796951100, "signature": "0x<64 bytes>" }
 }
 ```
 
-**What the host checks before drawing a key** (any failure: nothing is signed):
-1. the template has a recipe; the params pass its schema;
-2. the host itself is admitted now for `fleet-host` (else `503 not-admitted`);
-3. a free slot (5 at most) and a free name for this owner;
-4. the vault: `agent()` is the zero address, not killed, not past its end date;
-5. **`keccak256(rulesJson)` equals the vault's `policyOf()`** (`rules-mismatch` otherwise); for Smart
+**The owner's signature (`auth`, red team goal 6).** Anyone can seal a request to the host's key
+(it is public on `EnclaveRegistry`), so a launch also carries the signature of the account that owns
+the vault. The MCP makes it automatically with the owner key of `owner.json`, right before each try
+(`packages/cli/src/mcp/fleet/launchAuth.ts`); the host checks it in `src/host/launchAuth.ts`.
+- **Signed bytes:** the canonical JSON (sdk `canonicalJsonBytes`) of
+  `{ "domain": "fleet-launch/v1", "host": <the host's admitted address, lowercase>, "expiresAt": <unix seconds>, "launch": <this body without auth> }`.
+  The signature binds the whole body (vault, rules, name, params, cadence, watch list), this host and
+  a short validity: the MCP signs for 5 minutes, the host accepts 10 minutes at most.
+- **Key:** the one the mirror node shows for `ownerAccount` (`/api/v1/accounts/<id>`: `key._type`
+  `ECDSA_SECP256K1` or `ED25519`); a key list or a threshold key is refused. ECDSA signs keccak256 of
+  the bytes (`r ‖ s`, 64 bytes), ED25519 the bytes, as the Hiero SDK's `PrivateKey.sign` and
+  `PublicKey.verify` do.
+- **Once:** a signed launch accepted (counted) once is refused again until it expires.
+- **The vault is the signer's:** the vault's `owner()` (for the Sentinel, each watched vault's) must
+  be that account's EVM address (an ECDSA alias, as the mirror node shows it) or its long-zero
+  address.
+
+**What the host checks before drawing a key** (any failure: nothing is signed; checks 1 to 3 and 5
+read nothing, check 4 reads at most the owner's key on the mirror node, cached one minute; a
+signature that fails against a key read more than 30 s ago reads it once more, so a key the owner
+just rotated is seen at once):
+1. the template has a recipe; the params pass its schema; the owner is on the host's allowlist when
+   it has one (`OWNER_ALLOWLIST`, `403 unauthorized` otherwise);
+2. a free slot (5 at most), a free name for this owner, and fewer than 3 live agents for this owner
+   (`MAX_AGENTS_PER_OWNER`, `409 owner-limit`); the launches still under way count with the live
+   agents (each holds its slot, its name and its place in the owner's cap from the moment it is
+   counted until it is born or refused), so concurrent launches cannot pass the caps together;
+3. `auth` is there, for this host, not expired, valid 10 minutes at most, not used before
+   (`401 unauthorized`);
+4. the signature checks with the owner account's key (at most 30 key reads a minute for accounts not
+   in the cache; beyond, `503 busy`) (`401 unauthorized`); a forged launch stops here, before the
+   busy budget;
+5. fewer than 4 launches in flight and 20 counted in the minute (`503 busy`), checks 2 and 3 again,
+   with no wait in between; only then is the launch counted (and its signed message marked used);
+6. the host itself is admitted now for `fleet-host` (else `503 not-admitted`);
+7. the vault: owned by the signing account (`401 unauthorized`), `agent()` is the zero address, not killed, not past its end date;
+8. **`keccak256(rulesJson)` equals the vault's `policyOf()`** (`rules-mismatch` otherwise); for Smart
    DCA+ and the threshold order, the rules' first token is SaucerSwap USDC `0.0.5449`;
    the threshold order also needs a vault that **never swapped**: nothing spent in its 24 h window
    (`spentInWindow`) and no `Swapped` log on the mirror node (`vault-not-ready` otherwise, and when
    the mirror node cannot answer), so a relaunch on the same vault never makes a second execution;
-6. the first message of `orders-<agent>` is `set-rules` with that hash (the host waits up to 30 s
+9. the first message of `orders-<agent>` is `set-rules` with that hash (the host waits up to 30 s
    for the mirror node);
-7. the Sentinel: every watched vault has the same owner.
+10. the Sentinel: every watched vault is the signing account's (read one after the other, stopping
+   at the first that is not).
 
 Then it draws the agent key in memory (secp256k1; never written, never logged) and signs, with its
 admitted key, the EIP-712 birth certificate `{ agent, owner = vault.owner(), templateHash =
@@ -197,7 +231,9 @@ of `fleet_launch`); it gives up after 2 hours.
 | `not-funded` | 409 | the agent's account has not received its HBAR yet |
 | `wrong-phase` | 409 | e.g. activating an agent that was dropped |
 | `not-admitted` | 503 | the host is not admitted on `EnclaveRegistry` now |
-| `busy` | 503 | more than 4 launches in flight or 20 in the minute (launches are not authenticated, and each reads the chain before it can refuse); `fleet_launch` waits 15 s and tries again, 4 times |
+| `unauthorized` | 401, 403 | 401: no `auth`, signed for another host, expired or valid too long, used before, not signed by the key the mirror node shows for `ownerAccount` (or that account has a key list), or the vault is another account's; 403: the owner is not on the host's allowlist |
+| `owner-limit` | 409 | this owner already has 3 live agents on this host (`MAX_AGENTS_PER_OWNER`) |
+| `busy` | 503 | more than 4 launches in flight or 20 counted in the minute, or more than 30 reads a minute of owner keys not in the cache; `fleet_launch` waits 15 s and tries again (signing again), 4 times |
 | `chain-error` | 502 | a Hedera write of the activation failed |
 | `internal` | 500 | anything else (no detail) |
 
@@ -235,7 +271,11 @@ of `fleet_launch`); it gives up after 2 hours.
   V1 against V2, and the chosen venue against its own quotes of the order's amount read at the
   earlier checks (more than 15 % away, `maxPoolDriftBps`: nothing this check, "the pool moved"). Smart
   DCA+ does the same with its earlier turns' quotes; the quotes of the current turn are never part of
-  their own reference. Any swap sent (made,
+  their own reference. **The vault's price floor:** each route's `minRate` in the rules (set by the
+  owner's MCP at launch: half of the rate the pool gives for the per-operation maximum) gives the
+  least output the vault accepts (`amountIn × minRate / 1e18`); a quote under it is no swap this check
+  (status `under-floor`, "under the vault's price floor"; the order watches again), and the minimum
+  output is never under it (raised to it when the 1 % slippage would pass under). Any swap sent (made,
   refused by the vault, or of unknown fate) closes the order and stops the agent (`decision` `stop`,
   "Order filled once: closed."); so does its end date (the vault's `endsAt`). Turns of one agent never
   overlap, and the order is marked as firing before the first await of the send. While the vault is
@@ -248,6 +288,14 @@ of `fleet_launch`); it gives up after 2 hours.
 - **The Sentinel's acceptance:** a Sentinel that is the guardian of none of its watched vaults 2 h
   after its birth stops (an `error` line, then `stop`) and frees its slot, as an agent its vault
   never registered.
+- **Smart DCA+ and the pools** (red team goal 6): every turn quotes both allowed routes for the
+  per-operation maximum, buy or not, so a fresh agent has a pool reference after three turns and a
+  pool moved and held shows in each turn's line (`poolV2`, `poolV1` in the `decision` `data`: HBAR per
+  USDC, on lines without quotes of their own); at most 192 quotes per venue, of the last 24 h. A buy
+  whose chosen pool pays under the vault's floor is no buy (`decision: "skip"`, "under the vault's
+  price floor …; nothing done"), no swap is sent, and the next turn is a cadence later; the minimum
+  output is never under the floor. A floor the owner raises while the agent runs (`setSwapRoute`,
+  then `set-rules` with the vault's new policy) is followed from the next turn.
 - **`born`** carries `ordersTopic` (the agent's `orders-<agent>`), so readers need not guess it.
 - **Ledger:** an `hbar-fee` line per EVM transaction of the agent (registration, swaps, top-ups,
   refused ones too) and a `usdc-cost` line per AI decision bought (with the gateway's receipt hash;

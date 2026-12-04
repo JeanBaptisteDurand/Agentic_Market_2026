@@ -13,7 +13,7 @@ import { agentKeyFromAccount, createFleetHost, type AgentKey, type AiDecider, ty
 import { keccak256, toBytes } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";
-import { DEPLOYMENTS, fakeHedera, OWNER_ACCOUNT, type FakeHedera } from "../../../enclave/fleet-host/test/fakeHedera.ts";
+import { DEPLOYMENTS, fakeHedera, OWNER_ACCOUNT, signedLaunch, type FakeHedera } from "../../../enclave/fleet-host/test/fakeHedera.ts";
 import { collectGarbage, memory } from "../src/harness.ts";
 import { LOAD, record } from "../src/report.ts";
 
@@ -82,17 +82,20 @@ async function fleet(latency: Latency) {
     maxAgents: DCA_AGENTS + 1,
     // 50 births in a row on the fake clock: above the host's 20 a minute (red team), which guards public launches
     launchLimits: { inFlight: 4, perMinute: DCA_AGENTS + 1 },
+    // signed launches as in production; one owner holds all 50 agents: this measures many agents in one host, not the per-owner cap
+    launchAuth: { maxAgentsPerOwner: DCA_AGENTS + 1 },
     now: world.now,
     sleep: async () => world.advance(2),
     waitMs: { orders: 0, funding: 0 },
     createKey: () => keys.shift()!,
   });
+  const signed = <T extends Record<string, unknown>>(body: T) => signedLaunch(body, hostAccount.address, Math.floor(world.now() / 1000));
   const names: string[] = [];
   const addresses: string[] = [];
   for (let i = 0; i < DCA_AGENTS; i++) {
     world.newVault(vaultOf(i), world.rules);
     world.publishOrder(ordersOf(i), { v: 1, type: "set-rules", rulesJson: world.rulesJson, rulesHash: rulesHash(world.rules) });
-    const born = await host.launch({ v: 1, name: `dca-${i}`, template: "smart-dca-plus", ownerAccount: OWNER_ACCOUNT, vault: vaultOf(i), vaultId: `0.0.${7_400_000 + i}`, ordersTopic: ordersOf(i), rulesJson: world.rulesJson, aiModel: AI_MODEL, turnSeconds: 3600 });
+    const born = await host.launch(signed({ v: 1, name: `dca-${i}`, template: "smart-dca-plus", ownerAccount: OWNER_ACCOUNT, vault: vaultOf(i), vaultId: `0.0.${7_400_000 + i}`, ordersTopic: ordersOf(i), rulesJson: world.rulesJson, aiModel: AI_MODEL, turnSeconds: 3600 }));
     const address = born.agent.address.toLowerCase();
     world.fund(address, 25n * HBAR, `0.0.${7_500_000 + i}`);
     await host.activate(address);
@@ -103,7 +106,7 @@ async function fleet(latency: Latency) {
   // The Sentinel, launched last (as in the demo: after the agents it watches), guardian of 16 vaults.
   const watch = Array.from({ length: WATCHED }, (_, i) => ({ name: `dca-${i}`, account: `0.0.${7_500_000 + i}`, vault: vaultOf(i) }));
   const sentinelOrders = ordersOf(999);
-  const born = await host.launch({ v: 1, name: "sentinel-1", template: "sentinel", ownerAccount: OWNER_ACCOUNT, vault: null, ordersTopic: sentinelOrders, rulesJson: null, aiModel: null, turnSeconds: 1800, watch });
+  const born = await host.launch(signed({ v: 1, name: "sentinel-1", template: "sentinel", ownerAccount: OWNER_ACCOUNT, vault: null, ordersTopic: sentinelOrders, rulesJson: null, aiModel: null, turnSeconds: 1800, watch }));
   const sentinel = born.agent.address.toLowerCase() as `0x${string}`;
   for (let i = 0; i < WATCHED; i++) world.vaults.get(vaultOf(i))!.guardian = sentinel;
   world.fund(sentinel, 25n * HBAR, "0.0.7599999");

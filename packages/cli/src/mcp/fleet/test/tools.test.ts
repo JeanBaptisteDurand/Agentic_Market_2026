@@ -52,7 +52,8 @@ describe("fleet_plan", () => {
       budgetAiUsdc: "2.80",
       budgetHbar: "25",
     });
-    expect(draft.summary).toBe("Draft: Smart DCA+ · 0.50/trade · 2.00/day · 7 days · total budget 14 USDC + 2.80 USDC AI (24/day × 0.015) + 25 HBAR");
+    // The price floor: half of what each pool gives now for 0.50 USDC (red team goal 6), the lower one said.
+    expect(draft.summary).toBe("Draft: Smart DCA+ · 0.50/trade · 2.00/day · 7 days · total budget 14 USDC + 2.80 USDC AI (24/day × 0.015) + 25 HBAR · floor ≥ 0.1973 HBAR/USDC");
     expect(draft.rules).toMatchObject({
       template: "smart-dca-plus",
       tokens: [
@@ -65,10 +66,12 @@ describe("fleet_plan", () => {
       routerV1: "0x0000000000000000000000000000000000004b40",
       guardian: "0x0000000000000000000000000000000000000000",
       swapRoutes: [
-        { venue: "V2", path: "0x0000000000000000000000000000000000001549000bb80000000000000000000000000000000000003ad2", minRate: 0 },
-        { venue: "V1", path: "0x00000000000000000000000000000000000015490000000000000000000000000000000000003ad2", minRate: 0 },
+        // 21.190403 WHBAR (V2) and 19.734684 (V1) for 0.50 USDC, halved, × 1e18 per base unit in
+        { venue: "V2", path: "0x0000000000000000000000000000000000001549000bb80000000000000000000000000000000000003ad2", minRate: "21190403000000000000" },
+        { venue: "V1", path: "0x00000000000000000000000000000000000015490000000000000000000000000000000000003ad2", minRate: "19734684000000000000" },
       ],
     });
+    expect(f.quotes).toEqual([{ venue: "V2", amountIn: 500_000n }, { venue: "V1", amountIn: 500_000n }]);
     expect(f.opened).toEqual([]);
     expect(f.ops).toEqual([]);
     expect(f.confirmRequests).toEqual([]);

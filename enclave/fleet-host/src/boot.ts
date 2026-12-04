@@ -101,6 +101,8 @@ export async function bootFleetHost(options: BootFleetHostOptions): Promise<Boot
     ai,
     agentPageBaseUrl: env.AGENT_PAGE_BASE_URL ?? null,
     maxAgents: env.MAX_AGENTS,
+    // Launches are always signed by the vault's owner here (no setting turns it off).
+    launchAuth: { required: true, ownerAllowlist: env.OWNER_ALLOWLIST ?? null, maxAgentsPerOwner: env.MAX_AGENTS_PER_OWNER },
     pollMs: env.POLL_MS,
     log: (event, fields) => log.info(`fleet.${event}`, fields),
     replays: new ReplayGuard(),

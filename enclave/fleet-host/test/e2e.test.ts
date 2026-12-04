@@ -21,7 +21,8 @@ import type { AiDecider } from "../src/host/ai.ts";
 import type { HostKit } from "../src/kit.ts";
 import { createFleetHostServer } from "../src/server.ts";
 import { lower, type Address } from "../src/chain/evm.ts";
-import { DEPLOYMENTS, fakeHedera, OWNER, OWNER_ACCOUNT, routeKeyOf, type FakeHedera } from "./fakeHedera.ts";
+import { quoteV1, quoteV2, WHBAR_ADDRESS } from "../src/chain/saucerswap.ts";
+import { DEPLOYMENTS, fakeHedera, OWNER, OWNER_ACCOUNT, OWNER_KEY, routeKeyOf, SAUCER_USDC, type FakeHedera } from "./fakeHedera.ts";
 
 const hostAccount = privateKeyToAccount(keccak256(toBytes("e2e: fleet host")));
 const HOST = hostAccount.address.toLowerCase();
@@ -175,6 +176,13 @@ function mcpReads(world: FakeHedera, kit: HostKit): FleetReads {
     isAdmitted: async (address, role) => world.admitted.has(`${lower(address)}|${role}`),
     admission: async () => ({ hpkeKey: `0x${Buffer.from(kit.hpke.publicKey).toString("hex")}` as Hex, admittedAt: 0, expiresAt: 0 }),
     chainlinkPrice: async () => 5_036_552n,
+    // The same pools the host quotes (the MCP's floor comes from them).
+    quote: (venue, _path, amountIn) =>
+      venue === "V2" ? quoteV2(world.reads.ethCall, DEPLOYMENTS.quoterV2, SAUCER_USDC, WHBAR_ADDRESS, amountIn) : quoteV1(world.reads.ethCall, DEPLOYMENTS.routerV1, SAUCER_USDC, WHBAR_ADDRESS, amountIn),
+    async ownerKey(id) {
+      const key = await world.reads.ownerKey(id);
+      return key === null ? null : { keyType: key.keyType, publicKey: key.publicKey };
+    },
   };
 }
 
@@ -217,7 +225,7 @@ describe("MCP fleet tools ↔ fleet host, end to end", () => {
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
     const configDir = mkdtempSync(join(tmpdir(), "fleet-e2e-"));
-    writeFileSync(join(configDir, "owner.json"), JSON.stringify({ version: 1, accountId: OWNER_ACCOUNT, keyType: "ecdsa", privateKey: "cd".repeat(32) }), { mode: 0o600 });
+    writeFileSync(join(configDir, "owner.json"), JSON.stringify({ version: 1, accountId: OWNER_ACCOUNT, keyType: "ecdsa", privateKey: OWNER_KEY.toStringRaw() }), { mode: 0o600 });
     chmodSync(join(configDir, "owner.json"), 0o600);
     const ops: string[] = [];
     const reads = mcpReads(world, kit);

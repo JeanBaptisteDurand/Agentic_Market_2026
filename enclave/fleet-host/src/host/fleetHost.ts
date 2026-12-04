@@ -23,6 +23,7 @@ import {
   parseUnits,
   rulesHashOfText,
   SetRulesMessageSchema,
+  swapRouteMinRate,
   signBirthCertificate,
   toLongZeroAddress,
   decodeHcsMessage,
@@ -51,7 +52,7 @@ import { encodeV2Path, quoteV1, quoteV2, swapPath, VENUE_JOURNAL_NAME, WHBAR_ADD
 import { readTokenWindow, readTopUpRoom, readVaultGate, readVaultState } from "../chain/vault.ts";
 import type { AgentEvm, AgentHcs, HostKit, HostReads } from "../kit.ts";
 import { getRecipe, isAllowedVaultFunction, type Decision, type RecipeAction, type RecipeInfo, type SwapAction } from "../../recipes/index.ts";
-import { finishBuy, planBuy, poolSample, SMART_DCA_PLUS_ID, type PoolSample, type SmartDcaPlusParams, type VenueQuotes } from "../../recipes/smartDcaPlus.ts";
+import { finishBuy, planBuy, poolSample, SMART_DCA_PLUS_ID, type PoolSample, type RouteFloors, type SmartDcaPlusParams, type VenueQuotes } from "../../recipes/smartDcaPlus.ts";
 import { decide as sentinelDecide, SENTINEL_ID, type SentinelParams, type WatchedVault } from "../../recipes/sentinel.ts";
 import { checkOrder, finishOrder, THRESHOLD_ORDER_ID, type OrderHold, type OrderReference, type OrderStatus, type ThresholdOrderParams } from "../../recipes/thresholdOrder.ts";
 import { createAgentKey, type AgentKey } from "./agentKey.ts";
@@ -59,6 +60,7 @@ import type { AiDecider, AiDecisionResult } from "./ai.ts";
 import { agentIdFromLogs, agentUri, buildAgentCard, encodeRegister, REGISTER_GAS } from "./erc8004.ts";
 import { executeAction, NotAllowedError, UNFILLABLE_MIN_OUT, type ExecutionResult } from "./executor.ts";
 import { createAgentWriters, storedReason, storedText, type AgentWriters } from "./journal.ts";
+import { LAUNCH_AUTH_MAX_VALIDITY_SECONDS, launchAuthMessage, launchMessageId, ownerIsAccount, verifyOwnerSignature, type OwnerAccountKey } from "./launchAuth.ts";
 
 export type FleetHostDeployments = {
   enclaveRegistry: Address;
@@ -83,11 +85,21 @@ export type FleetHostOptions = {
   /** Agent slots (spec S6 § 1: 5 in the demo). */
   maxAgents?: number;
   /**
-   * Launches are not authenticated (anyone can seal one), and each reads the chain before it can
-   * refuse: at most `inFlight` at a time and `perMinute` a minute, beyond them `busy` (503), so a
-   * flood of them cannot starve the running agents' reads on the relay (red team goal 6, P5).
+   * Each launch that passed the checks without reads (its owner's signature included) reads the
+   * chain before it can refuse: at most `inFlight` at a time and `perMinute` a minute, beyond them
+   * `busy` (503), so a flood of them cannot starve the running agents' reads on the relay (red team
+   * goal 6, P5).
    */
   launchLimits?: { inFlight: number; perMinute: number };
+  /**
+   * Who may launch (red team goal 6). `required` (default true): a launch must carry the owner's
+   * signature (`auth`, `host/launchAuth.ts`), checked against the key the mirror node shows for
+   * `ownerAccount` before any chain read, and the vault (or the Sentinel's watched vaults) must be
+   * that account's. `ownerAllowlist`: only these owner accounts may launch (the demo); null or
+   * absent: any. `maxAgentsPerOwner` (default 3): live agents of one owner at once.
+   * `keyLookupsPerMinute` (default 30): mirror-node reads of owner keys not in the one-minute cache.
+   */
+  launchAuth?: { required?: boolean; ownerAllowlist?: readonly string[] | null; maxAgentsPerOwner?: number; keyLookupsPerMinute?: number };
   /** Milliseconds since the epoch. */
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -203,6 +215,19 @@ const UNREGISTERED_GIVE_UP_SECONDS = 2 * 3600;
 export const UNREGISTERED_RETRY_SECONDS = 10;
 /** A threshold order without a reference at launch must set one within this of its first registered check. */
 const REFERENCE_WITHIN_SECONDS = 3600;
+/** Pool samples kept per venue (a day of hourly turns, about 3 h of turns every minute); older ones are dropped. */
+export const POOL_HISTORY_PER_VENUE = 192;
+
+/** Each venue's rate this turn, HBAR per USDC for the per-operation maximum, for the decision line (`poolV2`, `poolV1`). */
+function poolRateData(quotes: VenueQuotes): Record<string, string> {
+  const rate = (out: bigint) => formatUnits((out * 1_000_000n) / quotes.amountIn, 8);
+  return { ...(quotes.v2 !== null ? { poolV2: rate(quotes.v2) } : {}), ...(quotes.v1 !== null ? { poolV1: rate(quotes.v1) } : {}) };
+}
+/** How long an owner account's key read on the mirror node is kept (review of hardfleet: was 5 minutes). */
+const OWNER_KEY_CACHE_MS = 60_000;
+/** A signature that fails against a key older than this reads the key again once. */
+const OWNER_KEY_RECHECK_MS = 30_000;
+
 /** Agents' turns run at once; a Sentinel does not take one. */
 export const TURN_LANES = 8;
 /** Agents' orders read at once (a mirror node read each, and the order's work); a Sentinel does not take one. */
@@ -245,6 +270,25 @@ export function createFleetHost(options: FleetHostOptions) {
   const launchLimits = options.launchLimits ?? { inFlight: 4, perMinute: 20 };
   let launchesInFlight = 0;
   let launchWindow = { minute: -1, count: 0 };
+  const authRequired = options.launchAuth?.required ?? true;
+  const ownerAllowlist = options.launchAuth?.ownerAllowlist ? new Set(options.launchAuth.ownerAllowlist) : null;
+  const maxPerOwner = options.launchAuth?.maxAgentsPerOwner ?? 3;
+  const keyLookupsPerMinute = options.launchAuth?.keyLookupsPerMinute ?? 30;
+  /**
+   * Owner keys read on the mirror node (and accounts without one), for one minute; a signature that
+   * fails against a key read more than 30 s ago reads it again once (review of hardfleet: a key the
+   * owner just rotated, either way, is seen at once).
+   */
+  const ownerKeys = new Map<string, { key: OwnerAccountKey | null; at: number }>();
+  let keyLookups = { minute: -1, count: 0 };
+  /** Launch messages already accepted, until they expire: a second use is refused. */
+  const usedLaunches = new Map<Hex, number>();
+  /**
+   * Launches counted and not yet born or refused (review of hardfleet): they hold their slot, their
+   * place in the owner's cap and their name while they read the chain, so concurrent launches cannot
+   * all pass the caps before the first one is stored.
+   */
+  const pendingLaunches = new Set<{ ownerAccount: string; name: string }>();
   let history: ChainlinkHistory | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
 
@@ -326,7 +370,7 @@ export function createFleetHost(options: FleetHostOptions) {
    * The refusals that need no read, run before a launch is counted (review of P5): junk launches
    * that fail here cost nothing and must not fill the in-flight or per-minute budget.
    */
-  function checkBeforeReads(req: z.output<typeof LaunchRequestSchema>) {
+  function checkBeforeReads(req: z.output<typeof LaunchRequestSchema>, self: { ownerAccount: string; name: string } | null = null) {
     const recipe = getRecipe(req.template);
     if (recipe === null) throw new HostError("unknown-template", `no recipe for template ${req.template}`, 400);
     // The model the owner chose is the one the agent pays for: this host buys decisions of one model only.
@@ -334,9 +378,17 @@ export function createFleetHost(options: FleetHostOptions) {
     if (recipe.usesAi && req.aiModel !== null && decider !== null && req.aiModel !== decider.model) {
       throw new HostError("bad-request", `this host buys AI decisions from ${decider.model} only, not ${req.aiModel}`, 400);
     }
+    if (ownerAllowlist !== null && !ownerAllowlist.has(req.ownerAccount)) {
+      throw new HostError("unauthorized", "this fleet host launches agents for its listed owner accounts only", 403);
+    }
     expire();
-    if (liveAgents().length >= maxAgents) throw new HostError("slots-full", `all ${maxAgents} agent slots are taken`, 409);
-    if (liveAgents().some((a) => a.ownerAccount === req.ownerAccount && a.name === req.name)) {
+    // Live agents and the other launches still under way (never this launch's own place).
+    const taken = [...liveAgents(), ...[...pendingLaunches].filter((p) => p !== self)];
+    if (taken.length >= maxAgents) throw new HostError("slots-full", `all ${maxAgents} agent slots are taken`, 409);
+    if (taken.filter((a) => a.ownerAccount === req.ownerAccount).length >= maxPerOwner) {
+      throw new HostError("owner-limit", `this owner already has ${maxPerOwner} live agents on this host (the most one owner may have); stop one first`, 409);
+    }
+    if (taken.some((a) => a.ownerAccount === req.ownerAccount && a.name === req.name)) {
       throw new HostError("name-taken", `this owner already has a live agent named ${req.name}`, 409);
     }
     const params = recipe.paramsSchema.safeParse(req.params);
@@ -356,26 +408,114 @@ export function createFleetHost(options: FleetHostOptions) {
       throw new HostError("bad-request", `invalid launch request: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ").slice(0, 200)}`, 400);
     }
     checkBeforeReads(parsed.data);
-    // Counted before the first await, so concurrent launches see each other; only launches that
-    // will read the chain are counted.
+    // The owner's signature, before any chain read (at most one mirror-node read of the owner's key).
+    const signed = await authenticate(raw as Record<string, unknown>, parsed.data);
+    checkBeforeReads(parsed.data);
+    // From here to the count, nothing awaits: concurrent launches see each other's count and use of
+    // a signed message; only launches that will read the chain are counted.
     const minute = Math.floor(nowMs() / 60_000);
     if (launchWindow.minute !== minute) launchWindow = { minute, count: 0 };
     if (launchesInFlight >= launchLimits.inFlight || launchWindow.count >= launchLimits.perMinute) {
       throw new HostError("busy", "too many launches right now; try again in a minute", 503);
     }
+    if (signed !== null) {
+      if (usedLaunches.has(signed.id)) throw new HostError("unauthorized", "this signed launch was already used: launch again", 401);
+      usedLaunches.set(signed.id, signed.expiresAt);
+    }
+    const ownerKey = signed?.key ?? null;
+    // The place is held before the first await (released when the launch ends, born or refused).
+    const place = { ownerAccount: parsed.data.ownerAccount, name: parsed.data.name };
+    pendingLaunches.add(place);
     launchWindow.count += 1;
     launchesInFlight += 1;
     try {
-      return await launchOnce(parsed.data);
+      return await launchOnce(parsed.data, ownerKey, place);
     } finally {
       launchesInFlight -= 1;
+      pendingLaunches.delete(place);
     }
   }
 
-  async function launchOnce(req: z.output<typeof LaunchRequestSchema>): Promise<LaunchResponse> {
+  /** The owner key of an account: from the cache (younger than `maxAgeMs`), or one mirror-node read (bounded per minute). */
+  async function ownerKeyOf(accountId: string, maxAgeMs = OWNER_KEY_CACHE_MS): Promise<{ key: OwnerAccountKey | null; at: number }> {
+    const now = nowMs();
+    const cached = ownerKeys.get(accountId);
+    if (cached !== undefined && now - cached.at < maxAgeMs) return cached;
+    const minute = Math.floor(now / 60_000);
+    if (keyLookups.minute !== minute) keyLookups = { minute, count: 0 };
+    if (keyLookups.count >= keyLookupsPerMinute) throw new HostError("busy", "too many launches from new owners right now; try again in a minute", 503);
+    keyLookups.count += 1;
+    let key: OwnerAccountKey | null;
+    try {
+      key = await reads.ownerKey(accountId);
+    } catch (e) {
+      throw new HostError("chain-error", `the owner account's key cannot be read on the mirror node: ${ERROR_TEXT(e)}`, 502);
+    }
+    ownerKeys.delete(accountId);
+    if (ownerKeys.size >= 256) ownerKeys.delete(ownerKeys.keys().next().value!);
+    const entry = { key, at: now };
+    ownerKeys.set(accountId, entry);
+    return entry;
+  }
+
+  /**
+   * The owner's signature of the launch (red team goal 6): for this host, not expired, not used
+   * before, by the key the mirror node shows for `ownerAccount`. Null when launches need no
+   * signature here (tests) and none was sent. The caller marks the message used, with no await
+   * between that and its own checks.
+   */
+  async function authenticate(raw: Record<string, unknown>, req: z.output<typeof LaunchRequestSchema>): Promise<{ key: OwnerAccountKey; id: Hex; expiresAt: number } | null> {
+    const auth = req.auth;
+    if (auth === undefined) {
+      if (authRequired) throw new HostError("unauthorized", "a launch must be signed by the owner account's key (auth): update the MCP, and import the owner key", 401);
+      return null;
+    }
+    const now = nowS();
+    if (lower(auth.host) !== hostAddress) throw new HostError("unauthorized", "this launch is signed for another fleet host", 401);
+    if (auth.expiresAt <= now) throw new HostError("unauthorized", "this launch's signature has expired: launch again", 401);
+    if (auth.expiresAt > now + LAUNCH_AUTH_MAX_VALIDITY_SECONDS) throw new HostError("unauthorized", "this launch's signature is valid for too long (10 minutes at most)", 401);
+    const { auth: _auth, ...body } = raw;
+    let message: Uint8Array;
+    let id: Hex;
+    try {
+      message = launchAuthMessage(body, hostAddress, auth.expiresAt);
+      id = launchMessageId(body, hostAddress, auth.expiresAt);
+    } catch {
+      throw new HostError("bad-request", "the launch body cannot be written as canonical JSON", 400);
+    }
+    for (const [used, until] of usedLaunches) if (until <= now) usedLaunches.delete(used);
+    if (usedLaunches.has(id)) throw new HostError("unauthorized", "this signed launch was already used: launch again", 401);
+    if (usedLaunches.size >= 4096) throw new HostError("busy", "too many launches right now; try again in a minute", 503);
+    const refusal = (key: OwnerAccountKey | null): HostError | null => {
+      if (key === null) return new HostError("unauthorized", `the owner account ${req.ownerAccount} does not exist on Hedera`, 401);
+      if (key.keyType === "other") return new HostError("unauthorized", `the owner account ${req.ownerAccount} has a key list or a threshold key: launches are signed by a single ECDSA or ED25519 key`, 401);
+      if (!verifyOwnerSignature(key, message, auth.signature as Hex)) {
+        return new HostError("unauthorized", `this launch is not signed by the key of ${req.ownerAccount} (as the mirror node shows it)`, 401);
+      }
+      return null;
+    };
+    let entry = await ownerKeyOf(req.ownerAccount);
+    let refused = refusal(entry.key);
+    // The owner may have rotated the key since it was read: read it once more (bounded per minute).
+    if (refused !== null && nowMs() - entry.at > OWNER_KEY_RECHECK_MS) {
+      entry = await ownerKeyOf(req.ownerAccount, OWNER_KEY_RECHECK_MS);
+      refused = refusal(entry.key);
+    }
+    if (refused !== null) throw refused;
+    return { key: entry.key!, id, expiresAt: auth.expiresAt };
+  }
+
+  /** The vault's owner must be the account that signed the launch (when it was signed). */
+  function checkSigner(owner: Address, req: z.output<typeof LaunchRequestSchema>, key: OwnerAccountKey | null, what: string): void {
+    if (key !== null && !ownerIsAccount(owner, req.ownerAccount, key)) {
+      throw new HostError("unauthorized", `${what} is not owned by ${req.ownerAccount}, the account that signed the launch`, 401);
+    }
+  }
+
+  async function launchOnce(req: z.output<typeof LaunchRequestSchema>, ownerKey: OwnerAccountKey | null, place: { ownerAccount: string; name: string }): Promise<LaunchResponse> {
     if (!(await isAdmittedNow())) throw new HostError("not-admitted", "this fleet host is not admitted on EnclaveRegistry now", 503);
-    // Again after the await: another launch may have taken the last slot or the name meanwhile.
-    const { recipe, params } = checkBeforeReads(req);
+    // Again after the await: an agent may have been stored meanwhile (its own place excepted).
+    const { recipe, params } = checkBeforeReads(req, place);
 
     let owner: Address;
     let vault: Address | null = null;
@@ -387,6 +527,7 @@ export function createFleetHost(options: FleetHostOptions) {
       let first: Address | null = null;
       for (const w of watch) {
         const o = (await readVaultState(reads.ethCall, lower(w.vault))).owner;
+        if (first === null) checkSigner(o, req, ownerKey, "the watched vault");
         first ??= o;
         if (o !== first) throw new HostError("bad-request", "every watched vault must have the same owner", 400);
       }
@@ -409,6 +550,7 @@ export function createFleetHost(options: FleetHostOptions) {
           await sleep(2000);
         }
       }
+      checkSigner(state.owner, req, ownerKey, "this vault");
       if (state.agent !== ZERO_ADDRESS) throw new HostError("vault-not-ready", "this vault already has an agent", 409);
       if (state.killed || state.isStopped) throw new HostError("vault-not-ready", "this vault is stopped", 409);
       rulesHash = state.policy;
@@ -489,6 +631,7 @@ export function createFleetHost(options: FleetHostOptions) {
       polling: false,
       exclusive: Promise.resolve(),
     };
+    pendingLaunches.delete(place);
     agents.set(key.address, record);
     log("agent-born", { template: recipe.id, slots: liveAgents().length });
     return {
@@ -981,6 +1124,17 @@ export function createFleetHost(options: FleetHostOptions) {
     return rules.swapRoutes.some((r) => r.venue === name && r.path.toLowerCase() === path);
   }
 
+  /** The vault's price floor of each allowed route (`minRate`), from the owner's rules (kept in step with `set-rules`). */
+  function routeFloors(rules: VaultRules, tokenIn: Address): RouteFloors {
+    const floors: RouteFloors = {};
+    for (const venue of ["v2", "v1"] as const) {
+      const path = swapPath(venue, tokenIn, WHBAR_ADDRESS);
+      const route = rules.swapRoutes.find((r) => r.venue === (venue === "v2" ? "V2" : "V1") && r.path.toLowerCase() === path);
+      if (route !== undefined) floors[venue] = swapRouteMinRate(route);
+    }
+    return floors;
+  }
+
   /** The quotes of the venues whose route the rules allow; a venue the rules do not allow is not quoted (null). */
   async function readQuotes(amountIn: bigint, at: number, record: AgentRecord): Promise<VenueQuotes> {
     const tokenIn = lower(deployments.saucerUsdc.address);
@@ -991,7 +1145,9 @@ export function createFleetHost(options: FleetHostOptions) {
     ]);
     if (v2 !== null) record.poolHistory.push(poolSample("v2", amountIn, v2, at));
     if (v1 !== null) record.poolHistory.push(poolSample("v1", amountIn, v1, at));
-    record.poolHistory = record.poolHistory.filter((s) => s.at >= at - 86_400).slice(-96);
+    // Bounded: the last 24 h, and at most POOL_HISTORY_PER_VENUE samples of each venue.
+    const recent = record.poolHistory.filter((s) => s.at >= at - 86_400);
+    record.poolHistory = [...recent.filter((s) => s.venue === "v2").slice(-POOL_HISTORY_PER_VENUE), ...recent.filter((s) => s.venue === "v1").slice(-POOL_HISTORY_PER_VENUE)].sort((a, b) => a.at - b.at);
     return { amountIn, v2, v1 };
   }
 
@@ -1020,11 +1176,15 @@ export function createFleetHost(options: FleetHostOptions) {
     record.turn += 1;
     const now = nowS();
     const trading = rules.tokens[0]!;
-    const [refresh, supra, window] = await Promise.all([
+    // A quote of the per-operation maximum at every turn, not only on buy turns (red team goal 6):
+    // a fresh agent has a pool reference sooner, and a pool moved and held shows in each turn's line.
+    const [refresh, supra, window, turnQuotes] = await Promise.all([
       readOracle(() => chainlinkHistory().refresh(now)),
       readOracle(() => readSupra(reads.ethCall, deployments.supraPush)),
       readTokenWindow(reads.ethCall, vault, lower(trading.token)),
+      readQuotes(BigInt(trading.maxPerOp), now, record).catch(() => null),
     ]);
+    const floors = routeFloors(rules, lower(trading.token));
     const tradingToken = { token: lower(trading.token), tokenId: deployments.saucerUsdc.tokenId, tokenOut: WHBAR_ADDRESS, maxPerOp: window.maxPerOp, remaining: window.remaining };
     const plan = planBuy(
       { now, endsAt: rules.endsAt, chainlink: refresh?.latest ?? null, supra, history: refresh?.samples ?? [], trading: tradingToken },
@@ -1035,7 +1195,7 @@ export function createFleetHost(options: FleetHostOptions) {
     if (plan.kind === "skip") {
       decision = plan.decision;
     } else {
-      decision = finishBuy(plan, await readQuotes(plan.amount, now, record), params, tradingToken, record.poolHistory, now);
+      decision = finishBuy(plan, await readQuotes(plan.amount, now, record), params, tradingToken, record.poolHistory, now, floors);
       const ai = options.ai ?? null;
       // No AI for an agent launched without one: it decides by its rule alone, and pays nothing.
       if (decision.verb === "buy" && ai !== null && record.aiModel !== null) {
@@ -1072,13 +1232,18 @@ export function createFleetHost(options: FleetHostOptions) {
             decision = { ...decision, verb: "wait", reason: result.answer.reason, actions: [], amount: null, tokenId: null, venue: null };
           } else if (result.answer.amount < plan.amount) {
             const smaller = { ...plan, amount: result.answer.amount };
-            decision = finishBuy(smaller, await readQuotes(smaller.amount, now, record), params, tradingToken, record.poolHistory, now);
+            decision = finishBuy(smaller, await readQuotes(smaller.amount, now, record), params, tradingToken, record.poolHistory, now, floors);
             if (decision.verb === "buy") decision = { ...decision, reason: result.answer.reason };
           } else {
             decision = { ...decision, reason: result.answer.reason };
           }
         }
       }
+    }
+    // This turn's pool rates on a line without quotes of its own (the sdk keeps 16 data fields at most).
+    if (turnQuotes !== null && decision.data.quoteV2 === undefined && decision.data.quoteV1 === undefined) {
+      const extra = poolRateData(turnQuotes);
+      if (Object.keys(decision.data).length + Object.keys(extra).length <= 16) decision = { ...decision, data: { ...decision.data, ...extra } };
     }
     await writeDecision(record, decision, aiInfo);
     for (const action of decision.actions) {
@@ -1217,7 +1382,7 @@ export function createFleetHost(options: FleetHostOptions) {
       if (check.status === "watching" && order.reference !== null) await readQuotes(trading.amount, now, record).catch(() => null);
       return journalHold(record, check);
     }
-    const finished = finishOrder(check, await readQuotes(trading.amount, now, record), params, trading, { history: record.poolHistory, now });
+    const finished = finishOrder(check, await readQuotes(trading.amount, now, record), params, trading, { history: record.poolHistory, now }, routeFloors(record.rules!, tradingToken));
     if (finished.kind === "hold") return journalHold(record, finished);
 
     // Fire: from here on, the order is never evaluated again until this swap's fate is known.

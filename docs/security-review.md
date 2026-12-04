@@ -9,9 +9,13 @@ were reviewed a second time (see [Review of the fixes](#review-of-the-fixes)).
 **In one paragraph.** 136 attacks were tried. 102 held, each stopped by a line of code named below.
 30 were found and fixed, each with a test that fails on the code before the fix: 1 critical (an npm
 name we do not own, run on every machine `init` configured), 1 high (the same name in the site's copy
-buttons), 9 medium and 19 low. 4 are open, each written up with its exact fix: 1 medium (no price floor
-on chain against a hacked fleet host) and 3 low side channels of a sealed skill. A second pass over the
+buttons), 9 medium and 19 low. 4 were left open, each written up with its exact fix: 1 medium (no price
+floor on chain against a hacked fleet host) and 3 low side channels of a sealed skill. A second pass over the
 fixes found 4 more low weaknesses that the fixes had left or created; all 4 are fixed with their tests.
+**Since then** (branch `fix/harden-fleet`, see [goal 6](#goal-6-the-fleet-host-and-the-vault-from-the-network)):
+the medium is closed (the vault now holds a price floor on every route, set at launch), and so are
+goal 6's two other gaps (a pool quote at every turn; launches signed by the vault's owner). 3 low
+side channels remain open.
 No attack reached a person's funds past their caps, and no attack read a person's sealed content. Each
 goal's "What remains" also lists the gaps that are not attacks we could run offline (for example, the
 coding assistant's own shell can read the person's key files).
@@ -58,10 +62,10 @@ that goal's fixes (all fixed, see [Review of the fixes](#review-of-the-fixes)).
 | 3. Prompt injection into the coding assistant | 17 | 12 | 1 medium (P1), 4 low (P2 to P5) | 0 | 1 low (tool names with other separators) |
 | 4. Exfiltration through a sealed skill's side doors | 15 | 10 | 1 medium (R4-1), 1 low (R4-2) | 3 low (timing, size, numbers to the gateway) | |
 | 5. Getting paid without delivering | 18 | 13 | 1 medium (U1), 4 low (U2, U3, R1, F1) | 0 | 1 low (U1's limit could lock out our own buyers) |
-| 6. The fleet host and the vault | 19 | 13 | 3 medium (P1, P2, P5), 2 low (P3, P4) | 1 medium (no price floor on chain) | 1 low (junk launches filled P5's window) |
+| 6. The fleet host and the vault | 19 | 13 | 3 medium (P1, P2, P5), 2 low (P3, P4); then H1 medium (the floor), H2 and H3 low | 0 (H1 closed the medium) | 1 low (junk launches filled P5's window) |
 | 7. The verifier and the allowlists | 18 | 14 | 1 medium (V1), 3 low (V2 to V4) | 0 | |
 | 8. The supply chain and the install paths | 16 | 12 | 1 critical (S8-1), 1 high (S8-2), 1 medium (S8-3), 1 low (S8-4) | 0 | |
-| **Total** | **136** | **102** | **30** (1 critical, 1 high, 9 medium, 19 low) | **4** | **4 low, fixed** |
+| **Total** | **136** | **102** | **30** (1 critical, 1 high, 9 medium, 19 low), then 3 closed after the report (H1 to H3) | **3** (was 4) | **4 low, fixed** |
 
 ## What held and what remains, per goal
 
@@ -72,7 +76,7 @@ that goal's fixes (all fixed, see [Review of the fixes](#review-of-the-fixes)).
 | 3. Prompt injection into the coding assistant | 1 medium (P1), 4 low (P2 to P5) | every fleet spend's dialog, the dialog's mandatory field, strict tool inputs, filtered reasons and summaries, neutral skill names, outputs as files, forged journals | the assistant's own shell can read the 0600 wallets; a word list cannot stop every sentence; `fleet_stop` stays one call; the MCP trusts the indexer's display strings |
 | 4. Exfiltration through a sealed skill's side doors | 1 medium (R4-1), 1 low (R4-2) | undeclared output files, the worker's stdout, stderr and errors, logs, ledger lines, the gateway's logs, text in the AI plan request, state carried from one call to the next | the run's duration is public (about 4 bits per paid call); the answer's size is seen by the operator; numbers of the analysis can carry the file to the admitted gateway |
 | 5. Getting paid without delivering, or making the platform pay | 1 medium (U1), 4 low (U2, U3, R1, F1) | x402 replay of one payload, `payTo` and amount checks before signing (I16, I11), receipts only after settlement, credit packs bound to their payer, units held per call, the provider budget under concurrent calls, the demo runner's caps, the adaptive price, the split's sums | a few sybil payers can still spend the day's provider budget (bounded now per payer); credit packs bought with the faucet's own USDC; settlement trusted to the facilitator; an answer lost during its settlement is paid; faucet money moved on once counts as external |
-| 6. The fleet host and the vault from the network | 3 medium (P1, P2, P5), 2 low (P3, P4) | the AI's size (clamped, never raised), venue and route (the vault's exact routes), the caps and the 24 h window, the top-up sub-cap, the soft limit's approval, pause and kill under a race, the guardian's pause-only key, the orders topic, birth certificates for another vault, sealed replays | on chain the minimum output is only non-zero (route floor 0): a hacked host can swap the daily cap at any price; a pool moved and held becomes its own reference; launches are not authenticated (slots and launches can be blocked) |
+| 6. The fleet host and the vault from the network | 3 medium (P1, P2, P5), 2 low (P3, P4); after the report H1 (the vault's price floor), H2 (a quote at every turn), H3 (launches signed by the vault's owner) | the AI's size (clamped, never raised), venue and route (the vault's exact routes), the caps and the 24 h window, the top-up sub-cap, the soft limit's approval, pause and kill under a race, the guardian's pause-only key, the orders topic, birth certificates for another vault, sealed replays | a hacked host can still sell at half the pool's rate (the floor), within the caps; a pool moved at the launch sets a floor too low or too high; new owners' launches can be kept `busy` by forged ones (the allowlist closes it for the demo); an owner with several accounts holds more slots |
 | 7. The verifier and the allowlists | 1 medium (V1), 3 low (V2 to V4) | the image built from source and its fingerprints on chain (I13), the Dockerfile regenerated from its parse, the reuse of an image only from our repository, the role and skill binding of an approved image, YAML merge keys, tags, directives, documents, aliases, `extends`, `include`, `profiles`, extensions, `env_file`, the OS allowlist, a quote used once, a debug TD, the compose hash measured in RTMR3 | the verifier trusts its machine template; the admission script's checks are advice (anyone can send `admit`), the platform's allowlist is the gate; the app-compose's own keys are not allowlisted; the event log's other digests are not recomputed |
 | 8. The supply chain and the install paths | 1 critical (S8-1, the rehearsal's C1), 1 high (S8-2), 1 medium (S8-3), 1 low (S8-4) | exact dependency versions and a frozen lockfile everywhere, no install script run by pnpm, Soldeer checksums, every image a machine runs by digest (compose builders, I14 check, skill manifests, the verifier's base list), `skill_add` installing only the hash on chain, placeholders on `.invalid`, `payTo` checked against our registry and not the ERC-8004 one | the npm name `sealcell` is still not reserved; the marketplace follows `main`; CI fetches gitleaks without a checksum and uses actions by tag; tools installed outside our lockfile (Phala CLI, hedera-local) float their own dependencies; `packageManager` has no hash; the new base digest is not built yet |
 
@@ -743,37 +747,93 @@ where none was, a test swap sent with a minimum of 1 and filled, the Sentinel st
 `busy` at all); `redteamBusy.test.ts` ×2. The fleet host (158 tests), the CLI (291)
 and the vault's swap suite (20) are green.
 
+**Closed after the report** (branch `fix/harden-fleet`, December 4; the three open items of "What
+remains" below, each with tests that fail on the code before):
+
+**H1 (medium): a price floor on chain.** The vault already checked `amountOutMin ≥ amountIn × minRate
+/ 1e18` on every swap, but `fleet_plan` set each route's `minRate` to 0. Now `fleet_plan` quotes each
+allowed route for the per-operation maximum (the pool's own rate, never an oracle: the test pools
+price HBAR about 47 times above them) and drafts half of that rate as the route's floor; `fleet_launch`
+measures it again before the dialog, says it in the I15 dialog ("Price floor, held by the vault: at
+least 0.2119 HBAR per USDC on V2 and 0.1973 HBAR per USDC on V1 …"), and gives it to `createVault`
+(no route quotes: no launch; one route does not: it is left out). A hacked host's minimum of 1, or
+any minimum under the floor, is refused by the vault (`AgentVault: minimum output too low`) before
+the router is called. The host knows the floor from the rules: a pool that pays under it is no buy
+(Smart DCA+ skips the turn, the threshold order holds as `under-floor` and watches again), no swap
+is sent, the next turn is a cadence later; the host's minimum output is never under the floor. The
+owner can raise the floor while the agent runs (`setSwapRoute` accepts only a higher `minRate`), and
+the host follows the new rules. Why half: the pools are thin and anyone can trade them, and a floor
+can never be lowered while the agent runs; half bounds what a hacked host can lose to a sandwich at
+half of each swap, within the caps. Tests: `contracts/test/AgentVaultFloor.t.sol` (4: the demo's
+numbers held by the vault (its 0.50 USDC quote, floor − 1 refused, the floor filled), a hacked host's minimums 1, half and floor − 1 refused before the router, a pool moved
+under the floor fills nothing, the owner raises it and cannot lower it), `enclave/fleet-host/test/hardenFleet.test.ts`
+(the minimum at or above the floor, a direct agent-signed swap under it refused by the vault, three
+turns under the floor with one `skip` line each and no swap, a raised floor followed),
+`recipes` tests (`smartDcaPlus.test.ts`, `thresholdOrder.test.ts`), `packages/cli/src/mcp/fleet/test/hardenFleet.test.ts`
+(the floors drafted, measured again at launch, in the dialog and in `createVault`; no quote, no launch).
+Testnet and demo hit before: yes (any hacked or buggy host).
+
+**H2 (low): a quote at every turn.** Smart DCA+ recorded the pools' quotes only on its buy turns, so
+a fresh agent had no pool reference for its first buy, and a pool moved and held was not visible.
+Now every turn quotes both allowed routes for the per-operation maximum (two `eth_call`), buy or
+not, writes their rates on the turn's line (`poolV2`, `poolV1`, HBAR per USDC), and keeps at most
+192 quotes per venue of the last 24 h. Test: `hardenFleet.test.ts`, three waiting turns, then the
+first buy turn on pools moved 18 % is a `skip` ("the V2 pool moved 18.0 % from its own recent
+quotes"); before: bought at the moved price.
+
+**H3 (low): launches signed by the vault's owner.** Anyone could seal a launch (the host's key is
+public). Now `fleet_launch` signs the launch body with the owner key of `owner.json`, automatically
+(`auth`: the canonical JSON of the body, the host's admitted address and a 5-minute validity); the
+host refuses, **before any chain read**, a launch without it, for another host, expired or valid more
+than 10 minutes, used before, or not signed by the key the mirror node shows for `ownerAccount` (one
+mirror read, cached one minute, read again once when a signature fails against a key older than
+30 s so a rotated key is seen at once, at most 30 a minute for unknown accounts; a key list is
+refused), and then a vault (or a Sentinel's watched vault) that is not that account's. Live agents
+are capped per owner (3, `MAX_AGENTS_PER_OWNER`); a launch under way holds its slot, its name and its
+place in the owner's cap from the moment it is counted, so launches sent at the same time cannot pass
+the caps together (review of the branch: 4 at once were all born), and an optional `OWNER_ALLOWLIST` refuses every other owner before
+any read (the demo). `fleet_launch` checks before the dialog that `owner.json` holds the key Hedera
+shows (so a refused signature never wastes a vault), and without `owner.json` it says that the host
+takes only launches signed with the owner key. Tests: `hardenFleet.test.ts` (unsigned: 0 reads;
+another key: 1 key read then the cache, 0 chain reads; another host, expired, too long, a bad
+signature: 0 reads; an altered vault, cadence or name; a replay; a foreign vault and a foreign
+watched vault; a key list; 3 live agents then `owner-limit` while another owner launches; 4 launches at
+once from one owner: 3 born, 1 `owner-limit`; the same name twice and 3 launches for 1 slot at once:
+one born each time; a refused launch gives its place back; a key rotated between two launches; the
+allowlist; 40 forged launches from unknown accounts: 10 key reads, 30 `busy`, 0 chain reads),
+`boot.test.ts` (the booted host refuses an unsigned launch with 401), `e2e.test.ts` (the real MCP's
+signature accepted by the real host), the MCP's `hardenFleet.test.ts` (the signature verifies with
+the mirror node's key and binds the body; a new signature at each `busy` try; a changed key or a key
+list refused before the dialog).
+
 ### What remains (honest)
 
-1. **On chain, the minimum output is only "non-zero".** `fleet_plan` sets each route's `minRate` to
-   0 (`smartDcaSwapRoutes`, `packages/cli/src/mcp/fleet/plan.ts:232`: the test pools price HBAR about
-   47 times above the oracles, so no floor can come from an oracle; "decision 2" of the contracts
-   review is still open). The caps hold whatever happens, but the price does not: a hacked fleet host
-   (or a bug in it) can swap the whole daily cap with a minimum output of 1 and let a sandwich take it.
-   Exact fix: at `fleet_plan`, quote each allowed route for the per-operation maximum and set its
-   `minRate` to half the pool's current rate (`amountOut × 1e18 / amountIn / 2`), shown in the
-   confirmation; the vault then refuses any swap under it, whatever the host says (the owner can
-   still raise it later, `setSwapRoute` accepts a higher floor while an agent is registered).
-2. **The pool is only compared with itself.** A pool moved and held for hours becomes its own
-   reference, and a fresh Smart DCA+ agent has no reference for its first turns (fewer than 3 quotes:
-   it records quotes only on its buy turns). P1 and P2 make a quick move fail; a patient attacker who
-   holds the pool moved still trades against it, within the caps. Exact fix: the on-chain floor of
-   point 1, and record a quote at every turn.
-3. **Launches are not authenticated.** Anyone can fill the 5 slots: unfunded births for 30 minutes,
-   again and again, for free; or for good with 1 HBAR each and a vault of their own (P4 now needs
-   the vault). With P5, anyone can also keep launches `busy` by holding 4 slow ones in flight (each
-   waits up to 30 s for its vault or its rules), or with 20 well-formed launches a minute that each
-   cost one read (junk launches refused without a read no longer count, after the review). The running agents are no longer affected, but new
-   launches can be blocked. Exact fix: the MCP signs the launch body with the owner's key (ECDSA or
-   ED25519, the key of the account that owns the vault, as the mirror node shows it) and the host
-   checks it before any other read, then caps live agents per owner; or, for the demo, an allowlist
-   of owner accounts in the host's environment.
+Items 1 to 3 of the report (no floor on chain, the pool compared only with itself, launches not
+authenticated) are closed by H1 to H3 above. What is left:
+
+1. **The floor is half the pool's rate, not the market's.** A hacked host can still sell at the floor
+   (half of what the pool gave at launch), within the caps and the per-operation maximum; the honest
+   host's own checks (the pool against its recent quotes, V1 against V2) stop far smaller moves. And
+   a pool moved at the moment of the launch sets the floor from the moved rate: too low (weaker), or
+   too high (the agent then skips every turn until the pool comes back; the owner stops it and
+   launches again, since a floor can only be raised while it runs). A pool moved and held for hours
+   still becomes its own reference above the floor (now visible on every turn's line).
+2. **Forged launches can keep new owners `busy`.** A forged signature for an account the host does
+   not know costs one mirror-node read, and those reads are capped at 30 a minute; a flood of them
+   answers `busy` to an owner whose key is not cached yet (`fleet_launch` tries for about 45 s). They
+   no longer cost a chain read nor a slot. `OWNER_ALLOWLIST` (the demo) refuses them before any read.
+3. **An owner with several accounts holds more slots.** The cap is 3 live agents per owner account;
+   testnet accounts are free, so 2 accounts with a vault and the agent's HBAR each can still fill the
+   5 slots. The allowlist closes it for the demo.
 4. **Who wins a race between a pause and a swap is Hedera's consensus order.** The vault refuses
    every spend after the pause, never one before it; the host reads the owner's `pause` order at its
    next tick (5 s), but the owner's tool pauses the vault on chain first, so that is not a gap.
 5. **The turn times are public** (`GET /agents/<address>` in the clear, and each turn's journal line
-   on HCS), so a pool move can be timed. Hiding them would not help while the journal is public; points
-   1 and 2 are the answer.
+   on HCS), so a pool move can be timed. Hiding them would not help while the journal is public; the
+   floor (H1) and the quote at every turn (H2) are the answer.
+6. **The activation is not signed.** `POST /agents/<address>/activate` needs no signature: it only
+   finishes a birth the owner signed and funded (the agent's address is in the sealed answer to the
+   owner), so a third party who learns the address can at most activate it a little earlier.
 
 ---
 

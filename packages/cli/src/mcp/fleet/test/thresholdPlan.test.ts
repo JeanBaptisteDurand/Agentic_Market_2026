@@ -28,7 +28,7 @@ describe("fleet_plan: the threshold order", () => {
       draft: { template: "Threshold order", aiModel: null, maxPerOperation: "1.00", dailyCap: "1.00", days: 4, budgetUsdc: "1", budgetAiUsdc: "0", budgetHbar: "25" },
     });
     if (!out.ok || !("draft" in out)) return;
-    expect(out.draft.summary).toBe("Draft: Threshold order · buy 1.00 USDC of HBAR once at −1 % · until 2026-12-07 · total budget 1 USDC + 25 HBAR");
+    expect(out.draft.summary).toBe("Draft: Threshold order · buy 1.00 USDC of HBAR once at −1 % · until 2026-12-07 · total budget 1 USDC + 25 HBAR · floor ≥ 0.1973 HBAR/USDC");
     expect(out.draft.rules).toMatchObject({
       template: "threshold-order",
       tokens: [{ token: "0x0000000000000000000000000000000000001549", dailyCap: 1_000_000, maxPerOp: 1_000_000 }],
@@ -83,7 +83,7 @@ describe("fleet_plan: the green light on Smart DCA+, and no AI", () => {
     expect(out).toMatchObject({ ok: true, draft: { template: "Smart DCA+", maxPerOperation: "1.50", dailyCap: "3.00" } });
     if (!out.ok || !("draft" in out)) return;
     expect(out.draft.rules.tokens[0]).toMatchObject({ maxPerOp: 1_500_000, softLimit: 1_000_000 });
-    expect(out.draft.summary).toBe("Draft: Smart DCA+ · 1.50/trade · 3.00/day · 2 days · asks you above 1.00 · total budget 6 USDC + 0.80 USDC AI (24/day × 0.015) + 25 HBAR");
+    expect(out.draft.summary).toBe("Draft: Smart DCA+ · 1.50/trade · 3.00/day · 2 days · asks you above 1.00 · total budget 6 USDC + 0.80 USDC AI + 25 HBAR · floor ≥ 0.1973 HBAR/USDC");
   });
 
   it("without AI: aiModel null, no Circle USDC in the rules, no AI budget", async () => {
