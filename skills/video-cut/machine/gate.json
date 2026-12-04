@@ -6,9 +6,9 @@
     "promo": { "file": "promo.mp4", "maxBytes": 37748736 },
     "report": { "file": "report.json", "maxBytes": 262144 }
   },
-  "worker": { "timeoutMs": 120000, "mode": "render" },
+  "worker": { "timeoutMs": 75000, "mode": "render" },
   "requestTimeoutMs": 240000,
-  "maxWaiting": 2,
+  "maxWaiting": 0,
   "split": { "base": "net" },
   "plan": { "price": "15000", "dailyCap": "1000000", "model": "deepseek/deepseek-v4.1-flash-1017" }
 }

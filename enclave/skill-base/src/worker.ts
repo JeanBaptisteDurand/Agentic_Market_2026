@@ -118,7 +118,8 @@ export class FileWorker {
   readonly outDir: string;
   readonly ctlDir: string;
   readonly timeoutMs: number;
-  readonly #graceMs: number;
+  /** How long after the time limit the gate still waits for the done report (ms). */
+  readonly graceMs: number;
   readonly #pollMs: number;
 
   constructor(options: FileWorkerOptions) {
@@ -126,7 +127,7 @@ export class FileWorker {
     this.outDir = options.outDir;
     this.ctlDir = options.ctlDir;
     this.timeoutMs = options.timeoutMs ?? 120_000;
-    this.#graceMs = options.graceMs ?? DEFAULT_GRACE_MS;
+    this.graceMs = options.graceMs ?? DEFAULT_GRACE_MS;
     this.#pollMs = options.pollMs ?? 100;
   }
 
@@ -148,7 +149,7 @@ export class FileWorker {
     await rm(temp, { force: true });
     await writeFile(temp, JSON.stringify({ v: 1, id, mode }), { mode: 0o644, flag: "wx" });
     await rename(temp, path.join(control, RUN_FILE));
-    const deadline = Date.now() + this.timeoutMs + this.#graceMs;
+    const deadline = Date.now() + this.timeoutMs + this.graceMs;
     while (Date.now() < deadline) {
       // only the supervisor's folder: a report the command wrote anywhere else is never read
       const report = await readOutputFile(this.ctlDir, doneFileName(id), 4096).catch(() => null);
@@ -196,6 +197,11 @@ export class WorkerSlot {
 
   constructor(options: { maxWaiting?: number } = {}) {
     this.#maxWaiting = options.maxWaiting ?? 4;
+  }
+
+  /** True while a call runs (a new one would wait). */
+  get busy(): boolean {
+    return this.#pending > 0;
   }
 
   /** Calls waiting behind the one running. */

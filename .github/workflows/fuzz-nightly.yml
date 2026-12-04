@@ -1,0 +1,82 @@
+name: fuzz-nightly
+
+# The contracts' deep fuzz run: ten thousand runs per fuzz test, a thousand invariant runs of depth 150
+# (the `deep` profile of contracts/foundry.toml), with a fresh random seed printed in the log so that a
+# failure can be replayed exactly. A PR's run (contracts.yml) is unchanged.
+#
+# Only on a schedule and by hand: never on a pull request, so no fork's code runs here. No secret,
+# read-only token.
+
+on:
+  schedule:
+    # every night at 02:17 UTC (off the hour, when the shared runners are less busy)
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: "Replay this seed (a decimal or 0x number); empty: a new random seed"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-nightly
+  cancel-in-progress: false
+
+jobs:
+  deep:
+    name: forge test, deep profile
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: contracts
+    env:
+      FOUNDRY_PROFILE: deep
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.5.1
+      - name: Restore the Soldeer dependencies (not committed)
+        run: forge soldeer install
+      - name: Choose the seed
+        id: seed
+        env:
+          REQUESTED: ${{ inputs.seed }}
+        run: |
+          if [ -n "$REQUESTED" ]; then
+            case "$REQUESTED" in
+              *[!0-9a-fA-Fx]*) echo "the seed must be a decimal or 0x number" >&2; exit 1 ;;
+            esac
+            seed="$REQUESTED"
+          else
+            seed="0x$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+          fi
+          echo "seed=$seed" >> "$GITHUB_OUTPUT"
+          echo "Fuzz seed: $seed"
+          {
+            echo "### Deep fuzz run"
+            echo ""
+            echo "Seed: \`$seed\`"
+            echo ""
+            echo "Replay: \`cd contracts && FOUNDRY_PROFILE=deep forge test --fuzz-seed $seed\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Deep fuzz and invariant tests
+        env:
+          SEED: ${{ steps.seed.outputs.seed }}
+        run: forge test --fuzz-seed "$SEED"
+      - name: Keep the counterexamples of a failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-failures-${{ steps.seed.outputs.seed }}
+          path: |
+            contracts/cache/fuzz
+            contracts/cache/invariant
+          if-no-files-found: ignore
+          retention-days: 30

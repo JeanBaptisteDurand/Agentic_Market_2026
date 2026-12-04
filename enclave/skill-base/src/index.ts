@@ -7,6 +7,7 @@
 export * from "./config.ts";
 export * from "./inputs.ts";
 export * from "./worker.ts";
+export * from "./budget.ts";
 export * from "./chain.ts";
 export * from "./split.ts";
 export * from "./hederaTransfers.ts";

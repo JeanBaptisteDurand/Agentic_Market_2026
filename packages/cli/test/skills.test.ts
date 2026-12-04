@@ -590,6 +590,65 @@ describe("skill_run: every declared input by name, and the wait", () => {
     expect(result.structured.error?.message).toMatch(/did not answer within/);
     await quick.close();
   });
+
+  it("allows each upload of the sealed body its time at the machines' least pace, on top of the 295 s", async () => {
+    const { MACHINE_BODY_PACE, SKILL_RUN_TIMEOUT_MS, skillRunWaitMs, transferAllowanceMs } = await import("../src/mcp/skills.ts");
+    const { DEFAULT_SEALED_BODY_PACE } = await import("@am/enclave-kit");
+    // the kit cuts a slower sender with 408: the client never gives up on a body the machine still reads
+    expect(MACHINE_BODY_PACE).toEqual(DEFAULT_SEALED_BODY_PACE);
+    expect(transferAllowanceMs(0)).toBe(10_000);
+    expect(transferAllowanceMs(256 * 1024 * 10)).toBe(20_000);
+    // a 42 MiB video-cut call: two uploads at 256 KiB/s (168 s each) plus their grace
+    const big = 42 * 1024 * 1024;
+    expect(skillRunWaitMs(big)).toBe(SKILL_RUN_TIMEOUT_MS + 2 * (10_000 + 168_000));
+    expect(skillRunWaitMs(1_000)).toBeGreaterThan(SKILL_RUN_TIMEOUT_MS + 20_000);
+  });
+
+  it("gives the answer's download its own time once its headers are in (a settled answer is never cut by the wait for the work)", async () => {
+    const t = await setup();
+    const base = t.deps.fetch;
+    const WAIT_MS = 2_000;
+    // the headers come at 1.2 s, the body 1.2 s later: 2.4 s from the start, past one 2 s wait,
+    // within two (one for the work, one for the download)
+    const later = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const slow = (async (input: string | URL | Request, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(String(input), init);
+      if (!request.url.endsWith("/sealed/v1") || !request.headers.get("payment-signature")) return base(input, init);
+      const answer = await base(input, init);
+      await later(1_200);
+      const bytes = new Uint8Array(await answer.arrayBuffer());
+      const signal = init?.signal ?? request.signal;
+      const body = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          await later(1_200);
+          if (signal?.aborted) return controller.error(signal.reason ?? new Error("aborted"));
+          controller.enqueue(bytes);
+          controller.close();
+        },
+      });
+      return new Response(body, { status: answer.status, headers: answer.headers });
+    }) as typeof globalThis.fetch;
+    const original = t.deps.getPayer;
+    const deps = {
+      ...t.deps,
+      fetch: slow,
+      skillRunTimeoutMs: WAIT_MS,
+      getPayer: async () => {
+        const handle = await original();
+        const { createX402Payer } = await import("../src/payments.ts");
+        const { fakeSigner: makeSigner } = await import("./fakes.ts");
+        return { ...handle, payer: createX402Payer({ signer: makeSigner().signer, guard: t.guard, payToReads: t.deps.reads, fetch: slow }) };
+      },
+    };
+    const session = await connect(deps as typeof t.deps, null);
+    expect((await call(session.client, "skill_add", { id: "video-cut" })).structured.ok).toBe(true);
+    const clip = join(t.home, "clip.mp4");
+    await writeFile(clip, "not really a video");
+    const result = await call(session.client, "skill_run", { id: "video-cut", files: [clip] });
+    expect(result.structured.error).toBeUndefined();
+    expect(result.structured.ok).toBe(true);
+    await session.close();
+  });
 });
 
 describe("neutral names (I4 by construction): no name of the creator but the skill id reaches the agent", () => {

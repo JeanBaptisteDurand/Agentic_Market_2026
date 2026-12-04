@@ -6,7 +6,7 @@
     "result": { "file": "result.json", "maxBytes": 65536 }
   },
   "worker": { "timeoutMs": 30000, "mode": "run" },
-  "requestTimeoutMs": 60000,
+  "requestTimeoutMs": 120000,
   "maxWaiting": 4,
   "split": { "base": "net" }
 }

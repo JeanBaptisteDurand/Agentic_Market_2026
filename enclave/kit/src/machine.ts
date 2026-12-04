@@ -69,6 +69,14 @@ export type PrepaidUse = {
   release(): void;
 };
 
+/** What the kit gives a sealed route's work. */
+export type RouteContext = {
+  payer: PayerIdentity | null;
+  signal: AbortSignal;
+  /** The time left (ms, ≥ 0) before the kit stops this call's work (`signal` then aborts). */
+  timeLeftMs(): number;
+};
+
 export type SealedRoute = {
   /** The price of this call (a paid route), or an answer that refuses it before any payment. Absent: a free route. */
   price?(request: InnerRequest): Price | InnerResult;
@@ -76,8 +84,12 @@ export type SealedRoute = {
   available?(): Promise<{ ok: true } | { ok: false; reason: string }>;
   /** A prepaid payment carried by the request (`x-credit-token`): used instead of x402. */
   prepaid?(request: InnerRequest, price: Price): Promise<{ use: PrepaidUse } | { refused: string } | null>;
-  /** The work. A status of 400 or more is not charged and gets no receipt. */
-  handle(request: InnerRequest, context: { payer: PayerIdentity | null; signal: AbortSignal }): Promise<InnerResult>;
+  /**
+   * The work. A status of 400 or more is not charged and gets no receipt. `signal` aborts when the
+   * call's time is over; `timeLeftMs()` says how long until then (the request limit, counted from
+   * the body's receipt, or the payment's window when it ends sooner).
+   */
+  handle(request: InnerRequest, context: RouteContext): Promise<InnerResult>;
   /**
    * Called once per settled x402 payment of this route, after the settlement, the receipt and the
    * revenue line (a skill's split). Never changes the answer: a throw or a rejection is logged.
@@ -196,7 +208,7 @@ export type MachineState = {
 /** Attempts of the boot's token association before the machine gives up (the facilitator's automatic association still works). */
 export const ASSOCIATE_ATTEMPTS = 5;
 /**
- * Default time limit of a sealed call (ms). Our own machines that buy from another machine (the
+ * The default time limit of a sealed call's work (`MachineConfig.requestTimeoutMs`, ms). Our own machines that buy from another machine (the
  * skill gate's plan, the data seller's summary) wait longer than this, so an honest buyer never
  * hangs up first and is never counted as leaving work unpaid (red team review of U1).
  */
@@ -204,6 +216,14 @@ export const DEFAULT_REQUEST_TIMEOUT_MS = 120_000;
 
 /** The default least pace of a sealed body: 10 s of grace, then 256 KiB/s (a 45 MB body in ≈ 3 min at most). */
 export const DEFAULT_SEALED_BODY_PACE: BodyPace = { graceMs: 10_000, minBytesPerSecond: 256 * 1024 };
+
+/**
+ * Kept between the end of a call's work and the end of its payment's validity window: the
+ * facilitator's `/settle` must submit the payer's transfer and see it reach consensus before
+ * Hedera refuses it as expired. A call whose work would end later is stopped at that point and
+ * answered `504` without any charge: once the window is over, nothing could be settled anyway.
+ */
+export const SETTLEMENT_MARGIN_MS = 15_000;
 
 const json = (status: number, body: unknown, headers: Record<string, string> = {}): Response =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
@@ -645,6 +665,10 @@ export class Machine {
   async #serveSealed(c: Context, opened: Awaited<ReturnType<typeof openSealedRequest>>, started: number, onAnswer: () => void): Promise<Response> {
     const { log } = this.#deps;
     const { request } = opened;
+    // The call's time limit counts from here (the body is in): the payment's verification, the
+    // payer's look-up and the work all fit in it, so the client, whose own wait starts once its
+    // body is sent, only has to add the settlement (packages/cli/test/timeoutChain.test.ts).
+    const received = this.#now();
     const answer = async (inner: InnerResponse, headers: Record<string, string> = {}): Promise<Response> => {
       const sealed = await opened.seal(inner);
       onAnswer();
@@ -669,7 +693,7 @@ export class Machine {
 
     // Free route: no payment, no receipt.
     if (!route.price) {
-      const result = await this.#run(route, request, null);
+      const result = await this.#run(route, request, null, received);
       return answer({ v: 1, status: result.status, headers: result.headers ?? {}, body: result.body, receipt: null });
     }
 
@@ -699,10 +723,16 @@ export class Machine {
         return pre && "refused" in pre ? withPaymentError(decision.response, pre.refused) : decision.response;
       }
       verified = decision.payment;
+      if (verified.validUntil !== null && verified.validUntil - SETTLEMENT_MARGIN_MS <= this.#now()) {
+        this.#deps.payments.release(verified);
+        log.info("sealed.refused", { path: request.path, status: 402, reason: "payment expires" });
+        // the x402 requirements in the clear, as every 402: the client signs a new payment and retries
+        return this.#deps.payments.paymentRequired(price, "this payment expires before the call could be settled: sign a new one");
+      }
       payer = await resolvePayer(verified.payer, this.#deps.payers);
       if (payer === null) {
         this.#deps.payments.release(verified);
-        return json(402, { error: "the payer's account could not be found" });
+        return this.#deps.payments.paymentRequired(price, "the payer's account could not be found");
       }
     }
 
@@ -714,7 +744,7 @@ export class Machine {
       return answer({ v: 1, status: 429, headers: { "retry-after": refusal.retryAfter }, body: { error: { message: refusal.message } }, receipt: null });
     }
     try {
-      return await this.#workAndCharge(c, { route, request, opened, answer, price, payer, prepaid, verified });
+      return await this.#workAndCharge(c, { route, request, opened, answer, price, payer, prepaid, verified, received });
     } finally {
       // the x402 slot is held until the payment is settled or released (red team U2)
       if (verified) this.#releaseX402(payer);
@@ -733,10 +763,12 @@ export class Machine {
       payer: PayerIdentity;
       prepaid: PrepaidUse | null;
       verified: VerifiedPayment | null;
+      /** When the sealed body was received: the call's time limit counts from it. */
+      received: number;
     },
   ): Promise<Response> {
     const { log } = this.#deps;
-    const { route, request, opened, answer, price, payer, prepaid, verified } = call;
+    const { route, request, opened, answer, price, payer, prepaid, verified, received } = call;
     if (!this.#acquire(payer)) {
       prepaid?.release();
       if (verified) this.#deps.payments.release(verified);
@@ -744,7 +776,7 @@ export class Machine {
     }
     let result: InnerResult;
     try {
-      result = await this.#run(route, request, payer);
+      result = await this.#run(route, request, payer, received, verified?.validUntil ?? null);
     } finally {
       this.#releaseSlot(payer);
     }
@@ -797,16 +829,28 @@ export class Machine {
     return answer({ v: 1, status: result.status, headers: result.headers ?? {}, body: result.body, receipt }, outerHeaders);
   }
 
-  async #run(route: SealedRoute, request: InnerRequest, payer: PayerIdentity | null): Promise<InnerResult> {
+  /**
+   * Runs a route's work under the call's time limit: `requestTimeoutMs` from the body's receipt
+   * (`received`), or less when the x402 payment's validity window ends sooner (`paidUntil`, less
+   * `SETTLEMENT_MARGIN_MS`), so the work never ends after the point where the payment can still be
+   * settled.
+   */
+  async #run(route: SealedRoute, request: InnerRequest, payer: PayerIdentity | null, received: number, paidUntil: number | null = null): Promise<InnerResult> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.config.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS);
+    const byLimit = received + (this.config.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS);
+    const byWindow = paidUntil === null ? Number.POSITIVE_INFINITY : paidUntil - SETTLEMENT_MARGIN_MS;
+    const byPayment = byWindow < byLimit;
+    const deadline = Math.min(byLimit, byWindow);
+    const timeLeftMs = () => Math.max(0, deadline - this.#now());
+    const timer = setTimeout(() => controller.abort(), timeLeftMs());
     try {
-      return await route.handle(request, { payer, signal: controller.signal });
+      return await route.handle(request, { payer, signal: controller.signal, timeLeftMs });
     } catch {
-      this.#deps.log.warn("route.failed", { path: request.path, timeout: controller.signal.aborted });
-      return controller.signal.aborted
-        ? { status: 504, body: { error: { message: "the request took too long" } } }
-        : { status: 500, body: { error: { message: "the machine could not serve this request" } } };
+      this.#deps.log.warn("route.failed", { path: request.path, timeout: controller.signal.aborted, byPayment: controller.signal.aborted && byPayment });
+      if (!controller.signal.aborted) return { status: 500, body: { error: { message: "the machine could not serve this request" } } };
+      return byPayment
+        ? { status: 504, body: { error: { message: "the call could not finish before its payment expired on Hedera: nothing was charged" } } }
+        : { status: 504, body: { error: { message: "the request took too long" } } };
     } finally {
       clearTimeout(timer);
     }

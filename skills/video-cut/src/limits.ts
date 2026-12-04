@@ -52,8 +52,14 @@ export const LIMITS = {
   maxInputFps: 120,
   /** Scene changes reported per clip by the analysis. */
   maxScenesPerClip: 30,
-  /** Time budget of one worker run (the gate kills the worker at 120 s, spec S5 § 3). */
-  runTimeoutMs: 110_000,
+  /**
+   * Time budget of one worker run: under the supervisor's limit (`worker.timeoutMs` of
+   * `machine/gate.json`, 75 s), so the worker reports its own `TIMEOUT` before it is killed. Two
+   * runs (analyze, render), the plan and the gate's graces must fit in the call's 240 s
+   * (docs/contracts/skill-machine.md, "Time limits, end to end"). Measured on a laptop: analyze of
+   * 180 s of 1080p in 7 s, a 20-segment 1080p render in 15 s (one decoder thread, busy host).
+   */
+  runTimeoutMs: 65_000,
   /** promo.mp4 at most (60 s at the capped bit rates below, with margin). */
   maxOutputBytes: 36 * 1024 * 1024,
 } as const;
