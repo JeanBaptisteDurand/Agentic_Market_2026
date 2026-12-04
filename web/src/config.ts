@@ -7,7 +7,9 @@
  * - `VITE_REPO_URL`: the public repository;
  * - `VITE_TRAPPED_VIDEO_URL`: the dated recording of the "as today" install (optional; a path on
  *   this site or an https address);
- * - `VITE_DEMO_DATA=1`: a build that shows example data, with a banner that says so.
+ * - `VITE_DEMO_DATA=1`: a build that shows example data, with a banner that says so;
+ * - `VITE_CLI_PUBLISHED=1`: the CLI is published on npm (until then the home page says how to run it
+ *   from the repository instead of offering `npx` as if it worked).
  */
 import { BRAND, HEDERA_TESTNET } from "@am/sdk";
 
@@ -39,6 +41,7 @@ export const SITE = {
   hashioUrl: HEDERA_TESTNET.hashioUrl,
   mirrorNodeUrl: HEDERA_TESTNET.mirrorNodeUrl,
   demoBuild: env.VITE_DEMO_DATA === "1",
+  cliPublished: env.VITE_CLI_PUBLISHED === "1",
 } as const;
 
 const DEMO_KEY = `${BRAND.name}-demo-data`;

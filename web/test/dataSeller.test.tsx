@@ -91,6 +91,21 @@ describe("the data seller's page", () => {
     expect(await screen.findByText("No data seller is admitted on Hedera yet.")).toBeTruthy();
   });
 
+  it("shows how to buy from its public address when the machine published one, and nothing when it did not", async () => {
+    const seller = demoMachines.machines.find((m) => m.role === "data-seller")!;
+    page({ machines: async () => ({ kind: "ok", data: { ...demoMachines, machines: [{ ...seller, publicUrl: "https://seller.example-sealcell.org" }] } }) });
+    expect(await screen.findByText("GET https://seller.example-sealcell.org/v1/snapshot")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy a curl call: curl -i https://seller.example-sealcell.org/v1/snapshot" })).toBeTruthy();
+  });
+
+  it("offers no buying address for a machine that published none", async () => {
+    const seller = demoMachines.machines.find((m) => m.role === "data-seller")!;
+    page({ machines: async () => ({ kind: "ok", data: { ...demoMachines, machines: [{ ...seller, publicUrl: null }] } }) });
+    expect(await screen.findByText("Verified now")).toBeTruthy();
+    expect(screen.queryByText(/^GET https:/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Copy a curl call/ })).toBeNull();
+  });
+
   it("is in the site's navigation", async () => {
     window.history.replaceState(null, "", "/data-seller");
     render(<App client={fakeClient()} />);

@@ -6,7 +6,7 @@
  */
 import { hashscanAccountUrl } from "@am/sdk";
 import type { LedgerAgent, LedgerResponse, MachinesResponse } from "@am/api/schemas";
-import { Facts, Freshness, Gate, HashscanLink, Id, Notice, PageTitle, Section, When } from "../components/ui.tsx";
+import { CopyButton, Facts, Freshness, Gate, HashscanLink, Id, Notice, PageTitle, Section, When } from "../components/ui.tsx";
 import { useApi, usePolled } from "../hooks.ts";
 import { Link } from "../router.tsx";
 import { ChangeText, LedgerLineItem } from "./Agents.tsx";
@@ -75,6 +75,11 @@ function SellerMachines({ machines }: { machines: MachinesResponse }) {
             ) : null}{" "}
             · admission ends <When iso={m.expiresAt} relativeOnly /> · <HashscanLink href={m.admissionLink}>its admission on HashScan</HashscanLink>
           </p>
+          {m.publicUrl ? (
+            <p className="mt-1">
+              Buy a snapshot: <code className="font-mono break-all">GET {m.publicUrl}/v1/snapshot</code> <CopyButton text={`curl -i ${m.publicUrl}/v1/snapshot`} label="Copy a curl call" />
+            </p>
+          ) : null}
         </li>
       ))}
     </ul>
