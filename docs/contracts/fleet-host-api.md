@@ -16,6 +16,15 @@ fields (`hostClient.ts`); `enclave/fleet-host/test/e2e.test.ts` runs both ends t
 | `GET /agents/<address>` | clear (also sealed) | the public status of one agent (below) |
 | `POST /agents` | **sealed** | launch: draw the agent key, sign its birth certificate citing the vault |
 | `POST /agents/<address>/activate` | **sealed** | after the owner funded the agent: journal, ledger, ERC-8004 identity, `born` |
+| `POST /attestation/renew` | clear | the kit's route: a new quote over the same keys, at most once a minute (a quote admits once; the admission script calls it) |
+| `GET /.well-known/agent-registration.json` | clear | the kit's route: the machine's ERC-8004 registration file |
+
+The host runs on the enclave kit (`enclave/fleet-host/src/boot.ts`, entry `src/main.ts`): the
+kit's machine (role `fleet-host`) holds the host key and the HPKE key, both born in memory, and runs
+the boot (funding, ledger topic, admission, operator, ERC-8004); the host signs birth certificates
+with the machine key (`hostKitOf(machine)`) and serves these routes on the machine's port. It reads
+`deployments/hedera-testnet.json` at boot (in its image): absent, or without `EnclaveRegistry`, the
+process stops with "not deployed yet"; `ENCLAVE_REGISTRY` of the compose must be the file's.
 
 - **Sealed** = COMMON.md's envelope: `POST /sealed/v1`, `application/octet-stream`, body =
   `sealRequest(...)` (`enc ‖ ciphertext`), HPKE `info` = the sdk default, `aad` = the UTF-8 bytes of
@@ -25,7 +34,9 @@ fields (`hostClient.ts`); `enclave/fleet-host/test/e2e.test.ts` runs both ends t
 - Inner request: `{ "v": 1, "method": "POST" | "GET", "path": "/agents" | "/agents/<address>/activate" | "/agents/<address>", "headers": {}, "body": … }`.
 - Inner response: `{ "v": 1, "status": 201 | 200 | 4xx | 5xx, "headers": {…}, "body": …, "receipt": null }`.
   The fleet host is not paid: `receipt` is always `null`.
-- Outer errors are for the envelope only: `400` (cannot open, malformed), `413` (over 64 KB).
+- Outer errors are for the envelope only: `400` (cannot open, malformed, or already served: a sealed
+  message is answered once, the kit's `ReplayGuard`, so a replayed launch or activation does
+  nothing), `413` (over 64 KB).
   Host errors travel sealed, as an inner status and `{ "v": 1, "error": { "code", "message" } }`.
 - Why sealed: the launch carries the owner's strategy (its rules and params). "Nobody, even the
   operator, reads the strategy or takes the key" (spec S6 § 7).
@@ -202,4 +213,17 @@ of `fleet_launch`); it gives up after 2 hours.
   (`refusedBy`: `vault`, `allowance` or `host`). The Sentinel writes on a pause, an alert, a TEST
   reading, and a heartbeat every `turnSeconds` (it looks every 2 minutes).
 - **Ledger:** an `hbar-fee` line per EVM transaction of the agent (registration, swaps, top-ups,
-  refused ones too) and a `usdc-cost` line per AI decision bought (with the gateway's receipt hash).
+  refused ones too) and a `usdc-cost` line per AI decision bought (with the gateway's receipt hash;
+  `receiptHash: null` when the payment settled but the receipt or the answer was refused).
+- **The AI decision** (Smart DCA+, when the compose sets `GATEWAY_URL`; `src/host/gatewayAi.ts`):
+  once per turn that proposes a buy, the agent buys one decision from the gateway. First the
+  gateway's key admitted now for `inference` on `EnclaveRegistry`, its HPKE key from the chain and
+  its signed `/model-attestation` (I1, the workstation's checks); then, if the agent holds less than
+  one decision's price (0.015 Circle USDC), a `topUp` of 0.36 cut by the host to what the vault allows
+  now (never sent below the missing amount); then `/v1/chat/completions` sealed to that key, paid in
+  x402 (`exact`) from the agent's own account: before the agent key signs the transfer, the `payTo`
+  must be a key admitted now for `inference` and the `agentWallet` of the gateway's ERC-8004 identity
+  (I16), at most 0.015 per call and 0.40 per UTC day per agent. The receipt must be signed by the
+  admitted key, for `inference`, name the agent as payer, cover the request sent and the amount paid.
+  Any failure (a 503 from the gateway included): no trade this turn, `decision: "skip"`.
+
