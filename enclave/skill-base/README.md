@@ -20,9 +20,11 @@ role `skill:<id>`) and the **worker** (the creator's image built by the verifier
 
 ```sh
 pnpm --filter @am/skill-base test                                   # offline
-SKILL_BASE_DOCKER_TESTS=1 pnpm --filter @am/skill-base test         # plus I3 in a real container (Docker)
+SKILL_BASE_DOCKER_TESTS=1 pnpm --filter @am/skill-base test         # plus I3 and the clean-up with real containers (Docker)
 node enclave/skill-base/src/cli/compose.ts --skill video-cut --config skills/video-cut/machine/compose.json --out out/video-cut
 ```
 
 The gate image: `docker buildx build -f enclave/deploy/docker/machine.Dockerfile --build-arg PACKAGE=@am/skill-base --build-arg ENTRY=enclave/skill-base/src/main.ts …`
-(see the journal: that Dockerfile must keep `skills/video-cut`, a dependency of the gate).
+The drivers load on demand (`loadDriver`): a gate whose driver is `single` (trapped-demo) starts
+without `skills/`; only video-cut's gate image needs `skills/video-cut` kept by that Dockerfile
+(see the journal's requests).

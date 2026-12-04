@@ -23,7 +23,7 @@ import { decodeHcsMessage, LedgerLineMessageSchema, type LedgerLine } from "@am/
 import { keccak256 } from "viem";
 import type { GateChainReads, SkillRecord } from "../src/chain.ts";
 import { loadSkill, type LoadedSkill } from "../src/config.ts";
-import { SkillGate } from "../src/gate.ts";
+import { loadDriver, SkillGate } from "../src/gate.ts";
 import { SettlingPaymentGate } from "../src/payments.ts";
 import type { PlanBuyer } from "../src/plan.ts";
 import { RecipientBook, Splitter, type PreparedTransfer, type SplitLeg, type UsdcTransfers } from "../src/split.ts";
@@ -258,7 +258,7 @@ export async function createSkillTestMachine(options: {
   const splitter = new Splitter({ transfers, recipients: new RecipientBook({ reads, machineAddress: keys.address }), ledger: m.ledger, account: () => m.state.account, base: options.skill.config.split.base, log, retryMs: 5 });
   const { worker, inDir, outDir, tmpDir } = await startWorker(options.commands, { timeoutMs: options.skill.config.worker.timeoutMs, ...(options.workerEnv ? { env: options.workerEnv } : {}) });
   const planBuyer = options.planBuyer ? options.planBuyer(m, reads, log) : null;
-  const gate = new SkillGate({ machine: m, payments, skill: options.skill, reads, worker, splitter, planBuyer, log });
+  const gate = new SkillGate({ machine: m, driver: await loadDriver(options.skill.config.driver), payments, skill: options.skill, reads, worker, splitter, planBuyer, log });
   await m.start();
   await gate.refresh();
   return { machine: m, gate, facilitator, hedera, reads, transfers, splitter, worker, inDir, outDir, tmpDir, keys };

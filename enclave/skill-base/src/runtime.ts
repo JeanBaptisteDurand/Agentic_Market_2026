@@ -21,7 +21,7 @@ import { ExactHederaScheme } from "@x402/hedera/exact/client";
 import { z } from "zod";
 import { createGateChainReads, type GateChainReads } from "./chain.ts";
 import { loadSkill, type LoadedSkill } from "./config.ts";
-import { SkillGate } from "./gate.ts";
+import { loadDriver, SkillGate } from "./gate.ts";
 import { createHederaUsdcTransfers } from "./hederaTransfers.ts";
 import { SettlingPaymentGate } from "./payments.ts";
 import { DailySpend, PlanBuyer } from "./plan.ts";
@@ -128,6 +128,7 @@ export async function createSkillMachineFromEnv(env: MachineEnv, skillEnv: Skill
     });
   }
   const worker = new FileWorker({ inDir: skillEnv.SKILL_IN_DIR, outDir: skillEnv.SKILL_OUT_DIR, ctlDir: skillEnv.SKILL_CTL_DIR, timeoutMs: skill.config.worker.timeoutMs });
-  const gate = new SkillGate({ machine: m, payments, skill, reads, worker, splitter, planBuyer, log });
+  const driver = await loadDriver(skill.config.driver);
+  const gate = new SkillGate({ machine: m, driver, payments, skill, reads, worker, splitter, planBuyer, log });
   return { machine: m, gate, splitter, reads };
 }

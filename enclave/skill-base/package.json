@@ -6,7 +6,8 @@
   "description": "The sealed skill machine (spec S5 sections 3 and 5): the gate on the enclave kit, the worker supervisor, the split, and the skill machine compose.",
   "exports": {
     ".": "./src/index.ts",
-    "./compose": "./src/compose.ts"
+    "./compose": "./src/compose.ts",
+    "./drivers/video-cut": "./src/drivers/videoCut.ts"
   },
   "scripts": {
     "start": "node src/main.ts",

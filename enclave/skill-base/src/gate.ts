@@ -24,7 +24,6 @@ import type { GateChainReads, SkillRecord } from "./chain.ts";
 import type { LoadedSkill } from "./config.ts";
 import { singleDriver } from "./drivers/single.ts";
 import type { Driver } from "./drivers/types.ts";
-import { videoCutDriver } from "./drivers/videoCut.ts";
 import { InputError, parseRunInputs, type RunInputs } from "./inputs.ts";
 import type { SettledEvent, SettlingPaymentGate } from "./payments.ts";
 import { PlanPurchaseError, type PlanBuyer, type Purchase } from "./plan.ts";
@@ -33,10 +32,19 @@ import { SlotBusyError, WorkerSlot, type FileWorker } from "./worker.ts";
 
 export const RUN_PATH = "/run";
 
-export const DRIVERS: Record<LoadedSkill["config"]["driver"], Driver> = {
-  single: singleDriver,
-  "video-cut": videoCutDriver,
+/**
+ * The drivers, loaded on demand: a gate imports only its own skill's driver, so the single
+ * driver's image never needs `@am/skill-video-cut` (only video-cut's gate imports it).
+ */
+export const DRIVER_LOADERS: Record<LoadedSkill["config"]["driver"], () => Promise<Driver>> = {
+  single: async () => singleDriver,
+  "video-cut": async () => (await import("./drivers/videoCut.ts")).videoCutDriver,
 };
+
+export function loadDriver(name: LoadedSkill["config"]["driver"]): Promise<Driver> {
+  if (!Object.hasOwn(DRIVER_LOADERS, name)) return Promise.reject(new Error(`unknown driver ${String(name)}`));
+  return DRIVER_LOADERS[name]();
+}
 
 type RunContext = {
   inputs: RunInputs;
@@ -50,6 +58,8 @@ export type ChainCheck = { ok: true; record: SkillRecord; checkedAt: number } | 
 
 export type SkillGateOptions = {
   machine: Machine;
+  /** The skill's driver (`loadDriver(skill.config.driver)`). */
+  driver: Driver;
   payments: SettlingPaymentGate;
   skill: LoadedSkill;
   reads: GateChainReads;
@@ -89,7 +99,7 @@ export class SkillGate {
 
   constructor(options: SkillGateOptions) {
     this.#o = options;
-    this.#driver = DRIVERS[options.skill.config.driver];
+    this.#driver = options.driver;
     this.#slot = new WorkerSlot({ maxWaiting: options.skill.config.maxWaiting });
     this.#now = options.now ?? Date.now;
     options.payments.onSettled = (event) => this.#settled(event);
