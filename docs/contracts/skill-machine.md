@@ -107,7 +107,9 @@ Inner request (COMMON.md sealed format), body as `skill_run` sends it:
 
 - `skill_run` sends **every input the manifest declares, by name** (its `files` and `instruction`
   fill the first files and text inputs, its `inputs` any one: `{"subtitles": ["subs.srt"],
-  "seconds": "30"}`), checked on the workstation first, and waits up to 330 s for the answer.
+  "seconds": "30"}`), checked on the workstation first, and waits up to 295 s for the answer (under Node's 300 s
+  for response headers; a gate must answer within it, and a machine whose caller has gone settles
+  nothing).
 - `inputs` keys are the manifest's input names; a files input is a list of
   `{ name, mediaType, size, data }`, a text input a string. Counts, media types, the declared size
   (= the decoded size), the per-input `maxTotalBytes` and the manifest's `permissions.maxInputBytes`

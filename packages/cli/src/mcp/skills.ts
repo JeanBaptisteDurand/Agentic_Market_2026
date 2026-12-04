@@ -283,11 +283,13 @@ const RunOutputSchema = z.object({
 export type SkillRunInput = { id: string; files?: string[]; instruction?: string; inputs?: Record<string, string | string[]>; outputDir?: string };
 
 /**
- * The longest `skill_run` waits for a sealed skill's answer (the 402, the paid call and its
- * upload): video-cut's gate allows a call 300 s, plus the time to send ≈ 42 MB twice.
- * (Node's fetch also stops waiting for response headers after 300 s.)
+ * The longest `skill_run` waits for a sealed skill's answer (the 402, then the paid call and its
+ * upload). Under Node's fetch, which stops waiting for response headers after 300 s anyway: our own
+ * deadline fires first, with a clear `machine-timeout`. A skill's gate must answer within it (its
+ * `requestTimeoutMs`, plus the upload and the settlement); a machine whose caller has gone settles
+ * nothing (the kit), so a call cut here is never charged.
  */
-export const SKILL_RUN_TIMEOUT_MS = 330_000;
+export const SKILL_RUN_TIMEOUT_MS = 295_000;
 
 type EncodedFile = { name: string; mediaType: string; size: number; data: string };
 

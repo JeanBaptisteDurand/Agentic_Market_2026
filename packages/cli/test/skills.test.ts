@@ -383,9 +383,11 @@ describe("skill_run: every declared input by name, and the wait", () => {
     await t.session.close();
   });
 
-  it("waits up to 330 s for the answer (the sealed call carries a deadline), and says so when the machine stays silent", async () => {
+  it("waits up to 295 s for the answer (the sealed call carries a deadline, before Node's 300 s for headers), and says so when the machine stays silent", async () => {
     const { SKILL_RUN_TIMEOUT_MS } = await import("../src/mcp/skills.ts");
-    expect(SKILL_RUN_TIMEOUT_MS).toBeGreaterThanOrEqual(300_000);
+    // more than a video-cut render needs, less than undici's 300 s headersTimeout (our message, not its error)
+    expect(SKILL_RUN_TIMEOUT_MS).toBeGreaterThanOrEqual(240_000);
+    expect(SKILL_RUN_TIMEOUT_MS).toBeLessThan(300_000);
     const t = await setup();
     const signals: Array<AbortSignal | null | undefined> = [];
     const base = t.deps.fetch;
