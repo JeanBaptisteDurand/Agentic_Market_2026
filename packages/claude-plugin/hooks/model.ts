@@ -69,6 +69,51 @@ export const parseJson = (raw: string): unknown => {
 }
 
 // ---------------------------------------------------------------------------
+// Token names (red team goal 2, S1): the sdk's rule (`packages/sdk/src/tokens.ts`).
+// A mod cannot import workspace packages, so the table and the two labels are
+// copied here; unit/tokens.spec.ts checks they give the sdk's answers.
+
+/** The tokens the product uses, by id: Circle's USDC, SaucerSwap's test USDC, WHBAR. */
+export const KNOWN_TOKEN_SYMBOLS: Readonly<Record<string, string>> = {
+  '0.0.429274': 'USDC',
+  '0.0.5449': 'USDC',
+  '0.0.15058': 'WHBAR',
+}
+
+/** The two test USDCs: what "USDC today" adds up. */
+export const USDC_TOKEN_IDS: readonly string[] = ['0.0.429274', '0.0.5449']
+
+const knownSymbol = (tokenId: string | null | undefined): string | null =>
+  typeof tokenId === 'string' && Object.hasOwn(KNOWN_TOKEN_SYMBOLS, tokenId) ? (KNOWN_TOKEN_SYMBOLS[tokenId] ?? null) : null
+
+/**
+ * The label after an amount: the product's symbol of a known token; for any other, the symbol and
+ * its id (`UCSD (0.0.7777777)`), or the id alone without a symbol; without an id, the symbol (or
+ * `token`) and "(token id not given)".
+ */
+export function tokenUnit(tokenId: string | null | undefined, symbol: string | null | undefined): string {
+  const said = typeof symbol === 'string' ? symbol.trim() : ''
+  if (tokenId === null || tokenId === undefined || tokenId === '') return `${said === '' ? 'token' : said} (token id not given)`
+  const known = knownSymbol(tokenId)
+  if (known !== null) return known
+  return said === '' || said === tokenId ? tokenId : `${said} (${tokenId})`
+}
+
+/**
+ * Amounts in a row the pane cuts at its end (`truncate-end`): `0.30 / 2.00 USDC` for a known token;
+ * any other's id in brackets first (`[0.0.7777777] 0.30 / 2.00`), so a cut takes the amounts, never
+ * the id (cut at its end, `0.0.54491` would read `0.0.5449`, SaucerSwap's USDC).
+ */
+export function tokenAmountsInRow(amounts: string, tokenId: string | null | undefined): string {
+  if (tokenId === null || tokenId === undefined || tokenId === '') return `[token id not given] ${amounts}`
+  const known = knownSymbol(tokenId)
+  return known !== null ? `${amounts} ${known}` : `[${tokenId}] ${amounts}`
+}
+
+/** A token the product uses (its symbol alone names it). */
+export const isKnownToken = (tokenId: string | null | undefined): boolean => knownSymbol(tokenId) !== null
+
+// ---------------------------------------------------------------------------
 // Text safety (spec S7 § 10.1 and § 10.3)
 
 export const HIDDEN = '[hidden]'
@@ -275,7 +320,8 @@ function parseTokenBudget(value: unknown): FleetTokenBudget | null {
   if (!isObject(value)) return null
   return {
     tokenId: entity(value.tokenId),
-    symbol: clean(value.symbol, 10) || 'USDC',
+    // No default: a token without a symbol is named by its id (`tokenUnit`), never as USDC.
+    symbol: clean(value.symbol, 10),
     spentToday: toNumber(value.spentToday) ?? 0,
     dailyCap: toNumber(value.dailyCap) ?? 0,
     maxPerOperation: toNumber(value.maxPerOperation) ?? 0,
@@ -284,9 +330,15 @@ function parseTokenBudget(value: unknown): FleetTokenBudget | null {
   }
 }
 
-/** What is left of one token's allowance, as drawn: "13.70 USDC", or "USDC not read". */
-export const allowanceText = (token: FleetTokenBudget): string =>
-  token.allowanceLeft === null ? `${token.symbol} not read` : `${amount(token.allowanceLeft)} ${token.symbol}`
+/**
+ * What is left of one token's allowance, in rows cut at their end: "13.70 USDC", "USDC not read";
+ * a token the product does not know by its id first, "[0.0.7777777] 1.00", "[0.0.7777777] not read".
+ */
+export const allowanceText = (token: FleetTokenBudget): string => {
+  const known = knownSymbol(token.tokenId)
+  if (token.allowanceLeft === null) return known !== null ? `${known} not read` : tokenAmountsInRow('not read', token.tokenId)
+  return tokenAmountsInRow(amount(token.allowanceLeft), token.tokenId)
+}
 
 function parseBudget(value: unknown): FleetBudget | null {
   if (!isObject(value)) return null
@@ -546,10 +598,13 @@ function parseApproval(value: unknown): AgentApproval | null {
   const said = text(value.status).trim()
   // A status this version does not know is not approvable: read as expired.
   const status = said === '' ? undefined : (APPROVAL_STATUSES.find(known => known === said) ?? 'expired')
+  const tokenId = entity(value.tokenId)
   return {
     id,
     amount: asked,
-    symbol: clean(value.symbol, 10) || 'USDC',
+    // No default: the line names the token by `tokenUnit` (its id when the product does not know it).
+    symbol: clean(value.symbol, 10),
+    ...(tokenId !== '' ? { tokenId } : {}),
     expiresAt: toIso(value.expiresAt),
     ...(status !== undefined ? { status } : {}),
     ...(action !== undefined ? { action } : {}),
@@ -581,10 +636,11 @@ export const isApprovable = (approval: AgentApproval, now: number): boolean => a
 export function approvalLine(approval: AgentApproval, now: number): string {
   const state = approvalState(approval, now)
   const swap = approval.swap
-  const asked = `${amount(approval.amount)} ${approval.symbol}`
+  // The amount in is the swap's input token when the row has no token id (as on the site).
+  const asked = `${amount(approval.amount)} ${tokenUnit(approval.tokenId ?? swap?.tokenIn, approval.symbol)}`
   const what =
     approval.action === 'swap' && swap !== undefined
-      ? `one swap of ${asked}: ${swap.tokenIn} → ${swap.tokenOut} on SaucerSwap ${swap.venue}, at least ${swap.minimumOut} ${swap.symbolOut} out`
+      ? `one swap of ${asked}: ${swap.tokenIn} → ${swap.tokenOut} on SaucerSwap ${swap.venue}, at least ${swap.minimumOut} ${tokenUnit(swap.tokenOut, swap.symbolOut)} out`
       : approval.action === 'swap'
         ? `one swap of ${asked} (route not read yet${state === 'pending' ? ': the dialog shows it' : ''})`
         : asked
@@ -780,9 +836,9 @@ export function checkReason(agent: FleetAgent): string {
 
 export type FleetSummary = { agents: number; spentToday: number; toCheck: number }
 
-/** The token spend of one agent today, all tokens (both test USDCs). */
+/** The USDC spend of one agent today (both test USDCs; any other token is not USDC and not added). */
 export const spentToday = (agent: FleetAgent): number =>
-  (agent.budget?.tokens ?? []).reduce((sum, token) => sum + token.spentToday, 0)
+  (agent.budget?.tokens ?? []).reduce((sum, token) => (USDC_TOKEN_IDS.includes(token.tokenId) ? sum + token.spentToday : sum), 0)
 
 /**
  * "Online agents" are the agents not stopped, plus the launches in progress;
@@ -846,7 +902,7 @@ export function agentLines(agent: FleetAgent, now: number): AgentLines {
     agent.watching !== undefined
       ? `watching ${agent.watching.join(', ')}`
       : trade !== undefined
-        ? `${amount(trade.spentToday)} / ${amount(trade.dailyCap)} ${trade.symbol} today · max ${amount(trade.maxPerOperation)} per trade`
+        ? `${tokenAmountsInRow(`${amount(trade.spentToday)} / ${amount(trade.dailyCap)}`, trade.tokenId)} today · max ${amount(trade.maxPerOperation)} per trade`
         : 'budget: read by the indexer'
 
   const lastAction = agent.lastAction
@@ -891,7 +947,7 @@ export function compactLine(agent: FleetAgent, now: number): string {
   const look = STATE_LOOK[agent.state]
   const trade = agent.budget?.tokens[0]
   const parts = [`${look.icon} ${agent.name}`, look.label]
-  if (trade !== undefined) parts.push(`${amount(trade.spentToday)}/${amount(trade.dailyCap)} ${trade.symbol}`)
+  if (trade !== undefined) parts.push(tokenAmountsInRow(`${amount(trade.spentToday)}/${amount(trade.dailyCap)}`, trade.tokenId))
   if (agent.lastAction !== null && agent.lastAction.at !== '') parts.push(ago(agent.lastAction.at, now))
   return parts.join(' · ')
 }

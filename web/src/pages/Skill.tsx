@@ -1,5 +1,5 @@
 /** One skill (spec S4 § 1): the manifest, the fingerprints compared with the verifier's (I13), its machine, its split, its receipts, its report. */
-import { hashscanAccountUrl, hashscanTopicUrl } from "@am/sdk";
+import { hashscanAccountUrl, hashscanTopicUrl, lookAlikeSkillIds } from "@am/sdk";
 import type { SkillDetail, SkillListItem } from "@am/api/schemas";
 import { Badge, CodeBlock, CopyButton, ExternalLink, Facts, Freshness, Gate, Hash, HashscanLink, Id, Notice, PageTitle, Section, SplitBar, When } from "../components/ui.tsx";
 import { Seal } from "../components/Seal.tsx";
@@ -7,7 +7,6 @@ import { SettlementNote, uncounted } from "./Agents.tsx";
 import { SITE, cliCommand } from "../config.ts";
 import { useApi, usePolled } from "../hooks.ts";
 import { plural } from "../lib/format.ts";
-import { lookAlikeSkillIds } from "../lib/lookAlike.ts";
 import { Link } from "../router.tsx";
 import { FINDING, SKILL_STATUS } from "./Skills.tsx";
 
@@ -35,7 +34,7 @@ function Match({ ok }: { ok: boolean | null }) {
   return ok ? <Badge tone="seal">Same as published</Badge> : <Badge tone="refused">Differs from what was published</Badge>;
 }
 
-/** The verified skills of the store whose id looks like `id` (`lib/lookAlike.ts`), closest first. */
+/** The verified skills of the store whose id looks like `id` (the sdk's `lookAlikeSkillIds`), closest first. */
 export function verifiedLookAlikes(id: string, store: readonly SkillListItem[]): SkillListItem[] {
   const verified = store.filter((x) => x.status === "verified" && x.id !== id);
   return lookAlikeSkillIds(id, verified.map((x) => x.id)).map((near) => verified.find((x) => x.id === near)!);

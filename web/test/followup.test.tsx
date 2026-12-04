@@ -79,13 +79,18 @@ describe("a swap approval on the agent page", () => {
           expiresAt: "2026-12-05T09:16:30.000Z",
           status: "pending",
           action: "swap",
-          swap: { venue: "V2", path: PATH_V2, tokenIn: "0.0.5449", tokenOut: "0.0.15058", symbolOut: "<img src=x>", minimumOut: "1.00" },
+          swap: { venue: "V2", path: PATH_V2, tokenIn: "0.0.5449", tokenOut: "0.0.7777777", symbolOut: "<img src=x>", minimumOut: "1.00" },
         },
       ],
     });
     const { container } = render(<AgentView detail={detail} />);
     expect(container.querySelector("img")).toBeNull();
-    expect(container.textContent).toContain("1.00 <img src=x> out");
+    expect(container.textContent).toContain("1.00 <img src=x> (0.0.7777777) out");
+    // A token the product knows is named by the sdk's table, whatever symbol came with it.
+    const known = AgentDetailSchema.parse({ ...detail, approvals: [{ ...detail.approvals[0]!, swap: { ...detail.approvals[0]!.swap!, tokenOut: "0.0.15058" } }] });
+    const again = render(<AgentView detail={known} />);
+    expect(again.container.querySelector("img")).toBeNull();
+    expect(again.container.textContent).toContain("1.00 WHBAR out");
   });
 });
 

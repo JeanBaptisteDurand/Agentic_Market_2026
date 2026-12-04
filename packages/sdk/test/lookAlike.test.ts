@@ -1,8 +1,12 @@
-/** Look-alike skill ids (red team goal 2, "What remains" 2): the rule shared with the site. */
+/** Look-alike skill ids (red team goal 2, "What remains" 2): the one rule of the CLI's `skill_add` and the site's skill page. */
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { editDistance, lookAlikeSkillIds, skillIdsLookAlike, squashSkillId } from "../src/mcp/lookAlike.ts";
+import * as sdk from "../src/index.ts";
+import { editDistance, lookAlikeSkillIds, skillIdsLookAlike, squashSkillId } from "../src/lookAlike.ts";
 
-/** The cases; the site's copy (`web/src/lib/lookAlike.ts`) is checked against this file's functions in web/test/redteamLookAlike.test.tsx. */
+/** The cases (moved from the CLI's tests with the rule). */
 const LOOK_ALIKE_CASES: ReadonlyArray<[string, string, boolean]> = [
   ["video-cut", "videocut", true], // separators removed
   ["video-cut", "video--cut", true],
@@ -42,5 +46,24 @@ describe("look-alike skill ids", () => {
   it("lists the look-alikes of an id, closest first", () => {
     expect(lookAlikeSkillIds("videocut", ["video-cut", "video-cuts", "summarize-pdf", "videocut"])).toEqual(["video-cut", "video-cuts"]);
     expect(lookAlikeSkillIds("summarize-pdf", ["video-cut"])).toEqual([]);
+  });
+
+  it("is exported by the sdk's index", () => {
+    expect(sdk.lookAlikeSkillIds).toBe(lookAlikeSkillIds);
+    expect(sdk.skillIdsLookAlike).toBe(skillIdsLookAlike);
+  });
+
+  it("has one copy: neither the CLI nor the site defines the rule again, and both import it from the sdk", () => {
+    const root = fileURLToPath(new URL("../../../", import.meta.url));
+    const sources = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+        e.name === "node_modules" || e.name === "dist" ? [] : e.isDirectory() ? sources(join(dir, e.name)) : /\.tsx?$/.test(e.name) ? [join(dir, e.name)] : [],
+      );
+    const definers = [join(root, "packages/cli/src"), join(root, "web/src")]
+      .flatMap(sources)
+      .filter((f) => /function (skillIdsLookAlike|lookAlikeSkillIds|editDistance|squashSkillId)\b|const squashSkillId\b/.test(readFileSync(f, "utf8")));
+    expect(definers).toEqual([]);
+    expect(readFileSync(join(root, "packages/cli/src/mcp/skills.ts"), "utf8")).toMatch(/lookAlikeSkillIds,[\s\S]*\} from "@am\/sdk"/);
+    expect(readFileSync(join(root, "web/src/pages/Skill.tsx"), "utf8")).toMatch(/import \{[^}]*lookAlikeSkillIds[^}]*\} from "@am\/sdk"/);
   });
 });

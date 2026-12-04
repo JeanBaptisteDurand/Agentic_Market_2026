@@ -96,7 +96,7 @@ test('every fleet spend goes through the MCP, with ids only', async ($, on) => {
     http: {
       [fleetUrl(OWNER)]: json(fleet(OWNER, THREE)),
       [agentUrl('dca-1')]: json(
-        detail('dca-1', { approvals: [{ id: '7', amount: 3, symbol: 'USDC', expiresAt: minutes(12) }] }),
+        detail('dca-1', { approvals: [{ id: '7', amount: 3, symbol: 'USDC', tokenId: '0.0.5449', expiresAt: minutes(12) }] }),
       ),
     },
     tools: {

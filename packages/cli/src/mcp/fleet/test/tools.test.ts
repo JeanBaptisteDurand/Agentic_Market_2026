@@ -2,16 +2,20 @@ import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   AgentsJsonSchema,
+  type FleetAgent,
+  FleetAgentSchema,
   type FleetLaunchOutput,
   decodeHcsMessage,
   FLEET_SPEND_TOOLS,
   OrderMessageSchema,
   rulesHashOfText,
+  toLongZeroAddress,
+  type JournalMessage,
   type OrderMessage,
 } from "@am/sdk";
 import { keccak256 } from "viem";
 import { describe, expect, it } from "vitest";
-import { createFleetTools, describeSwap } from "../tools.ts";
+import { createFleetTools, describeSwap, journalRow } from "../tools.ts";
 import { AGENT, AGENT_ACCOUNT, fakeFleet, HOST, OWNER_ACCOUNT, SWAP_TERMS, VAULT, VAULT_ID, type FakeFleet } from "./fakes.ts";
 
 const SENTENCE = "buy HBAR every hour when it's cheap, max 2 USDC a day, for a week";
@@ -482,5 +486,91 @@ describe("the Sentinel's launch", () => {
     const f = fakeFleet();
     const tools = createFleetTools(f.deps);
     expect(await tools.call("fleet_plan", { instruction: "watch my agents" })).toMatchObject({ ok: false, error: { code: "invalid-input" } });
+  });
+});
+
+describe("tokens the product does not know (red team goal 2, S1): their id, never a known name alone", () => {
+  const ODD = "0.0.7777777";
+  const at = "1796319700.000000001";
+  const row = (message: Record<string, unknown>) => journalRow({ sequence: 1, at, message: { v: 1, ...message } as JournalMessage }, "0.0.900");
+
+  it("fleet_approve names the request's own token: an unknown one in base units with its id, WHBAR by its decimals", async () => {
+    const f = fakeFleet();
+    const { tools } = await launched(f);
+    const reads = f.deps.reads!;
+    const request = reads.request.bind(reads);
+    reads.pendingRequest = async () => 3n;
+    reads.request = async (vault, id) => ({ ...(await request(vault, id)), action: 0, token: toLongZeroAddress(ODD) });
+    const out = await tools.call("fleet_approve", { agent: "dca-1", id: "3" });
+    const asked = f.confirmRequests.at(-1)!;
+    expect(asked.message).toContain(`one spend of 1500000 base units of ${ODD}`);
+    expect(asked.message).not.toMatch(/USDC|WHBAR/);
+    expect(asked.requiredField).toMatchObject({ kind: "type-exact", mustEqual: "1500000", title: "Type the amount to approve (1500000 base units)" });
+    expect(out).toMatchObject({ ok: true, message: `Approved 1500000 base units of ${ODD} for 30 minutes` });
+
+    reads.request = async (vault, id) => ({ ...(await request(vault, id)), action: 0, token: toLongZeroAddress("0.0.15058"), amount: 250_000_000n });
+    expect(await tools.call("fleet_approve", { agent: "dca-1", id: "3" })).toMatchObject({ ok: true, message: "Approved 2.5 WHBAR for 30 minutes" });
+    expect(f.confirmRequests.at(-1)!.requiredField).toMatchObject({ mustEqual: "2.5" });
+  });
+
+  it("fleet_logs: a decision or an approval request without text names its token by the sdk's rule", () => {
+    const decision = { type: "decision", turn: 1, decision: "buy", amount: "500000", venue: null, reason: null, aiModel: null, aiReceiptHash: null, data: {} };
+    expect(row({ ...decision, tokenId: "0.0.5449" }).decision).toBe("buy 0.5 USDC");
+    expect(row({ ...decision, tokenId: ODD }).decision).toBe(`buy [${ODD}] 500000 base units`);
+    expect(row({ ...decision, tokenId: null }).decision).toBe("buy [token id not given] 500000 base units");
+    const approval = { type: "approval-request", id: "9", amount: "1500000", expiresAt: 1796323300 };
+    expect(row({ ...approval, tokenId: "0.0.5449" }).decision).toBe("Approve? 1.5 USDC (request 9)");
+    expect(row({ ...approval, tokenId: ODD }).decision).toBe(`Approve? [${ODD}] 1500000 base units (request 9)`);
+  });
+
+  it("fleet_logs: the 60-character cut takes a long amount, never the token id (0.0.54491 cut would read 0.0.5449)", () => {
+    const lookAlike = "0.0.54491";
+    const huge = "9".repeat(40);
+    const approval = row({ type: "approval-request", id: "9", amount: huge, expiresAt: 1796323300, tokenId: lookAlike }).decision;
+    expect([...approval].length).toBeLessThanOrEqual(60);
+    expect(approval.startsWith(`Approve? [${lookAlike}] 9999`)).toBe(true);
+    expect(approval).not.toMatch(/USDC/);
+    const decision = row({ type: "decision", turn: 1, decision: "a".repeat(24), amount: huge, venue: null, reason: null, aiModel: null, aiReceiptHash: null, data: {}, tokenId: lookAlike }).decision;
+    expect(decision.startsWith(`${"a".repeat(24)} [${lookAlike}] 9999`)).toBe(true);
+    expect(decision).not.toMatch(/USDC/);
+  });
+
+  it("describeSwap names an unknown token on the route and its minimum output by its id", () => {
+    const path = `0x${toLongZeroAddress("0.0.5449").slice(2)}${toLongZeroAddress(ODD).slice(2)}` as `0x${string}`;
+    expect(describeSwap({ venue: 1, path, amountOutMin: 5n })).toBe(`USDC (SaucerSwap) → ${ODD} on SaucerSwap V1, at least 5 base units of ${ODD} out`);
+  });
+
+  it("fleet_status names its trading token by the product's symbol", async () => {
+    const f = fakeFleet();
+    const { tools } = await launched(f);
+    expect(await tools.call("fleet_status", { agent: "dca-1" })).toMatchObject({ ok: true, agent: { budget: { tokens: [{ tokenId: "0.0.5449", symbol: "USDC" }] } } });
+  });
+
+  it("fleet_status from the indexer names its tokens again: an unknown one keeps its id, whatever symbol the API sent", async () => {
+    const f = fakeFleet();
+    const { tools } = await launched(f);
+    const chainRow = (await tools.call("fleet_status", { agent: "dca-1" })) as { ok: true; agent: FleetAgent };
+    const trading = chainRow.agent.budget!.tokens[0]!;
+    const sent: FleetAgent = {
+      ...chainRow.agent,
+      budget: {
+        ...chainRow.agent.budget!,
+        tokens: [
+          { ...trading, tokenId: ODD, symbol: "USDC" },
+          { ...trading, tokenId: "0.0.7777778", symbol: "UCSD" },
+          { ...trading, tokenId: "0.0.429274", symbol: "UCSD" },
+          { ...trading, tokenId: "0.0.7777779", symbol: "X".repeat(24) },
+        ],
+      },
+    };
+    const asked: string[] = [];
+    f.deps.indexerFleet = async (owner) => {
+      asked.push(owner);
+      return { source: "indexer", owner, updatedAt: "2026-12-04T10:00:00Z", agents: [sent] };
+    };
+    const out = (await createFleetTools(f.deps).call("fleet_status", { agent: "dca-1" })) as { ok: true; agent: FleetAgent };
+    expect(asked.length).toBe(1);
+    expect(out.agent.budget!.tokens.map((t) => t.symbol)).toEqual([`USDC (${ODD})`, "UCSD (0.0.7777778)", "USDC", "0.0.7777779"]);
+    expect(FleetAgentSchema.safeParse(out.agent).success).toBe(true);
   });
 });

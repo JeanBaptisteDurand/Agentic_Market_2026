@@ -1,15 +1,14 @@
 /**
  * Red team, goal 2, "What remains" 2 (ASCII typosquatting of skill ids): the skill page warns when
  * the skill's id looks like another verified skill's, names both creators, and links to the other;
- * the site's rule is the same as the CLI's (`skill_add` asks in that case).
+ * the site's rule is the sdk's, the one the CLI's `skill_add` asks with.
  */
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { SkillListItem } from "@am/api/schemas";
-import { lookAlikeSkillIds as cliLookAlikes, skillIdsLookAlike as cliClose } from "../../packages/cli/src/mcp/lookAlike.ts";
+import { lookAlikeSkillIds, skillIdsLookAlike } from "@am/sdk";
 import { demoSkillDetail, demoSkills } from "../src/api/demo.ts";
 import { ApiContext } from "../src/hooks.ts";
-import { lookAlikeSkillIds, skillIdsLookAlike } from "../src/lib/lookAlike.ts";
 import { SkillPage, SkillView, verifiedLookAlikes } from "../src/pages/Skill.tsx";
 import { fakeClient } from "./fakeClient.ts";
 
@@ -19,10 +18,11 @@ const base = demoSkills.skills[0]!;
 const listing = (id: string, status: SkillListItem["status"], account: string | null): SkillListItem => ({ ...base, id, status, creator: { ...base.creator, account } });
 
 describe("look-alike skill ids on the site", () => {
-  it("the site's rule is the CLI's: the same answer on every pair of ids, and the same list", () => {
+  it("the site's warning follows the sdk's rule (the CLI's): on every id, the verified look-alikes are the rule's list", () => {
+    const store = IDS.map((id) => listing(id, "verified", "0.0.1"));
     for (const a of IDS) {
-      for (const b of IDS) expect(skillIdsLookAlike(a, b), `${a} ~ ${b}`).toBe(cliClose(a, b));
-      expect(lookAlikeSkillIds(a, IDS)).toEqual(cliLookAlikes(a, IDS));
+      expect(verifiedLookAlikes(a, store).map((x) => x.id), a).toEqual(lookAlikeSkillIds(a, IDS));
+      for (const b of IDS) expect(skillIdsLookAlike(a, b), `${a} ~ ${b}`).toBe(skillIdsLookAlike(b, a));
     }
     expect(skillIdsLookAlike("video-cut", "videocut")).toBe(true);
     expect(skillIdsLookAlike("video-cut", "audio-cut")).toBe(false);
