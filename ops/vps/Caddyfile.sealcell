@@ -32,6 +32,15 @@
 		Referrer-Policy strict-origin-when-cross-origin
 	}
 
+	# The demo credit at the CLI's default address (<apiBaseUrl>/api/demo-credit, packages/cli
+	# config.ts): the faucet's POST /, like /faucet below. Before /api/*, which is the indexer's.
+	handle /api/demo-credit {
+		rewrite * /
+		reverse_proxy faucet:8790 {
+			import to_service
+		}
+	}
+
 	# The indexer serves /api/* itself (no prefix stripped).
 	handle /api/* {
 		reverse_proxy api:8788 {

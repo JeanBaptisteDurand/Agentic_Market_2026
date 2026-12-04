@@ -359,6 +359,7 @@ Checks (from the VPS shell, then from outside):
 ```sh
 curl -s http://127.0.0.1:18790/api/health          # the deployment is read, no "not-deployed"
 curl -s http://127.0.0.1:18788/health               # the faucet: "configured":true
+curl -s https://<site domain>/faucet/health         # the faucet through the edge (the CLI posts to /api/demo-credit, same service)
 curl -s http://127.0.0.1:18789/health               # the demo runner: "configured":true, "cap":"2.00"
 curl -sI https://<site domain>/ | head -1           # 200
 curl -s https://<site domain>/api/machines          # the gateway, the fleet host and the skill machines, verified
@@ -391,7 +392,7 @@ published):
 
 ```sh
 export SEALCELL_GATEWAY_URL=<gateway URL> SEALCELL_FLEET_HOST_URL=<fleet host URL> SEALCELL_API_URL=https://<site domain>
-export SEALCELL_FAUCET_URL=https://<site domain>/faucet
+# demo credit: the CLI's default <SEALCELL_API_URL>/api/demo-credit reaches the faucet (the edge routes it)
 node packages/cli/src/cli.ts init                    # init wallet (0600), the coding assistant, the panel module
 node packages/cli/src/cli.ts wallet import-owner --key-type ecdsa < <owner key file>   # owner.json (0600); never the init wallet
 node packages/cli/src/cli.ts wallet                  # both accounts, no key shown

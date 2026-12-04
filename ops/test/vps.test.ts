@@ -83,19 +83,22 @@ describe("ops/vps/compose.yaml", () => {
 
 describe("ops/vps/Caddyfile.sealcell", () => {
   it("has the routes the services documented", () => {
-    for (const route of ["handle /api/*", "handle_path /attacker/*", "handle /collect/*", "handle_path /demo-runner/*", "handle /faucet {", "handle_path /faucet/*", "handle_path /verify-reports/*", "handle /.well-known/*", "try_files {path} /index.html"]) {
+    for (const route of ["handle /api/demo-credit {", "handle /api/*", "handle_path /attacker/*", "handle /collect/*", "handle_path /demo-runner/*", "handle /faucet {", "handle_path /faucet/*", "handle_path /verify-reports/*", "handle /.well-known/*", "try_files {path} /index.html"]) {
       expect(caddy).toContain(route);
     }
     expect(caddy).toContain("@ucp path /.well-known/ucp\n\t\theader @ucp Content-Type application/json");
     expect(caddy).toContain('header @skillmd Content-Type "text/markdown; charset=utf-8"');
     // the faucet listens on its own default port (8790), not the indexer's
     expect(caddy).toContain("reverse_proxy faucet:8790");
+    // the CLI's default demo-credit URL (<apiBaseUrl>/api/demo-credit) reaches the faucet's POST /, not the indexer
+    expect(caddy).toMatch(/handle \/api\/demo-credit \{\s*rewrite \* \/\s*reverse_proxy faucet:8790 \{/);
+    expect(caddy.indexOf("handle /api/demo-credit {")).toBeLessThan(caddy.indexOf("handle /api/* {"));
     expect(compose.services.faucet!.environment.FAUCET_PORT).toBe("8790");
   });
 
   it("every proxy writes exactly one X-Forwarded-For (the client) and adds no other trusted header", () => {
     const proxies = caddy.match(/reverse_proxy [a-z-]+:\d+ \{[^}]*\}/g) ?? [];
-    expect(proxies.length).toBe(6);
+    expect(proxies.length).toBe(7);
     expect(caddy.match(/reverse_proxy /g)?.length).toBe(proxies.length);
     for (const p of proxies) expect(p).toContain("import to_service");
     const headerUps = caddy.match(/header_up .*/g) ?? [];

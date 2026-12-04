@@ -27,6 +27,7 @@ visitor ──https──> front Caddy (the other project's container, certifica
 
 | Path | Service | Prefix |
 |---|---|---|
+| `/api/demo-credit` | faucet `faucet:8790` | rewritten to `/`: the CLI's default `faucetUrl` is `<apiBaseUrl>/api/demo-credit` |
 | `/api/*` | indexer `api:8788` | kept (it serves `/api/...`) |
 | `/attacker/*` (`/attacker` redirects to `/attacker/`) | fake attacker `attacker:8787` | stripped |
 | `/collect/*` | fake attacker | kept: the trapped skill posts to `<attacker origin>/collect/<run>`, and an attacker origin must be bare (no path), so it is the site's origin |
