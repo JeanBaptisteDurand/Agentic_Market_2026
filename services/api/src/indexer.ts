@@ -472,7 +472,8 @@ export class Indexer implements IndexerView {
    * replaced or removed agent's past payments stay its owner's (I12).
    *
    * Anyone can create a vault, so the work per refresh is bounded: the vaults with an agent (or
-   * of a team or demo owner) are read every refresh, up to `VAULTS_ACTIVE_MAX`, newest first;
+   * of a team or demo owner) are read every refresh, up to `VAULTS_ACTIVE_MAX`, the team's and the
+   * demo owner's first, then newest first;
    * the others, which show nothing until an agent is registered, are read `VAULTS_IDLE_PER_REFRESH`
    * at a time, never-read first, then the least recently read. A transient failure on one vault
    * or one agent keeps its last read and is recorded as an issue.
@@ -493,8 +494,12 @@ export class Indexer implements IndexerView {
     });
     const priorityOwners = await this.priorityOwnerAddresses(now, issues);
     const hasAgent = (address: string) => this.vaultStream(address)?.events.some((ev) => ev.name === "AgentRegistered") ?? false;
-    const activeAll = all.filter((v) => hasAgent(v.address) || priorityOwners.has(v.owner)).reverse();
-    if (activeAll.length > VAULTS_ACTIVE_MAX) issues.push(`${activeAll.length} vaults have an agent: only the newest ${VAULTS_ACTIVE_MAX} are read`);
+    // The team's and the demo owner's vaults first, then the others, each newest first: the demo
+    // fleet is read at every refresh however many agents others register (docs/load.md: past the
+    // cap, the oldest agents were read once every few refreshes and dropped out in between).
+    const withAgent = all.filter((v) => hasAgent(v.address) || priorityOwners.has(v.owner)).reverse();
+    const activeAll = [...withAgent.filter((v) => priorityOwners.has(v.owner)), ...withAgent.filter((v) => !priorityOwners.has(v.owner))];
+    if (activeAll.length > VAULTS_ACTIVE_MAX) issues.push(`${activeAll.length} vaults have an agent: only the newest ${VAULTS_ACTIVE_MAX} are read (the team's and the demo owner's first)`);
     const active = activeAll.slice(0, VAULTS_ACTIVE_MAX);
     const activeSet = new Set(active.map((v) => v.address));
     const idle = all

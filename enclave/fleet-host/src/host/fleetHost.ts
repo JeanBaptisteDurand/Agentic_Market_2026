@@ -145,6 +145,8 @@ type AgentRecord = {
   /** The activation in flight: a second call waits for it instead of creating topics and an identity again. */
   activating: Promise<ActivateResponse> | null;
   writers: AgentWriters | null;
+  /** While set, journal lines wait here (in order) instead of being written: the Sentinel pauses first, then writes. */
+  journalHeld: Array<Parameters<AgentWriters["journal"]>[0]> | null;
   account: string | null;
   journalTopic: string | null;
   ledgerTopic: string | null;
@@ -167,7 +169,12 @@ type AgentRecord = {
   pendingSwap: { id: bigint; action: SwapAction; requestedAt: number } | null;
   /** The threshold order (P2): its reference, where it stands, and the last status journaled; null for other templates. */
   order: ThresholdOrderState | null;
+  /** A turn is queued for a lane or running: a pass never queues a second one. */
   busy: boolean;
+  /** An orders read is in flight: a pass never starts a second one. */
+  polling: boolean;
+  /** The agent's orders and its turn run one after the other, never overlapping (each waits here). */
+  exclusive: Promise<void>;
 };
 
 /**
@@ -196,6 +203,28 @@ const UNREGISTERED_GIVE_UP_SECONDS = 2 * 3600;
 export const UNREGISTERED_RETRY_SECONDS = 10;
 /** A threshold order without a reference at launch must set one within this of its first registered check. */
 const REFERENCE_WITHIN_SECONDS = 3600;
+/** Agents' turns run at once; a Sentinel does not take one. */
+export const TURN_LANES = 8;
+/** Agents' orders read at once (a mirror node read each, and the order's work); a Sentinel does not take one. */
+export const ORDER_LANES = 16;
+
+/** Runs at most `max` tasks at once, in the order they came; a slot goes straight to the next waiter. */
+function limited(max: number): (task: () => Promise<void>) => Promise<void> {
+  let running = 0;
+  const waiting: Array<() => void> = [];
+  return async (task) => {
+    if (running >= max) await new Promise<void>((resolve) => waiting.push(resolve));
+    else running++;
+    try {
+      await task();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else running--;
+    }
+  };
+}
+
 const ERROR_TEXT = (e: unknown): string => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").slice(0, 160);
 
 export function createFleetHost(options: FleetHostOptions) {
@@ -211,6 +240,8 @@ export function createFleetHost(options: FleetHostOptions) {
   const log = options.log ?? (() => undefined);
   const hostAddress = lower(kit.identity.address);
   const agents = new Map<Address, AgentRecord>();
+  const lanes = limited(TURN_LANES);
+  const orderLanes = limited(ORDER_LANES);
   const launchLimits = options.launchLimits ?? { inFlight: 4, perMinute: 20 };
   let launchesInFlight = 0;
   let launchWindow = { minute: -1, count: 0 };
@@ -435,6 +466,7 @@ export function createFleetHost(options: FleetHostOptions) {
       activation: null,
       activating: null,
       writers: null,
+      journalHeld: null,
       account: null,
       journalTopic: null,
       ledgerTopic: null,
@@ -454,6 +486,8 @@ export function createFleetHost(options: FleetHostOptions) {
       pendingSwap: null,
       order: recipe.id === THRESHOLD_ORDER_ID ? { reference: null, referenceBy: null, state: "watching", lastStatus: null } : null,
       busy: false,
+      polling: false,
+      exclusive: Promise.resolve(),
     };
     agents.set(key.address, record);
     log("agent-born", { template: recipe.id, slots: liveAgents().length });
@@ -641,6 +675,10 @@ export function createFleetHost(options: FleetHostOptions) {
 
   async function journal(record: AgentRecord, message: Parameters<AgentWriters["journal"]>[0]): Promise<string | null> {
     if (record.writers === null) return null;
+    if (record.journalHeld !== null) {
+      record.journalHeld.push(message);
+      return null;
+    }
     try {
       const { txId } = await record.writers.journal(message);
       record.lastJournalAt = nowS();
@@ -1274,11 +1312,24 @@ export function createFleetHost(options: FleetHostOptions) {
     );
     const decision = sentinelDecide({ now, chainlink, supra, test: test !== null, watched }, params);
     const heartbeatDue = record.lastJournalAt === null || now - record.lastJournalAt >= record.turnSeconds;
-    if (decision.actions.length > 0 || test !== null || heartbeatDue) await writeDecision(record, decision, { model: null, receiptHash: null });
-    for (const alert of decision.alerts) {
-      await journal(record, { v: 1, type: "alert", cause: alert.cause, target: alert.target, reason: storedReason(alert.reason), test: alert.test, text: storedText(`${alert.test ? "TEST " : ""}${alert.cause} alert`) });
+    // Pause first, then write it (spec F10, step 4): the decision, the alerts and each action's line
+    // are held while the pauses are sent, then written in that same order. A journal line takes
+    // seconds on Hedera: written first, 16 alerts delayed the first pause by as many writes.
+    const pausing = decision.actions.length > 0;
+    if (pausing) record.journalHeld = [];
+    try {
+      if (pausing || test !== null || heartbeatDue) await writeDecision(record, decision, { model: null, receiptHash: null });
+      for (const alert of decision.alerts) {
+        await journal(record, { v: 1, type: "alert", cause: alert.cause, target: alert.target, reason: storedReason(alert.reason), test: alert.test, text: storedText(`${alert.test ? "TEST " : ""}${alert.cause} alert`) });
+      }
+      for (const action of decision.actions) await runAction(record, action, { test: test !== null });
+    } finally {
+      if (pausing) {
+        const held = record.journalHeld ?? [];
+        record.journalHeld = null;
+        for (const message of held) await journal(record, message);
+      }
     }
-    for (const action of decision.actions) await runAction(record, action, { test: test !== null });
   }
 
   async function runTurn(record: AgentRecord): Promise<void> {
@@ -1297,22 +1348,53 @@ export function createFleetHost(options: FleetHostOptions) {
     }
   }
 
-  /** One pass: expire stale births, read every agent's orders, run the turns that are due. */
+  /** Runs `task` once the agent's previous orders read or turn is over (never two at once for one agent). */
+  function exclusively(record: AgentRecord, task: () => Promise<void>): Promise<void> {
+    const run = record.exclusive.then(task);
+    record.exclusive = run.catch(() => undefined);
+    return run;
+  }
+
+  /**
+   * One pass: expire stale births, read every agent's orders, run the turns that are due. Each
+   * agent's orders are read on every pass (at most `ORDER_LANES` at once), even while its turn
+   * waits for one of the `TURN_LANES`: a stop or a pause is acknowledged in seconds, not after the
+   * other agents' turns (docs/load.md § 4: 51 s with 49 turns due at once). One agent's orders and
+   * turn never overlap (`exclusive`), its orders read first; a turn is queued once (`busy`), so
+   * none is run twice. A Sentinel waits for no lane: the guardian's check and pause do not queue
+   * behind the other agents (with 49 agents due at once, one after the other, the pause came after 65 s).
+   */
   async function tick(): Promise<void> {
     expire();
     const now = nowS();
+    const steps: Array<Promise<void>> = [];
     for (const record of liveAgents()) {
-      if (record.phase !== "active" || record.busy) continue;
-      record.busy = true;
-      try {
-        await pollOrders(record).catch((e: unknown) => {
-          record.lastError = `orders read failed: ${ERROR_TEXT(e)}`.slice(0, 200);
-        });
-        if (record.phase === "active" && record.nextTurnAt !== null && record.nextTurnAt <= now) await runTurn(record);
-      } finally {
-        record.busy = false;
+      if (record.phase !== "active") continue;
+      const sentinel = record.templateId === SENTINEL_ID;
+      // each flag is claimed before any await: a pass that starts meanwhile skips that step
+      if (!record.polling) {
+        record.polling = true;
+        const read = async (): Promise<void> => {
+          await pollOrders(record).catch((e: unknown) => {
+            record.lastError = `orders read failed: ${ERROR_TEXT(e)}`.slice(0, 200);
+          });
+        };
+        steps.push(exclusively(record, () => (sentinel ? read() : orderLanes(read))).finally(() => {
+          record.polling = false;
+        }));
+      }
+      if (!record.busy && record.nextTurnAt !== null && record.nextTurnAt <= now) {
+        record.busy = true;
+        const turn = (): Promise<void> =>
+          exclusively(record, async () => {
+            if (record.phase === "active" && record.nextTurnAt !== null && record.nextTurnAt <= now) await runTurn(record);
+          }).finally(() => {
+            record.busy = false;
+          });
+        steps.push(sentinel ? turn() : lanes(turn));
       }
     }
+    await Promise.all(steps);
   }
 
   return {

@@ -1,0 +1,31 @@
+{
+  "name": "@am/load",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Load, abuse and soak tests of the public services, offline, on the services' own test doubles (docs/load.md). Opt-in: `pnpm --filter @am/load load`.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "load": "LOAD_TESTS=1 vitest run --config vitest.load.config.ts"
+  },
+  "dependencies": {
+    "@am/api": "workspace:*",
+    "@am/attacker": "workspace:*",
+    "@am/cli": "workspace:*",
+    "@am/data-seller": "workspace:*",
+    "@am/demo-runner": "workspace:*",
+    "@am/enclave-kit": "workspace:*",
+    "@am/faucet": "workspace:*",
+    "@am/fleet-host": "workspace:*",
+    "@am/gateway": "workspace:*",
+    "@am/sdk": "workspace:*",
+    "@am/skill-base": "workspace:*",
+    "@hono/node-server": "2.1.11",
+    "hono": "4.13.23",
+    "viem": "2.58.8"
+  }
+}

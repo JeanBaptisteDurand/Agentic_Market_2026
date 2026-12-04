@@ -34,7 +34,7 @@ describe("the workspace packages a machine image keeps", () => {
   });
 
   it("reads the workspace globs of pnpm-workspace.yaml", () => {
-    expect(workspaceGlobs(readFileSync(join(ROOT, "pnpm-workspace.yaml"), "utf8"))).toEqual(["packages/*", "services/*", "enclave/*", "skills/*", "web", "ops", "demo/*"]);
+    expect(workspaceGlobs(readFileSync(join(ROOT, "pnpm-workspace.yaml"), "utf8"))).toEqual(["packages/*", "services/*", "enclave/*", "skills/*", "web", "ops", "ops/load", "demo/*"]);
   });
 
   it("removes every other workspace folder of a copy, and nothing of what is kept", async () => {

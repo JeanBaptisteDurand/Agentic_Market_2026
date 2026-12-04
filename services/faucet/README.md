@@ -20,8 +20,10 @@ fees; the first transfer creates their hollow account) and **0.50 test USDC** (C
   free IPv6 tunnel broker gives anyone a /48, i.e. 65 536 /64s: without this limit, one laptop could
   take the whole day's credit (red team F1, `docs/security-review.md`).
 - **A global cap per UTC day**: grants and USDC (`FAUCET_DAILY_GRANTS`, `FAUCET_DAILY_USDC`).
-- **One grant at a time**, reserved before the transfer: three fast requests give one grant. A
-  transfer that surely failed gives the reservation back; an unknown outcome keeps it.
+- **Checked and reserved one at a time** under the limits, before the transfer: three fast
+  requests give one grant. Reserved grants are then sent side by side, 8 at most
+  (`MAX_PARALLEL_TRANSFERS`). A transfer that surely failed gives its own reservation back; an
+  unknown outcome keeps it.
 - **Every grant is written** to `served.jsonl` (address, account, amounts, transaction): the source
   of truth for I12 (an address we served never counts as external revenue, up to what it was
   given). It holds no IP and no device id. The limits are kept in `limits.json`, with the client,

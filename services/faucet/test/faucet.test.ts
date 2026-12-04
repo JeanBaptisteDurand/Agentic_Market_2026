@@ -226,3 +226,65 @@ describe("behind a proxy", () => {
     await proxied.close();
   });
 });
+
+describe("under a burst (docs/load.md)", () => {
+  it("answers a refusal at once while grants are being sent, sends reserved grants side by side, and never passes the cap", async () => {
+    // Transfers that wait until released: the queue a burst builds while Hedera answers in seconds.
+    const waiting: Array<() => void> = [];
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let n = 0;
+    const transfer = fakeTransfer(async () => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise<void>((resolve) => waiting.push(resolve));
+      inFlight--;
+      return { txId: `0.0.5005-1796380000-${String(++n).padStart(9, "0")}`, account: null };
+    });
+    let ip = 0;
+    // each visitor on its own /24 (the per-network limit, red team F1, is not what this test is about)
+    const { app, store } = await setup({ transfer, options: { dailyGrants: 12 }, clientAddress: () => `10.0.${++ip}.1` });
+    const ask = (i: number) => app.request("/", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ address: `0x${(0xa000 + i).toString(16).padStart(40, "1")}` }) });
+    const grants = Array.from({ length: 12 }, (_, i) => ask(i));
+    for (let i = 0; i < 50 && inFlight < 8; i++) await new Promise((r) => setTimeout(r, 5));
+    // 8 transfers out at once (the others reserved, waiting for a slot)
+    expect(inFlight).toBe(8);
+    // the 13th visitor gets the cap's 503 now, without waiting for any of the 12 transfers
+    const refused = await ask(99);
+    expect(refused.status).toBe(503);
+    expect(transfer.grants).toHaveLength(8);
+    while (n < 12) {
+      waiting.shift()?.();
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    expect((await Promise.all(grants)).map((r) => r.status)).toEqual(Array(12).fill(200));
+    expect(maxInFlight).toBe(8);
+    expect(transfer.grants).toHaveLength(12);
+    expect(await store.served()).toHaveLength(12);
+  });
+
+  it("gives back only its own reservation when a transfer fails while others were counted", async () => {
+    let fail = true;
+    const release: Array<() => void> = [];
+    const transfer = fakeTransfer(async (g) => {
+      if (g.to === A && fail) throw new TransferError("refused", "no", null);
+      await new Promise<void>((resolve) => release.push(resolve));
+      return { txId: "0.0.5005-1796380000-000000003", account: null };
+    });
+    let ip = 0;
+    const { app, store } = await setup({ transfer, options: { dailyGrants: 2 }, clientAddress: () => `192.0.2.${++ip}` });
+    const ask = (address: string) => app.request("/", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ address }) });
+    const b = ask(B);
+    await new Promise((r) => setTimeout(r, 10));
+    expect((await ask(A)).status).toBe(502); // nothing sent: its slot of the day comes back
+    fail = false;
+    const c = ask(C); // the day's second grant, the one A gave back
+    await new Promise((r) => setTimeout(r, 10));
+    expect((await ask(D)).status).toBe(503); // B and C hold the 2 grants; A's grant of this /24 came back too (429 otherwise)
+    for (const r of release.splice(0)) r();
+    expect((await b).status).toBe(200);
+    expect((await c).status).toBe(200);
+    const limits = await store.limits();
+    expect(Object.values(limits.days)).toEqual([{ grants: 2, usdc: "1000000" }]);
+  });
+});

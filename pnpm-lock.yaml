@@ -257,6 +257,51 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
 
+  ops/load:
+    dependencies:
+      '@am/api':
+        specifier: workspace:*
+        version: link:../../services/api
+      '@am/attacker':
+        specifier: workspace:*
+        version: link:../../services/attacker
+      '@am/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
+      '@am/data-seller':
+        specifier: workspace:*
+        version: link:../../enclave/data-seller
+      '@am/demo-runner':
+        specifier: workspace:*
+        version: link:../../services/demo-runner
+      '@am/enclave-kit':
+        specifier: workspace:*
+        version: link:../../enclave/kit
+      '@am/faucet':
+        specifier: workspace:*
+        version: link:../../services/faucet
+      '@am/fleet-host':
+        specifier: workspace:*
+        version: link:../../enclave/fleet-host
+      '@am/gateway':
+        specifier: workspace:*
+        version: link:../../enclave/gateway
+      '@am/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+      '@am/skill-base':
+        specifier: workspace:*
+        version: link:../../enclave/skill-base
+      '@hono/node-server':
+        specifier: 2.1.11
+        version: 2.1.11(hono@4.13.23)
+      hono:
+        specifier: 4.13.23
+        version: 4.13.23
+      viem:
+        specifier: 2.58.8
+        version: 2.58.8(typescript@7.0.2)(zod@4.6.7)
+
   packages/claude-plugin: {}
 
   packages/cli:

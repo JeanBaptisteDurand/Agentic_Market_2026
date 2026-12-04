@@ -222,7 +222,12 @@ export type Completion = { status: number; body: unknown; receipt: ReceiptCheck 
 export type GatewayClient = {
   ensureVerified(): Promise<VerifiedMachine>;
   status(): GatewayStatus;
-  complete(path: "/v1/chat/completions" | "/v1/messages", body: Record<string, unknown>, headers?: Record<string, string>): Promise<Completion>;
+  /**
+   * `signal`: the local client's request. When it hangs up, the sealed request to the gateway is
+   * cut too, so the gateway sees its caller gone and charges nothing (no x402 settlement, the
+   * credit unit given back); the pack purchase and the verification, shared by every call, go on.
+   */
+  complete(path: "/v1/chat/completions" | "/v1/messages", body: Record<string, unknown>, headers?: Record<string, string>, signal?: AbortSignal): Promise<Completion>;
 };
 
 /** The models the gateway sells, with a price (`AI_UNIT_PRICES` of the sdk). */
@@ -358,7 +363,7 @@ export function createGatewayClient(deps: GatewayDeps): GatewayClient {
   return {
     ensureVerified,
     status: () => ({ ...state, machine: state.machine ? { ...state.machine } : null }),
-    async complete(path, body, headers = {}) {
+    async complete(path, body, headers = {}, signal) {
       let machine: VerifiedMachine;
       try {
         machine = await ensureVerified();
@@ -411,7 +416,7 @@ export function createGatewayClient(deps: GatewayDeps): GatewayClient {
       const handle = await deps.getPayer().catch((error: unknown) => {
         throw new BridgeError(503, "wallet", error instanceof Error ? error.message : String(error));
       });
-      if (least.units > AI_PACK_UNITS) return payPerCall(machine, handle, path, inner({}), forwarded, checkCap);
+      if (least.units > AI_PACK_UNITS) return payPerCall(machine, handle, path, inner({}), forwarded, checkCap, signal);
 
       // A pack costs AI_PACK_UNITS units at once: when that is above the per-call cap (GLM-5.3's
       // 0.50 under the default 0.20), no pack is bought and a call that no held pack covers is paid
@@ -422,7 +427,7 @@ export function createGatewayClient(deps: GatewayDeps): GatewayClient {
       let resized = 0;
       for (;;) {
         const credit = await takeCredit(model, machine, handle, units, call);
-        if (credit === null) return payPerCall(machine, handle, path, inner({}), forwarded, checkCap);
+        if (credit === null) return payPerCall(machine, handle, path, inner({}), forwarded, checkCap, signal);
         // Proof of possession: a stolen token is useless without the init wallet's signature.
         const packId = creditPackId(credit.token);
         const proves = packId !== null && handle.signMessage !== undefined;
@@ -432,30 +437,39 @@ export function createGatewayClient(deps: GatewayDeps): GatewayClient {
         if (needed !== units) {
           await credits.giveBack(credit.token, units);
           checkCap(exact);
-          if (needed > AI_PACK_UNITS) return payPerCall(machine, handle, path, inner({}), forwarded, checkCap);
+          if (needed > AI_PACK_UNITS) return payPerCall(machine, handle, path, inner({}), forwarded, checkCap, signal);
           // the token's length moves the size across a unit boundary: at most twice, then a clear error
           resized += 1;
           if (resized > 2) throw new BridgeError(500, "size-mismatch", `the sealed request's size keeps changing with the credit token (${units} → ${needed} units); nothing was sent`);
           units = needed;
           continue;
         }
-        const proof = proves ? await handle.signMessage!(creditProofMessage(packId!, forwarded)) : null;
-        const message = await sealInner(machine.hpkePublicKey, inner({ "x-credit-token": credit.token, ...(proof !== null ? { "x-credit-proof": proof } : {}) }));
+        // Until the request is sent, any failure (signing the proof, sealing, the leak counter's
+        // file) gives the units back: nothing reached the gateway (docs/load.md).
+        const notSent = async (error: unknown): Promise<never> => {
+          await credits.giveBack(credit.token, units);
+          throw error;
+        };
+        const proof = proves ? await handle.signMessage!(creditProofMessage(packId!, forwarded)).catch(notSent) : null;
+        const message = await sealInner(machine.hpkePublicKey, inner({ "x-credit-token": credit.token, ...(proof !== null ? { "x-credit-proof": proof } : {}) })).catch(notSent);
         // Cannot happen with the checks above (body ≤ 12 MB, headers bounded); never send what the gateway would refuse.
         if (message.sealed.message.length > AI_SEALED_MAX_BYTES || aiSizeUnits(message.sealed.message.length) !== units) {
           await credits.giveBack(credit.token, units);
           if (message.sealed.message.length > AI_SEALED_MAX_BYTES) throw new BridgeError(413, "request-too-large", `the sealed request is larger than ${AI_SEALED_MAX_BYTES} bytes; nothing was sent`);
           throw new BridgeError(500, "size-mismatch", "the sealed request's size differs from the one priced; nothing was sent");
         }
-        await deps.leaks.recordEncrypted(machine, message.plaintext.length);
+        await deps.leaks.recordEncrypted(machine, message.plaintext.length).catch(notSent);
         let response: Response;
         try {
           response = await deps.fetch(`${deps.gatewayUrl}${SEALED_PATH}`, {
             method: "POST",
             headers: { "content-type": "application/octet-stream" },
             body: message.sealed.message,
+            ...(signal ? { signal } : {}),
           });
         } catch {
+          // not sent, or cut before the answer (the client hung up): the gateway serves nothing it
+          // cannot deliver and keeps the unit (the kit's caller-gone rule); it comes back here too
           await credits.giveBack(credit.token, units);
           throw new BridgeError(502, "gateway-unreachable", "the gateway did not answer; no other provider is tried");
         }
@@ -532,6 +546,7 @@ export function createGatewayClient(deps: GatewayDeps): GatewayClient {
     request: { v: 1; method: "POST"; path: string; headers: Record<string, string>; body: unknown },
     forwarded: unknown,
     checkCap: (bytes: number) => { units: number; price: bigint },
+    signal?: AbortSignal,
   ): Promise<Completion> {
     const message = await sealInner(machine.hpkePublicKey, request);
     if (message.sealed.message.length > AI_SEALED_MAX_BYTES) throw new BridgeError(413, "request-too-large", `the sealed request is larger than ${AI_SEALED_MAX_BYTES} bytes; nothing was sent`);
@@ -541,7 +556,7 @@ export function createGatewayClient(deps: GatewayDeps): GatewayClient {
     try {
       paid = await handle.payer.fetchPaying(
         `${deps.gatewayUrl}${SEALED_PATH}`,
-        { method: "POST", headers: { "content-type": "application/octet-stream" }, body: message.sealed.message as Uint8Array<ArrayBuffer> },
+        { method: "POST", headers: { "content-type": "application/octet-stream" }, body: message.sealed.message as Uint8Array<ArrayBuffer>, ...(signal ? { signal } : {}) },
         { role: "inference", agentId: machine.agentId, payee: machine.address, exactAmount: price, exactAmountSource: `of this request's size (${formatMegabytes(message.sealed.message.length)})` },
       );
     } catch (error) {

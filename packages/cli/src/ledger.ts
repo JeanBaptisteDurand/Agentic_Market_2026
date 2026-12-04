@@ -84,13 +84,22 @@ export function createLeakCounter(path: string, now: () => number = () => Date.n
     if (!parsed.success) throw new Error(`${path} is damaged: remove it to start the count again`);
     return parsed.data;
   };
-  const update = (change: (totals: LeakTotals) => void) =>
-    withFileLock(lockPath, async () => {
-      const totals = await read();
-      change(totals);
-      totals.updatedAt = isoNow(now);
-      await writeAtomic(path, `${JSON.stringify(totals, null, 2)}\n`);
-    });
+  // One update at a time in this process, in order, then the file lock (shared with the other
+  // processes): many calls at once no longer race for the lock, where some waited past its
+  // 10 s timeout and failed their request (docs/load.md: 20 large calls through the bridge).
+  let queue: Promise<unknown> = Promise.resolve();
+  const update = (change: (totals: LeakTotals) => void): Promise<void> => {
+    const run = queue.then(() =>
+      withFileLock(lockPath, async () => {
+        const totals = await read();
+        change(totals);
+        totals.updatedAt = isoNow(now);
+        await writeAtomic(path, `${JSON.stringify(totals, null, 2)}\n`);
+      }),
+    );
+    queue = run.catch(() => undefined);
+    return run;
+  };
   return {
     read,
     recordEncrypted(machine, bytes) {
