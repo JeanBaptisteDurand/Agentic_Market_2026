@@ -73,6 +73,26 @@ with a new quote): 5 × 3 = 15 HBAR. The `machines` topic messages are ≈ 0.002
 of 30 HBAR covers one machine deployed again (25 + 3). Total: 125 + 15 + 30 = **170 HBAR**, the
 line preflight checks (ESTIMATED; `ops/src/preflight.ts`, `OPERATOR_MIN_HBAR`).
 
+**Faster: every account from one portal account.** Create only the platform account at the portal
+(ECDSA, with an EVM alias), fund it with ≈ 650 HBAR (its own ≈ 300 and the others' ≈ 324 with
+fees; the dry run prints the exact need and the platform's balance), and put `PLATFORM_ACCOUNT_ID` and `PLATFORM_PRIVATE_KEY` in `.env`
+(mode 0600). `create-accounts.ts` creates, paid by it, every account of the table whose settings
+are empty (a fresh ECDSA key each, with its EVM alias, the table's HBAR + 1), the machine
+verifier's key (`VERIFIER_KEY`, no account) and the demo owner (public id in `API_DEMO_OWNER`, its
+key in `demo-owner.key` next to `.env`, mode 0600, git-ignored: copy it to the demo workstation
+for step 12, then delete it). A value already set is never replaced; each key is written before
+its account is created and each id right after, so a run stopped halfway loses nothing: run it
+again (a key without its id is looked up by its EVM address, recorded if the account exists,
+created otherwise). It prints ids, EVM addresses, HBAR and HashScan links only, never a key. The
+demo owner gets 10 automatic association slots (Circle USDC from the faucet, SaucerSwap USDC,
+WHBAR at its first swap); the other accounts get Circle USDC from `associate-usdc.ts` below. Then
+fund with Circle USDC (Circle faucet) the faucet, the demo runner and the demo owner.
+
+```sh
+node ops/scripts/create-accounts.ts --dotenv .env --dry-run   # the plan, the total HBAR, the platform's balance check
+node ops/scripts/create-accounts.ts --dotenv .env             # optional: --hbar operator=200,faucet=60
+```
+
 ```sh
 node ops/scripts/addresses.ts --dotenv .env           # the EVM address of each key (public), for the steps below
 node ops/scripts/associate-usdc.ts --dotenv .env --dry-run
