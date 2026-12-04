@@ -101,4 +101,24 @@ describe("the agent page (the panel for a judge without Claude Code)", () => {
     expect(screen.getByText(/This page needs the owner's account/)).toBeTruthy();
     expect(links(document.body).every((h) => !h.includes("@"))).toBe(true);
   });
+  it("names the rules' tokens by the sdk's table: an unknown token keeps its id and its caps stay in base units", () => {
+    // 0.0.7777777 = 0x76adf1; 0.0.15058 (WHBAR) = 0x3ad2.
+    const odd = "0x000000000000000000000000000000000076adf1";
+    const whbar = "0x0000000000000000000000000000000000003ad2";
+    const rules = {
+      ...demoAgent.rules!,
+      tokens: [
+        ...demoAgent.rules!.tokens,
+        { token: odd, dailyCap: 1500000, maxPerOp: 500000, softLimit: 250000 },
+        { token: whbar, dailyCap: 250000000, maxPerOp: 100000000 },
+      ],
+      swapRoutes: [{ venue: "V1" as const, path: `0x${"0000000000000000000000000000000000001549"}${odd.slice(2)}`, minRate: 0 }],
+    };
+    const { container } = render(<AgentView detail={AgentDetailSchema.parse({ ...demoAgent, rules })} />);
+    const text = container.textContent ?? "";
+    expect(text).toContain("0.0.7777777: at most 1500000 base units a day, 500000 base units per operation; above 250000 base units, only once the owner approves that exact spend");
+    expect(text).toContain("WHBAR: at most 2.50 a day, 1.00 per operation");
+    expect(text).toContain("May swap only: USDC (SaucerSwap test) → 0.0.7777777 on SaucerSwap V1.");
+    expect(text).not.toContain("0.0.7777777: at most 1.50");
+  });
 });

@@ -29,6 +29,10 @@ import {
   formatUsdc,
   formatUnits,
   fromLongZeroAddress,
+  knownToken,
+  tokenAmountText,
+  tokenAmountTextInRow,
+  tokenUnit,
   hashscanTopicUrl,
   hashscanTransactionUrl,
   HEDERA_TESTNET_EXTERNAL,
@@ -45,7 +49,6 @@ import {
   toLongZeroAddress,
   truncateCodePoints,
   VAULT_REQUEST_TTL_SECONDS,
-  WHBAR_TOKEN_ID,
   verifyBirthCertificate,
   type AgentsJsonAgent,
   type Deployments,
@@ -251,7 +254,9 @@ export function journalRow(entry: { sequence: number; at: string; message: Journ
     case "decision":
       return {
         ...base,
-        decision: clip(m.text ?? `${m.decision}${m.amount ? ` ${formatUsdc(BigInt(m.amount))} USDC` : ""}`, 60),
+        // The amount with its token (sdk `tokenAmountTextInRow`): a token the product does not know
+        // keeps its id, written before the amount so the 60-character cut never reaches it.
+        decision: clip(m.text ?? `${m.decision}${m.amount ? ` ${tokenAmountTextInRow(BigInt(m.amount), m.tokenId)}` : ""}`, 60),
         reason: shown(m.reason),
         aiModel: m.aiModel === null ? null : aiModelLabel(m.aiModel),
         link: topicLink,
@@ -274,10 +279,25 @@ export function journalRow(entry: { sequence: number; at: string; message: Journ
     case "order-ack":
       return { ...base, decision: clip(`Order ${m.orderType} read`, 60), reason: null, aiModel: null, link: topicLink };
     case "approval-request":
-      return { ...base, decision: clip(`Approve? ${formatUsdc(BigInt(m.amount))} (request ${m.id})`, 60), reason: null, aiModel: null, link: topicLink };
+      return { ...base, decision: clip(`Approve? ${tokenAmountTextInRow(BigInt(m.amount), m.tokenId)} (request ${m.id})`, 60), reason: null, aiModel: null, link: topicLink };
     case "error":
       return { ...base, decision: "The last turn failed", reason: shown(m.reason), aiModel: null, link: topicLink };
   }
+}
+
+/**
+ * An agent row whose token symbols are named by the sdk's rule (`tokenUnit`). The indexer's symbols
+ * are whatever its API sent (an anagram such as `UCSD`, or even `USDC` from an indexer at another
+ * address): a token the product does not know keeps its id (`UCSD (0.0.7777777)`). A label longer
+ * than the row's 24 characters is the id alone, never a symbol alone.
+ */
+export function namedTokens(row: FleetAgent): FleetAgent {
+  if (row.budget === null) return row;
+  const symbol = (tokenId: string, said: string): string => {
+    const unit = tokenUnit(tokenId, said);
+    return [...unit].length <= 24 ? unit : tokenId;
+  };
+  return { ...row, budget: { ...row.budget, tokens: row.budget.tokens.map((t) => ({ ...t, symbol: symbol(t.tokenId, t.symbol) })) } };
 }
 
 // ---------------------------------------------------------------- the tools
@@ -746,7 +766,7 @@ export function createFleetTools(deps: FleetDeps) {
       try {
         const fleet = FleetResponseSchema.safeParse(await deps.indexerFleet(owner));
         const row = fleet.success ? fleet.data.agents.find((a) => a.name === agent.id) : undefined;
-        if (row) return { ok: true, agent: row };
+        if (row) return { ok: true, agent: namedTokens(row) };
       } catch {
         // fall back on the chain
       }
@@ -784,7 +804,7 @@ export function createFleetTools(deps: FleetDeps) {
       aiSpent = topUp.spent;
       aiCap = topUp.cap;
       budget = {
-        tokens: [{ tokenId: SAUCER.tokenId, symbol: "USDC", spentToday: money(trading.spent), dailyCap: money(trading.dailyCap), maxPerOperation: money(trading.maxPerOp), allowanceLeft: left === null ? null : money(left) }],
+        tokens: [{ tokenId: SAUCER.tokenId, symbol: tokenUnit(SAUCER.tokenId, null), spentToday: money(trading.spent), dailyCap: money(trading.dailyCap), maxPerOperation: money(trading.maxPerOp), allowanceLeft: left === null ? null : money(left) }],
         aiSpentToday: money(topUp.spent),
         topUpDailyCap: money(topUp.cap),
         hbarBalance: formatHbar(balance?.hbarTinybars ?? 0n, { minFractionDigits: 2 }),
@@ -1139,8 +1159,18 @@ export function createFleetTools(deps: FleetDeps) {
     if (Math.floor(deps.now() / 1000) > request.requestedAt + VAULT_REQUEST_TTL_SECONDS) {
       return fail("invalid-input", `Request ${input.id} is more than 1 hour old: the agent must ask again.`);
     }
-    const amount = formatUsdc(request.amount);
-    let what = `one spend of ${amount} USDC`;
+    // The request's own token (`requestOf(id).token`), named by the sdk's rule: a token the product
+    // does not know is shown in base units with its id, never as USDC.
+    let tokenId: string;
+    try {
+      tokenId = fromLongZeroAddress(request.token) ?? request.token;
+    } catch {
+      tokenId = request.token;
+    }
+    const known = knownToken(tokenId);
+    const amount = known === null ? request.amount.toString() : formatUnits(request.amount, known.decimals);
+    const asked = tokenAmountText(request.amount, tokenId);
+    let what = `one spend of ${asked}`;
     if (request.action === VAULT_ACTION.swap) {
       // The owner sees the exact terms the approval binds (VAULT-2): the route and the minimum output.
       let terms: Awaited<ReturnType<FleetReads["swapRequest"]>>;
@@ -1153,18 +1183,18 @@ export function createFleetTools(deps: FleetDeps) {
       if (swapTermsHash(terms) !== request.terms.toLowerCase()) {
         return fail("invalid-input", `The route and minimum output read for request ${input.id} are not the ones the vault holds: nothing was approved.`);
       }
-      what = `one swap of ${amount} USDC: ${describeSwap(terms)}`;
+      what = `one swap of ${asked}: ${describeSwap(terms)}`;
     }
     const refusal = await confirmSpend(deps, {
       message: `Approve request ${input.id} of ${agent.id}: ${what}, valid for 30 minutes. The vault and the allowances still cap it. Hedera testnet.`,
-      requiredField: { kind: "type-exact", name: "amount", title: `Type the amount to approve (${amount})`, mustEqual: amount },
+      requiredField: { kind: "type-exact", name: "amount", title: `Type the amount to approve (${amount}${known === null ? " base units" : ""})`, mustEqual: amount },
     });
     if (refusal !== null) return refusal;
     const chain = deps.openOwnerChain(wallet);
     try {
       const call = await chain.callContract(agent.vault, encodeFunctionData({ abi: VAULT_OWNER_ABI, functionName: "approve", args: [BigInt(input.id)] }), GAS.approve);
       if (call.status !== "success") return fail("chain-error", `approve(${input.id}) was refused (${call.revertReason ?? "reverted"}): ${txLink(call.txId)}.`);
-      return { ok: true, agent: agent.id, id: input.id, vault: txLink(call.txId), message: `Approved ${amount} USDC for 30 minutes` };
+      return { ok: true, agent: agent.id, id: input.id, vault: txLink(call.txId), message: `Approved ${asked} for 30 minutes` };
     } catch (e) {
       return failFrom(e, "The approval failed");
     } finally {
@@ -1211,13 +1241,7 @@ export function swapTermsHash(terms: { venue: number; path: Hex; amountOutMin: b
   return keccak256(encodeAbiParameters([{ type: "uint8" }, { type: "bytes" }, { type: "uint256" }], [terms.venue, terms.path, terms.amountOutMin])).toLowerCase();
 }
 
-const SWAP_TOKENS: Record<string, { name: string; decimals: number }> = {
-  [HEDERA_TESTNET_EXTERNAL.saucerUsdc.tokenId]: { name: "USDC (SaucerSwap)", decimals: 6 },
-  [HEDERA_TESTNET_EXTERNAL.usdc.tokenId]: { name: "USDC", decimals: 6 },
-  [WHBAR_TOKEN_ID]: { name: "WHBAR", decimals: 8 },
-};
-
-/** A large swap's terms in words: its tokens, venue, pool fees and minimum output. */
+/** A large swap's terms in words: its tokens (the sdk's labels; any other token by its id), venue, pool fees and minimum output. */
 export function describeSwap(terms: { venue: number; path: Hex; amountOutMin: bigint }): string {
   const hex = terms.path.slice(2).toLowerCase();
   const v2 = terms.venue === VAULT_VENUE.V2;
@@ -1229,8 +1253,9 @@ export function describeSwap(terms: { venue: number; path: Hex; amountOutMin: bi
     tokens.push(fromLongZeroAddress(address) ?? address);
     if (v2 && i + 46 <= hex.length) fees.push(`${(parseInt(hex.slice(i + 40, i + 46), 16) / 10_000).toFixed(2)} %`);
   }
-  const name = (t: string) => SWAP_TOKENS[t]?.name ?? t;
+  const name = (t: string) => knownToken(t)?.label ?? t;
   const out = tokens[tokens.length - 1] ?? "?";
-  const minimum = SWAP_TOKENS[out] ? `${formatUnits(terms.amountOutMin, SWAP_TOKENS[out].decimals)} ${SWAP_TOKENS[out].name}` : `${terms.amountOutMin} base units of ${out}`;
+  const outToken = knownToken(out);
+  const minimum = outToken !== null ? `${formatUnits(terms.amountOutMin, outToken.decimals)} ${outToken.label}` : `${terms.amountOutMin} base units of ${out}`;
   return `${tokens.map(name).join(" → ")} on SaucerSwap ${v2 ? `V2 (pool fee ${fees.join(", ")})` : "V1"}, at least ${minimum} out`;
 }

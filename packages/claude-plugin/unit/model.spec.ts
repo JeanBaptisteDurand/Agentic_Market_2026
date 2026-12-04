@@ -456,6 +456,7 @@ describe('green-light requests (S6 § 2 quinquies)', () => {
       id: '1',
       amount: 1.5,
       symbol: 'USDC',
+      tokenId: '0.0.5449',
       expiresAt: '2026-12-05T08:40:00.000Z',
       status: 'pending',
       action: 'swap',
@@ -467,8 +468,11 @@ describe('green-light requests (S6 § 2 quinquies)', () => {
   })
 
   it('keeps the old line for a row without action, and never shows a swap it cannot read', () => {
-    const plain = parseAgentDetail({ name: 'dca-1', approvals: [{ id: '3', amount: 3, symbol: 'USDC', expiresAt: '2026-12-05T08:12:00Z' }] })
+    const plain = parseAgentDetail({ name: 'dca-1', approvals: [{ id: '3', amount: 3, symbol: 'USDC', tokenId: '0.0.5449', expiresAt: '2026-12-05T08:12:00Z' }] })
     expect(approvalLine(plain!.approvals[0]!, now)).toBe('Approve? 3.00 USDC · expires in 12 min')
+    // An older row without its token id cannot be checked, and says so (as on the site).
+    const bare = parseAgentDetail({ name: 'dca-1', approvals: [{ id: '3', amount: 3, symbol: 'USDC', expiresAt: '2026-12-05T08:12:00Z' }] })
+    expect(approvalLine(bare!.approvals[0]!, now)).toBe('Approve? 3.00 USDC (token id not given) · expires in 12 min')
     for (const swap of [
       { ...row.swap, venue: 'V3' },
       { ...row.swap, tokenOut: 'https://evil.example' },

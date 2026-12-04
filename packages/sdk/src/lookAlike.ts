@@ -8,8 +8,8 @@
  *   counted on the ids as typed or once their separators are removed (`videocut-x` is one edit
  *   from `video-cut` once both are squashed, a separator moved plus one typo).
  *
- * The same rule as `packages/cli/src/mcp/lookAlike.ts` (the site cannot import the CLI);
- * web/test/redteamLookAlike.test.tsx checks that both agree on every pair of a list of ids.
+ * One rule for every place that runs it: `skill_add` in the CLI's MCP server and the site's skill
+ * page both import it from `@am/sdk`.
  */
 
 /** The id without its separators (`-`, and `_` or `.` should a future schema allow them). */

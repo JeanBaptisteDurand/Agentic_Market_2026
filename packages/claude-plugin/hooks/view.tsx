@@ -53,6 +53,7 @@ import {
   groupAgents,
   hashscan,
   headerLine,
+  isKnownToken,
   isMachineTemplate,
   launchLine,
   machinePage,
@@ -485,7 +486,8 @@ function detailBody($: EngineInterface, d: Draw, agent: FleetAgent, view: Detail
       <Box flexDirection="column">
         <Text weight="bold">Allowances left (the network caps them)</Text>
         {tokens.map(token =>
-          linked(d, `  ${allowanceText(token)} · ${token.tokenId}`, hashscan.token(token.tokenId) ?? ''),
+          // A token the product does not know already starts with its id.
+          linked(d, `  ${allowanceText(token)}${isKnownToken(token.tokenId) ? ` · ${token.tokenId}` : ''}`, hashscan.token(token.tokenId) ?? ''),
         )}
       </Box>,
     )

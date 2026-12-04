@@ -18,6 +18,7 @@ export type AgentState = 'starting' | 'running' | 'paused' | 'stopped' | 'error'
 export type FleetTokenBudget = {
   /** The HTS token, `0.0.x` (SaucerSwap USDC `0.0.5449`, Circle USDC `0.0.429274`). */
   tokenId: string
+  /** As the API gave it (may be empty): drawn through `tokenUnit` with `tokenId`. */
   symbol: string
   spentToday: number
   dailyCap: number
@@ -192,7 +193,10 @@ export type AgentApprovalStatus = 'pending' | 'approved' | 'executed' | 'expired
 export type AgentApproval = {
   id: string
   amount: number
+  /** As the API gave it (may be empty): drawn through `tokenUnit` with `tokenId`. */
   symbol: string
+  /** The HTS token of the amount (optional in the API: older rows lack it). */
+  tokenId?: string
   expiresAt: string
   /** Absent in older rows: read as pending until `expiresAt`. */
   status?: AgentApprovalStatus

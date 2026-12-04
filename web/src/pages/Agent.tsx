@@ -4,20 +4,29 @@
  * journal with its filtered reasons, the refusals, the vault's rules and their hash, the verified
  * host. Refreshed every 15 s, like the panel.
  */
-import { EntityIdSchema, filterReason, fromLongZeroAddress, hashscanAccountUrl, type AgentDetail, type ApprovalRow, type SwapVenue, type VaultRules } from "@am/sdk";
+import { EntityIdSchema, HEDERA_TESTNET_EXTERNAL, filterReason, knownToken, fromLongZeroAddress, hashscanAccountUrl, type AgentDetail, type ApprovalRow, type SwapVenue, type VaultRules } from "@am/sdk";
 import { Badge, Facts, Freshness, Gate, Hash, HashscanLink, Id, Meter, Notice, PageTitle, Section, StateBadge, Unavailable, When } from "../components/ui.tsx";
 import { useApi, usePolled } from "../hooks.ts";
 import { ratio, utc } from "../lib/format.ts";
 import { tokenUnit } from "../lib/tokens.ts";
 import { Link } from "../router.tsx";
 
-const TOKEN_NAMES: Record<string, string> = {
-  "0.0.5449": "USDC (SaucerSwap test, for swaps)",
-  "0.0.429274": "USDC (Circle, for AI decisions and payments)",
-  "0.0.15058": "WHBAR",
+/**
+ * The page's longer wording of the product's two USDCs. Which tokens are known, and their symbols
+ * and decimals, is the sdk's table (`knownToken`): this wording is used only for a token it knows.
+ */
+const TOKEN_WORDING: Record<string, { long: string; short: string }> = {
+  [HEDERA_TESTNET_EXTERNAL.saucerUsdc.tokenId]: { long: "USDC (SaucerSwap test, for swaps)", short: "USDC (SaucerSwap test)" },
+  [HEDERA_TESTNET_EXTERNAL.usdc.tokenId]: { long: "USDC (Circle, for AI decisions and payments)", short: "USDC (Circle)" },
 };
 
-const tokenName = (tokenId: string, symbol: string): string => TOKEN_NAMES[tokenId] ?? tokenUnit(tokenId, symbol);
+/** A known token's name on this page; null for a token the product does not know. */
+function knownName(tokenId: string, form: "long" | "short"): string | null {
+  const known = knownToken(tokenId);
+  return known === null ? null : (TOKEN_WORDING[tokenId]?.[form] ?? known.label);
+}
+
+const tokenName = (tokenId: string, symbol: string): string => knownName(tokenId, "long") ?? tokenUnit(tokenId, symbol);
 
 export function AgentPage({ name, owner }: { name: string; owner: string | null }) {
   const api = useApi();
@@ -341,7 +350,7 @@ export function pathWords(venue: SwapVenue, path: string): string {
   }
   const names = tokens.map((t) => {
     const id = fromLongZeroAddress(t) ?? t;
-    return TOKEN_SHORT_NAMES[id] ?? id;
+    return knownName(id, "short") ?? id;
   });
   const where = venue === "V2" ? `SaucerSwap V2 (pool fee ${fees.join(", ")})` : "SaucerSwap V1";
   return `${names.join(" → ")} on ${where}`;
@@ -412,7 +421,14 @@ function AgentNames({ names, owner }: { names: readonly string[]; owner: string 
   );
 }
 
-const TOKEN_SHORT_NAMES: Record<string, string> = { "0.0.5449": "USDC (SaucerSwap test)", "0.0.429274": "USDC (Circle)", "0.0.15058": "WHBAR" };
+/**
+ * A cap of the vault's rules: scaled by the decimals of a token the product knows; any other stays in
+ * base units (its decimals are its creator's choice), as the sdk's `tokenAmountText` does.
+ */
+function capText(value: number, tokenId: string): string {
+  const known = knownToken(tokenId);
+  return known === null ? `${value} base units` : units(value, known.decimals);
+}
 
 function RulesView({ rules }: { rules: VaultRules }) {
   return (
@@ -422,8 +438,8 @@ function RulesView({ rules }: { rules: VaultRules }) {
           const id = fromLongZeroAddress(t.token) ?? t.token;
           return (
             <li key={t.token} className="tabular">
-              <span className="font-semibold">{TOKEN_NAMES[id] ?? id}</span>: at most {units(t.dailyCap, id === "0.0.15058" ? 8 : 6)} a day, {units(t.maxPerOp, id === "0.0.15058" ? 8 : 6)} per operation
-              {t.softLimit ? <>; above {units(t.softLimit, id === "0.0.15058" ? 8 : 6)}, only once the owner approves that exact spend</> : null}
+              <span className="font-semibold">{knownName(id, "long") ?? id}</span>: at most {capText(t.dailyCap, id)} a day, {capText(t.maxPerOp, id)} per operation
+              {t.softLimit ? <>; above {capText(t.softLimit, id)}, only once the owner approves that exact spend</> : null}
             </li>
           );
         })}
