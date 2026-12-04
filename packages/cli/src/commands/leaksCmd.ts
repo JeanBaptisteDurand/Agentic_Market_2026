@@ -9,7 +9,7 @@ import { contactBridge } from "../bridge/client.ts";
 import { configPath, type ResolvedConfig } from "../config.ts";
 import { createLeakCounter, formatBytes } from "../ledger.ts";
 import { writeAtomic } from "../secureFile.ts";
-import { readBridgeToken } from "../wallets.ts";
+import { BridgeTokenFileError, readBridgeToken } from "../wallets.ts";
 
 /** The detail page, written by `leaks` from the running bridge (a browser cannot send the local token). */
 export const LEAKS_PAGE_FILE = "leaks.html";
@@ -30,8 +30,10 @@ export async function showLeaks(config: ResolvedConfig, deps: { fetch: typeof gl
         }
       }
     }
-  } catch {
+  } catch (error) {
     page = null;
+    // the token file is refused (a link, readable by others): say why, the counts below still print
+    if (error instanceof BridgeTokenFileError) deps.log(error.message);
   }
   deps.log(`Sent in clear to unverified machines: ${formatBytes(totals.sentInClearToUnverifiedBytes)}`);
   deps.log(`Encrypted (HPKE) to machines verified on Hedera: ${formatBytes(totals.sentEncryptedToVerifiedBytes)} in ${totals.requests} requests, since ${totals.since}`);

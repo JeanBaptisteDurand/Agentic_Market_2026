@@ -38,8 +38,8 @@ afterEach(() => {
 /** One sealed POST as it left the bridge: its bytes and whether it carried a payment. */
 type Sent = { bytes: Uint8Array; paid: boolean };
 
-/** What the line does to one sealed POST: pass it, drop it before or after the gateway, or break its answer's body. */
-type Fate = "pass" | "drop-before" | "drop-after" | "break-body" | Response;
+/** What the line does to one sealed POST: pass it, drop it before or after the gateway, or break its answer's body; or a handler of its own (`forward` reaches the gateway). */
+type Fate = "pass" | "drop-before" | "drop-after" | "break-body" | Response | ((request: Request, forward: (request: Request) => Promise<Response>) => Promise<Response>);
 
 /** Hands a request to the gateway; the test decides what happens to the n-th sealed POST (0-based). */
 type Transport = (sealedIndex: number, sent: Sent) => Fate;
@@ -129,7 +129,8 @@ async function world(transport: Transport = () => "pass", options: { answerCache
   );
   machines.push(machine);
   const model = provider();
-  const front = installGateway({ machine, guard: new ProviderGuard({ verifier: model, retryMs: 0 }), credits: new CreditBook({ machine: keys.address, signer: keys.account }), costs: new CostMeter(), log, upstream: { baseURL: "https://api.redpill.ai/v1", apiKey: "rp-test-key-not-real" } });
+  const book = new CreditBook({ machine: keys.address, signer: keys.account });
+  const front = installGateway({ machine, guard: new ProviderGuard({ verifier: model, retryMs: 0 }), credits: book, costs: new CostMeter(), log, upstream: { baseURL: "https://api.redpill.ai/v1", apiKey: "rp-test-key-not-real" } });
   await machine.start();
   const gateway = machine;
 
@@ -153,6 +154,7 @@ async function world(transport: Transport = () => "pass", options: { answerCache
     sealed.push(sent);
     const fate = transport(sealed.length - 1, sent);
     if (fate instanceof Response) return fate;
+    if (typeof fate === "function") return fate(request, async (r) => front.fetch(r));
     if (fate === "drop-before") throw new TypeError("fetch failed: connect ECONNRESET");
     const answer = await front.fetch(request);
     // a client that hung up gets a network error, as a real fetch gives it
@@ -187,7 +189,13 @@ async function world(transport: Transport = () => "pass", options: { answerCache
     return text === null ? [] : (JSON.parse(text) as { credits: Array<{ remaining: number }> }).credits.map((c) => c.remaining);
   };
   const ask = (bytes: number, signal?: AbortSignal) => client.complete("/v1/messages", { model: FLASH, max_tokens: 64, messages: [{ role: "user", content: "x".repeat(bytes) }] }, {}, signal);
-  return { client, model, facilitator, sealed, sign, guard, packs, ask };
+  /** What the gateway's book says each local pack has left (null: a pack it does not know). */
+  const gatewayPacks = async (): Promise<Array<number | null>> => {
+    const text = await readFile(configPath(configDir, "credits"), "utf8").catch(() => null);
+    const tokens = text === null ? [] : (JSON.parse(text) as { credits: Array<{ token: string }> }).credits.map((c) => c.token);
+    return tokens.map((token) => book.remaining((JSON.parse(Buffer.from(token.slice(0, token.lastIndexOf(".")), "base64url").toString("utf8")) as { id: string }).id));
+  };
+  return { client, model, facilitator, sealed, sign, guard, packs, gatewayPacks, ask, machine: gateway };
 }
 
 const same = (a: Uint8Array, b: Uint8Array) => Buffer.from(a).equals(Buffer.from(b));
@@ -370,4 +378,86 @@ describe("a call paid alone in x402 (larger than a pack), its line broken", () =
     expect(w.model.calls).toBe(0);
     expect(await w.guard.spentToday()).toBe(165_000n);
   }, 120_000);
+});
+
+/**
+ * Security review 2, goal 2, "What remains": the bridge gave a pack's units back on a resend refused
+ * as `409` or busy, while the first copy could still be charged, so the local count of the pack ran
+ * ahead of the gateway's and a later call dropped the pack with its last units. Now a `409` (another
+ * copy waits for the call: it settles) keeps the units spent, as the gateway does; a busy resend
+ * (nothing known) keeps them counted, and the gateway's next refusal of the pack ("has N units left")
+ * sets the local count to the gateway's instead of dropping the pack. On the code before the fix the
+ * first test left the local pack one unit above the gateway's, and the second dropped a pack that
+ * still had 2 units.
+ */
+describe("the bridge's credit pack stays in step with the gateway after a resend refused", () => {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  // the kit's busy answer, as it refuses a copy before reading its body
+  const busy = () => Response.json({ error: "this machine is busy: try again shortly" }, { status: 503, headers: { "retry-after": "5" } });
+
+  it("a resend refused 409 (another copy of the bytes waits for the call, which then settles): its units stay spent here too", async () => {
+    const copies: Array<Promise<Response>> = [];
+    let gateway: Machine | null = null;
+    let model: ReturnType<typeof provider> | null = null;
+    const w = await world((n) =>
+      n === 0
+        ? async (request, forward) => {
+            const bytes = new Uint8Array(await request.arrayBuffer());
+            const post = (signal?: AbortSignal) => new Request(request.url, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: bytes, ...(signal ? { signal } : {}) });
+            // the first copy reaches the gateway; the line breaks while it is being served
+            const line = new AbortController();
+            copies.push(forward(post(line.signal)));
+            while (model!.calls < 1) await sleep(5);
+            // a third party with a copy of these bytes waits for the answer (it cannot open it)
+            copies.push(forward(post()));
+            while (gateway!.retriesWaiting < 1) await sleep(5);
+            line.abort();
+            throw new TypeError("fetch failed: socket hang up");
+          }
+        : "pass",
+    );
+    gateway = w.machine;
+    model = w.model;
+    w.model.held = [];
+    const error = await refusal(w.ask(1000));
+    expect(error.code).toBe("answer-lost");
+    expect(error.message).toMatch(/still serving this very request.*units stay spent/);
+    // the resend was the second sealed POST the bridge sent, the same bytes, unpaid
+    expect(w.sealed).toHaveLength(2);
+    expect(same(w.sealed[0]!.bytes, w.sealed[1]!.bytes)).toBe(true);
+    w.model.release();
+    await Promise.all(copies);
+    // the gateway charged the call once (its waiting copy was the caller): 9 units left there and here
+    expect(await w.gatewayPacks()).toEqual([9]);
+    expect(await w.packs()).toEqual([9]);
+    expect(w.facilitator.settled).toHaveLength(1);
+    const next = await w.ask(1000);
+    expect(next.status).toBe(200);
+    expect(await w.packs()).toEqual([8]);
+    expect(w.sign).toHaveBeenCalledTimes(1);
+  }, 60_000);
+
+  it("a resend refused busy: the units stay counted, and the gateway's refusal later sets the pack to its count, whose last units still serve a smaller call", async () => {
+    const w = await world((n) => (n === 0 ? "drop-after" : n === 1 ? busy() : "pass"));
+    // charged at the gateway, its answer lost, the resend refused busy: nothing known, counted as left
+    const error = await refusal(w.ask(1000));
+    expect(error.code).toBe("gateway-busy");
+    expect(w.facilitator.settled).toHaveLength(1);
+    expect(await w.packs()).toEqual([10]);
+    // seven one-unit calls: 3 left here, 2 at the gateway
+    for (let i = 0; i < 7; i++) expect((await w.ask(1000)).status).toBe(200);
+    expect(await w.packs()).toEqual([3]);
+    expect(await w.gatewayPacks()).toEqual([2]);
+    // a three-unit call: the gateway says the pack has 2 units left; the pack is kept at 2, a new one is bought for this call
+    const large = await w.ask(2_500_000);
+    expect(large.status).toBe(200);
+    expect((await w.packs()).sort((a, b) => a - b)).toEqual([2, 7]);
+    expect((await w.gatewayPacks()).sort()).toEqual([2, 7]);
+    expect(w.sign).toHaveBeenCalledTimes(2);
+    // a two-unit call spends the old pack's last units (the smallest pack that fits), at the gateway too
+    const small = await w.ask(1_500_000);
+    expect(small.status).toBe(200);
+    expect(await w.packs()).toEqual([7]);
+    expect(w.sign).toHaveBeenCalledTimes(2);
+  }, 60_000);
 });

@@ -60,7 +60,7 @@ import type { AiDecider, AiDecisionResult } from "./ai.ts";
 import { agentIdFromLogs, agentUri, buildAgentCard, encodeRegister, REGISTER_GAS } from "./erc8004.ts";
 import { executeAction, NotAllowedError, UNFILLABLE_MIN_OUT, type ExecutionResult } from "./executor.ts";
 import { createAgentWriters, storedReason, storedText, type AgentWriters } from "./journal.ts";
-import { LAUNCH_AUTH_MAX_VALIDITY_SECONDS, launchAuthMessage, launchMessageId, ownerIsAccount, verifyOwnerSignature, type OwnerAccountKey } from "./launchAuth.ts";
+import { ecdsaHighS, LAUNCH_AUTH_MAX_VALIDITY_SECONDS, launchAuthMessage, launchMessageId, ownerIsAccount, verifyOwnerSignature, type OwnerAccountKey } from "./launchAuth.ts";
 
 export type FleetHostDeployments = {
   enclaveRegistry: Address;
@@ -499,6 +499,9 @@ export function createFleetHost(options: FleetHostOptions) {
     const refusal = (key: OwnerAccountKey | null): HostError | null => {
       if (key === null) return new HostError("unauthorized", `the owner account ${req.ownerAccount} does not exist on Hedera`, 401);
       if (key.keyType === "other") return new HostError("unauthorized", `the owner account ${req.ownerAccount} has a key list or a threshold key: launches are signed by a single ECDSA or ED25519 key`, 401);
+      if (key.keyType === "ecdsa" && ecdsaHighS(auth.signature as Hex)) {
+        return new HostError("unauthorized", "this launch's ECDSA signature has a high s (a malleable form): it is refused; sign again with an up-to-date client (it signs with a low s)", 401);
+      }
       if (!verifyOwnerSignature(key, message, auth.signature as Hex)) {
         return new HostError("unauthorized", `this launch is not signed by the key of ${req.ownerAccount} (as the mirror node shows it)`, 401);
       }

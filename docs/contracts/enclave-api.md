@@ -185,15 +185,24 @@ its revenue line), the kit calls the route's `settled(request, { payer, amount, 
 receipt, via })` hook once, if the route has one (a skill's split); `via` is `x402` or `credit`
 (`transaction` is then the x402 settlement that bought the credit); the hook never changes the answer. A call whose work answered under 400 but that
 was not charged (the caller had gone, or the settlement failed) calls the route's
-`unsettled(request, "caller-gone" | "settlement-failed")` hook once instead, if it has one (a skill
-gives back its plan reserve); it never changes the answer either.
+`unsettled(request, "caller-gone" | "settlement-failed" | "too-late")` hook once instead, if it has one
+(a skill gives back its plan reserve); it never changes the answer either. At its deadline a route's
+signal aborts and the route has `ROUTE_ABORT_GRACE_MS` (2 s) to answer for itself; after that the
+kit answers `504` and drops the route's late answer: an answer under 400 that arrives after the
+deadline is never settled, gets no receipt and writes no revenue line; it counts as a billed error
+of the payer (the work was done) and calls the hook with `"too-late"`.
 
 - Outer errors (in the clear, JSON `{ "error": "…" }`), for the envelope only:
   - `400`: cannot open (sealed for another key, altered), malformed inner request, or **a replay**
     (`"this sealed request was already served"`: a message answered once is never served again;
     a charged answer is given again to the very same bytes for a few minutes, above);
   - `409`: the same sealed bytes are being served now and one copy already waits for that answer
-    (`"this sealed request is being served: retry shortly"`, `Retry-After: 5`);
+    (`"this sealed request is being served: retry shortly"`, `Retry-After: 5`). The bridge counts a
+    credit pack's units as spent after a `409` on its resend (the waiting copy makes the first call
+    settle), and as still left after a busy resend; the next `402` that says how many units a pack
+    has left sets the local count to the gateway's. If the waiting copy itself hangs up, the call is
+    not charged and the local pack stays one call's units under the gateway's count until the pack
+    expires (docs/security-review-2.md, goal 2);
   - `402`: payment required, the x402 v2 requirements in the `PAYMENT-REQUIRED` header and the
     body; the client pays with `PAYMENT-SIGNATURE` (or `X-PAYMENT`) **on the same outer request**
     and retries, with the same sealed bytes or new ones (a 402 does not count as served);

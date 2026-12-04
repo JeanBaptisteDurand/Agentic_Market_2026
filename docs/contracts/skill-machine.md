@@ -75,13 +75,20 @@ only), and the two talk through files only.
 4. Then it kills every other process of the container (`kill(-1)`, one system call), has the
    cleaner empty `/tmp`, `/dev/shm`, `/dev/mqueue` and the System V objects again (`/out` keeps the
    outputs), and writes `/ctl/done-<id>.json` = `{ "v": 1, "id", "mode", "exitCode", "signal",
-   "timedOut", "ms" }`. A clean-up that fails stops the supervisor: no report, the container restarts.
+   "timedOut", "ms" }` (plus `"cancelled": true` for a run the gate stopped, item 6). A clean-up that
+   fails stops the supervisor: no report, the container restarts.
 5. The gate reads that report **in `/ctl` only** (never through a link; a report anywhere else is
    ignored), then the outputs: plain files directly in `/out`, named by the gate config, under their
    size limit, opened without following links. Exit `0` = done, `2` = refused (inner `422`),
    anything else = failed (`500`), no report by the time limit plus 25.1 s = `504`. None of these is
    charged. (The grace covers the supervisor's poll and its two clean-ups of at most 10 s each, so a
    worker that ran out of time gets its own report, not a no-answer, and holds the slot until then.)
+6. When the gate gives up on a call (the kit cut it at its deadline or at its payment's window), it
+   writes `/in/.skill-base/cancel.json` = `{ "v": 1, "id" }`. The supervisor reads it before starting
+   the command and at every poll while it runs, kills the command's process group, cleans up as in
+   item 4 and reports `"cancelled": true`, so the worker slot is free one poll after the cut instead
+   of at the worker's own time limit. A caller that only hangs up does not cancel the run (a retry of
+   the same bytes may wait for its answer).
 
 A request already in `/in` when the supervisor starts (its boot clean-up done) is never run: a
 restarted supervisor does not run a call again. So a call written while the worker container

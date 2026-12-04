@@ -81,7 +81,7 @@ export const videoCutDriver: Driver = {
     await writeJsonFile(worker.inDir, JOB_FILE, job);
 
     // 1. analyze
-    const analyzed = await worker.run("analyze");
+    const analyzed = await worker.run("analyze", signal);
     const analyzeProblem = exitProblem(analyzed, analyzed.ok && analyzed.exitCode === 2 ? await refusalCode(worker.outDir, ANALYSIS_FILE) : null);
     if (analyzeProblem) return analyzeProblem;
     let clips;
@@ -110,7 +110,7 @@ export const videoCutDriver: Driver = {
 
     // 3. render
     await writeJsonFile(worker.inDir, JOB_FILE, { ...job, plan: plan.plan });
-    const rendered = await worker.run("render");
+    const rendered = await worker.run("render", signal);
     const renderProblem = exitProblem(rendered, rendered.ok && rendered.exitCode === 2 ? await refusalCode(worker.outDir, "report.json") : null);
     if (renderProblem) return renderProblem;
     try {

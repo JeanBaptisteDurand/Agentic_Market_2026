@@ -8,7 +8,7 @@ import { spawn } from "node:child_process";
 import { BRAND } from "@am/sdk";
 import type { Env, ResolvedConfig } from "../config.ts";
 import { BRIDGE_PROOF_TIMEOUT_MS, contactBridge } from "../bridge/client.ts";
-import { readBridgeToken } from "../wallets.ts";
+import { BridgeTokenFileError, readBridgeToken } from "../wallets.ts";
 import { claudeEnv } from "./claudeEnv.ts";
 
 export { claudeEnv, type ClaudeOptions } from "./claudeEnv.ts";
@@ -43,7 +43,17 @@ export function spawnInherit(command: string, args: string[], env: Env, signal?:
 }
 
 export async function runClaude(config: ResolvedConfig, args: string[], deps: ClaudeDeps, options: { disableBetas?: boolean } = {}): Promise<number> {
-  const token = await readBridgeToken(config.configDir);
+  let token: string | null;
+  try {
+    token = await readBridgeToken(config.configDir);
+  } catch (error) {
+    // a link, or a token file others can read: refused with the fix (nothing is started)
+    if (error instanceof BridgeTokenFileError) {
+      deps.log(error.message);
+      return 1;
+    }
+    throw error;
+  }
   if (token === null) {
     deps.log(`No local token yet: run "${BRAND.name} init" first.`);
     return 1;

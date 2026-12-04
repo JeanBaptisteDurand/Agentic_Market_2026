@@ -63,6 +63,9 @@ export type InnerResult = {
   billed?: boolean;
 };
 
+/** What the kit's run of a route gives back: the route's result, marked when the kit dropped a late answer. */
+type RunResult = InnerResult & { droppedLate?: true };
+
 /** A prepaid way to pay one call (the gateway's credit token). */
 export type PrepaidUse = {
   payer: PayerIdentity;
@@ -107,12 +110,16 @@ export type SealedRoute = {
   settled?(request: InnerRequest, event: SettledPayment): void | Promise<void>;
   /**
    * Called once for a paid call whose work answered under 400 but that was **not charged**: the
-   * caller had gone, or the settlement failed (a skill gives back what it counted on that payment,
-   * e.g. its plan reserve). Not called for an answer of 400 or more (the route saw it). Never
-   * changes the answer: a throw is logged.
+   * caller had gone, the settlement failed, or the answer came after the call's deadline and was
+   * dropped (`too-late`) (a skill gives back what it counted on that payment, e.g. its plan
+   * reserve). Not called for an answer of 400 or more (the route saw it). Never changes the answer:
+   * a throw is logged.
    */
-  unsettled?(request: InnerRequest, reason: "caller-gone" | "settlement-failed"): void;
+  unsettled?(request: InnerRequest, reason: UnsettledReason): void;
 };
+
+/** Why a paid call whose work answered under 400 was not charged (the `unsettled` hook of a route). */
+export type UnsettledReason = "caller-gone" | "settlement-failed" | "too-late";
 
 /** A payment the facilitator settled for one sealed call (the `settled` hook of a route). */
 export type SettledPayment = {
@@ -255,6 +262,14 @@ export const DEFAULT_SEALED_BODY_PACE: BodyPace = { graceMs: 10_000, minBytesPer
  * answered `504` without any charge: once the window is over, nothing could be settled anyway.
  */
 export const SETTLEMENT_MARGIN_MS = 15_000;
+
+/**
+ * How long a route still has, once its call's deadline has passed and its signal aborted, to answer
+ * for itself (an error it was billed for: the gateway's `billed` flag). After it the kit answers
+ * `504` and drops whatever the route answers later; an answer under 400 after the deadline is never
+ * charged in any case.
+ */
+export const ROUTE_ABORT_GRACE_MS = 2_000;
 
 /**
  * The shortest validity window of a payer's x402 transfer, counted from its signature:
@@ -998,7 +1013,7 @@ export class Machine {
       if (verified) this.#deps.payments.release(verified);
       return answer({ v: 1, status: 429, headers: {}, body: { error: { message: "too many requests in flight for this payer" } }, receipt: null });
     }
-    let result: InnerResult;
+    let result: RunResult;
     try {
       result = await this.#run(route, request, payer, received, verified?.validUntil ?? null);
     } finally {
@@ -1012,6 +1027,9 @@ export class Machine {
         this.#billedErrors.add(payer.evmAddress);
         log.info("sealed.billed.error", { path: request.path, status: result.status });
       }
+      // the route answered under 400 after the deadline and the kit dropped it: the route never saw
+      // that answer refused, so it hears that the call was not charged (review of hard3, finding 1)
+      if (result.droppedLate === true) this.#unsettledHook(route, request, "too-late");
       return answer({ v: 1, status: result.status, headers: result.headers ?? {}, body: result.body, receipt: null });
     }
     // The caller has gone (its client gave up during a long call): nobody would receive the answer,
@@ -1068,24 +1086,51 @@ export class Machine {
    * `SETTLEMENT_MARGIN_MS`), so the work never ends after the point where the payment can still be
    * settled.
    */
-  async #run(route: SealedRoute, request: InnerRequest, payer: PayerIdentity | null, received: number, paidUntil: number | null = null): Promise<InnerResult> {
+  async #run(route: SealedRoute, request: InnerRequest, payer: PayerIdentity | null, received: number, paidUntil: number | null = null): Promise<RunResult> {
     const controller = new AbortController();
     const byLimit = received + (this.config.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS);
     const byWindow = paidUntil === null ? Number.POSITIVE_INFINITY : paidUntil - SETTLEMENT_MARGIN_MS;
     const byPayment = byWindow < byLimit;
     const deadline = Math.min(byLimit, byWindow);
     const timeLeftMs = () => Math.max(0, deadline - this.#now());
-    const timer = setTimeout(() => controller.abort(), timeLeftMs());
-    try {
-      return await route.handle(request, { payer, signal: controller.signal, timeLeftMs });
-    } catch {
-      this.#deps.log.warn("route.failed", { path: request.path, timeout: controller.signal.aborted, byPayment: controller.signal.aborted && byPayment });
-      if (!controller.signal.aborted) return { status: 500, body: { error: { message: "the machine could not serve this request" } } };
-      return byPayment
+    const timedOut = (): InnerResult =>
+      byPayment
         ? { status: 504, body: { error: { message: "the call could not finish before its payment expired on Hedera: nothing was charged" } } }
         : { status: 504, body: { error: { message: "the request took too long" } } };
+    // The route is raced against the deadline (security review 2, goal 6, "What remains"): at the
+    // deadline its signal aborts, and the route has `ROUTE_ABORT_GRACE_MS` to answer for itself (the
+    // gateway's cut upstream call answers `504` with `billed`, first round HP3); a route that ignores
+    // its signal gets the kit's `504` then, and its late result is dropped. An answer under 400 that
+    // comes after the deadline is never charged either: no settlement, no receipt, no revenue line.
+    let graceTimer: ReturnType<typeof setTimeout> | undefined;
+    const cut = new Promise<"cut">((resolve) => {
+      controller.signal.addEventListener("abort", () => (graceTimer = setTimeout(() => resolve("cut"), ROUTE_ABORT_GRACE_MS)), { once: true });
+    });
+    const timer = setTimeout(() => controller.abort(), timeLeftMs());
+    const work = Promise.resolve().then(() => route.handle(request, { payer, signal: controller.signal, timeLeftMs }));
+    try {
+      const outcome = await Promise.race([work.then((result) => ({ result }), (error: unknown) => ({ error })), cut]);
+      if (outcome === "cut") {
+        work.catch(() => {});
+        this.#deps.log.warn("route.late", { path: request.path, byPayment, dropped: true });
+        return timedOut();
+      }
+      if ("error" in outcome) {
+        this.#deps.log.warn("route.failed", { path: request.path, timeout: controller.signal.aborted, byPayment: controller.signal.aborted && byPayment });
+        if (!controller.signal.aborted) return { status: 500, body: { error: { message: "the machine could not serve this request" } } };
+        return timedOut();
+      }
+      if (controller.signal.aborted && outcome.result.status < 400) {
+        // answered after the deadline, as if it had not been cut: dropped, never charged. The work
+        // was done (the gateway's provider was paid), so it is a billed error, as a cut upstream call
+        // (remains 2), and the route hears the call was not charged (`droppedLate`)
+        this.#deps.log.warn("route.late", { path: request.path, byPayment, dropped: true });
+        return { ...timedOut(), billed: true, droppedLate: true };
+      }
+      return outcome.result;
     } finally {
       clearTimeout(timer);
+      clearTimeout(graceTimer);
     }
   }
 
@@ -1107,7 +1152,7 @@ export class Machine {
   }
 
   /** The route's hook for a call that ran but was not charged: once, never fatal. */
-  #unsettledHook(route: SealedRoute, request: InnerRequest, reason: "caller-gone" | "settlement-failed"): void {
+  #unsettledHook(route: SealedRoute, request: InnerRequest, reason: UnsettledReason): void {
     if (!route.unsettled) return;
     try {
       route.unsettled(request, reason);

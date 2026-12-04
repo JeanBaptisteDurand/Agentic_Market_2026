@@ -17,11 +17,13 @@
  * `JSON.stringify` and `console.log` leave it out.
  */
 import { randomBytes } from "node:crypto";
-import { EntityIdSchema, IsoDateTimeSchema, LowercaseAddressSchema, toLongZeroAddress } from "@am/sdk";
+import { constants } from "node:fs";
+import { open } from "node:fs/promises";
+import { BRAND, EntityIdSchema, IsoDateTimeSchema, LowercaseAddressSchema, toLongZeroAddress } from "@am/sdk";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { z } from "zod";
 import { configPath } from "./config.ts";
-import { createExclusive, ensurePrivateDir, readTextIfExists, writeAtomic } from "./secureFile.ts";
+import { createExclusive, ensurePrivateDir, isNotFound, readTextIfExists, writeAtomic } from "./secureFile.ts";
 
 export const WALLET_KINDS = ["init", "owner"] as const;
 export type WalletKind = (typeof WALLET_KINDS)[number];
@@ -238,9 +240,53 @@ export async function ensureBridgeToken(configDir: string): Promise<{ created: b
   return { created };
 }
 
+/**
+ * The `bridge-token` file cannot be trusted as it is (security review 2, goal 5, "What remains": its
+ * mode was set at creation only): a link, a file others can read, or one of another account. The
+ * message says why and how to fix it; nothing of the file is printed.
+ */
+export class BridgeTokenFileError extends Error {
+  override name = "BridgeTokenFileError";
+}
+
+/**
+ * The bridge's local token, or null when there is none yet (or it is not a token). Read only from a
+ * plain file of this account that no one else can read (0600, as `ensureBridgeToken` creates it),
+ * opened without following a link: the bridge (`up`), the launcher (`claude`), `leaks` and the
+ * measurement runner all read it here, so each refuses such a file with `BridgeTokenFileError`. A
+ * file others could read is refused rather than repaired: its token may already be known to them.
+ */
 export async function readBridgeToken(configDir: string): Promise<string | null> {
-  const text = await readTextIfExists(configPath(configDir, "bridgeToken"));
-  if (text === null) return null;
-  const token = text.trim();
-  return /^[0-9a-f]{64}$/.test(token) ? token : null;
+  const path = configPath(configDir, "bridgeToken");
+  const fresh = `delete it, then run "${BRAND.name} init" (or "${BRAND.name} up") to make a new token`;
+  let handle;
+  try {
+    // no link followed (O_NOFOLLOW), and never blocked by a FIFO planted there (O_NONBLOCK)
+    handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  } catch (error) {
+    if (isNotFound(error)) return null;
+    const code = (error as { code?: unknown }).code;
+    if (code === "ELOOP" || code === "EMLINK") throw new BridgeTokenFileError(`${path} is a symbolic link: the local token is read only from a plain file in the config folder; ${fresh}`);
+    throw error;
+  }
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) throw new BridgeTokenFileError(`${path} is not a plain file; ${fresh}`);
+    if (process.platform !== "win32") {
+      const uid = process.getuid?.();
+      if (uid !== undefined && info.uid !== uid) throw new BridgeTokenFileError(`${path} belongs to another account (uid ${info.uid}): it is not used; ${fresh}`);
+      const mode = info.mode & 0o777;
+      if ((mode & 0o077) !== 0) {
+        throw new BridgeTokenFileError(
+          `${path} can be read or changed by other accounts on this computer (mode ${mode.toString(8).padStart(4, "0")}): its token may be known to them, so it is not used. ` +
+            `${fresh[0]!.toUpperCase()}${fresh.slice(1)}. If you are sure no one else could read it: chmod 600 ${path}`,
+        );
+      }
+    }
+    if (info.size > 1024) return null;
+    const token = (await handle.readFile("utf8")).trim();
+    return /^[0-9a-f]{64}$/.test(token) ? token : null;
+  } finally {
+    await handle.close();
+  }
 }
