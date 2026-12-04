@@ -1,0 +1,5 @@
+# Written on the server from its .env by `node ops/scripts/vps-env.ts` (keys inside): never committed.
+env/
+compose.env
+# Served files written at deploy time (discovery files, verification reports).
+data/

@@ -1,0 +1,21 @@
+# Build context: the repository root. Never send secrets, local state or build output.
+**/node_modules
+**/.env
+**/.env.*
+**/*.env
+!.env.example
+**/*.key
+**/*.pem
+.git
+.worktrees
+.secrets
+wallets
+ops/vps/env
+ops/vps/data
+contracts/out
+contracts/cache
+contracts/broadcast
+contracts/dependencies
+web/dist
+coverage
+**/*.log

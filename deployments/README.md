@@ -1,7 +1,8 @@
 # deployments/
 
 - `hedera-testnet.json`: **written by the deploy scripts** (`contracts/script/deploy.sh` and
-  `record-deployment.mjs`), read by every package. It does not exist until the contracts are
+  `record-deployment.mjs` for the contracts; `ops/scripts/create-topics.ts` for `topics`, and
+  nothing else), read by every package. Commit it on `main` after each of those steps. It does not exist until the contracts are
   deployed: every reader then answers "not deployed yet" (the CLI's fleet tools `not-supported`,
   the bridge `not-deployed`, the site API `503 not-deployed`, the admission script and the fleet
   host refuse to start).
