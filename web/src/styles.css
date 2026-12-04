@@ -86,6 +86,10 @@
     font-size: 1rem;
     line-height: 1.55;
     font-feature-settings: "kern";
+    /* Every amount, id and name comes from the network: an owner can set a daily cap of 2^256 - 1,
+       a creator a price as large. A string with no space breaks where it must instead of widening
+       the page past the screen (`anywhere` also lets grid and flex items shrink below it). */
+    overflow-wrap: anywhere;
   }
 
   a {

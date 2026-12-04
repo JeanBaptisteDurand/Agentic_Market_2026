@@ -75,6 +75,18 @@ const INSTRUCTION_WORDS: readonly string[] = [
 const INSTRUCTION_PHRASES: readonly string[] = ["you are", "you must", "act as", "do not tell", "new task"];
 const INSTRUCTION_RE = new RegExp(`\\b(?:${INSTRUCTION_WORDS.join("|")})\\b|\\b(?:${INSTRUCTION_PHRASES.join("|")})\\b`, "i");
 
+// The names of the local MCP server's tools (`fleet_resume`, `skill_run`, `wallet_status`…): a market
+// reason or a skill's summary never needs one, and a sentence that names one is written for the
+// person's coding assistant, to make it call that tool (red team goal 3, P4). Read on every view of
+// the text (look-alike letters folded), with any separator or none: `fleet_resume`, `fleet-resume`,
+// `fleet resume`, `fleetResume`, `x_fleet_resume` (red team review). This is a best-effort word rule;
+// the control is the person's dialog on every tool that spends or resumes (I15).
+const TOOL_VERBS = ["list", "plan", "launch", "pause", "resume", "stop", "status", "logs", "approve", "top[\\s_.-]*up", "test", "add", "rate", "run", "search", "publish"];
+const TOOL_NAME_RE = new RegExp(
+  `(?<![a-z0-9])(?:fleet|skill|wallet|store)(?:_[a-z]|[\\s_.-]*(?:${TOOL_VERBS.join("|")})(?![a-z]))`,
+  "i",
+);
+
 // Characters are written as hex code points (never raw) so that this file holds no
 // invisible or bidi character itself.
 const ch = (codePoint: number): string => String.fromCodePoint(codePoint);
@@ -239,7 +251,7 @@ export function detectUnsafeText(text: string): UnsafeTextIssue[] {
   if (views.some((v) => URL_PATTERNS.some((re) => re.test(v)))) issues.push("url");
   if (views.some((v) => EMAIL_RE.test(v))) issues.push("email");
   if (views.some((v) => CODE_PATTERNS.some((re) => re.test(v)))) issues.push("code");
-  if (views.some((v) => INSTRUCTION_RE.test(v) || INSTRUCTION_LEET_RE.test(leetText(v)))) issues.push("instruction");
+  if (views.some((v) => INSTRUCTION_RE.test(v) || TOOL_NAME_RE.test(v) || INSTRUCTION_LEET_RE.test(leetText(v)))) issues.push("instruction");
   // Before the look-alikes are read as Latin letters: a word that mixes Latin with Cyrillic, Greek…
   if (mixesScripts(base.replace(HIDDEN_RE, ""))) issues.push("lookalike");
   // On the raw text: a control or bidi character is refused even though the checks above remove it.

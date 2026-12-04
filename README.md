@@ -172,7 +172,7 @@ Times are from a fresh clone on an Apple M5 laptop, with an empty package store 
 
   The settings go to `.config/sealcell` inside that temporary home. To put them elsewhere, `export SEALCELL_CONFIG_DIR=<folder>` in the same subshell: a variable set without `export` does not reach `node`. The npm package is not published, so `npx sealcell init` does not work yet.
 - **A skill of your own:** [`docs/creators.md`](docs/creators.md) (the template, its offline tests, and the verifier's dry run, which needs Docker).
-- **The pane:** do not install the module yet. Its MCP server line runs `npx --yes sealcell mcp`, and the npm name is not ours yet; it will be pinned to our published package at the freeze ([`packages/claude-plugin/README.md`](packages/claude-plugin/README.md)).
+- **The pane:** run `init` first (it writes the MCP server's command: this CLI by its absolute path), then install the module. Its MCP server is a small launcher that runs only that command and never an npm name: the npm name `sealcell` is not ours yet, so nothing here runs `npx sealcell` ([`packages/claude-plugin/README.md`](packages/claude-plugin/README.md), red team goal 8 in [`docs/security-review.md`](docs/security-review.md)).
 - **On Hedera testnet:** the team follows [`docs/runbook-testnet.md`](docs/runbook-testnet.md) (accounts, contracts, topics, machines, skills, site, demo agent), with a check after each step.
 
 ## What is new, and what came before

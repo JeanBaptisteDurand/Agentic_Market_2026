@@ -1,7 +1,8 @@
 import { isHashscanUrl, hashscanTransactionUrl, receiptHash } from "@am/sdk";
 import { decodePaymentRequiredHeader, encodePaymentRequiredHeader } from "@x402/core/http";
-import { describe, expect, it } from "vitest";
-import { PlanPurchaseError } from "../src/plan.ts";
+import { DEFAULT_REQUEST_TIMEOUT_MS } from "@am/enclave-kit";
+import { describe, expect, it, vi } from "vitest";
+import { PAID_CALL_TIMEOUT_MS, PlanPurchaseError } from "../src/plan.ts";
 import { mockGateway, planBuyerFor } from "./gateway.ts";
 import { fakeReads } from "./helpers.ts";
 
@@ -107,5 +108,37 @@ describe("the plan purchase for the worker", () => {
     const error = await buyer.buy(REQUEST).catch((e: unknown) => e);
     expect(error).toMatchObject({ code: "payment-failed", nothingSigned: false, unconfirmed: 15_000n, purchase: null });
     expect(scheme.signed).toHaveLength(1);
+  });
+
+  it("red team review: waits for a paid answer longer than the gateway may take, so a slow provider never counts as a hang-up", async () => {
+    expect(PAID_CALL_TIMEOUT_MS).toBeGreaterThan(DEFAULT_REQUEST_TIMEOUT_MS);
+    const g = await mockGateway('{"segments":[]}');
+    let aborted = false;
+    let started!: () => void;
+    const paidCallStarted = new Promise<void>((r) => (started = r));
+    let release!: () => void;
+    const providerAnswers = new Promise<void>((r) => (release = r));
+    const slow = (async (url: string | URL | Request, init?: RequestInit) => {
+      if (new Headers(init?.headers).has("payment-signature")) {
+        init?.signal?.addEventListener("abort", () => (aborted = true));
+        started();
+        await providerAnswers;
+      }
+      return g.fetch(url, init);
+    }) as typeof globalThis.fetch;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { buyer } = await planBuyerFor({ ...g, fetch: slow });
+      const bought = buyer.buy(REQUEST);
+      await paidCallStarted;
+      // The provider takes as long as the gateway allows, plus a few seconds of settlement.
+      await vi.advanceTimersByTimeAsync(DEFAULT_REQUEST_TIMEOUT_MS + 5_000);
+      expect(aborted).toBe(false);
+      release();
+      const { text } = await bought;
+      expect(text).toBe('{"segments":[]}');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

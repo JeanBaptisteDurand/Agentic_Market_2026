@@ -8,8 +8,11 @@
  * - `VITE_TRAPPED_VIDEO_URL`: the dated recording of the "as today" install (optional; a path on
  *   this site or an https address);
  * - `VITE_DEMO_DATA=1`: a build that shows example data, with a banner that says so;
- * - `VITE_CLI_PUBLISHED=1`: the CLI is published on npm (until then the home page says how to run it
- *   from the repository instead of offering `npx` as if it worked).
+ * - `VITE_CLI_PUBLISHED=1` with `VITE_CLI_VERSION=x.y.z`: the CLI is published on npm at that exact
+ *   version. Until both are set, every command the site shows runs the CLI from a clone of the
+ *   repository (`node packages/cli/src/cli.ts …`): `npx <name>` would install and run whatever package
+ *   holds that npm name, which is not ours yet (red team goal 8, S8-2). Once published, the commands
+ *   name the exact version (`npx <name>@x.y.z …`), never a bare name or a range.
  */
 import { BRAND, HEDERA_TESTNET } from "@am/sdk";
 
@@ -41,8 +44,31 @@ export const SITE = {
   hashioUrl: HEDERA_TESTNET.hashioUrl,
   mirrorNodeUrl: HEDERA_TESTNET.mirrorNodeUrl,
   demoBuild: env.VITE_DEMO_DATA === "1",
-  cliPublished: env.VITE_CLI_PUBLISHED === "1",
+  cliPublished: cliRelease(env) !== null,
+  cliVersion: cliRelease(env),
 } as const;
+
+/** The published CLI's exact version, or null (not published, or no exact version given). */
+export function cliRelease(vars: Record<string, string | undefined>): string | null {
+  const version = vars.VITE_CLI_VERSION ?? "";
+  return vars.VITE_CLI_PUBLISHED === "1" && /^(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})$/.test(version) ? version : null;
+}
+
+/** The CLI's entry file in a clone of the repository. */
+export const CLI_FROM_CLONE = "packages/cli/src/cli.ts";
+
+/**
+ * A command line of the CLI as the site shows it: `npx <name>@x.y.z <args>` once published at an
+ * exact version, otherwise `node packages/cli/src/cli.ts <args>` (from a clone). Never `npx <name>`.
+ */
+export function cliCommand(args: string, version: string | null = SITE.cliVersion): string {
+  return version === null ? `node ${CLI_FROM_CLONE} ${args}` : `npx ${SITE.cli}@${version} ${args}`;
+}
+
+/** The MCP server's command for OpenCode's settings, in the same two forms. */
+export function mcpCommandJson(version: string | null = SITE.cliVersion): string {
+  return version === null ? `["node", "<your clone>/${CLI_FROM_CLONE}", "mcp"]` : `["npx", "--yes", "${SITE.cli}@${version}", "mcp"]`;
+}
 
 const DEMO_KEY = `${BRAND.name}-demo-data`;
 

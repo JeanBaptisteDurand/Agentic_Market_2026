@@ -145,6 +145,8 @@ export const HOST_ERROR_CODES = [
   "not-funded",
   "wrong-phase",
   "not-admitted",
+  /** Too many launches in flight or this minute (503): try again shortly. */
+  "busy",
   "chain-error",
   "internal",
 ] as const;

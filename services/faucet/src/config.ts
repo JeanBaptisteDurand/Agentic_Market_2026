@@ -46,6 +46,7 @@ export function loadConfig(env: Env): FaucetConfig {
       dailyGrants: int(env, "FAUCET_DAILY_GRANTS", 40, 1, 10_000),
       dailyUsdc: parseUsdc(env.FAUCET_DAILY_USDC?.trim() || "20"),
       windowMs: int(env, "FAUCET_WINDOW_HOURS", 24, 1, 24 * 30) * 60 * 60 * 1000,
+      perNetwork: int(env, "FAUCET_PER_NETWORK", 3, 1, 1000),
     },
     account: accountId && key ? { accountId, privateKeyHex: key } : null,
   };

@@ -70,7 +70,7 @@ const SLACK_MS = 1_000
 const why = (error: unknown): string => clean(error instanceof Error ? error.message : String(error), 80)
 
 // ---------------------------------------------------------------------------
-// The module's MCP server (`npx sealcell mcp`, declared in plugin.json)
+// The module's MCP server (`mcp/start.mjs`, declared in plugin.json)
 
 /** The server's name for `$.mcp.call`, asked of the engine by its key in our manifest. */
 async function mcpServer($: EngineInterface, ctx: Context): Promise<string | null> {

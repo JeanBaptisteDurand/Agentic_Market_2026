@@ -20,7 +20,7 @@ The module's MCP server reads the agents and signs the owner's orders. The "Onli
 | The person asks | Tool | Before calling it |
 |---|---|---|
 | pause | `fleet_pause` | nothing: it protects |
-| resume | `fleet_resume` | nothing: the budget stays the one already accepted |
+| resume | `fleet_resume` | nothing: the MCP's dialog asks the person to tick a box (it lets the agent spend again); the budget stays the one already accepted |
 | stop | `fleet_stop` | ask "Stop it for good?", and whether to also set its two allowances to 0 (no by default; pass `zeroAllowances: true` only if they say yes) |
 | top up | `fleet_topup` | a fleet spend: the MCP's dialog asks the amounts and a mandatory confirmation |
 | test the vault (the demo) | `fleet_test_vault` | a fleet spend: the dialog says "This will try to spend 200 USDC; the vault should refuse" |

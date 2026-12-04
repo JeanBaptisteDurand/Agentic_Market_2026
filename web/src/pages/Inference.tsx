@@ -1,7 +1,7 @@
 /** "Use our private inference from your agent": copy-paste setup for OpenCode and Claude Code (spec S3 § 1). */
 import { hashscanAccountUrl } from "@am/sdk";
 import { CodeBlock, CopyButton, Gate, HashscanLink, Id, PageTitle, Section, When } from "../components/ui.tsx";
-import { SITE } from "../config.ts";
+import { SITE, cliCommand, mcpCommandJson } from "../config.ts";
 import { useApi, usePolled } from "../hooks.ts";
 
 const cli = SITE.cli;
@@ -17,7 +17,7 @@ const OPENCODE = `{
   },
   "mcp": {
     "servers": {
-      "${cli}": { "type": "local", "command": ["npx", "${cli}", "mcp"] }
+      "${cli}": { "type": "local", "command": ${mcpCommandJson()} }
     }
   }
 }`;
@@ -70,9 +70,14 @@ export function InferencePage() {
 
       <Section title="The quick way">
         <p>One command sets up the bridge, a wallet with daily caps, OpenCode and Claude Code. It prints what it changes.</p>
-        <Block text={`npx ${cli} init`} label="Copy the command" name="The init command" />
+        {SITE.cliPublished ? null : (
+          <p className="mt-2 text-sm text-muted">
+            Not published on npm yet: run these from a clone of <a href={SITE.repoUrl}>the repository</a>, after <span className="font-mono">pnpm install</span>.
+          </p>
+        )}
+        <Block text={cliCommand("init")} label="Copy the command" name="The init command" />
         <p className="mt-3">Then start the bridge, and use your agent as usual:</p>
-        <Block text={`npx ${cli} up`} label="Copy the command" name="The command that starts the bridge" />
+        <Block text={cliCommand("up")} label="Copy the command" name="The command that starts the bridge" />
       </Section>
 
       <Section title="OpenCode, by hand">
@@ -84,7 +89,7 @@ export function InferencePage() {
 
       <Section title="Claude Code, by hand">
         <p>Launch Claude Code through the bridge with one command:</p>
-        <Block text={`npx ${cli} claude`} label="Copy the command" name="The command that launches Claude Code through the bridge" />
+        <Block text={cliCommand("claude")} label="Copy the command" name="The command that launches Claude Code through the bridge" />
         <p className="mt-3">It sets these variables for that session only; your global settings are not touched:</p>
         <Block text={CLAUDE_ENV} label="Copy the variables" name="The variables for Claude Code" />
       </Section>

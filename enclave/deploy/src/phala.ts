@@ -72,3 +72,29 @@ export function phalaDeployArgs(input: PhalaDeployInput): string[] {
     ...(input.wait === false ? [] : ["--wait"]),
   ];
 }
+
+/**
+ * The environment the Phala CLI runs with (red team goal 8, S8-3): only what a command-line tool
+ * needs to run (path, home, locale, terminal, proxies, certificates) and the CLI's own `PHALA_*`
+ * settings (`PHALA_CLOUD_API_KEY`). The runbook loads the whole `.env` into the shell
+ * (`set -a; . ./.env`), so without this the CLI, an npm package installed outside our lockfile with its
+ * own floating dependencies, would receive every key of the team: the deployer's, the machine
+ * operator's, the verifiers', the skill creator's. The machine's own secrets still reach it, as they
+ * must, through the env file it encrypts for the VM (`--env <file>`).
+ */
+const PHALA_ENV_KEEP = new Set([
+  "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TMP", "TEMP", "TZ",
+  "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "TERM", "COLORTERM", "NO_COLOR", "FORCE_COLOR",
+  "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
+  "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR",
+  "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME",
+]);
+
+export function phalaChildEnv(env: Record<string, string | undefined>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [name, value] of Object.entries(env)) {
+    if (value === undefined) continue;
+    if (PHALA_ENV_KEEP.has(name) || /^PHALA_[A-Z0-9_]+$/.test(name)) out[name] = value;
+  }
+  return out;
+}

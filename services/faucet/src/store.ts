@@ -35,6 +35,8 @@ const LimitsSchema = z.object({
   last: z.record(z.string(), z.number()),
   /** UTC day → grants and USDC base units given. */
   days: z.record(z.string(), z.object({ grants: z.number().int().min(0), usdc: z.string().regex(/^\d+$/) })),
+  /** Hashed network (IPv4 /24, IPv6 /48) → ms of its grants in the window (absent in files written before it). */
+  networks: z.record(z.string(), z.array(z.number())).optional(),
 });
 export type Limits = z.infer<typeof LimitsSchema>;
 
@@ -84,6 +86,11 @@ export class FaucetStore {
   async saveLimits(now: number, keepMs: number): Promise<void> {
     const limits = await this.limits();
     for (const [key, at] of Object.entries(limits.last)) if (now - at > keepMs) delete limits.last[key];
+    for (const [key, times] of Object.entries(limits.networks ?? {})) {
+      const kept = times.filter((at) => now - at <= keepMs);
+      if (kept.length === 0) delete limits.networks![key];
+      else limits.networks![key] = kept;
+    }
     for (const day of Object.keys(limits.days).sort().slice(0, -7)) delete limits.days[day];
     const path = join(this.dir, "limits.json");
     await writeFile(`${path}.tmp`, `${JSON.stringify(limits)}\n`, { mode: 0o600 });

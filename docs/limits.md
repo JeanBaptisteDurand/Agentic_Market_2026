@@ -79,7 +79,7 @@ One line per limit. Where a limit comes from an agent's journal, the journal is 
 ## Site and workstation
 
 - **External revenue is not published until our account list is complete:** the site shows "not published yet" instead (site journal, review 1).
-- **`npx sealcell` is not published and not pinned:** do not install the module until the team publishes and pins it (panel journal, decision 10).
+- **`npx sealcell` is not published:** nothing of ours runs it any more. `init` writes this CLI by its absolute path for OpenCode and for the module's MCP launcher, and the site shows `node packages/cli/src/cli.ts …` until a build sets an exact published version (red team goal 8). Reserve the npm name before anyone sets `SEALCELL_PUBLISHED_VERSION` or `VITE_CLI_VERSION`.
 - **The pane has not run in a real Claude Code session yet** (test S8); its engine checks pass (`claude plugin validate`, and 47 `claude plugin test` tests with the 2.1.335 binary, outside CI: panel2 journal).
 - **The site's browser check:** 112 of 112 views clean on its first full run; the stricter re-run asked by its reviewer has no recorded result (siteqa journal).
 - **The Hashgraph Online listing has run as a dry run only.** It is signed by a separate HOL account, not by the machine's key, and names the machine as the payee; whether HOL's CDN serves an HCS-1 profile we wrote ourselves is ESTIMATED until the first real run ([`../ops/src/hol/README.md`](../ops/src/hol/README.md); hol journal).

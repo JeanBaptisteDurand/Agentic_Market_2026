@@ -89,6 +89,13 @@ async function getJson(fetchFn: typeof globalThis.fetch, url: string): Promise<u
   }
 }
 
+/**
+ * The refusal of a machine that claims another role. The role it claims is never quoted: it is free
+ * text from whoever answers at that URL, read before any check on Hedera, and this message reaches
+ * the coding assistant through `skill_run` and `proofs` (red team goal 3, P2).
+ */
+const wrongRole = (expected: string): string => `the machine at that URL announces a role other than ${expected}: nothing was sent`;
+
 /** The machine's claimed attestation (a GET without content). */
 export async function readAttestation(fetchFn: typeof globalThis.fetch, baseUrl: string): Promise<z.infer<typeof AttestationSchema>> {
   const parsed = AttestationSchema.safeParse(await getJson(fetchFn, `${baseUrl}/attestation`));
@@ -132,7 +139,7 @@ export async function verifyMachine(options: {
   const known = options.knownKey ? (options.knownKey.toLowerCase() as `0x${string}`) : null;
   if (known === null) {
     const attestation = await readAttestation(options.fetch, options.baseUrl);
-    if (attestation.role !== options.role) throw new MachineRefusedError("wrong-role", `the machine says its role is ${attestation.role}, not ${options.role}`);
+    if (attestation.role !== options.role) throw new MachineRefusedError("wrong-role", wrongRole(options.role));
     address = attestation.address.toLowerCase() as `0x${string}`;
     agentId = attestation.erc8004?.agentId === undefined || attestation.erc8004.agentId === null ? null : String(attestation.erc8004.agentId);
   } else {
@@ -156,7 +163,7 @@ export async function verifyMachine(options: {
     // The key is admitted: now read what the machine claims, to get its ERC-8004 identity.
     const attestation = await readAttestation(options.fetch, options.baseUrl);
     if (attestation.address.toLowerCase() !== known) throw new MachineRefusedError("wrong-key", `the machine at ${new URL(options.baseUrl).host} is not the configured key ${known}`);
-    if (attestation.role !== options.role) throw new MachineRefusedError("wrong-role", `the machine says its role is ${attestation.role}, not ${options.role}`);
+    if (attestation.role !== options.role) throw new MachineRefusedError("wrong-role", wrongRole(options.role));
     agentId = attestation.erc8004?.agentId === undefined || attestation.erc8004.agentId === null ? null : String(attestation.erc8004.agentId);
   }
 

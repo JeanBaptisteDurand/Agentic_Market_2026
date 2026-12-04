@@ -288,4 +288,20 @@ contract AgentVaultSwapTest is VaultFixture {
         vm.expectRevert(bytes("Too little received"));
         vault.swap(100_000, 240_001, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
     }
+    /// Red team goal 6, P3: the host sends the vault test with a minimum output no pool can pay. The vault checks
+    /// its route and caps before it calls the router, so the demo still shows the vault's own refusal...
+    function test_vaultTest_unfillableMinimum_stillShowsTheCapRefusal() public {
+        vm.prank(agent);
+        vm.expectRevert(bytes("AgentVault: over daily cap"));
+        vault.swap(200e6, type(uint256).max, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
+    }
+
+    /// ...and a test the rules happen to allow (a stale local reading) can never become a real swap.
+    function test_vaultTest_unfillableMinimum_withinTheRulesNeverFills() public {
+        vm.prank(agent);
+        vm.expectRevert(bytes("Too little received"));
+        vault.swap(100_000, type(uint256).max, pathV2(address(saucerUsdc), address(whbar)), AgentVault.Venue.V2);
+        assertEq(saucerUsdc.balanceOf(owner), 100e6, "nothing moved");
+        assertEq(vault.spentInWindow(address(saucerUsdc)), 0, "nothing counted");
+    }
 }

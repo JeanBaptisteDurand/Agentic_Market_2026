@@ -38,10 +38,13 @@ export class HostCallError extends Error {
   override name = "HostCallError";
   readonly code: string;
   readonly status: number;
-  constructor(code: string, message: string, status: number) {
+  /** True when `code` and `message` are the host's own words (its error body), not ours: filtered before they reach the assistant. */
+  readonly fromHost: boolean;
+  constructor(code: string, message: string, status: number, fromHost = false) {
     super(message);
     this.code = code;
     this.status = status;
+    this.fromHost = fromHost;
   }
 }
 
@@ -144,7 +147,7 @@ export function createFleetHostClient(options: {
     const status = typeof answer.status === "number" ? answer.status : 0;
     if (status >= 400 || status === 0) {
       const err = HostErrorSchema.safeParse(answer.body);
-      throw new HostCallError(err.success ? err.data.error.code : "internal", err.success ? err.data.error.message : `the fleet host answered ${status}`, status);
+      throw new HostCallError(err.success ? err.data.error.code : "internal", err.success ? err.data.error.message : `the fleet host answered ${status}`, status, err.success);
     }
     return answer.body;
   }

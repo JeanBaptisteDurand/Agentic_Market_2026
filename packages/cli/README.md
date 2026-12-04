@@ -29,7 +29,8 @@ sealcell leaks
 ## The bridge (`up`)
 
 `127.0.0.1:8402` only. `Host` must be `127.0.0.1:<port>` or `localhost:<port>` (DNS rebinding);
-a web page's `Origin` and a non-JSON POST are refused; a body is read as a stream under 12 MB on the
+a web page's `Origin`, a `Sec-Fetch-Site` other than `none` or `same-origin`, and a POST whose media
+type is not `application/json` (a `text/plain;charset=application/json` too) are refused; a body is read as a stream under 12 MB on the
 AI routes (`AI_REQUEST_MAX_BYTES`: a coding agent resends its whole history every turn) and 1 MB on
 every other route, `413` above it before anything is verified, paid or sealed
 (docs/contracts/enclave-api.md, "Request size"). A call is priced by size: one unit per started
@@ -44,7 +45,10 @@ sealing; the per-call cap applies to that price before anything is signed.
 - `POST /v1/messages/count_tokens`: an **estimate** computed by the bridge itself
   (`src/bridge/countTokens.ts`, on the high side), never sent to any machine, in the Anthropic shape
   `{ "input_tokens": n }`;
-- `GET /local/status`: the sdk's `BridgeStatus` (leak counter, today's spending, the gateway);
+- `GET /local/status`: the sdk's `BridgeStatus` (leak counter, today's spending, the gateway); with
+  an `x-bridge-nonce` (32 bytes, hex), the answer carries `x-bridge-proof` = HMAC-SHA256(local token,
+  `bridge-proof:<nonce>`): `sealcell claude` starts the coding assistant only after this proof, so a
+  process that took the port while the bridge was down never gets the prompts (`src/bridge/proof.ts`);
 - `GET /local/leaks`: the leak page.
 
 No silent fallback: a refusal or a failure of the gateway is a clear error to the client.
@@ -55,7 +59,7 @@ No silent fallback: a refusal or a failure of the gateway is a clear error to th
 |---|---|---|
 | `wallet.json` | 0600 | the init wallet: `{ version, kind, keyType, address, accountId, privateKey, createdAt }` |
 | `owner.json` | 0600 | the owner wallet (same format; the fleet tools read `version, accountId, keyType, privateKey`) |
-| `bridge-token` | 0600 | the local token `sealcell claude` gives the coding assistant |
+| `bridge-token` | 0600 | the local token `sealcell claude` gives the coding assistant, and the key of the bridge's proof (the bridge does not require it on the AI routes: docs/security-review.md, goal 1) |
 | `config.json` | 0600 | settings: `bridgePort`, `caps`, `gatewayUrl`, `gatewayKey`, `apiBaseUrl`, `faucetUrl`, `jsonRpcUrls`, `skillMachines`… |
 | `spend.json`, `leaks.json`, `credits.json`, `receipts.jsonl` | 0600 | the day's spending, the leak counter, credit packs, signed receipts |
 | `skills/<id>/` | 0700 | the exact manifest bytes and the install record |

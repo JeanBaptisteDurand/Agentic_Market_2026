@@ -24,6 +24,15 @@ import type { AgentKey } from "./agentKey.ts";
 
 export const GAS = { swap: 1_500_000n, topUp: 500_000n, pause: 150_000n, requestLargeSwap: 600_000n } as const;
 
+/**
+ * The minimum output of a swap sent past our own check (the vault test): no pool can pay it, so
+ * the swap can never fill. Our local reading that "it breaks the rules" may be stale (the relay
+ * lags, the 24 h window rolls at the hour): with a minimum of 1, a test the vault let through was
+ * a real swap at any price (red team goal 6, P3). The vault checks its route and caps before it
+ * calls the router, so its own refusal still shows first.
+ */
+export const UNFILLABLE_MIN_OUT = 2n ** 256n - 1n;
+
 export type ExecutionResult =
   | { status: "done"; outcome: EvmOutcome; amountOut: bigint | null }
   /** A swap above the soft limit: the vault recorded request `requestId` for the owner (I18). */
@@ -89,8 +98,8 @@ async function localCheck(ctx: ExecuteContext, vault: Address, action: RecipeAct
   if (gate.killed || gate.isStopped) return "the vault is stopped";
   if (gate.paused) return "the vault is paused";
   if (skipRuleCheck) {
-    // The vault test sends a swap past our check to show the vault's refusal: it must break the rules,
-    // otherwise it would be a real swap at any price (its minimum output is 1).
+    // The vault test sends a swap past our check to show the vault's refusal: it must break the rules
+    // (one the rules allow would only fail on its unfillable minimum output, and show nothing).
     if (action.fn === "swap" && (await localCheck(ctx, vault, action, false)) === null) return "a vault test must break the rules; this swap is allowed, so it is not sent";
     return null;
   }
@@ -139,6 +148,7 @@ export async function executeAction(
   const vault = action.fn === "pause" ? action.vault : ctx.vault;
   if (vault === null) return { status: "blocked", reason: "this agent has no vault" };
   const skipRuleCheck = options.skipRuleCheck === true;
+  if (skipRuleCheck && action.fn === "swap") action = { ...action, minOut: UNFILLABLE_MIN_OUT };
   const blocked = await localCheck(ctx, vault, action, skipRuleCheck);
   if (blocked !== null) return { status: "blocked", reason: blocked };
   const request = action.fn === "swap" && !skipRuleCheck && options.approved !== true && (await isLargeSwap(ctx, vault, action));

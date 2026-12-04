@@ -16,7 +16,7 @@
  * becomes one `usdc-cost` line on `ledger-<agent>`, with the settlement transaction.
  */
 import { checkPayTo, formatUsdc, hashBody, HEDERA_TESTNET_EXTERNAL, isTransactionId, ledgerLineFromReceipt, LedgerLineSchema, parseHpkePublicKey, toDashTransactionId, toLongZeroAddress, verifyReceipt, type LedgerLine, type SignedReceipt } from "@am/sdk";
-import { sealInnerRequest, SEALED_PATH, type Logger } from "@am/enclave-kit";
+import { DEFAULT_REQUEST_TIMEOUT_MS, sealInnerRequest, SEALED_PATH, type Logger } from "@am/enclave-kit";
 import { decodePaymentRequiredHeader, decodePaymentResponseHeader, encodePaymentSignatureHeader } from "@x402/core/http";
 import { x402Client } from "@x402/core/client";
 import type { PaymentRequired, PaymentRequirements, SchemeNetworkClient } from "@x402/core/types";
@@ -26,7 +26,15 @@ import type { GateChainReads } from "./chain.ts";
 export const PLAN_ROLE = "inference";
 const X402_NETWORK = "hedera:testnet";
 const USDC_IDS = new Set<string>([HEDERA_TESTNET_EXTERNAL.usdc.tokenId, toLongZeroAddress(HEDERA_TESTNET_EXTERNAL.usdc.tokenId)]);
+/** The attestation read (a GET with no content). */
 const TIMEOUT_MS = 60_000;
+/**
+ * A sealed paid call: longer than the gateway's own time limit plus its settlement, so this
+ * machine never hangs up on a slow but honest answer. A hang-up counts as work left unpaid at the
+ * gateway (red team U1), and five of them a day would lock this machine, which buys for every user
+ * of the skill, out of plans until 00:00 UTC (red team review).
+ */
+export const PAID_CALL_TIMEOUT_MS = DEFAULT_REQUEST_TIMEOUT_MS + 30_000;
 
 export type PlanRefusalCode =
   | "gateway-unreachable"
@@ -192,9 +200,9 @@ export type PlanBuyerOptions = {
   now?: () => number;
 };
 
-async function fetchWithTimeout(fetchFn: typeof globalThis.fetch, url: string, init: RequestInit, signal?: AbortSignal): Promise<Response> {
+async function fetchWithTimeout(fetchFn: typeof globalThis.fetch, url: string, init: RequestInit, signal?: AbortSignal, timeoutMs = TIMEOUT_MS): Promise<Response> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   const onAbort = () => controller.abort();
   signal?.addEventListener("abort", onAbort, { once: true });
   try {
@@ -254,7 +262,7 @@ export class PlanBuyer {
     const sealed = await sealInnerRequest(gateway.hpke, { path: "/v1/chat/completions", body });
     const url = `${this.#o.gatewayUrl.replace(/\/+$/, "")}${SEALED_PATH}`;
     const post = (headers: Record<string, string>) =>
-      fetchWithTimeout(this.#fetch, url, { method: "POST", headers: { "content-type": "application/octet-stream", ...headers }, body: sealed.message as Uint8Array<ArrayBuffer> }, signal);
+      fetchWithTimeout(this.#fetch, url, { method: "POST", headers: { "content-type": "application/octet-stream", ...headers }, body: sealed.message as Uint8Array<ArrayBuffer> }, signal, PAID_CALL_TIMEOUT_MS);
 
     let first: Response;
     try {

@@ -16,6 +16,9 @@ fees; the first transfer creates their hollow account) and **0.50 test USDC** (C
 - **Once per client, address and device per 24 h.** The client is the socket's address, or, only
   with `FAUCET_TRUST_PROXY=1` behind our reverse proxy, the last `X-Forwarded-For` entry (the one
   the proxy wrote): a forged header changes nothing otherwise. IPv6 clients count by their /64.
+- **A few grants per network per 24 h** (`FAUCET_PER_NETWORK`, 3): an IPv4 /24 or an IPv6 /48. A
+  free IPv6 tunnel broker gives anyone a /48, i.e. 65 536 /64s: without this limit, one laptop could
+  take the whole day's credit (red team F1, `docs/security-review.md`).
 - **A global cap per UTC day**: grants and USDC (`FAUCET_DAILY_GRANTS`, `FAUCET_DAILY_USDC`).
 - **One grant at a time**, reserved before the transfer: three fast requests give one grant. A
   transfer that surely failed gives the reservation back; an unknown outcome keeps it.
@@ -42,6 +45,7 @@ fees; the first transfer creates their hollow account) and **0.50 test USDC** (C
 | `FAUCET_DAILY_GRANTS` | `40` | grants per UTC day |
 | `FAUCET_DAILY_USDC` | `20` | USDC per UTC day |
 | `FAUCET_WINDOW_HOURS` | `24` | one grant per client, address and device in this window |
+| `FAUCET_PER_NETWORK` | `3` | grants per IPv4 /24 or IPv6 /48 in the same window |
 | `MIRROR_NODE_URL` | public testnet | to read the new account's `0.0.x` |
 | `FAUCET_ACCOUNT_ID` | none | **secret-free**: the faucet's account (`0.0.x`); list it in `services/api/config/accounts.hedera-testnet.json` under `faucet` |
 | `FAUCET_PRIVATE_KEY` | none | **secret**: its ECDSA key in hex, in the server's `.env` only |

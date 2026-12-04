@@ -31,6 +31,7 @@ import {
   type VaultRules,
 } from "@am/sdk";
 import { encodeEventTopics, type Hex } from "viem";
+import type { z } from "zod";
 import { AGENT_VAULT_ABI, ENCLAVE_REGISTRY_ABI, VAULT_ACTION, VAULT_REQUEST_TTL_SECONDS } from "../abi.ts";
 import {
   ACTIVATE_WITHIN_SECONDS,
@@ -56,7 +57,7 @@ import { checkOrder, finishOrder, THRESHOLD_ORDER_ID, type OrderHold, type Order
 import { createAgentKey, type AgentKey } from "./agentKey.ts";
 import type { AiDecider, AiDecisionResult } from "./ai.ts";
 import { agentIdFromLogs, agentUri, buildAgentCard, encodeRegister, REGISTER_GAS } from "./erc8004.ts";
-import { executeAction, NotAllowedError, type ExecutionResult } from "./executor.ts";
+import { executeAction, NotAllowedError, UNFILLABLE_MIN_OUT, type ExecutionResult } from "./executor.ts";
 import { createAgentWriters, storedReason, storedText, type AgentWriters } from "./journal.ts";
 
 export type FleetHostDeployments = {
@@ -81,6 +82,12 @@ export type FleetHostOptions = {
   ai?: AiDecider | null;
   /** Agent slots (spec S6 § 1: 5 in the demo). */
   maxAgents?: number;
+  /**
+   * Launches are not authenticated (anyone can seal one), and each reads the chain before it can
+   * refuse: at most `inFlight` at a time and `perMinute` a minute, beyond them `busy` (503), so a
+   * flood of them cannot starve the running agents' reads on the relay (red team goal 6, P5).
+   */
+  launchLimits?: { inFlight: number; perMinute: number };
   /** Milliseconds since the epoch. */
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -154,6 +161,8 @@ type AgentRecord = {
   /** The Sentinel: what each watched vault had spent, and when (the last hour). */
   spendSamples: Map<Address, Array<{ spent: bigint; at: number }>>;
   pendingTest: TestReading | null;
+  /** The Sentinel: it is the guardian of at least one watched vault (read on chain until true). */
+  guarding: boolean;
   /** P2 (I18): a swap above the soft limit, waiting for the owner's `approve(id)`; made with exactly these terms. */
   pendingSwap: { id: bigint; action: SwapAction; requestedAt: number } | null;
   /** The threshold order (P2): its reference, where it stands, and the last status journaled; null for other templates. */
@@ -202,6 +211,9 @@ export function createFleetHost(options: FleetHostOptions) {
   const log = options.log ?? (() => undefined);
   const hostAddress = lower(kit.identity.address);
   const agents = new Map<Address, AgentRecord>();
+  const launchLimits = options.launchLimits ?? { inFlight: 4, perMinute: 20 };
+  let launchesInFlight = 0;
+  let launchWindow = { minute: -1, count: 0 };
   let history: ChainlinkHistory | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
 
@@ -279,12 +291,11 @@ export function createFleetHost(options: FleetHostOptions) {
     if (spent > 0n || swapped) throw new HostError("vault-not-ready", "this vault has already swapped: a threshold order executes once; launch it with a new vault", 409);
   }
 
-  async function launch(raw: unknown): Promise<LaunchResponse> {
-    const parsed = LaunchRequestSchema.safeParse(raw);
-    if (!parsed.success) {
-      throw new HostError("bad-request", `invalid launch request: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ").slice(0, 200)}`, 400);
-    }
-    const req = parsed.data;
+  /**
+   * The refusals that need no read, run before a launch is counted (review of P5): junk launches
+   * that fail here cost nothing and must not fill the in-flight or per-minute budget.
+   */
+  function checkBeforeReads(req: z.output<typeof LaunchRequestSchema>) {
     const recipe = getRecipe(req.template);
     if (recipe === null) throw new HostError("unknown-template", `no recipe for template ${req.template}`, 400);
     // The model the owner chose is the one the agent pays for: this host buys decisions of one model only.
@@ -292,7 +303,6 @@ export function createFleetHost(options: FleetHostOptions) {
     if (recipe.usesAi && req.aiModel !== null && decider !== null && req.aiModel !== decider.model) {
       throw new HostError("bad-request", `this host buys AI decisions from ${decider.model} only, not ${req.aiModel}`, 400);
     }
-    if (!(await isAdmittedNow())) throw new HostError("not-admitted", "this fleet host is not admitted on EnclaveRegistry now", 503);
     expire();
     if (liveAgents().length >= maxAgents) throw new HostError("slots-full", `all ${maxAgents} agent slots are taken`, 409);
     if (liveAgents().some((a) => a.ownerAccount === req.ownerAccount && a.name === req.name)) {
@@ -300,22 +310,60 @@ export function createFleetHost(options: FleetHostOptions) {
     }
     const params = recipe.paramsSchema.safeParse(req.params);
     if (!params.success) throw new HostError("bad-request", `invalid params: ${params.error.issues[0]?.message ?? "invalid"}`, 400);
+    if (recipe.id === SENTINEL_ID) {
+      if (req.vault !== null || req.rulesJson !== null) throw new HostError("bad-request", "the Sentinel has no vault and no rules of its own", 400);
+      if ((req.watch ?? []).length === 0) throw new HostError("bad-request", "the Sentinel needs at least one vault to watch", 400);
+    } else if (req.vault === null || req.rulesJson === null) {
+      throw new HostError("bad-request", "this template needs its vault and its rules", 400);
+    }
+    return { recipe, params: params.data };
+  }
+
+  async function launch(raw: unknown): Promise<LaunchResponse> {
+    const parsed = LaunchRequestSchema.safeParse(raw);
+    if (!parsed.success) {
+      throw new HostError("bad-request", `invalid launch request: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ").slice(0, 200)}`, 400);
+    }
+    checkBeforeReads(parsed.data);
+    // Counted before the first await, so concurrent launches see each other; only launches that
+    // will read the chain are counted.
+    const minute = Math.floor(nowMs() / 60_000);
+    if (launchWindow.minute !== minute) launchWindow = { minute, count: 0 };
+    if (launchesInFlight >= launchLimits.inFlight || launchWindow.count >= launchLimits.perMinute) {
+      throw new HostError("busy", "too many launches right now; try again in a minute", 503);
+    }
+    launchWindow.count += 1;
+    launchesInFlight += 1;
+    try {
+      return await launchOnce(parsed.data);
+    } finally {
+      launchesInFlight -= 1;
+    }
+  }
+
+  async function launchOnce(req: z.output<typeof LaunchRequestSchema>): Promise<LaunchResponse> {
+    if (!(await isAdmittedNow())) throw new HostError("not-admitted", "this fleet host is not admitted on EnclaveRegistry now", 503);
+    // Again after the await: another launch may have taken the last slot or the name meanwhile.
+    const { recipe, params } = checkBeforeReads(req);
 
     let owner: Address;
     let vault: Address | null = null;
     let rules: VaultRules | null = null;
     let rulesHash: Hex;
     if (recipe.id === SENTINEL_ID) {
-      if (req.vault !== null || req.rulesJson !== null) throw new HostError("bad-request", "the Sentinel has no vault and no rules of its own", 400);
       const watch = req.watch ?? [];
-      if (watch.length === 0) throw new HostError("bad-request", "the Sentinel needs at least one vault to watch", 400);
-      const owners = await Promise.all(watch.map((w) => readVaultState(reads.ethCall, lower(w.vault)).then((s) => s.owner)));
-      owner = owners[0]!;
-      if (owners.some((o) => o !== owner)) throw new HostError("bad-request", "every watched vault must have the same owner", 400);
-      rulesHash = keccak256CanonicalJson({ template: recipe.id, watch: watch.map((w) => lower(w.vault)).sort(), params: params.data as Record<string, number> });
+      // One vault after the other, stopping at the first owner that differs (P5: no fan-out of reads).
+      let first: Address | null = null;
+      for (const w of watch) {
+        const o = (await readVaultState(reads.ethCall, lower(w.vault))).owner;
+        first ??= o;
+        if (o !== first) throw new HostError("bad-request", "every watched vault must have the same owner", 400);
+      }
+      owner = first!;
+      rulesHash = keccak256CanonicalJson({ template: recipe.id, watch: watch.map((w) => lower(w.vault)).sort(), params: params as Record<string, number> });
     } else {
-      if (req.vault === null || req.rulesJson === null) throw new HostError("bad-request", "this template needs its vault and its rules", 400);
-      vault = lower(req.vault);
+      vault = lower(req.vault!);
+      const rulesJson = req.rulesJson!;
       // The vault was created a few seconds ago: the relay's eth_call reads the mirror node's state,
       // which may not have the contract yet ("0x"). Read again until the orders' deadline (local
       // rehearsal 2, B20: fleet_launch failed at step 5 once in four runs).
@@ -333,11 +381,11 @@ export function createFleetHost(options: FleetHostOptions) {
       if (state.agent !== ZERO_ADDRESS) throw new HostError("vault-not-ready", "this vault already has an agent", 409);
       if (state.killed || state.isStopped) throw new HostError("vault-not-ready", "this vault is stopped", 409);
       rulesHash = state.policy;
-      if (rulesHashOfText(req.rulesJson) !== rulesHash) {
+      if (rulesHashOfText(rulesJson) !== rulesHash) {
         throw new HostError("rules-mismatch", "keccak256 of rulesJson is not the vault's policyOf()", 409);
       }
       try {
-        rules = parseRulesJson(req.rulesJson);
+        rules = parseRulesJson(rulesJson);
       } catch {
         throw new HostError("bad-request", "rulesJson is not in the vault rules format", 400);
       }
@@ -361,7 +409,7 @@ export function createFleetHost(options: FleetHostOptions) {
       name: req.name,
       templateId: recipe.id,
       recipe,
-      params: params.data,
+      params: params,
       ownerAccount: req.ownerAccount,
       ownerAddress: owner,
       vault,
@@ -402,6 +450,7 @@ export function createFleetHost(options: FleetHostOptions) {
       poolHistory: [],
       spendSamples: new Map(),
       pendingTest: null,
+      guarding: false,
       pendingSwap: null,
       order: recipe.id === THRESHOLD_ORDER_ID ? { reference: null, referenceBy: null, state: "watching", lastStatus: null } : null,
       busy: false,
@@ -840,7 +889,8 @@ export function createFleetHost(options: FleetHostOptions) {
           tokenOut: WHBAR_ADDRESS,
           amountIn: BigInt(order.amount),
           expectedOut: 0n,
-          minOut: 1n,
+          // The executor sends it with a minimum no pool can pay (UNFILLABLE_MIN_OUT): never a real swap.
+          minOut: UNFILLABLE_MIN_OUT,
           path: encodeV2Path(tokenIn, WHBAR_ADDRESS),
         };
         await runAction(record, action, { test: true, skipRuleCheck: true });
@@ -1124,9 +1174,12 @@ export function createFleetHost(options: FleetHostOptions) {
           return closeOrder(record, "No price both oracles agreed on within 1 h of the start: the order closes without buying; launch it again.");
         }
       }
+      // The pool's own reference for the firing check: its quotes of the order's amount at each
+      // check while it watches (red team goal 6, P2). Quotes that fail are simply not recorded.
+      if (check.status === "watching" && order.reference !== null) await readQuotes(trading.amount, now, record).catch(() => null);
       return journalHold(record, check);
     }
-    const finished = finishOrder(check, await readQuotes(trading.amount, now, record), params, trading);
+    const finished = finishOrder(check, await readQuotes(trading.amount, now, record), params, trading, { history: record.poolHistory, now });
     if (finished.kind === "hold") return journalHold(record, finished);
 
     // Fire: from here on, the order is never evaluated again until this swap's fate is known.
@@ -1158,9 +1211,29 @@ export function createFleetHost(options: FleetHostOptions) {
     return "The host could not send the order's swap: closed.";
   }
 
+  /**
+   * True once the Sentinel is the guardian of one of the vaults it watches (the owner's
+   * `setGuardian`, its acceptance on chain). Until then it is checked at each turn; a Sentinel the
+   * owner never names guardian stops after 2 hours and frees its slot, as an agent its vault never
+   * registers (red team goal 6, P4: anyone could launch one on any vault, fund it with 1 HBAR and
+   * hold a slot for ever). Once a guardian, it stays (the owner stops it with `stop`).
+   */
+  async function sentinelGuards(record: AgentRecord): Promise<boolean> {
+    if (record.guarding) return true;
+    const guardians = await Promise.all(
+      record.watch.map((w) => readContract(reads.ethCall, { address: lower(w.vault), abi: AGENT_VAULT_ABI, functionName: "guardian" }).catch(() => null)),
+    );
+    record.guarding = guardians.some((g) => g !== null && lower(g) === record.key.address);
+    return record.guarding;
+  }
+
   async function sentinelTurn(record: AgentRecord): Promise<void> {
     const params = record.params as SentinelParams;
     const now = nowS();
+    if (!(await sentinelGuards(record)) && now - record.bornAt > UNREGISTERED_GIVE_UP_SECONDS) {
+      await journal(record, { v: 1, type: "error", turn: null, reason: storedReason("The owner did not make this Sentinel the guardian of a watched vault within 2 hours; stopping.") });
+      return stopAgent(record, null);
+    }
     const test = record.pendingTest;
     record.pendingTest = null;
     record.turn += 1;

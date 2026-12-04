@@ -23,6 +23,11 @@
  *   (Docker drops a node tagged `!reset`, our parser kept it), no `%YAML` or `%TAG` directive (YAML
  *   1.1 reads `22:22` as a number), no `<<` merge key at any depth (Docker merges it), no parser
  *   warning, a single document.
+ * - (red team goal 7) a `$` anywhere but a whole `${NAME}` value of an `environment` mapping
+ *   (`interpolationProblems`): Docker Compose interpolates `$NAME` too, and an entry with no value
+ *   (or the list form) takes its value from the machine's environment, outside the compose hash.
+ *   dstack 0.6.6 passes any encrypted variable, listed in `allowed_envs` or not (0.6.7 refuses
+ *   unlisted ones), so a measured setting must hold no `$` at all.
  * - a `bash_script`, or a `pre_launch_script` (it runs as root in the VM before the containers,
  *   and could open a remote shell with any words) unless its sha256 is in
  *   `allowedPreLaunchScripts` (pinned by the operator after reading it; none by default).

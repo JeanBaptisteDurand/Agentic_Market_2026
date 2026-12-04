@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { CopyButton, HashscanLink, Id, When } from "../components/ui.tsx";
 import { Seal } from "../components/Seal.tsx";
-import { SITE } from "../config.ts";
+import { SITE, cliCommand } from "../config.ts";
 import { useApi, usePolled } from "../hooks.ts";
 import { plural } from "../lib/format.ts";
 import { Link } from "../router.tsx";
@@ -39,12 +39,12 @@ export function HomePage() {
             receipt, decision and refusal is on Hedera.
           </p>
           <div className="mt-7 flex flex-wrap items-center gap-3">
-            <code className="rounded border border-rule bg-surface px-3 py-2 font-mono text-[1.02rem]">npx {SITE.cli} init</code>
-            {SITE.cliPublished ? <CopyButton text={`npx ${SITE.cli} init`} label="Copy the command" /> : null}
+            <code className="rounded border border-rule bg-surface px-3 py-2 font-mono text-[1.02rem]">{cliCommand("init")}</code>
+            {SITE.cliPublished ? <CopyButton text={cliCommand("init")} label="Copy the command" /> : null}
           </div>
           {SITE.cliPublished ? null : (
             <p className="mt-2 text-sm text-muted">
-              Not published on npm yet: until it is, run it from <a href={SITE.repoUrl}>the repository</a> (its README says how).
+              Not published on npm yet: until it is, run it from a clone of <a href={SITE.repoUrl}>the repository</a> (its README says how).
             </p>
           )}
           <div className="mt-6 flex flex-wrap gap-x-6 gap-y-2 font-semibold">

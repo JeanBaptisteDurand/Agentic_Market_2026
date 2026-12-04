@@ -18,7 +18,7 @@
  *   only if that successor names it as the deployment it replaces (`previous`) and is not retired
  *   itself; otherwise it sends nothing and says why.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { realpath } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, resolve, sep } from "node:path";
@@ -47,6 +47,7 @@ import type { ChainReads, SkillOnChain } from "../chain.ts";
 import { configPath, type ResolvedConfig } from "../config.ts";
 import type { LeakCounter, ReceiptStore } from "../ledger.ts";
 import { MachineRefusedError, verifyMachine } from "../machine.ts";
+import { networkText } from "../networkText.ts";
 import { PaymentRefusedError } from "../payments.ts";
 import { ensurePrivateDir, readTextIfExists, writeAtomic } from "../secureFile.ts";
 import { SEALED_PATH, checkReceipt, openInner, sealInner } from "../sealed.ts";
@@ -157,7 +158,7 @@ export async function skillSearch(deps: SkillToolDeps, input: { text?: string })
   try {
     skills = await listStore(deps);
   } catch (error) {
-    return failure("store-unreachable", `the store at ${new URL(deps.config.apiBaseUrl).host} did not answer (${error instanceof Error ? error.message : "network error"})`);
+    return failure("store-unreachable", `the store at ${new URL(deps.config.apiBaseUrl).host} did not answer (${error instanceof Error ? networkText(error.message) : "network error"})`);
   }
   const needle = (input.text ?? "").trim().toLowerCase();
   // I4: an id that fails the name check is never shown to the agent (it could not be installed either).
@@ -208,7 +209,7 @@ export async function skillAdd(deps: SkillToolDeps, input: { id: string }): Prom
   try {
     skill = await deps.reads.skillLatest(id.data);
   } catch (error) {
-    return failure("chain-error", `SkillRegistry could not be read: ${error instanceof Error ? error.message : "relay error"}`);
+    return failure("chain-error", `SkillRegistry could not be read: ${error instanceof Error ? networkText(error.message) : "relay error"}`);
   }
   if (skill === null) return failure("unknown-skill", `${id.data} is not published in SkillRegistry`);
   const refused = refuseStatus(skill.status, id.data);
@@ -272,6 +273,12 @@ export async function skillAdd(deps: SkillToolDeps, input: { id: string }): Prom
 
 /** The extension → media type table of the sdk: the same one the manifest schema accepts (I4). */
 const MEDIA_TYPES = SKILL_FILE_MEDIA_TYPES;
+
+/**
+ * The inner header that salts every `/run` request with 32 random bytes: the receipt's
+ * `requestHash` covers the whole inner request, and a vote publishes it.
+ */
+export const REQUEST_SALT_HEADER = "x-request-salt";
 
 /** The inner `/run` body's outputs: base64 files, or texts. */
 const RunOutputSchema = z.object({
@@ -383,7 +390,7 @@ export async function skillRun(deps: SkillToolDeps, input: SkillRunInput): Promi
   try {
     skill = await deps.reads.skillGet(id.data, record.version);
   } catch (error) {
-    return failure("chain-error", `SkillRegistry could not be read: ${error instanceof Error ? error.message : "relay error"}`);
+    return failure("chain-error", `SkillRegistry could not be read: ${error instanceof Error ? networkText(error.message) : "relay error"}`);
   }
   if (skill === null) return failure("unknown-skill", `${id.data} ${record.version} is not in SkillRegistry`);
   const refused = refuseStatus(skill.status, id.data);
@@ -447,7 +454,9 @@ export async function skillRun(deps: SkillToolDeps, input: SkillRunInput): Promi
     return failure("wallet", error instanceof Error ? error.message : String(error));
   }
   const body = { skill: id.data, version: record.version, inputs };
-  const message = await sealInner(machine.hpkePublicKey, { v: 1, method: "POST", path: "/run", headers: {}, body });
+  // A salt only we know (R4-2, docs/security-review.md): the receipt's requestHash is published in
+  // full by skill_rate, and without it anyone could confirm a guess of the files we sent.
+  const message = await sealInner(machine.hpkePublicKey, { v: 1, method: "POST", path: "/run", headers: { [REQUEST_SALT_HEADER]: `0x${randomBytes(32).toString("hex")}` }, body });
   await deps.leaks.recordEncrypted(machine, message.plaintext.length);
   let paid;
   const timeoutMs = deps.skillRunTimeoutMs ?? SKILL_RUN_TIMEOUT_MS;
@@ -461,7 +470,7 @@ export async function skillRun(deps: SkillToolDeps, input: SkillRunInput): Promi
   } catch (error) {
     if (error instanceof PaymentRefusedError) return failure(error.code, deadline.aborted ? `${error.message} (no answer within ${Math.round(timeoutMs / 1000)} s)` : error.message);
     if (deadline.aborted) return failure("machine-timeout", `the skill's machine did not answer within ${Math.round(timeoutMs / 1000)} s`);
-    return failure("machine-unreachable", `the skill's machine did not answer: ${error instanceof Error ? error.message : "network error"}`);
+    return failure("machine-unreachable", `the skill's machine did not answer: ${error instanceof Error ? networkText(error.message) : "network error"}`);
   }
   if (paid.response.status !== 200) {
     if (paid.payment) await handle.payer.releaseUnsettled(paid.payment);

@@ -13,6 +13,7 @@
  * run `opencode --version` nor the coding assistant's (those tools create their own folders in the
  * home when they start), and says so.
  */
+import { join } from "node:path";
 import { BRAND, HEDERA_TESTNET_EXTERNAL, formatUsdc, hashscanAccountUrl, hashscanTransactionUrl, isTransactionId } from "@am/sdk";
 import { configPath, envName, type ResolvedConfig } from "../config.ts";
 import { createExclusive } from "../secureFile.ts";
@@ -30,6 +31,7 @@ import {
   type AccountState,
   type CompleteAccount,
 } from "./funding.ts";
+import { MCP_COMMAND_FILE, mcpCommand, writeMcpCommand } from "./mcpCommand.ts";
 import { applyOpenCodePlan, applyEntries, formatFor, openCodeConfigDir, planOpenCode, type OpenCodeEntries, type OpenCodePlan } from "./opencode.ts";
 
 export type InitOptions = {
@@ -76,6 +78,7 @@ function openCodeEntries(config: ResolvedConfig, env: Record<string, string | un
   return {
     bridgeBaseUrl: `http://127.0.0.1:${config.bridgePort}/v1`,
     mcpEnvironment: dirOverride ? { [envName("CONFIG_DIR")]: config.configDir } : {},
+    mcpCommand: mcpCommand({ env }),
   };
 }
 
@@ -110,6 +113,8 @@ async function dryRun(deps: InitDeps, options: InitOptions, tools: { opencode: V
   for (const line of JSON.stringify(applyEntries({}, "2.x", entries), null, 2).split("\n")) log(`    ${line}`);
   log("  OpenCode 1.x format:");
   for (const line of JSON.stringify(applyEntries({}, "1.x", entries), null, 2).split("\n")) log(`    ${line}`);
+  log(`  Write the MCP server command (this CLI by its absolute path, never an npm name) to ${join(config.configDir, MCP_COMMAND_FILE)} (0600), for OpenCode and the Claude Code module:`);
+  log(`    ${entries.mcpCommand.join(" ")}`);
   log("  Claude Code module:");
   for (const command of installCommands(config.marketplace)) log(`    ${command.join(" ")}`);
   return {
@@ -136,6 +141,8 @@ export async function runInit(deps: InitDeps, options: InitOptions = {}): Promis
     return dryRun(deps, options, { opencode: null, claude: null });
   }
   const tools = await detectTools(deps);
+  // Before anything is written: a published version that is not exact is refused here (C1).
+  const entries = openCodeEntries(config, deps.env);
 
   // Wallets.
   log("");
@@ -148,6 +155,8 @@ export async function runInit(deps: InitDeps, options: InitOptions = {}): Promis
     `${JSON.stringify({ version: 1, bridgePort: config.bridgePort, caps: { perCall: formatUsdc(config.caps.perCall, { minFractionDigits: 2 }), daily: formatUsdc(config.caps.daily) } }, null, 2)}\n`,
     0o600,
   );
+  // The MCP server command for OpenCode and the panel module: this CLI by absolute paths (C1).
+  await writeMcpCommand(config.configDir, entries.mcpCommand);
   log(`  Init wallet  ${init.wallet.address}${init.created ? " (new)" : ""}: pays the AI and the skills, under its caps`);
   log(`  Owner wallet ${owner.wallet.address}${owner.created ? " (new)" : ""}: signs your online agents' orders; never the init wallet`);
 
@@ -216,7 +225,7 @@ export async function runInit(deps: InitDeps, options: InitOptions = {}): Promis
   let opencodeAction: InitReport["opencode"]["action"] = "skipped";
   if (options.configureOpenCode !== false && tools.opencode) {
     log("");
-    const plan = await planOpenCode({ dir: openCodeConfigDir(deps.env, config.home), format: formatFor(tools.opencode), entries: openCodeEntries(config, deps.env), now: now() });
+    const plan = await planOpenCode({ dir: openCodeConfigDir(deps.env, config.home), format: formatFor(tools.opencode), entries, now: now() });
     await applyOpenCodePlan(plan);
     opencodeAction = plan.action;
     if (plan.action === "manual") {

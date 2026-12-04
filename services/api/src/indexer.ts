@@ -51,7 +51,7 @@ import {
   type ReadyContract,
 } from "./deployments.ts";
 import { ABIS, argAddress, argBytes32, byChainOrder, compareTimestamps, type ChainEvent } from "./events.ts";
-import { knownToken, type TokenInfo } from "./format.ts";
+import { displaySymbol, knownToken, type TokenInfo } from "./format.ts";
 import { readServedFile } from "./faucetServed.ts";
 import { loadManifestStore, manifestStoreOf, type ManifestStore } from "./manifests.ts";
 import {
@@ -864,7 +864,11 @@ export class Indexer implements IndexerView {
     }
     for (const id of ids) {
       const t = await this.soft(issues, `token ${id}`, () => fetchToken(this.mirror, id));
-      if (t) this.tokenCache.set(id, { tokenId: id, symbol: t.symbol ?? id, word: t.symbol ?? id, decimals: t.decimals, label: t.symbol ?? id });
+      if (t) {
+        // Free text chosen by the token's creator: never shown as USDC or HBAR, never with a hidden character.
+        const symbol = displaySymbol(t.symbol, id);
+        this.tokenCache.set(id, { tokenId: id, symbol, word: symbol, decimals: t.decimals, label: symbol });
+      }
     }
   }
 

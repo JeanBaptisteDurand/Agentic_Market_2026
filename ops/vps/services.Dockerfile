@@ -1,12 +1,14 @@
-# syntax=docker/dockerfile:1.7
-#
 # One image for the VPS services (indexer, fake attacker, faucet, demo runner), built from the
 # repository root by ops/vps/compose.yaml (`docker compose build`). Each service is the same image
 # with another command. Node runs the TypeScript sources directly (type stripping); the workspace
 # packages stay where pnpm links them (outside node_modules), where Node strips types.
 # No secret is ever copied in: settings come from env files at run time (ops/vps/README.md).
 
-ARG NODE_IMAGE=node:24.23.0-slim
+# node:24.23.0-trixie-slim by its multi-platform digest (linux/amd64 and linux/arm64), the base the
+# verifier already pins (services/verifier/template/Dockerfile): a tag can be pushed again, a digest
+# cannot. No `# syntax=` line either: the builder's own Dockerfile parser, not an image pulled by tag
+# (red team goal 8, S8-4; test ops/test/supplyChain.test.ts).
+ARG NODE_IMAGE=node:24.23.0-trixie-slim@sha256:83079001d4ca6bf276035aa1c7b819b9542fc87a858a4fdc52ccc014bbf92143
 
 FROM ${NODE_IMAGE} AS build
 ENV CI=true

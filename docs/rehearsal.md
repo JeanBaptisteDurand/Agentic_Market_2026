@@ -13,7 +13,7 @@ timed; the first AI turn lost to the relay's lag (an hour late at the default ca
 
 **Real clients** (§ 6, lane `clients`): Claude Code 2.1.335, OpenCode 1.19.6 and OpenCode 2.4.4 ran end to end through
 the bridge (one shot, second turn, tool round trip, streamed): 16 calls, 16 verified receipts, 0 B in clear; no fix
-needed in the bridge or `init`; the MCP command `init` writes names an npm package that does not exist yet (C1).
+needed in the bridge or `init`; the MCP command `init` wrote named an npm package that does not exist yet (C1; since red team goal 8 it is this CLI by its absolute path).
 
 **Second run** (§ 5, lane `rehearsal2`): the gateway, the bridge, the AI decisions, the data seller and the real
 skill workers, 162 steps, none failed; ten more bugs and findings (B11 to B20), two fixed in the product (B12, B20).
@@ -431,8 +431,9 @@ HOME), `XDG_*` and `TMPDIR` inside its temporary HOME, `PATH` = a stub folder, t
 - **the bridge's requests**, read from Node's `http.server.request.start` diagnostics channel (method, path,
   status, content type), next to the provider stand-in's count of what the gateway forwarded, the receipts
   kept and the bridge's leak counter, before and after every client call;
-- **an `npx` stub** that records its call and fails: `init` writes the MCP entry `npx --yes sealcell mcp`, and
-  OpenCode starts it at every run. Nothing of the npm registry is ever run here.
+- **an `npx` stub** that records its call and fails: `init` wrote the MCP entry `npx --yes sealcell mcp`, and
+  OpenCode started it at every run (the table below, C1). Since red team goal 8, `init` writes this CLI by its
+  absolute path and the flow checks that the stub sees no call. Nothing of the npm registry is ever run here.
 
 Every client ran in its own process group (`detached`): at its time limit, and at the end of the run, the
 whole group is killed, so a grandchild cannot outlive it, and the end of the run checks every group empty (then
@@ -452,7 +453,7 @@ holds by construction (`HOME` and `CLAUDE_CONFIG_DIR` both point to temporary fo
 
 | # | What the real clients showed | Cause | Fix or request | On testnet too? |
 |---|---|---|---|---|
-| C1 | OpenCode (1.19.6 and 2.4.4) starts the MCP entry `init` wrote, `npx --yes sealcell mcp`, at **every** run (3 and 6 calls); here the stub refused it | the npm package `sealcell` does not exist (`npm view sealcell`: 404, 4/12). With `--yes`, the first person to publish a package of that name would have it run on every machine `init` configured; today the MCP tools are simply missing in OpenCode | request to the lead (journal): publish or reserve the package under exactly `BRAND.name` before any judge runs `init`, and pin its version in the command (`npx --yes sealcell@<x.y.z> mcp`), in `init` and in the panel module's `plugin.json` alike | **yes** |
+| C1 | OpenCode (1.19.6 and 2.4.4) starts the MCP entry `init` wrote, `npx --yes sealcell mcp`, at **every** run (3 and 6 calls); here the stub refused it | the npm package `sealcell` does not exist (`npm view sealcell`: 404, 4/12). With `--yes`, the first person to publish a package of that name would have it run on every machine `init` configured; today the MCP tools are simply missing in OpenCode | **fixed (red team goal 8, [`security-review.md`](security-review.md)):** `init` writes this CLI by its absolute path (`<node> <clone>/packages/cli/src/cli.ts mcp`) and the same command to `mcp-command.json`, which the panel module's launcher runs; `npx --yes sealcell@x.y.z mcp` only with an exact `SEALCELL_PUBLISHED_VERSION`. Still to do: reserve the npm name | was **yes** |
 | C2 | Claude Code sends `thinking`, `context_management`, `output_config` and `metadata` in its body, and the beta flags `claude-code-20250219, interleaved-thinking-2025-05-14, context-management-2025-06-27, mid-conversation-tool-changes-2026-07-01, thinking-token-count-2026-05-13, effort-2025-11-24`; the bridge forwards the body and the two Anthropic headers as designed, the gateway forwards them to the provider | the client's own request format | none here: the stand-in ignores them. **Whether RedPill's `/v1/messages` accepts them cannot be checked locally**; the launcher already offers `--disable-betas` (`CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS`). Request: one real call on testnet with and without it | to check on testnet |
 | C3 | Claude Code asks `GET /v1/models?limit=1000` with `anthropic-version` at start (model discovery, `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY`), and prints `[claude-code:unrecognized_model]` on stderr for our model id; it then works normally. Its JSON result shows a `total_cost_usd` from its own guess (`costBasis: unknown`), not our price | the client's behaviour with a model it does not know | none needed (the bridge answers the Anthropic form, B12's list) | yes, harmless |
 | C4 | OpenCode 1.19.6 opens `CONNECT registry.npmjs.org:443` at every run, refused here, without effect on the answer; with `OPENCODE_DISABLE_MODELS_FETCH` unset it also fetches `models.opencode.ai/api.json` (seen in the first trials). nothing of OpenCode 2.4.4 or of Claude Code (with the switches above) reached the proxy | OpenCode's own update and catalogue checks; no prompt goes there (the bridge is on `NO_PROXY`) | none (documented; `OPENCODE_DISABLE_MODELS_FETCH=1` for those who want it) | yes |
@@ -483,23 +484,25 @@ After deployment, on testnet, a judge in a throwaway HOME (no key needed: the in
 credit; Claude Code and OpenCode installed as the judge usually installs them):
 
 ```sh
+# from a clone of the repository: never `npx sealcell`, an npm name that is not ours (red team goal 8)
+REPO="$(pwd)"
 # two lines on purpose: in `export HOME="$(mktemp -d)" XDG_CONFIG_HOME="$HOME/.config"` the shell expands
 # "$HOME" before HOME changes, so init would write into the judge's real ~/.config/opencode
 export HOME="$(mktemp -d)"
 export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share" XDG_CACHE_HOME="$HOME/.cache" XDG_STATE_HOME="$HOME/.local/state"
-npx sealcell init --skip-plugin              # the init wallet, the demo credit, OpenCode's config
+node "$REPO"/packages/cli/src/cli.ts init --skip-plugin # the init wallet, the demo credit, OpenCode's config
 cat "$XDG_CONFIG_HOME/opencode/opencode.json" # check it is there, under the temporary HOME, before running OpenCode
-npx sealcell up &                            # the bridge on 127.0.0.1:8402; status line "Sent in clear to unverified machines: 0 B"
+node "$REPO"/packages/cli/src/cli.ts up & # the bridge on 127.0.0.1:8402; status line "Sent in clear to unverified machines: 0 B"
 # Claude Code, through the bridge (its own config folder):
-CLAUDE_CONFIG_DIR="$HOME/.claude-test" npx sealcell claude -- -p "Say hello in five words." --output-format json --tools ""
+CLAUDE_CONFIG_DIR="$HOME/.claude-test" node "$REPO"/packages/cli/src/cli.ts claude -- -p "Say hello in five words." --output-format json --tools ""
 # OpenCode 1 (npm) or 2 (its installer), configured by init:
 opencode run -m sealcell/deepseek/deepseek-v4.1-flash-1017 "Say hello in five words."           # 1.x
 opencode run --standalone -m sealcell/deepseek/deepseek-v4.1-flash-1017 "Say hello in five words." # 2.x
-npx sealcell leaks                           # the leak counter: 0 B in clear; the receipts in the config folder
+node "$REPO"/packages/cli/src/cli.ts leaks # the leak counter: 0 B in clear; the receipts in the config folder
 ```
 
-The answers then come from the real model behind the gateway, not from the stand-in. C1 must be settled before
-this (the package name), and C2 checked on the first real call.
+The answers then come from the real model behind the gateway, not from the stand-in. C1 is fixed in code (red
+team goal 8: no npm name is run); C2 is to check on the first real call.
 
 ### 6.4 The last run of the clients flow
 

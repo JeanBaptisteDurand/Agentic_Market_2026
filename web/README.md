@@ -23,7 +23,7 @@ a banner, without it they say "not deployed yet". The dev server and the preview
 
 | Path | Page | Reads |
 |---|---|---|
-| `/` | the rule in one sentence, `npx <name> init`, three live proofs (machines, a paid skill, an online agent) | `/api/machines`, `/api/skills`, `/api/health` (demo owner), `/api/fleet` |
+| `/` | the rule in one sentence, the init command (from a clone until the CLI is published at an exact version), three live proofs (machines, a paid skill, an online agent) | `/api/machines`, `/api/skills`, `/api/health` (demo owner), `/api/fleet` |
 | `/proofs` | "Machines verified on Hedera: N", each admission on HashScan, expiry, compose hash, system image, and "Verify it yourself" (reads `EnclaveRegistry` from the browser through Hashio, then thirdweb) | `/api/machines`, Hashio |
 | `/skills`, `/skills/<id>` | the store and one skill: status (`flagged` included), price, split, receipts, votes, the creator (and the id given to another creator, `CreatorSet`) | `/api/skills`, `/api/skills/<id>` |
 | `/agents`, `/agents/<name>?owner=0.0.x` | the agents' books (revenue in three classes, I12; a `service-change` line says what changed and moves no money) and the agent page: the panel for a judge without the coding assistant, read-only. A swap waiting for the owner is shown as one swap on its exact route and minimum output; a Sentinel has no vault and lists the agents it watches; a paused agent says who paused it | `/api/ledger`, `/api/revenue`, `/api/owners`, `/api/fleet`, `/api/agents/<name>` |
@@ -78,7 +78,10 @@ In demo mode the example times are moved to the moment the page opens, so they r
 `VITE_API_BASE_URL` (same origin by default), `VITE_ATTACKER_URL` (`/attacker/`),
 `VITE_DEMO_RUNNER_URL` (`/demo-runner/`), `VITE_MEASUREMENT_URL` (`/measurement/results.json`),
 `VITE_REPO_URL`, `VITE_TRAPPED_VIDEO_URL` (optional: the dated recording of the "as today"
-install, a path on this site or an https address), `VITE_DEMO_DATA=1` (a demo build). Never put a
+install, a path on this site or an https address), `VITE_DEMO_DATA=1` (a demo build),
+`VITE_CLI_PUBLISHED=1` with `VITE_CLI_VERSION=x.y.z` (the CLI is on npm at that exact version: the
+commands become `npx <name>@x.y.z …`; without both, every command shown is `node packages/cli/src/cli.ts …`,
+never `npx <name>`, an npm name that is not ours yet). Never put a
 keyed relay URL in a `VITE_*` setting: it would ship in the public bundle.
 
 ## Hosting

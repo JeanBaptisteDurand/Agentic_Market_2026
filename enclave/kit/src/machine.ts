@@ -41,6 +41,7 @@ import { Ledger } from "./ledger.ts";
 import type { Logger } from "./log.ts";
 import { resolvePayer, type PayerDirectory, type PayerIdentity } from "./payers.ts";
 import { signMachineReceipt } from "./receipts.ts";
+import { DEFAULT_X402_IN_FLIGHT_PER_PAYER, secondsUntilUtcMidnight, UnpaidWork } from "./unpaid.ts";
 import { checkSealedLimit, MAX_SEALED_BYTES, openSealedRequest, ReplayGuard, responseHashOf, SealedEnvelopeError, SEALED_PATH, type InnerRequest, type InnerResponse } from "./sealed.ts";
 import { PaymentUnavailableError, type PaymentGate, type Price, type VerifiedPayment } from "./x402.ts";
 
@@ -116,6 +117,20 @@ export type MachineConfig = {
   identity: { name: string; description: string; image?: string; services: Array<{ name: string; endpoint: string; version?: string }> };
   /** Paid calls in flight per payer (20 for the gateway, 1 for a skill). */
   maxInFlightPerPayer?: number;
+  /**
+   * Verified x402 payments of one payer being served at once, before they settle (default 1). The
+   * facilitator's `/verify` checks a payer's balance against one payment and holds nothing, so 20
+   * payments signed at once over the balance of one would all be served, and one paid (red team
+   * U2). A payer who wants calls in parallel buys a credit pack (its units are held per call).
+   */
+  maxX402InFlightPerPayer?: number;
+  /**
+   * Served calls one payer may leave unpaid per UTC day (it hung up before the answer, or its
+   * payment failed to settle after the work) before its calls are refused until 00:00 UTC
+   * (`UnpaidWork`; default 5). Red team U1 and U3: otherwise a payer gets the work for free, call
+   * after call.
+   */
+  unpaidPerPayerDaily?: number;
   /** Time limit of a sealed call (ms); default 120 s. */
   requestTimeoutMs?: number;
   /**
@@ -180,6 +195,12 @@ export type MachineState = {
 
 /** Attempts of the boot's token association before the machine gives up (the facilitator's automatic association still works). */
 export const ASSOCIATE_ATTEMPTS = 5;
+/**
+ * Default time limit of a sealed call (ms). Our own machines that buy from another machine (the
+ * skill gate's plan, the data seller's summary) wait longer than this, so an honest buyer never
+ * hangs up first and is never counted as leaving work unpaid (red team review of U1).
+ */
+export const DEFAULT_REQUEST_TIMEOUT_MS = 120_000;
 
 /** The default least pace of a sealed body: 10 s of grace, then 256 KiB/s (a 45 MB body in ≈ 3 min at most). */
 export const DEFAULT_SEALED_BODY_PACE: BodyPace = { graceMs: 10_000, minBytesPerSecond: 256 * 1024 };
@@ -202,6 +223,9 @@ export class Machine {
   readonly #deps: MachineDeps;
   readonly #routes = new Map<string, SealedRoute>();
   readonly #inFlight = new Map<string, number>();
+  /** Verified x402 payments being served, per payer (until settled or released). */
+  readonly #x402InFlight = new Map<string, number>();
+  readonly #unpaid: UnpaidWork;
   readonly #replays: ReplayGuard;
   readonly #now: () => number;
   readonly #maxSealedBytes: number;
@@ -216,6 +240,7 @@ export class Machine {
     this.#deps = deps;
     this.#now = deps.now ?? Date.now;
     this.#replays = new ReplayGuard({ now: this.#now });
+    this.#unpaid = new UnpaidWork(config.unpaidPerPayerDaily, this.#now);
     deps.log.addSecret(Buffer.from(deps.keys.privateKeyBytesForHederaSdk()).toString("hex"));
     this.ledger = new Ledger({
       hedera: deps.hedera,
@@ -256,6 +281,9 @@ export class Machine {
   static async create(config: MachineConfig, deps: MachineDeps): Promise<Machine> {
     if (config.maxSealedBytes !== undefined) checkSealedLimit(config.maxSealedBytes);
     const pace = config.sealedBodyPace;
+    const x402InFlight = config.maxX402InFlightPerPayer;
+    if (x402InFlight !== undefined && !(Number.isSafeInteger(x402InFlight) && x402InFlight >= 1)) throw new RangeError("maxX402InFlightPerPayer must be an integer of at least 1");
+    new UnpaidWork(config.unpaidPerPayerDaily); // checks the setting before any proof is asked
     if (pace !== undefined && !(Number.isFinite(pace.graceMs) && pace.graceMs >= 0 && Number.isFinite(pace.minBytesPerSecond) && pace.minBytesPerSecond > 0)) throw new RangeError("sealedBodyPace needs graceMs >= 0 and minBytesPerSecond > 0");
     const proof = await proveMachine(deps.keys, config.role, deps.attester);
     deps.log.info("machine.proved", { role: config.role, address: deps.keys.address, composeHash: proof.info.composeHash, dstack: proof.info.dstackVersion });
@@ -500,6 +528,48 @@ export class Machine {
     return true;
   }
 
+  /** Served calls a payer may leave unpaid per UTC day (`MachineConfig.unpaidPerPayerDaily`). */
+  get unpaidAllowance(): number {
+    return this.#unpaid.limit;
+  }
+
+  /** Served calls `payer` left unpaid today. */
+  unpaidCount(payer: PayerIdentity): number {
+    return this.#unpaid.count(payer.evmAddress);
+  }
+
+  /** Holds one of the payer's x402 slots until its payment is settled or released; false when they are all taken. */
+  #claimX402(payer: PayerIdentity): boolean {
+    const limit = this.config.maxX402InFlightPerPayer ?? DEFAULT_X402_IN_FLIGHT_PER_PAYER;
+    const key = payer.evmAddress.toLowerCase();
+    const current = this.#x402InFlight.get(key) ?? 0;
+    if (current >= limit) return false;
+    this.#x402InFlight.set(key, current + 1);
+    return true;
+  }
+
+  #releaseX402(payer: PayerIdentity): void {
+    const key = payer.evmAddress.toLowerCase();
+    const current = this.#x402InFlight.get(key) ?? 1;
+    if (current <= 1) this.#x402InFlight.delete(key);
+    else this.#x402InFlight.set(key, current - 1);
+  }
+
+  /**
+   * Why this payer may not be served now, before any work (null: it may): past its daily
+   * allowance of unpaid work, or (an x402 payment) another of its x402 payments is being served.
+   * On null with `x402`, one x402 slot is held: the caller releases it after the settlement.
+   */
+  #refuseBeforeWork(payer: PayerIdentity, x402: boolean): { message: string; retryAfter: string; reason: string } | null {
+    if (!this.#unpaid.allowed(payer.evmAddress)) {
+      return { message: this.#unpaid.message(), retryAfter: String(secondsUntilUtcMidnight(this.#now())), reason: "unpaid work" };
+    }
+    if (x402 && !this.#claimX402(payer)) {
+      return { message: "one x402 payment of this payer is being served: wait for its answer, or buy a credit pack for calls in parallel; nothing was charged", retryAfter: "5", reason: "x402 in flight" };
+    }
+    return null;
+  }
+
   #releaseSlot(payer: PayerIdentity): void {
     const current = this.#inFlight.get(payer.evmAddress) ?? 1;
     if (current <= 1) this.#inFlight.delete(payer.evmAddress);
@@ -636,6 +706,37 @@ export class Machine {
       }
     }
 
+    const refusal = this.#refuseBeforeWork(payer, verified !== null);
+    if (refusal !== null) {
+      prepaid?.release();
+      if (verified) this.#deps.payments.release(verified);
+      log.info("sealed.refused", { path: request.path, status: 429, reason: refusal.reason });
+      return answer({ v: 1, status: 429, headers: { "retry-after": refusal.retryAfter }, body: { error: { message: refusal.message } }, receipt: null });
+    }
+    try {
+      return await this.#workAndCharge(c, { route, request, opened, answer, price, payer, prepaid, verified });
+    } finally {
+      // the x402 slot is held until the payment is settled or released (red team U2)
+      if (verified) this.#releaseX402(payer);
+    }
+  }
+
+  /** The work of a paid call, then its settlement (x402) or consumption (credit), its receipt and its revenue line. */
+  async #workAndCharge(
+    c: Context,
+    call: {
+      route: SealedRoute;
+      request: InnerRequest;
+      opened: Awaited<ReturnType<typeof openSealedRequest>>;
+      answer: (inner: InnerResponse, headers?: Record<string, string>) => Promise<Response>;
+      price: Price;
+      payer: PayerIdentity;
+      prepaid: PrepaidUse | null;
+      verified: VerifiedPayment | null;
+    },
+  ): Promise<Response> {
+    const { log } = this.#deps;
+    const { route, request, opened, answer, price, payer, prepaid, verified } = call;
     if (!this.#acquire(payer)) {
       prepaid?.release();
       if (verified) this.#deps.payments.release(verified);
@@ -658,6 +759,7 @@ export class Machine {
       prepaid?.release();
       if (verified) this.#deps.payments.release(verified);
       log.info("sealed.unsettled", { path: request.path, reason: "the caller has gone" });
+      this.#unpaid.add(payer.evmAddress);
       this.#unsettledHook(route, request, "caller-gone");
       return json(503, { error: "the caller has gone: nothing was settled" });
     }
@@ -670,6 +772,7 @@ export class Machine {
     if (verified) {
       const settled = await this.#deps.payments.settle(verified, price);
       if (!settled.ok) {
+        if (settled.refused) this.#unpaid.add(payer.evmAddress);
         this.#unsettledHook(route, request, "settlement-failed");
         return settled.response;
       }
@@ -696,7 +799,7 @@ export class Machine {
 
   async #run(route: SealedRoute, request: InnerRequest, payer: PayerIdentity | null): Promise<InnerResult> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.config.requestTimeoutMs ?? 120_000);
+    const timer = setTimeout(() => controller.abort(), this.config.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS);
     try {
       return await route.handle(request, { payer, signal: controller.signal });
     } catch {
@@ -788,13 +891,40 @@ export class Machine {
       this.#deps.payments.release(decision.payment);
       return json(402, { error: "the payer's account could not be found" });
     }
+    const refusal = this.#refuseBeforeWork(payer, true);
+    if (refusal !== null) {
+      this.#deps.payments.release(decision.payment);
+      log.info("paid.refused", { status: 429, reason: refusal.reason });
+      return json(429, { error: refusal.message }, { "retry-after": refusal.retryAfter });
+    }
+    try {
+      return await this.#paidClearWork(price, work, decision.payment, payer);
+    } finally {
+      this.#releaseX402(payer);
+    }
+  }
+
+  async #paidClearWork<T>(
+    price: Price,
+    work: {
+      run(payer: PayerIdentity): Promise<{ ok: true; value: T } | { ok: false; response: Response }>;
+      finish(value: T, paid: { payer: PayerIdentity; txId: string }): Promise<Response>;
+    },
+    payment: VerifiedPayment,
+    payer: PayerIdentity,
+  ): Promise<Response> {
+    const { log } = this.#deps;
     const ran = await work.run(payer).catch(() => null);
     if (ran === null || !ran.ok) {
-      this.#deps.payments.release(decision.payment);
+      this.#deps.payments.release(payment);
       return ran?.response ?? json(500, { error: "the machine could not serve this request" });
     }
-    const settled = await this.#deps.payments.settle(decision.payment, price);
-    if (!settled.ok) return settled.response;
+    const settled = await this.#deps.payments.settle(payment, price);
+    if (!settled.ok) {
+      // the work was done and the payer's transfer did not go through (red team U3)
+      if (settled.refused) this.#unpaid.add(payer.evmAddress);
+      return settled.response;
+    }
     const txId = normalizeTransactionId(settled.transaction);
     if (txId === null) {
       log.error("receipt.unrecorded", { reason: "settlement without a Hedera transaction id" });

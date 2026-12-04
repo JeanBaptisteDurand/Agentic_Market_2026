@@ -73,5 +73,5 @@ The Thursday tests that need keys or a Phala VM (S2 route A or C, S3, S4, S5, S8
 
 1. **The measurement:** revenue and costs read on testnet once agents and skills run; the "before and after" leak measurement runs (tooling merged in #33; the repositories, task and model wait for the team's confirmation, [`measurement.md`](measurement.md)).
 2. **The live proofs** in the README's "Live on Hedera testnet" table (HashScan links only).
-3. **The name, the domain and the npm package**; then pin the pane's install line and `npx` command to the published version.
+3. **The name, the domain and the npm package**; then pin the pane's install line (a git tag) and, once the npm name is ours, set the exact published version (`SEALCELL_PUBLISHED_VERSION`, `VITE_CLI_VERSION`); until then `init` and the site use the CLI from a clone (red team goal 8).
 4. **The video and the submission.**
