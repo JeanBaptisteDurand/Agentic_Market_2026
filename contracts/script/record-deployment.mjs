@@ -12,6 +12,8 @@
 // DEPLOYMENTS_DIR (default: ../deployments), RECORD_OFFLINE=1 to skip the mirror node (contractId left empty),
 // RECORD_SINCE (unix seconds, set by deploy.sh just before forge runs): refuse a broadcast file older than that,
 // so a stale testnet run is never recorded as fresh (for example after a broadcast to another chain).
+// RECORD_BROADCAST_DIR (default: contracts/broadcast): where forge's broadcast files are read (the tests use a
+// temporary folder, so they never write into the repository nor meet a real broadcast there).
 // Prints the recorded addresses; for `vault`, the last line is the vault address.
 //
 // Guarded local rehearsal (docs/rehearsal.md): with HEDERA_LOCAL_REHEARSAL=1 AND MIRROR_NODE_URL on 127.0.0.1,
@@ -28,6 +30,7 @@ const CHAIN_ID = LOCAL ? 298 : 296;
 const NETWORK = LOCAL ? "hedera-local" : "hedera-testnet";
 const contractsDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repoDeployments = resolve(contractsDir, "..", "deployments");
+const broadcastRoot = resolve(process.env.RECORD_BROADCAST_DIR || join(contractsDir, "broadcast"));
 const deploymentsDir = resolve(process.env.DEPLOYMENTS_DIR ?? (LOCAL ? join(contractsDir, "..", "ops", "rehearsal", "out") : repoDeployments));
 const mirror = (process.env.MIRROR_NODE_URL || process.env.HEDERA_MIRROR_NODE_URL || (LOCAL ? "" : "https://testnet.mirrornode.hedera.com")).replace(/\/$/, "");
 function mirrorHost(url) {
@@ -95,7 +98,7 @@ const JOBS = {
 };
 
 function readRun(script) {
-  const file = join(contractsDir, "broadcast", script, String(CHAIN_ID), "run-latest.json");
+  const file = join(broadcastRoot, script, String(CHAIN_ID), "run-latest.json");
   if (!existsSync(file)) throw new Error(`no broadcast file: ${file} (run forge script with --broadcast first)`);
   const run = JSON.parse(readFileSync(file, "utf8"));
   if (run.chain !== undefined && Number(run.chain) !== CHAIN_ID) {

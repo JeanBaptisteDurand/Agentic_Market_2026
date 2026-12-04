@@ -79,8 +79,14 @@ only), and the two talk through files only.
 5. The gate reads that report **in `/ctl` only** (never through a link; a report anywhere else is
    ignored), then the outputs: plain files directly in `/out`, named by the gate config, under their
    size limit, opened without following links. Exit `0` = done, `2` = refused (inner `422`),
-   anything else = failed (`500`), no report by the time limit plus 15 s = `504`. None of these is
-   charged.
+   anything else = failed (`500`), no report by the time limit plus 25.1 s = `504`. None of these is
+   charged. (The grace covers the supervisor's poll and its two clean-ups of at most 10 s each, so a
+   worker that ran out of time gets its own report, not a no-answer, and holds the slot until then.)
+
+A request already in `/in` when the supervisor starts (its boot clean-up done) is never run: a
+restarted supervisor does not run a call again. So a call written while the worker container
+(re)starts gets the `504` above (not charged); the supervisor signals the moment it starts reading
+requests (`{"event":"supervisor.idle"}` on its output), which the tests wait for before their first call.
 
 In a container the supervisor takes no folder, user or sweep setting from the environment (only
 the commands, the command's environment and the time limit); outside one (tests) it never sweeps

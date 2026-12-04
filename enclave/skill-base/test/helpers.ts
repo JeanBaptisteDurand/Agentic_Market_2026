@@ -3,7 +3,7 @@
  * facilitator, registries), the supervisor running in-process on temporary folders with fake
  * worker scripts, fake chain reads, fake USDC transfers, and a client that seals and pays.
  */
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach } from "vitest";
@@ -53,24 +53,53 @@ export async function workerScript(source: string): Promise<string> {
   return file;
 }
 
+/**
+ * The gate's grace in the tests that run a real supervisor. The grace only bounds how long the gate
+ * waits for a supervisor that never reports: a passing test never waits for it (the gate returns at
+ * the report). 10 s rather than a few hundred ms, so a slow runner cannot turn a report that comes a
+ * second or two after the time limit into a no-answer.
+ */
+export const TEST_GRACE_MS = 10_000;
+
 /** The folders of a machine, and the supervisor running on them (in this process, never sweeping). */
 export type WorkerDirs = { inDir: string; outDir: string; ctlDir: string; tmpDir: string };
 export type Commands = Record<string, string[]> | ((dirs: WorkerDirs) => Record<string, string[]>);
 
-export async function startWorker(commands: Commands, options: { timeoutMs?: number; env?: Record<string, string> } = {}) {
+/**
+ * Starts the supervisor and resolves once it is idle (its boot clean-up done, the request found
+ * at boot read). A request written before that is one "found at boot", which the supervisor never
+ * runs (on purpose: a restarted supervisor does not run an old call again); the boot read and the
+ * gate's first write were a fraction of a millisecond apart, so without this wait a test's first
+ * call was ignored about once in 50 runs under load (no-answer at the time limit plus the grace).
+ */
+export async function startWorker(commands: Commands, options: { timeoutMs?: number; graceMs?: number; env?: Record<string, string> } = {}) {
   const inDir = await tempDir("skill-base-in-");
   const outDir = await tempDir("skill-base-out-");
   const ctlDir = await tempDir("skill-base-ctl-");
   const tmpDir = await tempDir("skill-base-tmp-");
   const controller = new AbortController();
   const resolved = typeof commands === "function" ? commands({ inDir, outDir, ctlDir, tmpDir }) : commands;
-  const done = supervise({ inDir, outDir, ctlDir, tmpDir, scratchDirs: [], runAs: null, sysvIpc: false, commands: resolved, timeoutMs: options.timeoutMs ?? 20_000, pollMs: 20, env: options.env ?? {}, sweep: false, signal: controller.signal });
+  let idle!: () => void;
+  const ready = new Promise<void>((resolve) => (idle = resolve));
+  const done = supervise({ inDir, outDir, ctlDir, tmpDir, scratchDirs: [], runAs: null, sysvIpc: false, commands: resolved, timeoutMs: options.timeoutMs ?? 20_000, pollMs: 20, env: options.env ?? {}, sweep: false, signal: controller.signal, onIdle: idle });
   onCleanup(async () => {
     controller.abort();
     await done.catch(() => {});
   });
-  const worker = new FileWorker({ inDir, outDir, ctlDir, timeoutMs: options.timeoutMs ?? 20_000, graceMs: 2_000, pollMs: 20 });
+  // a supervisor that stops at boot (its clean-up failed) fails the test here, not as a no-answer later
+  await Promise.race([ready, done.then(() => Promise.reject(new Error("the supervisor stopped before it was idle")))]);
+  const worker = new FileWorker({ inDir, outDir, ctlDir, timeoutMs: options.timeoutMs ?? 20_000, graceMs: options.graceMs ?? TEST_GRACE_MS, pollMs: 20 });
   return { inDir, outDir, ctlDir, tmpDir, worker };
+}
+
+/** Resolves when `file` exists (the gate wrote it), polling; rejects after `ms`. */
+export async function waitForFile(file: string, ms = 10_000): Promise<void> {
+  const until = Date.now() + ms;
+  for (;;) {
+    if (await access(file).then(() => true, () => false)) return;
+    if (Date.now() > until) throw new Error(`${file} did not appear within ${ms} ms`);
+    await new Promise((r) => setTimeout(r, 5));
+  }
 }
 
 export const MACHINE_ACCOUNT = "0.0.7019029";

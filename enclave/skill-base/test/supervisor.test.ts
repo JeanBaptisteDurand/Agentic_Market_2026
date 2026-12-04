@@ -1,9 +1,12 @@
-import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { access, mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { canSweep, cleanUp, optionsFromEnv, parseRunRequest, sysvObjectsOf } from "../worker/supervisor.ts";
-import { OutputError, readOutputFile, SlotBusyError, WorkerSlot, writeInputFile } from "../src/worker.ts";
-import { startWorker, tempDir, workerScript } from "./helpers.ts";
+import { canSweep, CLEAN_TIMEOUT_MS, cleanUp, optionsFromEnv, parseRunRequest, POLL_MS, sysvObjectsOf } from "../worker/supervisor.ts";
+import { GateConfigSchema } from "../src/config.ts";
+import { DEFAULT_GRACE_MS, OutputError, readOutputFile, SlotBusyError, WorkerSlot, writeInputFile } from "../src/worker.ts";
+import { startWorker, TEST_GRACE_MS, tempDir, waitForFile, workerScript } from "./helpers.ts";
 
 const node = process.execPath;
 
@@ -91,8 +94,12 @@ describe("the worker supervisor and the file channel", () => {
     const { supervise } = await import("../worker/supervisor.ts");
     const { FileWorker } = await import("../src/worker.ts");
     const controller = new AbortController();
-    const running = supervise({ inDir, outDir, ctlDir, tmpDir: null, scratchDirs: [shm], runAs: null, sysvIpc: false, commands: { run: [node, script, shm] }, timeoutMs: 5_000, pollMs: 10, env: {}, sweep: false, signal: controller.signal });
-    const worker = new FileWorker({ inDir, outDir, ctlDir, timeoutMs: 5_000, graceMs: 2_000, pollMs: 10 });
+    let idle!: () => void;
+    const ready = new Promise<void>((resolve) => (idle = resolve));
+    const running = supervise({ inDir, outDir, ctlDir, tmpDir: null, scratchDirs: [shm], runAs: null, sysvIpc: false, commands: { run: [node, script, shm] }, timeoutMs: 5_000, pollMs: 10, env: {}, sweep: false, signal: controller.signal, onIdle: idle });
+    // a request written before the supervisor is idle is one "found at boot", never run
+    await ready;
+    const worker = new FileWorker({ inDir, outDir, ctlDir, timeoutMs: 5_000, graceMs: TEST_GRACE_MS, pollMs: 10 });
     expect(await worker.run("run")).toMatchObject({ ok: true, exitCode: 0 });
     expect(await readdir(shm)).toEqual([]);
     controller.abort();
@@ -128,34 +135,81 @@ describe("the worker supervisor and the file channel", () => {
     expect(await w.worker.run("nope")).toMatchObject({ ok: true, exitCode: null });
   });
 
-  it("kills a worker at its time limit, with its children", async () => {
+  it("kills a worker at its time limit, with its children", { timeout: 90_000 }, async () => {
     const script = await workerScript(`
       import { spawn } from "node:child_process";
-      spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+      import { writeFileSync } from "node:fs";
+      const outDir = process.argv[4];
+      const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+      writeFileSync(outDir + "/child.pid", String(child.pid));
       setInterval(() => {}, 1000);
     `);
-    const w = await startWorkerFor(script, "run", 1_000);
-    const started = Date.now();
-    const exit = await w.worker.run("run");
-    expect(exit).toMatchObject({ ok: true, timedOut: true, signal: "SIGKILL" });
-    expect(Date.now() - started).toBeLessThan(5_000);
+    // The worker must have started its child before the limit (two Node starts): 2 s is plenty on a
+    // normal runner. A runner so slow that the worker was killed before it wrote child.pid has
+    // tested the limit but not the children, so that case alone runs again with a limit no start
+    // can miss (30 s; the test then waits for it), instead of reading a missing file.
+    let pidFile: string | null = null;
+    for (const limit of [2_000, 30_000]) {
+      const w = await startWorkerFor(script, "run", limit);
+      const exit = await w.worker.run("run");
+      expect(exit).toMatchObject({ ok: true, timedOut: true, signal: "SIGKILL" });
+      expect(exit.ok && exit.ms).toBeGreaterThanOrEqual(limit);
+      const file = path.join(w.outDir, "child.pid");
+      if (await access(file).then(() => true, () => false)) {
+        pidFile = file;
+        break;
+      }
+    }
+    expect(pidFile, "the worker never started its child, even with a 30 s limit").not.toBeNull();
+    // the child the worker started is killed with it (its process group), not left running
+    const child = Number((await readFile(pidFile!, "utf8")).trim());
+    expect(child).toBeGreaterThan(0);
+    await expect(waitUntilGone(child)).resolves.toBe(true);
   });
 
   it("never runs a request it found at boot (a restarted supervisor does not run an old call again)", async () => {
-    const script = await workerScript(COPY);
+    // each run of the command leaves a mark in a folder nobody empties
+    const marks = await tempDir();
+    const script = await workerScript(`
+      import { appendFileSync } from "node:fs";
+      appendFileSync(process.argv[2] + "/runs", "x");
+    `);
     const inDir = await tempDir();
     await mkdir(path.join(inDir, ".skill-base"));
     await writeFile(path.join(inDir, ".skill-base", "run.json"), JSON.stringify({ v: 1, id: "a".repeat(32), mode: "run" }));
     const { supervise } = await import("../worker/supervisor.ts");
+    const { FileWorker } = await import("../src/worker.ts");
     const outDir = await tempDir();
-    const controller = new AbortController();
     const ctlDir = await tempDir();
-    const running = supervise({ inDir, outDir, ctlDir, tmpDir: null, scratchDirs: [], runAs: null, sysvIpc: false, commands: { run: [node, script, "run", inDir, outDir] }, timeoutMs: 5_000, pollMs: 10, env: {}, sweep: false, signal: controller.signal });
-    await new Promise((r) => setTimeout(r, 200));
+    const controller = new AbortController();
+    let idle!: () => void;
+    const ready = new Promise<void>((resolve) => (idle = resolve));
+    const running = supervise({ inDir, outDir, ctlDir, tmpDir: null, scratchDirs: [], runAs: null, sysvIpc: false, commands: { run: [node, script, marks] }, timeoutMs: 5_000, pollMs: 10, env: {}, sweep: false, signal: controller.signal, onIdle: idle });
+    await ready;
+    // the loop is alive: the next request runs, and only it (the old one never ran)
+    const worker = new FileWorker({ inDir, outDir, ctlDir, timeoutMs: 5_000, graceMs: TEST_GRACE_MS, pollMs: 10 });
+    expect(await worker.run("run")).toMatchObject({ ok: true, exitCode: 0 });
     controller.abort();
     await running;
-    expect(await readdir(outDir)).toEqual([]);
-    expect(await readdir(ctlDir)).toEqual([]);
+    expect(await readFile(path.join(marks, "runs"), "utf8")).toBe("x");
+  });
+
+  it("waits, by default, longer than the supervisor can take after the time limit, within the call's own limit", () => {
+    // after the command's limit the supervisor still polls, cleans up before and after (each bounded):
+    // a worker that ran out of time is reported as such, never as a no-answer, and holds the slot until then
+    expect(DEFAULT_GRACE_MS).toBeGreaterThanOrEqual(POLL_MS + 2 * CLEAN_TIMEOUT_MS + 1_000);
+    const config = GateConfigSchema.parse({ skill: "x", version: "1", driver: "single", outputs: {} });
+    expect(config.worker.timeoutMs + DEFAULT_GRACE_MS).toBeLessThan(config.requestTimeoutMs);
+    // and in every shipped skill: one worker run that ran out of time is reported within the call's
+    // limit. (video-cut runs the worker twice, analyze then render: its two runs together are not
+    // bounded by its requestTimeoutMs, a gap listed for the team in docs/ai/journal/2026-12-04-flaky.md.)
+    const skillsDir = path.join(import.meta.dirname, "../../../skills");
+    const shipped = readdirSync(skillsDir).filter((name) => existsSync(path.join(skillsDir, name, "machine", "gate.json")));
+    expect(shipped.length).toBeGreaterThan(0);
+    for (const name of shipped) {
+      const skill = GateConfigSchema.parse(JSON.parse(readFileSync(path.join(skillsDir, name, "machine", "gate.json"), "utf8")));
+      expect(skill.worker.timeoutMs + DEFAULT_GRACE_MS, name).toBeLessThan(skill.requestTimeoutMs);
+    }
   });
 
   it("gives no-answer when no supervisor answers within the time limit and the grace", async () => {
@@ -188,9 +242,12 @@ describe("the worker supervisor and the file channel", () => {
     const ctlDir = await tempDir();
     const elsewhere = await tempDir();
     await mkdir(path.join(outDir, ".skill-base"));
-    const worker = new FileWorker({ inDir, outDir, ctlDir, timeoutMs: 300, graceMs: 100, pollMs: 10 });
+    // no supervisor here: the gate polls /ctl until the time limit plus the grace (1.2 s), with the forged reports in place
+    const worker = new FileWorker({ inDir, outDir, ctlDir, timeoutMs: 1_000, graceMs: 200, pollMs: 10 });
     const running = worker.run("run");
-    await new Promise((r) => setTimeout(r, 30));
+    let settled = false;
+    void running.then(() => (settled = true));
+    await waitForFile(path.join(inDir, ".skill-base", "run.json"));
     const request = JSON.parse(await readFile(path.join(inDir, ".skill-base", "run.json"), "utf8")) as { id: string };
     const forged = JSON.stringify({ v: 1, id: request.id, mode: "run", exitCode: 0, signal: null, timedOut: false, ms: 1 });
     // forged reports in /out (old place) and behind a link in /ctl: never read
@@ -198,6 +255,8 @@ describe("the worker supervisor and the file channel", () => {
     await writeFile(path.join(outDir, `done-${request.id}.json`), forged);
     await writeFile(path.join(elsewhere, "report.json"), forged);
     await symlink(path.join(elsewhere, "report.json"), path.join(ctlDir, `done-${request.id}.json`));
+    // the gate was still polling once every forged report was in place (else this tested nothing)
+    expect(settled, "the gate answered before the forged reports were written").toBe(false);
     expect(await running).toEqual({ ok: false, reason: "no-answer" });
   });
 
@@ -256,4 +315,43 @@ describe("the worker slot", () => {
 /** A supervisor whose command line names its own folders. */
 function startWorkerFor(script: string, mode: string, timeoutMs = 20_000) {
   return startWorker(({ inDir, outDir, tmpDir }) => ({ [mode]: [node, script, mode, inDir, outDir, tmpDir] }), { timeoutMs });
+}
+
+/**
+ * True once `pid` is gone or a zombie (dead, waiting to be reaped by init), polling: SIGKILL is
+ * delivered at once, but the kernel ends the process and init reaps the orphan a little later.
+ * False if it still runs after `ms`. Only "no such process" counts as gone: any other error (no
+ * `ps` in the image, for example) fails the test rather than passing it without checking.
+ */
+async function waitUntilGone(pid: number, ms = 10_000): Promise<boolean> {
+  const until = Date.now() + ms;
+  for (;;) {
+    if (!processExists(pid) || processState(pid)?.startsWith("Z")) return true;
+    if (Date.now() > until) return false;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
+/** Whether `pid` exists (a zombie included): signal 0 checks without sending anything. */
+function processExists(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ESRCH") return false;
+    if (code === "EPERM") return true; // it exists, under another user
+    throw error;
+  }
+}
+
+/** The `ps` state of `pid` (`Z…` for a zombie), or null if it ended meanwhile; throws if `ps` cannot run. */
+function processState(pid: number): string | null {
+  try {
+    return execFileSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).trim();
+  } catch (error) {
+    // ps exits with status 1 when there is no such process; anything else (ENOENT: no ps) is an error
+    if ((error as { status?: number | null }).status === 1) return null;
+    throw error;
+  }
 }
