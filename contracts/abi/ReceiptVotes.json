@@ -88,6 +88,19 @@
   },
   {
     "type": "function",
+    "name": "deployer",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "hasVoted",
     "inputs": [
       {
@@ -309,6 +322,32 @@
   },
   {
     "type": "function",
+    "name": "retire",
+    "inputs": [
+      {
+        "name": "successor_",
+        "type": "address",
+        "internalType": "contract ReceiptVotes"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "successor",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "contract ReceiptVotes"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "tallyOf",
     "inputs": [
       {
@@ -452,6 +491,19 @@
       }
     ],
     "stateMutability": "nonpayable"
+  },
+  {
+    "type": "event",
+    "name": "Retired",
+    "inputs": [
+      {
+        "name": "successor",
+        "type": "address",
+        "indexed": true,
+        "internalType": "contract ReceiptVotes"
+      }
+    ],
+    "anonymous": false
   },
   {
     "type": "event",

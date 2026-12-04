@@ -6,7 +6,7 @@ The Solidity contracts of [spec S1](../docs/specs/S1-contrats-hedera.md), built 
 |---|---|---|
 | `EnclaveRegistry` | Admits a machine key for a role for 8 days, after Intel's proof: route A (on-chain DCAP with Automata's verifier) or route C (an admission signed by our verifier). Only dstack 0.6.6 production system images and exact compose hashes are allowed. Answers ERC-8004 validation requests (`tdx-dcap`) and withdraws them once the key is no longer admitted. | I13 (at `allowImage` and live at every admission and read), I14, P1 verdict |
 | `SkillRegistry` | Skills, versions, fingerprints, price, split, status (`pending`, `verified`, `flagged`, `rejected`, `revoked`). | I13 |
-| `ReceiptVotes` | One vote per signed machine receipt, only by its payer, weighted by the amount paid; across redeployments too (each one names the one it replaces). | I10 |
+| `ReceiptVotes` | One vote per signed machine receipt, only by its payer, weighted by the amount paid; across redeployments too: each one names the one it replaces (`previous`, asked by `isUsed`), and its deployer then retires the old one (`retire(successor)`, once, only to a deployment that names it), which refuses every vote from then on while its reads keep working; the new one refuses every vote until then, so exactly one deployment takes votes at a time. | I10 |
 | `AgentVault` | The spending rules of one online agent, without custody: per-token 24 h caps and per-operation maximums, a `topUp` sub-cap, allowed pay recipients, both SaucerSwap routers (never pay recipients), the exact swap routes the owner allows (venue + path, optional minimum rate, non-zero minimum output), end date, pause, kill, a `guardian` that can only pause, the owner's approval above a soft limit. | I6, I7, I8, I17, I18 |
 | `AgentVaultFactory` | Creates one vault per launch, owned by the caller (`new AgentVault`, then `initialize(rules)`, in one transaction). | |
 
@@ -42,7 +42,12 @@ set -a; . ../.env; set +a            # HEDERA_JSON_RPC_URL, PLATFORM_PRIVATE_KEY
 
 # 1. Platform (JB, platform key): EnclaveRegistry, SkillRegistry, ReceiptVotes, wired together and to ERC-8004.
 #    Optional env: DCAP_VERIFIER_ADDRESS (route A), MACHINE_VERIFIER_ADDRESS (route C), SKILL_VERIFIER_ADDRESS,
-#    PREVIOUS_RECEIPT_VOTES_ADDRESS (on a redeploy: the ReceiptVotes it replaces, so no receipt votes twice).
+#    PREVIOUS_RECEIPT_VOTES_ADDRESS (on a redeploy: the ReceiptVotes it replaces, so no receipt votes twice; it
+#    must have been deployed by the same platform key, which retires it right after, or the script stops).
+#    The deploy and the retirement are two transactions: in between, the old one still takes votes and the new
+#    one refuses them, so nothing is counted twice. The redeploy also makes a new EnclaveRegistry, and the new
+#    ReceiptVotes checks signers there: a receipt not voted yet whose machine is not admitted again in the new
+#    registry can no longer vote (the old deployment is retired). Admit the skill machines again first.
 script/deploy.sh platform            # writes deployments/hedera-testnet.json
 
 # 2. Vault factory (vault deployer key, never the platform key).
@@ -90,4 +95,4 @@ All signatures are EIP-712 with the domain `EIP712Domain(string name,string vers
 
 ## Gas (local, with mocks)
 
-`createVault` ≈ 5.3 M with 2 or 3 swap routes (about 9 test HBAR, once per launch) · `registerAgent` ≈ 0.15 M · `pay` ≈ 0.16 M · `topUp` ≈ 0.21 M · `swap` ≈ 0.15 to 0.36 M with mock routers · `requestLargeSwap` ≈ 0.25 M · `admitAttested` ≈ 0.22 M · `admit` ≈ 0.32 M plus Automata's verifier (≈ 7 M, to measure at test S2) · `answerValidation` ≈ 0.32 M · `withdrawValidation` ≈ 0.07 M · `vote` ≈ 0.18 M.
+`createVault` ≈ 5.3 M with 2 or 3 swap routes (about 9 test HBAR, once per launch) · `registerAgent` ≈ 0.15 M · `pay` ≈ 0.16 M · `topUp` ≈ 0.21 M · `swap` ≈ 0.15 to 0.36 M with mock routers · `requestLargeSwap` ≈ 0.25 M · `admitAttested` ≈ 0.22 M · `admit` ≈ 0.32 M plus Automata's verifier (≈ 7 M, to measure at test S2) · `answerValidation` ≈ 0.32 M · `withdrawValidation` ≈ 0.07 M · `vote` ≈ 0.18 M · `retire` ≈ 0.05 M.

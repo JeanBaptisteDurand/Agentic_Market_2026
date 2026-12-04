@@ -10,6 +10,12 @@ import {Roles} from "./libraries/Roles.sol";
 /// machine (spec S1 § 3). One vote per receipt, only by its payer (I10). The weight is the amount paid.
 /// @dev No money is ever taken on votes. The site shows "cost of a fake review" = amount × (1 − creator share),
 /// from `SkillRegistry`.
+///
+/// Redeployments form a chain: each deployment names the one it replaces (`previous`), and its deployer then
+/// `retire`s the old one to it. A retired deployment refuses every new vote (its reads keep working), and a new one
+/// takes votes only once the old one is retired to it, so exactly one deployment of the chain is open at any time
+/// and a receipt votes once across the whole chain: never twice on one, never again on a newer one (`isUsed` asks
+/// the earlier ones), never on an older one after a newer one (the older one is closed before the newer opens).
 contract ReceiptVotes {
     /// @notice A machine receipt (ARCHITECTURE § 5.2), signed in EIP-712 by the admitted key of the machine.
     /// @param version receipt format version (1)
@@ -51,6 +57,11 @@ contract ReceiptVotes {
     /// @notice The deployment this one replaces (zero for the first): a receipt that voted there, or in any
     /// earlier one, cannot vote again here.
     ReceiptVotes public immutable previous;
+    /// @notice The account that deployed this one: the only one that can retire it, once.
+    address public immutable deployer;
+    /// @notice The deployment that replaced this one; zero while this one is the newest. Once set, this one
+    /// refuses every new vote and the successor starts taking them.
+    ReceiptVotes public successor;
 
     /// @notice Receipts that already voted, by their EIP-712 digest (the receipt hash also written on HCS).
     mapping(bytes32 receiptHash => bool) public used;
@@ -66,14 +77,34 @@ contract ReceiptVotes {
         uint8 rating,
         uint256 weight
     );
+    event Retired(ReceiptVotes indexed successor);
 
     constructor(IEnclaveRegistry registry_, ReceiptVotes previous_) {
         require(address(registry_) != address(0), "ReceiptVotes: zero registry");
         registry = registry_;
-        // `previous` cannot change: a wrong address (an account, a ReceiptVotes without `isUsed`) would make
-        // every vote revert for good, so it must answer `isUsed` now.
-        if (address(previous_) != address(0)) previous_.isUsed(bytes32(0));
+        // `previous` cannot change: a wrong address (an account, a ReceiptVotes without `isUsed` or `successor`)
+        // would make every vote revert for good, so it must answer both now. One already retired to another
+        // deployment would never be retired to this one, which would then never open.
+        if (address(previous_) != address(0)) {
+            previous_.isUsed(bytes32(0));
+            require(address(previous_.successor()) == address(0), "ReceiptVotes: the previous one is already retired");
+        }
         previous = previous_;
+        deployer = msg.sender;
+    }
+
+    /// @notice Retires this deployment in favour of `successor_`, which must name this one as its `previous`.
+    /// Only the deployer, only once. From then on every vote here is refused and `successor_` takes them (it
+    /// refuses them until then); the reads keep working, and the receipts used here stay used for `successor_` (it
+    /// asks this one through `isUsed`).
+    function retire(ReceiptVotes successor_) external {
+        require(msg.sender == deployer, "ReceiptVotes: only the deployer retires");
+        require(address(successor) == address(0), "ReceiptVotes: already retired");
+        require(
+            address(successor_.previous()) == address(this), "ReceiptVotes: the successor does not replace this one"
+        );
+        successor = successor_;
+        emit Retired(successor_);
     }
 
     /// @notice True when the receipt already voted here or in an earlier deployment (`previous`, and so on).
@@ -83,7 +114,14 @@ contract ReceiptVotes {
 
     /// @notice Votes `rating` (1 to 5) for the skill that signed `receipt`. The caller must be its payer; the
     /// signer must have been admitted for the receipt's role and not be revoked; a receipt votes once.
+    /// A retired deployment refuses every vote: vote on its `successor` (the newest deployment) instead. A new
+    /// deployment refuses every vote until its `previous` is retired to it, so the two are never open together.
     function vote(Receipt calldata receipt, bytes calldata signature, uint8 rating) external returns (bytes32 receiptHash) {
+        require(address(successor) == address(0), "ReceiptVotes: retired, vote on the newest deployment");
+        require(
+            address(previous) == address(0) || previous.successor() == this,
+            "ReceiptVotes: not open until the previous one is retired to it"
+        );
         require(rating >= MIN_RATING && rating <= MAX_RATING, "ReceiptVotes: rating out of range");
         require(receipt.version == RECEIPT_VERSION, "ReceiptVotes: unknown receipt version");
         require(receipt.amount != 0, "ReceiptVotes: nothing paid");
