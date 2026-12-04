@@ -1,0 +1,174 @@
+export const meta = {
+  name: 'wave-2-build',
+  description: 'Build the enclave kit and gateway, the local CLI (bridge, init, MCP), the site and API, and the fleet host with its MCP tools; review each through two lenses; fix',
+  phases: [
+    { title: 'Build', detail: 'four builders, one worktree and branch each' },
+    { title: 'Review', detail: 'spec and contracts lens, security lens' },
+    { title: 'Fix', detail: 'the builder fixes confirmed findings and logs them' },
+  ],
+}
+
+const COMMON = '<scratchpad>/agents/COMMON.md'
+const ROOT = '<repo>'
+const SCRATCH = '<scratchpad>/review'
+
+const PIECES = [
+  {
+    key: 'enclave',
+    branch: 'feat/enclave-kit-gateway',
+    folders: 'enclave/kit/ (package @am/enclave-kit), enclave/gateway/ (package @am/gateway), enclave/deploy/ (compose templates, Dockerfiles if shared, the Phala and admission scripts), docs/contracts/enclave-api.md, and your journal docs/ai/journal/2026-12-03-enclave.md',
+    build: [
+      'Goal: the machines (spec S2, read it entirely) - the enclave kit shared by every machine, the private inference gateway (role "inference"), and the operator side (Phala deploy and admission). Also read: spec S1 (admission routes, HCS topics), contracts/README.md (REPORTDATA formula, admission routes A and C, EIP-712 receipts, role names), docs/contracts/*.md, ARCHITECTURE flows F1 and F2 and invariants I1, I2, I9, I13, I14, I16, and the shared wire formats in COMMON.md (sealed HTTP, /attestation, /model-attestation, credit token).',
+      'KIT (@am/enclave-kit), a library every machine uses (spec S2 section 1):',
+      '- keys born in memory at boot: a secp256k1 account key (viem) and an X25519 HPKE key (@am/sdk generateHpkeKeyPair); never written to disk, never logged, never returned by any route;',
+      '- REPORTDATA exactly as contracts/README.md; attestation through @phala/dstack-sdk 0.6.0 attest(reportData) behind an interface (a mock in tests); GET /attestation in the COMMON.md shape;',
+      '- the sealed endpoint POST /sealed/v1 with @am/sdk openRequest and sealResponse, dispatching the inner request to the machine handlers; never log plaintext;',
+      '- receipts with @am/sdk (build, sign with the in-memory key) for every served request;',
+      '- the HCS ledger writer: the machine own Hedera account is its in-memory ECDSA key (the operator sends it 25 HBAR at admission, which creates a hollow account; the first transaction the machine pays for completes it). Use @hiero-ledger/sdk 2.91.0; research the exact hollow-account completion steps; network calls behind interfaces;',
+      '- an x402 server middleware for Hedera: @x402/hedera 2.33.0 exact scheme, network hedera:testnet, asset Circle USDC 0.0.429274, payTo = the machine account, facilitator URL from env (Blocky402 by default, then https://x402.org/facilitator, then https://testnet.facilitator.launa.dev), and the bazaar discovery extension in every 402 answer;',
+      '- ERC-8004: serve /.well-known/agent-registration.json (ARCHITECTURE 5.8, sdk schema) and register the identity on chain with agentWallet = the machine address, behind an interface.',
+      'GATEWAY (@am/gateway), role "inference" (spec S2 section 2): OpenAI-compatible POST /v1/chat/completions and GET /v1/models, Anthropic-compatible POST /v1/messages, served through the sealed endpoint (only /v1/models, /attestation, /model-attestation, /v1/credits and /health are in the clear); upstream RedPill (https://api.redpill.ai, key from env REDPILL_API_KEY, which Phala passes encrypted); before forwarding anything, verify RedPill ACI attestation (GET /v1/aci/attestation?nonce=<64 hex>, verified with @phala/aci-verifier 0.11.1), cached with an expiry; on failure or expiry answer 503 and forward NOTHING (I2); GET /model-attestation in the COMMON.md shape, signed by the admitted key; credits: POST /v1/credits paid in x402 (0.15 USDC for 10 requests with DeepSeek V4.1 Flash by default, 0.50 USDC with GLM-5.3) returning the signed credit token of COMMON.md bound to the payer; a per-call x402 price for agents without credit (0.015 USDC Flash, 0.05 USDC GLM-5.3); limits (1 MB request); a receipt and an HCS ledger line (hash only) per served request; the off-chain model cost declared on the ledger as such.',
+      'DEPLOY (enclave/deploy/): a docker compose template per machine role with public_logs false, public_sysinfo false, public_tcbinfo true, and no service with privileged true, pid host, network_mode host or uts host, plus a unit test that builds the compose and asserts all of it (I14); Dockerfiles (node 24 slim, non-root); a Phala deploy wrapper that ALWAYS passes --image dstack-0.6.6 (refuses otherwise) and keeps logs and sysinfo private; the admission script of spec S2 section 3 (read /attestation, verify the quote: route A through EnclaveRegistry admit in a jumbo transaction, route C through an off-chain verifier such as dcap-qvl or Automata dcap-rs then the verifier-signed admission; fund the machine with 25 HBAR and record that cost; register the ERC-8004 identity and request the validation), with a dry-run mode and a README with the exact commands. Keys only from env; nothing runs against the network in tests.',
+      'Write docs/contracts/enclave-api.md (every route, in the clear or sealed, with examples).',
+      'Tests (offline, mocks for dstack, RedPill, the facilitator and Hedera): I2 (a fake provider attestation gives 503 and no upstream call), I9 (10 requests on one pack: 1 purchase, 10 signed receipts, 10 ledger lines), I14 (the compose checks), a sealed round trip with the bridge-side sdk sealRequest, a request sealed for another key is refused, REPORTDATA equals the contracts formula on a fixed vector, no route ever returns or logs a private key.',
+    ].join('\n'),
+    security: 'keys never leave memory (no route, log, error message or crash dump returns them); I2 strictly (no byte to the provider without a fresh verification); the sealed endpoint never logs plaintext and refuses replays or wrong keys; x402 correctness (payTo is the machine, the price is the advertised one, a payment cannot be replayed for two credit packs); credit token forgery, replay, expiry and binding to the payer; request size limits; SSRF or header injection toward the upstream; secrets only from env; the compose (I14) and the Phala image flag; the admission script never prints a key.',
+  },
+  {
+    key: 'local',
+    branch: 'feat/local-bridge-mcp',
+    folders: 'packages/cli/ EXCEPT packages/cli/src/mcp/fleet/ (that folder belongs to lane C: do not touch it, only call registerFleetTools from your MCP index), and your journal docs/ai/journal/2026-12-03-local.md',
+    build: [
+      'Goal: the developer side (spec S3, read it entirely; spec S7 for what the MCP server owes the panel; spec S5 sections 1 and 2 for skills; ARCHITECTURE flows F2, F3, F4, F8 and invariants I1, I4, I5, I11, I15, I16; docs/contracts/*.md; the shared wire formats and the skill manifest interface in COMMON.md). packages/cli already exists as a skeleton with its dependencies: build on it.',
+      '1. sealcell init (spec S3 section 1, under 2 minutes): create the init wallet (ECDSA) in the config folder (~/.config/<BRAND.name> by default, overridable by an env var for tests) with file mode 0600, NEVER printed; complete the hollow account through our demo credit service (URL configurable; it is the "funded by us" fast path); print the Circle faucet instructions with the 0.0.x; detect the OpenCode version (opencode --version) and write the right config format (2.x: providers and mcp.servers; 1.x: provider with options.baseURL, and mcp), with a backup of any existing file and idempotent re-runs; install the panel module with the coding assistant CLI (plugin marketplace add, then plugin install) and suggest /reload-plugins and /tui fullscreen; a separate OWNER wallet for the fleet, never the init wallet (I11). Tests use a temporary HOME and fake binaries; never touch the real home.',
+      '2. sealcell up, the bridge (spec S3 section 2) on 127.0.0.1 only (reject any other Host header, against DNS rebinding): /v1/models, /v1/chat/completions (OpenAI, with stream), /v1/messages (Anthropic). At session start and every 10 min: read EnclaveRegistry isAdmitted(gateway key, "inference") through the relay list (Hashio, then https://296.rpc.thirdweb.com; never a keyed URL) - no means refuse and send NOTHING (I1); take the gateway HPKE key from the chain; read /model-attestation and check its signature by the admitted key. Per request: ensure a credit (buy a pack through x402 with @x402/fetch and @x402/hedera, under the I11 caps: 0.20 USDC per call including a pack, 1 USDC per day, and after the I16 payTo check), seal with the COMMON.md format, send, open the response, verify the receipt signature, append it to receipts.jsonl, update the counters. Re-emit SSE to the client when it asked for stream. No silent fallback to another provider. 1 MB request limit. The leak counter ("sent in clear to unverified machines: 0 B") and the read-only local status JSON (sdk bridgeStatus schema).',
+      '3. sealcell mcp (stdio, @modelcontextprotocol/sdk 1.32.2): skill_search, skill_install (I5 hash check and I4 generated SKILL.md, per COMMON.md), skill_run (sealed /run call, x402 under the I11 caps, I16 payTo check, an explicit confirmation only for a flagged skill), skill_rate (ReceiptVotes), the store listing tools of the spec, and the confirm() helper of FleetToolContext implemented with MCP elicitation: at least one mandatory field, resolve false when declined, empty, wrong or unsupported (I15); call registerFleetTools(server, ctx).',
+      '4. sealcell claude: start the coding assistant with ANTHROPIC_BASE_URL pointing to the bridge (spec S3, slice 7). sealcell wallet (addresses and balances, never keys). sealcell leaks.',
+      'Tests (offline, mocks for the chain reads, the gateway and the facilitator): I1 (a gateway not admitted: refused before any byte), I11 (a 2 USDC price with a 0.20 cap: refused without signing; a 0.15 pack: signed), I16 (a payTo changed by one character: refused before signing), I5 (a manifest changed by one byte: refused), I4 (an injected description never reaches the generated SKILL.md), I15 (an empty or declined dialog spends nothing), the Host header check, init idempotence in a temp HOME, OpenCode 1.x and 2.x config shapes.',
+    ].join('\n'),
+    security: 'I1 (no byte before the admission check, including DNS or preflight traffic to the gateway); the I11 caps cannot be bypassed (credit packs, retries, concurrent requests, the day boundary); I16 before any signature; I4 and I5 on install; the init and owner wallet files (mode 0600, never printed, never sent, never logged, never in an error); the bridge binds 127.0.0.1 only and checks Host and Origin (DNS rebinding, CORS); config writes never clobber without a backup; the confirm() helper cannot be satisfied by an empty or auto-accepted dialog; no keyed RPC URL in the package.',
+  },
+  {
+    key: 'site',
+    branch: 'feat/site-api',
+    folders: 'services/api/ (package @am/api), web/ (package @am/web: Vite 8, React 19, Tailwind 4), web/public/.well-known/, and your journal docs/ai/journal/2026-12-03-site.md',
+    build: [
+      'Goal: the website and the indexer (spec S4, read it entirely; spec S7 for the agent page, which is the judge panel without the coding assistant; docs/contracts/fleet-api.md is the contract with the panel: follow it exactly; ARCHITECTURE invariant I12 and the revenue classification; the skill manifest interface in COMMON.md).',
+      'API (@am/api, hono): an indexer reading the Hedera mirror node with the @am/sdk mirror client (HCS topics machines, skills, verify, ledger-*, journal-*, orders-*; logs of EnclaveRegistry, SkillRegistry, ReceiptVotes, AgentVault and the factory, using contracts/abi; USDC transfers) into an in-memory cache refreshed on a timer, configured by deployments/hedera-testnet.json (when it is absent, every route answers with an explicit "not deployed yet" state, never a crash). Routes: /api/health, /api/machines, /api/skills, /api/skills/<id>, /api/skills/<id>/manifest (exact registered bytes), /api/ledger, /api/revenue (classified: external, funded by us, ours; the 5 team accounts and every demo-credit address are never external, I12), /api/fleet?owner=<0.0.x>, /api/agents/<name>?owner=<0.0.x>, /api/templates, exactly as docs/contracts/fleet-api.md. Validate every query parameter. No key, no keyed URL.',
+      'WEB (@am/web), English UI, pages of spec S4 section 1: home (the rule in one sentence and three live proofs), machines and proofs ("Machines verified on Hedera: N" with each admission HashScan link, expiry, compose hash, dstack 0.6.6, and "verify it yourself" steps), the store and the skill page (status including flagged, price, split, receipts, votes, the external creator), the agents page and the agent page (the judge panel: state, spend against caps, last action with its HashScan link, the journal with its filtered reasons, the vault rules hash, the verified host and its expiry; read-only), agent templates, "Use our private inference from your agent" (copy-paste setup for OpenCode and the coding assistant), the trapped demo split screen (left: the local install leaking a marked fake value to our fake attacker feed; right: the sealed run leaking nothing; a "Try it" button that calls the demo runner, no wallet; the attacker feed format is in ' + ROOT + '/.worktrees/trapped/services/attacker/README.md, read-only, not merged yet), and the measurement page. HashScan links never contain @. Render every on-chain or HCS string as text, never as HTML.',
+      'Design: distinctive and serious, proof-first, readable at phone width, light and dark; hashes and ids in a monospace face; one accent color for "verified"; no logo or asset from any earlier project. A shared API client typed with @am/sdk schemas. Mock data only behind an explicit demo flag, never silently.',
+      'Tests: the API routes on recorded mirror-node fixtures (including the not-deployed state, the I12 classification and the fleet-api shapes validated with the sdk schemas); the web build passes and a few render tests (vitest with jsdom or happy-dom) for the agent page and the proofs page.',
+    ].join('\n'),
+    security: 'XSS from on-chain or HCS strings (journal reasons, skill summaries, names) and from the attacker feed; no key, token or keyed URL in the client bundle or the API responses; input validation and limits on every API parameter (owner ids, names, pagination) and on mirror node paging (no unbounded fetch, no SSRF from user input); revenue classification honesty (I12: nothing funded by us or by the team is ever counted as external); cache poisoning or crash on malformed HCS messages; HashScan links without @ and built only from validated ids.',
+  },
+  {
+    key: 'fleet',
+    branch: 'feat/fleet-host',
+    folders: 'enclave/fleet-host/ (package @am/fleet-host, with recipes/), packages/cli/src/mcp/fleet/ (only this folder of the CLI; do not edit packages/cli/package.json: the dependencies you need are already there - @am/sdk, viem, @hiero-ledger/sdk, @modelcontextprotocol/sdk, zod), docs/contracts/fleet-host-api.md, and your journal docs/ai/journal/2026-12-03-fleet.md',
+    build: [
+      'Goal: the online agents (spec S6, read it entirely; spec S7 sections on the MCP tools and the confirmation dialog; spec S1 section 4 and contracts/README.md for the vault, the birth certificate, rulesHash and the launch order; docs/contracts/fleet-tools.md and fleet-api.md; docs/spikes/S9.md for the measured thresholds; ARCHITECTURE flows F7, F9, F10 and invariants I6, I7, I8, I15, I16, I17, I18; the shared formats in COMMON.md).',
+      'FLEET HOST (@am/fleet-host), a service that runs in a verified machine with role "fleet-host": it uses the enclave kit for its key, attestation and HCS, but that kit is being written in parallel, so code against small interfaces (an identity that signs digests, an HCS writer, an attestation provider) and say in your journal what must be wired. Routes (sealed where they carry owner data): launch an agent (the vault already exists: create the agent key in memory, sign the EIP-712 birth certificate with the host admitted key citing that vault, register the agent ERC-8004 identity with agentWallet = the agent address, start its loop), status, and owner orders read from orders-<agent> (pause, resume, stop). The agent loop per template: read the inputs, decide, act only through the vault functions the recipe allows, sign with the agent key, then write the decision and its filtered reason (200 characters max, sdk filter) to journal-<agent> and the money lines to ledger-<agent>. It reads isStopped and the pause state before every action.',
+      'RECIPES (enclave/fleet-host/recipes/, one file per template: a rules schema, a decide() function, the allowed vault functions): Smart DCA+ (P0): two oracles, Chainlink HBAR/USD and Supra pair 432, read by eth_call; refuse if either price is older than 3 h or if they differ by more than 3 %; "cheap" = the price against its 7-day average (Chainlink round history); a size bounded by price and volatility; quote SaucerSwap V2 (QuoterV2) and V1 (getAmountsOut) and buy on the venue that gives more; a minimum output (slippage bound) on every swap; never compare the pool with an oracle (the test pool is about 47x off); do nothing when in doubt and say why. The Sentinel (P1): reads oracles, vaults and balances; can only pause (guardian role, I17); never resumes or spends. The threshold order (P2) only if time remains.',
+      'MCP FLEET TOOLS (packages/cli/src/mcp/fleet/), with the exact inputs and outputs of docs/contracts/fleet-tools.md and the calls the merged panel makes: fleet_list, fleet_plan (returns a draft, signs nothing), fleet_launch {draftId} (I15 dialog through ctx.confirm with a mandatory field, then the contracts launch order: factory createVault, associateTokens, the two HIP-336 allowances from the OWNER wallet (never the init wallet), publish set-rules with rulesJson = the exact canonical bytes whose keccak256 is policyOf, call the host, registerAgent with the birth certificate, write agents.json), fleet_pause, fleet_resume, fleet_stop {agent, zeroAllowances} (kill, and allowances to 0 when asked), fleet_topup {agent} (I15), fleet_test_vault {agent} (I15; asks the vault for a 200 USDC spend and returns the HashScan link of the on-chain refusal), fleet_test_sentinel, fleet_approve {agent, id} (I18, I15). Register them in registerFleetTools.',
+      'Tests (offline; mocks or a local anvil chain with the merged contracts if you can make it reliable): Smart DCA+ decisions (stale price, oracle gap, cheap or not, venue choice, slippage bound, nothing in doubt), the Sentinel only pauses, the birth certificate verifies with the sdk and the contract formula, rulesJson bytes hash to the same rulesHash as the vault, every spending tool refuses when ctx.confirm resolves false, fleet_plan signs nothing, agents.json written with mode 0600.',
+    ].join('\n'),
+    security: 'the agent can never spend outside the vault (no direct transfer, no approval left to a router, a minimum output on every swap); every fleet spend goes through ctx.confirm with a mandatory field (I15) and refuses when it resolves false; the owner wallet is separate from the init wallet (I11) and never printed or logged; keys stay in memory; the birth certificate cites the right vault and chain (I6); rulesJson bytes equal what policyOf hashes; the Sentinel cannot resume, kill, spend or change rules (I17); the Smart DCA+ guards cannot be bypassed by stale, missing or manipulated prices (the pool price must never be trusted against an oracle); journal reasons are filtered and display-only.',
+  },
+]
+
+const BUILD_REPORT = {
+  type: 'object',
+  properties: {
+    branch: { type: 'string' },
+    commits: { type: 'array', items: { type: 'string' } },
+    works: { type: 'array', items: { type: 'string' } },
+    stubbed: { type: 'array', items: { type: 'string' } },
+    tests: { type: 'string' },
+    decisionsToCheck: { type: 'array', items: { type: 'string' } },
+    requestsToLead: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['branch', 'commits', 'works', 'tests'],
+}
+
+const REVIEW = {
+  type: 'object',
+  properties: {
+    testsPass: { type: 'boolean' },
+    testOutputSummary: { type: 'string' },
+    findings: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          severity: { type: 'string', enum: ['blocker', 'major', 'minor'] },
+          file: { type: 'string' },
+          line: { type: 'number' },
+          issue: { type: 'string' },
+          evidence: { type: 'string' },
+          fix: { type: 'string' },
+        },
+        required: ['severity', 'file', 'issue', 'fix'],
+      },
+    },
+  },
+  required: ['testsPass', 'findings'],
+}
+
+const FIX_REPORT = {
+  type: 'object',
+  properties: {
+    applied: { type: 'array', items: { type: 'string' } },
+    rejected: { type: 'array', items: { type: 'string' } },
+    commits: { type: 'array', items: { type: 'string' } },
+    testsPass: { type: 'boolean' },
+    testOutputSummary: { type: 'string' },
+    worktreeClean: { type: 'boolean' },
+    stillOpen: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['applied', 'rejected', 'testsPass', 'worktreeClean'],
+}
+
+function wt(p) { return ROOT + '/.worktrees/' + p.key }
+
+function buildPrompt(p) {
+  return 'You are the coding agent "' + p.key + '" for a hackathon project (ETHGlobal Agentic Markets, Hedera testnet). First read and follow exactly: ' + COMMON + '\n\n' +
+    '- Worktree: ' + wt(p) + ' (branch ' + p.branch + ', created from main, pnpm install done).\n' +
+    '- Folders you own: ' + p.folders + '.\n\n' +
+    p.build + '\n\n' +
+    'Work in small commits. Definition of done: typecheck and tests green for your packages, the root pnpm typecheck and pnpm test still green, everything committed, journal written (decisions to check, requests to the lead, what must be wired with the other lanes), worktree clean. Your final answer is the structured report.'
+}
+
+function reviewPrompt(p, lens, build) {
+  const text = lens === 'spec'
+    ? 'Lens: SPEC, SHARED CONTRACTS AND TESTS. Compare the code with the spec sections named in the brief and with the shared formats (COMMON.md, docs/contracts/*.md, contracts/README.md, the @am/sdk schemas): field names, routes, wire formats, the order of operations. Check every requirement and every listed test exists and really tests what it claims (a test that cannot fail is a finding). Check the package wiring (exact versions, .ts imports, erasable syntax) and run the typecheck and tests yourself.'
+    : 'Lens: SECURITY. ' + p.security + ' Try to break it: write throwaway tests or scripts outside the worktree if useful.'
+  return 'You review the work of coding agent "' + p.key + '" on branch ' + p.branch + ' in worktree ' + wt(p) + '. Read ' + COMMON + ' for the project rules. You are a REVIEWER: do not edit, create or commit any file in the worktree; you may run commands there (typecheck, tests) and write throwaway files only under ' + SCRATCH + '-' + p.key + '-' + lens + '/.\n\n' +
+    'What was asked:\n' + p.build + '\n\n' +
+    'The builder reported: ' + JSON.stringify(build) + '\n\n' + text + '\n\n' +
+    'Read the full diff: cd ' + wt(p) + ' && git diff main...HEAD. Report only real problems, with evidence (file, line, what happens). Severity: blocker (breaks a requirement, an invariant, a shared format or safety), major (wrong behavior or a missing required test), minor (worth fixing, low risk).'
+}
+
+function fixPrompt(p, build, reviews) {
+  return 'You are the coding agent "' + p.key + '" again. First read and follow exactly: ' + COMMON + '\nWorktree: ' + wt(p) + ', branch ' + p.branch + '.\n\n' +
+    'Two reviewers checked your work. Findings:\n' + JSON.stringify(reviews, null, 1) + '\n\n' +
+    'For each finding, verify it against the code. If it is real, fix it (with a test when it is a behavior), in small commits, blockers first. If you disagree, leave the code and give a one-line reason. Then run your typecheck and tests and the root pnpm typecheck and pnpm test, add a "Review" section to your journal (applied, rejected with reasons, still open), commit, and leave the worktree clean.\n' +
+    'Original brief for reference:\n' + p.build
+}
+
+const results = await pipeline(
+  PIECES,
+  (p) => agent(buildPrompt(p), { label: 'build:' + p.key, phase: 'Build', schema: BUILD_REPORT }),
+  (build, p) => parallel(['spec', 'security'].map((lens) => () =>
+    agent(reviewPrompt(p, lens, build), { label: 'review:' + p.key + ':' + lens, phase: 'Review', schema: REVIEW })
+  )).then((reviews) => ({ build, reviews: reviews.filter(Boolean) })),
+  (state, p) => agent(fixPrompt(p, state.build, state.reviews), { label: 'fix:' + p.key, phase: 'Fix', schema: FIX_REPORT })
+    .then((fix) => ({
+      key: p.key,
+      branch: p.branch,
+      build: state.build,
+      findings: state.reviews.flatMap((r) => (r.findings || []).map((f) => f.severity + ': ' + f.issue)),
+      fix,
+    }))
+)
+
+return results

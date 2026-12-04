@@ -1,0 +1,92 @@
+export const meta = {
+  name: 'lane-build-review-fix',
+  description: 'Build one lane from its brief in its own worktree, one combined review (spec, shared formats, security), then a fix pass',
+  phases: [
+    { title: 'Build', detail: 'one builder in its own worktree and branch' },
+    { title: 'Review', detail: 'one reviewer: spec, shared formats and security' },
+    { title: 'Fix', detail: 'the builder fixes confirmed findings and logs them' },
+  ],
+}
+
+// args: { key, branch, brief, journalDate }
+const SP = '<scratchpad>'
+const COMMON = SP + '/agents/COMMON.md'
+const ROOT = '<repo>'
+const L = args
+const WT = ROOT + '/.worktrees/' + L.key
+const JOURNAL = 'docs/ai/journal/' + L.journalDate + '-' + L.key + '.md'
+
+const BUILD_REPORT = {
+  type: 'object',
+  properties: {
+    branch: { type: 'string' },
+    commits: { type: 'array', items: { type: 'string' } },
+    works: { type: 'array', items: { type: 'string' } },
+    stubbed: { type: 'array', items: { type: 'string' } },
+    tests: { type: 'string' },
+    decisionsToCheck: { type: 'array', items: { type: 'string' } },
+    requestsToLead: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['branch', 'commits', 'works', 'tests'],
+}
+const REVIEW = {
+  type: 'object',
+  properties: {
+    testsPass: { type: 'boolean' },
+    testOutputSummary: { type: 'string' },
+    findings: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          severity: { type: 'string', enum: ['blocker', 'major', 'minor'] },
+          file: { type: 'string' },
+          line: { type: 'number' },
+          issue: { type: 'string' },
+          evidence: { type: 'string' },
+          fix: { type: 'string' },
+        },
+        required: ['severity', 'file', 'issue', 'fix'],
+      },
+    },
+  },
+  required: ['testsPass', 'findings'],
+}
+const FIX_REPORT = {
+  type: 'object',
+  properties: {
+    applied: { type: 'array', items: { type: 'string' } },
+    rejected: { type: 'array', items: { type: 'string' } },
+    commits: { type: 'array', items: { type: 'string' } },
+    testsPass: { type: 'boolean' },
+    testOutputSummary: { type: 'string' },
+    worktreeClean: { type: 'boolean' },
+    stillOpen: { type: 'array', items: { type: 'string' } },
+    requestsToLead: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['applied', 'rejected', 'testsPass', 'worktreeClean'],
+}
+
+phase('Build')
+const build = await agent(
+  'You are the coding agent "' + L.key + '" for a hackathon project (ETHGlobal Agentic Markets, Hedera testnet). First read and follow exactly: ' + COMMON + '. Then read your brief: ' + L.brief + ' (sections "Folders you own" and "What to build").\n\n' +
+  '- Worktree: ' + WT + ' (branch ' + L.branch + ', created from main, pnpm install done). Start every command with cd ' + WT + ' &&.\n\n' +
+  'Work in few, grouped commits (1 to 3 for this whole build, the journal in the last one; see COMMON.md). Definition of done: typecheck and tests green for your packages, the root pnpm typecheck and pnpm test still green, everything committed, journal ' + JOURNAL + ' written (decisions to check, requests to the lead, what must be wired with the other lanes), worktree clean. If main moves while you work (git -C ' + ROOT + ' log --oneline -5 main), you may merge it in (lockfile conflict: take main\'s, pnpm install, commit). Your final answer is the structured report.',
+  { label: 'build:' + L.key, phase: 'Build', schema: BUILD_REPORT, effort: 'high' })
+
+phase('Review')
+const review = await agent(
+  'You review the work of coding agent "' + L.key + '" on branch ' + L.branch + ' in worktree ' + WT + '. Read ' + COMMON + ' for the project rules and ' + L.brief + ' for what was asked (all sections). You are a REVIEWER: do not edit, create or commit any file in the worktree; you may run commands there (typecheck, tests) and write throwaway files only under ' + SP + '/review-' + L.key + '/.\n\n' +
+  'The builder reported: ' + JSON.stringify(build) + '\n\n' +
+  'Two lenses in one pass. (1) SPEC AND SHARED FORMATS: compare the code with the spec sections named in the brief and with the shared formats (COMMON.md, docs/contracts/*.md, contracts/README.md, the @am/sdk schemas, and the code on main it must talk to): field names, routes, wire formats, order of operations; every requirement and every listed test exists and really tests what it claims (a test that cannot fail is a finding); package wiring (exact versions, .ts imports, erasable syntax); run the typecheck and tests yourself. (2) SECURITY: the "Security focus" section of the brief. Try to break it; write throwaway tests or scripts under your scratch folder if useful.\n\n' +
+  'Read the full diff: cd ' + WT + ' && git diff main...HEAD. Report only real problems, with evidence (file, line, what happens). Severity: blocker (breaks a requirement, an invariant, a shared format or safety), major (wrong behavior or a missing required test), minor (worth fixing, low risk). Do not report style.' + (L.reviewExtra ? '\n\nALSO IN YOUR SCOPE: ' + L.reviewExtra : ''),
+  { label: 'review:' + L.key, phase: 'Review', schema: REVIEW, effort: 'high' })
+
+phase('Fix')
+const fix = await agent(
+  'You are the coding agent "' + L.key + '" again. First read and follow exactly: ' + COMMON + '. Your brief: ' + L.brief + '. Worktree: ' + WT + ', branch ' + L.branch + '.\n\n' +
+  'A reviewer checked your work. Findings:\n' + JSON.stringify(review, null, 1) + '\n\n' +
+  'For each finding, verify it against the code. If it is real, fix it (with a test when it is a behavior), blockers first, and commit all the fixes together in ONE commit (two at most), with the Review section of the journal in it. If you disagree, leave the code and give a one-line reason. If main has moved (git -C ' + ROOT + ' log --oneline -5 main), merge main into your branch (lockfile conflict: take main\'s, pnpm install, commit) and keep the tests green. Then run your typecheck and tests and the root pnpm typecheck and pnpm test, add a "Review" section to your journal (applied, rejected with reasons, still open), commit, and leave the worktree clean.',
+  { label: 'fix:' + L.key, phase: 'Fix', schema: FIX_REPORT, effort: 'high' })
+
+return { key: L.key, branch: L.branch, build, findings: ((review && review.findings) || []).map((f) => f.severity + ': ' + f.issue + ' (' + f.file + ')'), fix }

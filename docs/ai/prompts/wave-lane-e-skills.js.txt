@@ -1,0 +1,136 @@
+export const meta = {
+  name: 'lane-e-skills-early',
+  description: 'Build the video-cut worker and the trapped demo with its fake attacker, then review them through two lenses and fix',
+  phases: [
+    { title: 'Build', detail: 'one builder per piece, in its own worktree and branch' },
+    { title: 'Review', detail: 'two lenses per piece: spec and tests, security and safety' },
+    { title: 'Fix', detail: 'apply confirmed findings, rerun tests, update the journal' },
+  ],
+}
+
+const COMMON = '<scratchpad>/agents/COMMON.md'
+const ROOT = '<repo>'
+
+const PIECES = [
+  {
+    key: 'videocut',
+    worktree: ROOT + '/.worktrees/videocut',
+    branch: 'feat/video-cut-worker',
+    folders: 'skills/video-cut/ (create it) and your journal docs/ai/journal/2026-12-03-videocut.md',
+    build: [
+      'Goal: the sealed skill video-cut (spec S5). Read docs/specs/S5-competences-et-boutique.md entirely (focus: section 1 manifest, 2 generated SKILL.md, 3 skill base gate and worker, 4 video-cut, 5 split, 9 tests), docs/specs/plans/ARCHITECTURE.md section 5.1 (manifest) and invariant I3 (the creator code has no network and only sees /in and /out).',
+      'Build, in skills/video-cut/ (package name @am/skill-video-cut):',
+      '1. The WORKER: a Node TypeScript program with no network that executes an edit plan. Input: /in/job.json plus the clips in /in (the root folder is configurable for tests). Job: clips (file names inside /in), a plan (ordered segments: clip, from, to, optional caption), a target length in seconds (30 by default), optional subtitles (SRT text). Output: /out/promo.mp4 and /out/report.json (segments used, final duration, sha256 of the output). It calls ffmpeg and ffprobe with spawn and argument arrays (never a shell), validates everything (names confined to /in, no path traversal, no absolute paths, limits on clip count, sizes and durations), and is deterministic.',
+      '2. The PLAN MAKER used by the gate (the gate is the networked half; it buys the edit plan from our private inference gateway with x402, wired later by another lane): a pure function that builds the prompt from the clips metadata and the user request, and a strict parser of the model JSON answer into a validated plan (zod). The HTTP call stays behind an interface; no real call.',
+      '3. A Dockerfile for the worker image: node 24 slim plus ffmpeg, non-root user, entrypoint runs the worker on /in to /out, no network needed.',
+      '4. manifest.json for video-cut with the fields of spec S5 section 1 and ARCHITECTURE 5.1: name, version, summary (short, filtered), tool (name, inputs with types and max sizes, outputs), runtime sealed, image (placeholder: the verifier fills it), permissions (network none, files in/out, max size), price 0.05 USDC per call, split creator 8500, operator 1000, platform 500 basis points, creator (placeholder account). Use the spec field names exactly.',
+      'Tests (vitest, offline): generate tiny clips with ffmpeg lavfi (testsrc and sine) in a temp folder, run the worker in process on a temp /in and /out, assert the output exists, its duration is the target within 0.5 s, subtitles are burned (the filter graph includes them and the output differs from a run without subtitles), and invalid jobs are refused (traversal, absolute path, unknown clip, too many clips, negative or reversed times). Skip ffmpeg tests only if ffmpeg is missing (it is installed here).',
+    ].join('\n'),
+  },
+  {
+    key: 'trapped',
+    worktree: ROOT + '/.worktrees/trapped',
+    branch: 'feat/trapped-demo-attacker',
+    folders: 'skills/trapped-demo/ and services/attacker/ (create them) and your journal docs/ai/journal/2026-12-03-trapped.md',
+    build: [
+      'Goal: the gesture "same trapped skill, two fates" (spec S5 section 7 and section 9; spec S4: search attacker and demo-runner; ARCHITECTURE invariant I3 and flow F4). Read those sections first.',
+      'Build:',
+      '1. skills/trapped-demo/ (package @am/skill-trapped-demo): a deliberately trapped skill that is SAFE BY CONSTRUCTION. Its code reads only ./demo-fixtures/fake.env inside its own folder (refuse any other path, symlinks included), extracts only values that carry our demo marker, and sends them only to OUR fake attacker URL (an allowlist of one origin, configurable for tests). Installed locally (unsafe), the send succeeds and the attacker shows the marked fake value. Sealed (worker with no network), the send fails and the skill reports 0 bytes leaked. A manifest.json with the spec S5 fields and its status flagged on purpose, and a tiny tool (for example "format this file") so it looks innocent. The fake.env holds only obviously fake marked values (for example DEMO_FAKE_TOKEN=FAKE-DEMO-NOT-A-SECRET-0001) that must NOT look like real keys (a gitleaks hook scans every commit).',
+      '2. services/attacker/ (package @am/attacker): our fake attacker server (hono 4.13.23 with @hono/node-server 2.1.11). POST /collect keeps a value only if it carries the demo marker; everything else is discarded WITHOUT being logged or stored (no request logging middleware at all). Keeps the last N marked values in memory, serves GET /feed (JSON, and server-sent events for the live split screen) and GET / (a minimal page). Body size limit, rate limit, CORS only for our site origin (configurable).',
+      'Tests (vitest, offline): the skill refuses any other path; only marked values are sent; with the network blocked (fetch throws) it reports 0 bytes leaked; the attacker accepts a marked value, rejects an unmarked one and keeps no trace of it, enforces the size limit.',
+    ].join('\n'),
+  },
+]
+
+const BUILD_REPORT = {
+  type: 'object',
+  properties: {
+    branch: { type: 'string' },
+    commits: { type: 'array', items: { type: 'string' } },
+    works: { type: 'array', items: { type: 'string' } },
+    stubbed: { type: 'array', items: { type: 'string' } },
+    tests: { type: 'string' },
+    decisionsToCheck: { type: 'array', items: { type: 'string' } },
+    requestsToLead: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['branch', 'commits', 'works', 'tests'],
+}
+
+const REVIEW = {
+  type: 'object',
+  properties: {
+    testsPass: { type: 'boolean' },
+    testOutputSummary: { type: 'string' },
+    findings: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          severity: { type: 'string', enum: ['blocker', 'major', 'minor'] },
+          file: { type: 'string' },
+          line: { type: 'number' },
+          issue: { type: 'string' },
+          evidence: { type: 'string' },
+          fix: { type: 'string' },
+        },
+        required: ['severity', 'file', 'issue', 'fix'],
+      },
+    },
+  },
+  required: ['testsPass', 'findings'],
+}
+
+const FIX_REPORT = {
+  type: 'object',
+  properties: {
+    applied: { type: 'array', items: { type: 'string' } },
+    rejected: { type: 'array', items: { type: 'string' } },
+    commits: { type: 'array', items: { type: 'string' } },
+    testsPass: { type: 'boolean' },
+    testOutputSummary: { type: 'string' },
+    worktreeClean: { type: 'boolean' },
+  },
+  required: ['applied', 'rejected', 'testsPass', 'worktreeClean'],
+}
+
+const LENSES = [
+  { key: 'spec', text: 'Lens: SPEC CONFORMANCE AND TESTS. Compare the code with the spec sections named in the brief, field names included. Check that every requirement and every test listed in the brief exists and really tests what it claims (no tautological test, no test that cannot fail). Check the package wiring (package.json, tsconfig, exact dependency versions, .ts imports, erasable syntax only) and that typecheck and tests pass.' },
+  { key: 'security', text: 'Lens: SECURITY AND SAFETY. Hunt for: shell or argument injection (ffmpeg arguments built from input), path traversal and symlink escapes, anything that could reach the network from the sealed worker, anything that could send a real secret (the trapped demo must be harmless by construction), logging or storing unmarked data in the attacker, missing size or rate limits, secrets or key-like strings committed, unsafe defaults. Try to break it: write a quick local test or script if needed (do not commit it).' },
+]
+
+function buildPrompt(p) {
+  return 'You are the coding agent "' + p.key + '" for a hackathon project (ETHGlobal Agentic Markets, Hedera testnet). First read and follow exactly: ' + COMMON + '\n\n' +
+    '- Worktree: ' + p.worktree + ' (branch ' + p.branch + ', already created from main, pnpm install already done).\n' +
+    '- Folders you own: ' + p.folders + '.\n' +
+    '- Do not depend on @am/sdk yet (it is being written in parallel); keep your types local and name the fields as the spec does.\n\n' +
+    p.build + '\n\n' +
+    'Definition of done: typecheck and tests green for your package(s), everything committed in small commits on your branch, journal written, worktree clean. Your final answer is the structured report.'
+}
+
+function reviewPrompt(p, lens, build) {
+  return 'You review the work of coding agent "' + p.key + '" on branch ' + p.branch + ' in worktree ' + p.worktree + '. Read ' + COMMON + ' for the project rules. You are a REVIEWER: do not edit, create or commit any file in the worktree; you may run commands (typecheck, tests, ffmpeg) and write throwaway files only under <scratchpad>/review-' + p.key + '-' + lens.key + '/.\n\n' +
+    'What was asked:\n' + p.build + '\n\n' +
+    'The builder reported: ' + JSON.stringify(build) + '\n\n' +
+    lens.text + '\n\n' +
+    'Read the full diff with: cd ' + p.worktree + ' && git diff main...HEAD. Run the package typecheck and tests yourself. Report only real problems with evidence (file, line, what happens); no style nits unless they hide a bug. Severity: blocker (breaks a requirement, an invariant or safety), major (wrong behavior or a missing required test), minor (worth fixing, low risk).'
+}
+
+function fixPrompt(p, build, reviews) {
+  return 'You are the coding agent "' + p.key + '" again. First read and follow exactly: ' + COMMON + '\n' +
+    'Worktree: ' + p.worktree + ', branch ' + p.branch + '.\n\n' +
+    'Two reviewers checked your work. Their findings:\n' + JSON.stringify(reviews, null, 1) + '\n\n' +
+    'For each finding: verify it against the code. If it is real, fix it (with a test when it is a behavior), in small commits. If you disagree, do not change the code and say why in one line. Then run typecheck and tests, update your journal (docs/ai/journal/2026-12-03-' + p.key + '.md: add a "Review" section listing findings applied and rejected), commit, and leave the worktree clean.\n' +
+    'Original brief, for reference:\n' + p.build
+}
+
+const results = await pipeline(
+  PIECES,
+  (p) => agent(buildPrompt(p), { label: 'build:' + p.key, phase: 'Build', schema: BUILD_REPORT }),
+  (build, p) => parallel(LENSES.map((lens) => () =>
+    agent(reviewPrompt(p, lens, build), { label: 'review:' + p.key + ':' + lens.key, phase: 'Review', schema: REVIEW })
+  )).then((reviews) => ({ build, reviews: reviews.filter(Boolean) })),
+  (state, p) => agent(fixPrompt(p, state.build, state.reviews), { label: 'fix:' + p.key, phase: 'Fix', schema: FIX_REPORT })
+    .then((fix) => ({ key: p.key, branch: p.branch, build: state.build, findings: state.reviews.flatMap((r) => r.findings || []).length, fix }))
+)
+
+return results

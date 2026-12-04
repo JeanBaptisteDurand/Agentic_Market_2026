@@ -1,0 +1,90 @@
+export const meta = {
+  name: 'contracts-integrate',
+  description: 'Bring the reviewed contracts to main: merge main into the contracts fix branch, adapt the sdk, the fleet host and the CLI to the new ABIs, then an independent recheck and a fix pass',
+  phases: [
+    { title: 'Integrate', detail: 'merge main, adapt every consumer to the reviewed contracts' },
+    { title: 'Recheck', detail: 'independent reviewer: the 17 contract fixes and the adaptation' },
+    { title: 'Fix', detail: 'the integrator fixes confirmed findings' },
+  ],
+}
+
+const SP = '<scratchpad>'
+const COMMON = SP + '/agents/COMMON.md'
+const BRIEF = SP + '/agents/brief-contracts-integrate.md'
+const ROOT = '<repo>'
+const WT = ROOT + '/.worktrees/contracts-review'
+const BRANCH = 'fix/contracts-review'
+
+const REPORT = {
+  type: 'object',
+  properties: {
+    commits: { type: 'array', items: { type: 'string' } },
+    changedConsumers: { type: 'array', items: { type: 'string' } },
+    tests: { type: 'string' },
+    decisionsToCheck: { type: 'array', items: { type: 'string' } },
+    requestsToLead: { type: 'array', items: { type: 'string' } },
+    worktreeClean: { type: 'boolean' },
+  },
+  required: ['commits', 'changedConsumers', 'tests', 'worktreeClean'],
+}
+
+const REVIEW = {
+  type: 'object',
+  properties: {
+    testsPass: { type: 'boolean' },
+    testOutputSummary: { type: 'string' },
+    fixesHolding: { type: 'array', items: { type: 'string' } },
+    findings: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          severity: { type: 'string', enum: ['blocker', 'major', 'minor'] },
+          file: { type: 'string' },
+          line: { type: 'number' },
+          issue: { type: 'string' },
+          evidence: { type: 'string' },
+          fix: { type: 'string' },
+        },
+        required: ['severity', 'file', 'issue', 'fix'],
+      },
+    },
+  },
+  required: ['testsPass', 'findings'],
+}
+
+const FIX = {
+  type: 'object',
+  properties: {
+    applied: { type: 'array', items: { type: 'string' } },
+    rejected: { type: 'array', items: { type: 'string' } },
+    commits: { type: 'array', items: { type: 'string' } },
+    testsPass: { type: 'boolean' },
+    testOutputSummary: { type: 'string' },
+    worktreeClean: { type: 'boolean' },
+    requestsToLead: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['applied', 'rejected', 'testsPass', 'worktreeClean'],
+}
+
+phase('Integrate')
+const integ = await agent(
+  'You are the coding agent "contracts-integrate" for a hackathon project (ETHGlobal Agentic Markets, Hedera testnet). First read and follow exactly: ' + COMMON + '. Then read your brief: ' + BRIEF + '.\n\n' +
+  '- Worktree: ' + WT + ' (branch ' + BRANCH + '). Start every command with cd ' + WT + ' &&. The contract compile is slow (about 1 min, more when the machine is busy): give forge commands a long timeout.\n\n' +
+  'Your final answer is the structured report.',
+  { label: 'integrate', phase: 'Integrate', schema: REPORT, effort: 'high' })
+
+const review = await agent(
+  'You are an independent reviewer for a hackathon project (Hedera testnet). Read ' + COMMON + ' for the project rules and ' + BRIEF + ' for what was asked. Branch ' + BRANCH + ' in worktree ' + WT + ' holds (a) 17 fixes to the Hedera contracts from an adversarial audit (their list, decisions and ABI changes are in docs/ai/journal/2026-12-03-contracts-review.md) and (b) the adaptation of the sdk, the fleet host and the CLI to those contracts (journal docs/ai/journal/2026-12-04-contracts-integrate.md). You are a REVIEWER: do not edit, create or commit any file in the worktree. You may run commands there (forge with ~/.foundry/bin/forge, pnpm typecheck and test) and write throwaway files only under ' + SP + '/review-contracts/ (to run throwaway forge tests, copy the contracts folder there, dependencies included).\n\n' +
+  'The integrator reported: ' + JSON.stringify(integ) + '\n\n' +
+  'Two jobs. (1) RECHECK each of the 17 contract fixes: does the fix close the finding, does its test really fail without the fix, did the fix open a new hole (access control, reentrancy through HTS precompile calls, allowance misuse, replay, a stuck state, a bypass of the per-token daily caps, the guardian doing more than pause, a vault spending without its owner\'s rules)? Put the fixes that hold in fixesHolding. (2) CHECK THE ADAPTATION: the fleet host and the fleet tools build the vault Config and the swaps exactly as the contracts now require (allowed route, non-zero amountOutMin from the quoter, requestLargeSwap, recipients without routers, launch order); ABI fragments in TypeScript match contracts/abi; the sdk schemas and docs/contracts match the contracts. Run forge test and the root pnpm typecheck and pnpm test yourself.\n\n' +
+  'Read the diff: cd ' + WT + ' && git diff main...HEAD. Report only real problems, with evidence. Severity: blocker (money can move outside the owner\'s rules, an invariant breaks, a consumer would revert on testnet), major (wrong behavior or a missing required test), minor.',
+  { label: 'recheck', phase: 'Recheck', schema: REVIEW })
+
+const fix = await agent(
+  'You are the coding agent "contracts-integrate" again. First read and follow exactly: ' + COMMON + '. Your brief: ' + BRIEF + '. Worktree: ' + WT + ', branch ' + BRANCH + '.\n\n' +
+  'An independent reviewer checked the contract fixes and your adaptation. Report:\n' + JSON.stringify(review, null, 1) + '\n\n' +
+  'For each finding, verify it against the code. If it is real, fix it with a test, in small commits, blockers first; keep AgentVaultFactory under 24,576 B (forge build --sizes). If you disagree, leave the code and give a one-line reason. If main has moved (git -C ' + ROOT + ' log --oneline -5 main), merge it in and keep everything green. Then run forge test and the root pnpm typecheck and pnpm test, add a "Review" section to your journal (applied, rejected with reasons, still open), commit, and leave the worktree clean.',
+  { label: 'fix', phase: 'Fix', schema: FIX, effort: 'high' })
+
+return { integ, review, fix }
