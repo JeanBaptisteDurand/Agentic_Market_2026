@@ -22,7 +22,7 @@ import { loadInitWallet } from "../wallets.ts";
 import type { PayerHandle } from "../bridge/gateway.ts";
 import { createConfirmer, type Confirmer } from "./confirm.ts";
 import { registerFleetTools, type FleetToolContext } from "./fleet/index.ts";
-import { failure, skillAdd, skillRate, skillRun, skillSearch, type ToolResult, type VoteSender } from "./skills.ts";
+import { failure, skillAdd, skillRate, skillRun, skillSearch, type SkillRunInput, type ToolResult, type VoteSender } from "./skills.ts";
 import { proofs, storePublish, walletStatus, type AccountSnapshot } from "./walletTools.ts";
 
 export const MCP_SERVER_VERSION = "0.1.0";
@@ -98,13 +98,17 @@ export function createMcpServer(deps: McpDeps): { server: McpServer; confirmer: 
         "Run an installed sealed skill. Checks its machine on Hedera before sending anything, encrypts the files and the instruction to that machine, checks who gets paid, pays the skill's fixed price in USDC from the capped wallet (0.20 per call, 1 per day), checks the signed receipt, and writes the outputs as files. A flagged skill asks you to confirm first.",
       inputSchema: {
         id: z.string().max(64).describe("The skill id, e.g. video-cut"),
-        files: z.array(z.string().max(1024)).max(20).optional().describe("Paths of the input files"),
-        instruction: z.string().max(2000).optional().describe("The instruction for the skill"),
+        files: z.array(z.string().max(1024)).max(20).optional().describe("Paths of the files for the skill's first files input"),
+        instruction: z.string().max(2000).optional().describe("The text for the skill's first text input"),
+        inputs: z
+          .record(z.string().max(32), z.union([z.string().max(2000), z.array(z.string().max(1024)).max(20)]))
+          .optional()
+          .describe('Any input of the skill by its name in SKILL.md: a list of file paths for a files input, a text for a text input, e.g. {"subtitles": ["subs.srt"], "seconds": "30"}'),
         outputDir: z.string().max(1024).optional().describe("Folder for the outputs (default: the current folder)"),
       },
       annotations: { openWorldHint: true },
     },
-    (args) => guarded((a: { id: string; files?: string[]; instruction?: string; outputDir?: string }) => skillRun(skillDeps, a), args),
+    (args) => guarded((a: SkillRunInput) => skillRun(skillDeps, a), args),
   );
 
   server.registerTool(

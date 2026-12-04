@@ -100,6 +100,13 @@ async function main(): Promise<void> {
   const name = `${outcome.report.skill ?? "unknown"}-${outcome.report.version ?? "0.0.0"}.json`;
   // The exact bytes behind reportHash: anyone can hash the served file again.
   await writeFile(join(outDir, name), outcome.reportJson);
+  // Where the worker image goes (I13): the manifest's `image` and the skill compose's `workerImage`
+  // (skills/<id>/machine/compose.json) name exactly this pinned image.
+  const workerFile = name.replace(/\.json$/, ".worker-image.json");
+  if (outcome.report.measured.workerImage !== null) {
+    const { workerImage, workerDigest, composeHash, imageId, supervisorSha256 } = outcome.report.measured;
+    await writeFile(join(outDir, workerFile), `${JSON.stringify({ skill: outcome.report.skill, version: outcome.report.version, workerImage, workerDigest, composeHash, imageId, supervisorSha256, modes: outcome.report.checks.template.modes, status: outcome.report.status }, null, 2)}\n`);
+  }
   const reportUrl = `${(env.VERIFIER_REPORT_BASE_URL ?? "https://example.invalid/verify-reports").replace(/\/+$/, "")}/${name}`;
 
   let writer: (ChainWriter & { close(): void }) | null = null;
@@ -121,7 +128,7 @@ async function main(): Promise<void> {
   }
 
   process.stdout.write(`${outcome.report.summary}\n`);
-  process.stdout.write(`${JSON.stringify({ report: join(outDir, name), reportHash: outcome.reportHash, workerImage: outcome.workerImage, measured: outcome.report.measured, onchain }, null, 2)}\n`);
+  process.stdout.write(`${JSON.stringify({ report: join(outDir, name), reportHash: outcome.reportHash, workerImage: outcome.workerImage, workerImageFile: outcome.workerImage === null ? null : join(outDir, workerFile), measured: outcome.report.measured, onchain }, null, 2)}\n`);
 }
 
 try {

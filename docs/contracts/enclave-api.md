@@ -106,7 +106,11 @@ own key once admitted, so the identity's `agentWallet` is the machine's address,
 
 - Request: `Content-Type: application/octet-stream`, body = `sealRequest(admittedHpkeKey,
   plaintext, { info: DEFAULT_HPKE_INFO, aad: utf8("POST /sealed/v1") }).message` of `@am/sdk`
-  (`enc ‖ ciphertext`, RFC 9458 style), 1 MB (+ 16 KB of wrapping) at most.
+  (`enc ‖ ciphertext`, RFC 9458 style), read as a stream under **the machine's limit**:
+  1 MB (+ 16 KB of wrapping) by default (`MAX_SEALED_BYTES`: the gateway, the fleet host); a skill
+  machine whose manifest takes large files declares more (`MachineConfig.maxSealedBytes`, from
+  `permissions.maxInputBytes` in base64 plus the envelope, 64 MiB at most: video-cut ≈ 42 MB; see
+  [`skill-machine.md`](skill-machine.md) § 3).
 - Inner request (the plaintext, UTF-8 JSON); header names lowercase:
 
 ```json
@@ -121,7 +125,13 @@ own key once admitted, so the identity's `agentWallet` is the machine's address,
 { "v": 1, "status": 200, "headers": {}, "body": { "object": "chat.completion", "choices": [] }, "receipt": { "receipt": {}, "signer": "0x…", "signature": "0x…" } }
 ```
 
-An inner status of 400 or more is not charged and has `"receipt": null`.
+An inner status of 400 or more is not charged and has `"receipt": null`. A call whose caller has
+gone before the answer (its client gave up during a long call) is not charged either: the kit
+releases the payment instead of settling it.
+
+After a settled x402 payment (and the receipt and its revenue line), the kit calls the route's
+`settled(request, { payer, amount, transaction, receipt })` hook once, if the route has one (a
+skill's split); the hook never changes the answer.
 
 - Outer errors (in the clear, JSON `{ "error": "…" }`), for the envelope only:
   - `400`: cannot open (sealed for another key, altered), malformed inner request, or **a replay**
@@ -130,9 +140,14 @@ An inner status of 400 or more is not charged and has `"receipt": null`.
     body; the client pays with `PAYMENT-SIGNATURE` (or `X-PAYMENT`) **on the same outer request**
     and retries, with the same sealed bytes or new ones (a 402 does not count as served);
     `X-Credit-Refused` says why a credit token was not used;
-  - `413`: over 1 MB;
+  - `408`: the body arrived slower than the machine's least pace (`MachineConfig.sealedBodyPace`,
+    default 10 s of grace then 256 KiB/s: a 45 MB body may take ≈ 3 min at most); the read is cut
+    off and its `maxConcurrentSealed` slot freed, so a few trickling connections cannot hold them all;
+  - `413`: over the machine's limit (`{ "error": "request too large (<n> bytes at most)" }`);
   - `503`: the machine refuses to serve: not admitted yet, the gateway's model provider not
-    verified now (I2), payments unavailable.
+    verified now (I2), payments unavailable, or busy (`MachineConfig.maxConcurrentSealed`: more
+    sealed requests held at once than it allows, refused before the body is read, `Retry-After: 5`;
+    a skill machine with a limit above 1 MB allows its worker's queue plus 3; a 1 MB one, no bound).
 - No streaming through the seal in v1: the bridge asks for a complete answer and re-emits SSE.
 
 ### Receipts (I9)

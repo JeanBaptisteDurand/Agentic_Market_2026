@@ -7,7 +7,7 @@
     "report": { "file": "report.json", "maxBytes": 262144 }
   },
   "worker": { "timeoutMs": 120000, "mode": "render" },
-  "requestTimeoutMs": 300000,
+  "requestTimeoutMs": 240000,
   "maxWaiting": 2,
   "split": { "base": "net" },
   "plan": { "price": "15000", "dailyCap": "1000000", "model": "deepseek/deepseek-v4.1-flash-1017" }

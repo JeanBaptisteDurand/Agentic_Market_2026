@@ -14,11 +14,14 @@ export class SkillMdError extends Error {
 
 const mb = (bytes: number) => `${Math.round((bytes / 1_000_000) * 10) / 10} MB`;
 
-function describeInput(input: SkillToolInput): string {
+/** One input of the manifest, and how `skill_run` takes it: the first files input in `files`, the first text in `instruction`, any one in `inputs`. */
+function describeInput(input: SkillToolInput, index: number, all: readonly SkillToolInput[]): string {
+  const first = all.findIndex((i) => i.type === input.type) === index;
   if (input.type === "files") {
-    return `- \`${input.name}\`: up to ${input.maxCount} file${input.maxCount === 1 ? "" : "s"} (${input.mediaTypes.join(", ")}), ${mb(input.maxTotalBytes)} in total. Pass their paths in \`files\`.`;
+    const where = first ? `in \`files\` (or \`inputs.${input.name}\`)` : `in \`inputs.${input.name}\``;
+    return `- \`${input.name}\`: up to ${input.maxCount} file${input.maxCount === 1 ? "" : "s"} (${input.mediaTypes.join(", ")}), ${mb(input.maxTotalBytes)} in total. Pass their paths ${where}.`;
   }
-  return `- \`${input.name}\`: a text of ${input.maxLength} characters at most. Pass it as \`instruction\`.`;
+  return `- \`${input.name}\`: a text of ${input.maxLength} characters at most. Pass it ${first ? `as \`instruction\` (or \`inputs.${input.name}\`)` : `in \`inputs.${input.name}\``}.`;
 }
 
 /**

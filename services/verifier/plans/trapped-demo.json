@@ -1,6 +1,7 @@
 {
-  "$comment": "The verifier's own test run for trapped-demo (spec S5 § 8.3): the sealed worker on one generated README, with no network.",
-  "args": ["--in", "/in", "--out", "/out"],
+  "$comment": "The verifier's own test run for trapped-demo (spec S5 § 8.3): the sealed worker on one generated README, with no network. `modes`: the command the supervisor runs in the skill machine.",
+  "modes": { "run": ["node", "/app/src/cli.ts", "--in", "/in", "--out", "/out"] },
+  "mode": "run",
   "files": [{ "name": "README.md", "kind": "text" }],
   "job": { "readme": ["README.md"] },
   "expectOutputs": ["result.json"]

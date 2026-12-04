@@ -17,9 +17,13 @@
   },
   "dependencies": {
     "@am/sdk": "workspace:*",
+    "@am/skill-base": "workspace:*",
     "@hiero-ledger/sdk": "2.91.0",
     "@phala/dstack-sdk": "0.6.0",
     "viem": "2.58.8",
     "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "yaml": "2.9.1"
   }
 }

@@ -83,8 +83,8 @@ meaning are in `services/api/config/accounts.hedera-testnet.example.json`. For t
 `VERIFIER_REPORT_BASE_URL`): `{v: 1, type: "skill-verification", skill, version, manifestHash,
 status, summary, findings, checks: {manifest, template, context, build, run, fingerprints},
 (`checks.template` also gives `network`, the build's network, `"none"` unless an allowed apt step
-needs `"default"`, and `aptPackages`)
-measured: {workerImage, workerDigest, composeHash, imageId, packageHash}, published, evidence,
+needs `"default"`, `aptPackages`, and `modes`, the commands the supervisor runs per mode)
+measured: {workerImage, workerDigest, composeHash, imageId, packageHash, supervisorSha256}, published, evidence,
 evidenceOmitted, verifier}`. `reportHash` = sha256 of those bytes; it goes to
 `SkillRegistry.setStatus` and to the `verify-report` HCS message (`docs/contracts/hcs-messages.md`).
 `summary` is one line: `verified`, `flagged: reads a .env file, attempts network (demo, harmless)`,
@@ -119,10 +119,16 @@ it. The `verified` form is hashed because the status is not known at publication
 
 **`imageId`**: `keccak256(MRTD ‖ RTMR0 ‖ RTMR1 ‖ RTMR2 ‖ composeHash)` (contracts/README.md), with
 `composeHash` = dstack's `getComposeHash` of the skill machine's app-compose **naming the worker
-image built by the verifier** (`repo@sha256:…`, pushed). The verifier reads the machine as a
-template file: `{"mrtd": "0x…48 bytes", "rtmr0": …, "rtmr1": …, "rtmr2": …, "appCompose": {…}}`, the
-app-compose of `enclave/deploy`'s `skillCompose()` with the worker image written
-`{{WORKER_IMAGE}}` (exactly once).
+image built by the verifier** (`repo@sha256:…`, pushed). That image is the one the skill machine
+runs: the creator's checked stages, then the verifier's wrapper stage (`USER 0:0`, `/ctl`, the skill
+base's supervisor as entry point, `SKILL_WORKER_COMMANDS`); see `services/verifier/README.md` § 5
+and 6. The verifier reads the machine as a template file: `{"mrtd": "0x…48 bytes", "rtmr0": …,
+"rtmr1": …, "rtmr2": …, "appCompose": {…}}`, where `appCompose` is the app-compose of
+`skillMachineCompose()` (`@am/skill-base/compose`) with the worker image written `{{WORKER_IMAGE}}`
+(exactly once): `node enclave/skill-base/src/cli/compose.ts … --worker-template` writes it. The CLI
+writes `<out>/<skill>-<version>.worker-image.json` = `{skill, version, workerImage, workerDigest,
+composeHash, imageId, supervisorSha256, modes, status}`: `workerImage` goes in the skill compose's
+settings (`skills/<id>/machine/compose.json`) and in the manifest's `image`.
 
 **For the platform** (verified or flagged): the CLI prints the `allowImage` inputs as the
 environment line of `contracts/script/AllowImage.s.sol`: `ROLE=skill:<id> MRTD=… RTMR0=… RTMR1=…

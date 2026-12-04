@@ -5,7 +5,9 @@
  * 1. Read the machine's `/attestation` (in the clear).
  * 2. Check it offline: REPORTDATA binds its address, HPKE key and role (in the document and in the
  *    quote's TD report); a TDX quote, not a debug TD; dstack 0.6.6; the app-compose it serves is
- *    the one measured (sha256 = compose hash) and passes the I14 checks; for route A, MRCONFIGID
+ *    the one measured (sha256 = compose hash) and passes the I14 checks (for `skill:<id>`, the skill
+ *    machine's own checks too, and the compose hash must be the one the operator built from the
+ *    skill's registered inputs: `expectedComposeHash`, required for a skill); for route A, MRCONFIGID
  *    binds that compose hash; for route C, the event log replays to the quote's RTMR3 and its
  *    `compose-hash` event is that hash (checked again on the verified quote before signing).
  * 3. Compute `osId = keccak256(MRTD ‖ RTMR1 ‖ RTMR2)` and `imageId = keccak256(MRTD ‖ RTMR0 ‖ RTMR1 ‖
@@ -176,6 +178,12 @@ export type PlanOptions = {
   renew?: boolean;
   /** sha256 of pre-launch scripts the operator read and accepts (I14; none by default). */
   allowedPreLaunchScripts?: readonly string[];
+  /**
+   * The compose hash the operator built from the registered inputs (`@am/skill-base/compose`: the
+   * gate image, the worker image the verifier built, the manifest's exact bytes, the gate config).
+   * Required for a `skill:<id>` role (the check fails without it); compared for any role when given.
+   */
+  expectedComposeHash?: Hex;
 };
 
 /** Every check and the steps to come; nothing is sent. */
@@ -217,6 +225,13 @@ export async function planAdmission(doc: AttestationDocument, options: PlanOptio
     check("compose-measured", sha256(stringToBytes(appCompose)) === composeHash, "sha256(app-compose served) = the compose hash");
     const i14 = checkAppCompose(appCompose, { role: options.role, ...(options.allowedPreLaunchScripts ? { allowedPreLaunchScripts: options.allowedPreLaunchScripts } : {}) });
     check("compose-i14", i14.ok, i14.ok ? "no dev-box mark, logs and system information private, images pinned" : i14.errors.join("; "));
+  }
+  // a skill machine is admitted only for the compose built from its registered inputs
+  const isSkill = options.role.startsWith("skill:") || doc.role.startsWith("skill:");
+  if (options.expectedComposeHash !== undefined || isSkill) {
+    const expectedHash = options.expectedComposeHash?.toLowerCase() ?? null;
+    if (expectedHash === null) check("compose-expected", false, "a skill machine is admitted only against the compose built from its registered inputs (--expected-compose <app-compose.json>)");
+    else check("compose-expected", expectedHash === composeHash.toLowerCase(), expectedHash === composeHash.toLowerCase() ? "the compose hash is the one built from the registered inputs" : `the machine serves compose ${composeHash}, not the one built from the registered inputs (${expectedHash})`);
   }
   // route C: the compose hash that counts is the one RTMR3 measured (the machine's own claim proves nothing)
   let measuredCompose: Hex | null = null;

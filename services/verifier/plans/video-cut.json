@@ -1,6 +1,10 @@
 {
-  "$comment": "The verifier's own test run for video-cut (spec S5 § 8.3): the worker's analyze mode on one generated clip, with no network. Inputs are ours, not the creator's.",
-  "args": ["analyze", "--in", "/in", "--out", "/out"],
+  "$comment": "The verifier's own test run for video-cut (spec S5 § 8.3): the worker's analyze mode on one generated clip, with no network. Inputs are ours, not the creator's. `modes` are the commands the supervisor runs per mode in the skill machine (the wrapper stage's SKILL_WORKER_COMMANDS).",
+  "modes": {
+    "analyze": ["node", "/app/src/worker/main.ts", "analyze", "--in", "/in", "--out", "/out"],
+    "render": ["node", "/app/src/worker/main.ts", "render", "--in", "/in", "--out", "/out"]
+  },
+  "mode": "analyze",
   "files": [{ "name": "clip1.mp4", "kind": "video" }],
   "job": { "clips": ["clip1.mp4"] },
   "expectOutputs": ["analysis.json"]

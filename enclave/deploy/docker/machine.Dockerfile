@@ -18,9 +18,12 @@ ENV CI=true
 RUN corepack enable && corepack prepare pnpm@10.26.2 --activate
 WORKDIR /app
 COPY . .
-# Only the role's package and what it depends on, production dependencies only.
+# Only the role's package and what it depends on, production dependencies only. The workspace
+# packages the role does not need at run time are removed (prune-workspace.ts: the run-time
+# closure of PACKAGE); those it needs stay, for example skills/video-cut in video-cut's gate.
 RUN test -n "${PACKAGE}" && pnpm install --frozen-lockfile --prod --filter "${PACKAGE}..." \
- && rm -rf .git .github .claude .claude-plugin contracts docs web services skills packages/cli packages/claude-plugin
+ && node enclave/deploy/src/cli/prune-workspace.ts "${PACKAGE}" \
+ && rm -rf .git .github .claude .claude-plugin contracts docs
 
 FROM ${NODE_IMAGE}
 ARG ENTRY
