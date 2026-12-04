@@ -1,15 +1,17 @@
 /**
- * What the gateway sells (spec S2 § 2), in Circle USDC base units (6 decimals):
- * - a credit pack of 10 requests, `POST /v1/credits` (x402): 0.15 USDC with DeepSeek V4.1 Flash
- *   (the default), 0.50 USDC with GLM-5.3;
- * - one call paid in x402 for an agent without credit, at the same price per request:
- *   0.015 USDC (Flash), 0.05 USDC (GLM-5.3).
+ * What the gateway sells (spec S2 § 2), in Circle USDC base units (6 decimals), **by size** since
+ * 4/12 (`@am/sdk` `aiPricing.ts`; docs/contracts/enclave-api.md, "Price by size"):
+ * - one **size unit** = a sealed body of 1 MB + 16 KiB (the limit every call had before 4/12):
+ *   0.015 USDC with DeepSeek V4.1 Flash (the default), 0.05 USDC with GLM-5.3;
+ * - a call costs its started units (at least one): a call of 1 MB or less costs one unit, as before;
+ *   a 3.2 MB call 4 units; a 12 MB call 12 units;
+ * - a credit pack, `POST /v1/credits` (x402): 10 units, 0.15 USDC (Flash) or 0.50 USDC (GLM-5.3).
  *
- * The margin (COMPUTED in spec S2 § 2): a Claude Code request costs about 0.006 to 0.009 $ with
- * Flash and 0.025 to 0.039 $ with GLM-5.3 at RedPill. The prices are code, hence measured in the
- * image: changing them means a new image and a new admission.
+ * The margin (COMPUTED in spec S2 § 2): a usual Claude Code request costs about 0.006 to 0.009 $
+ * with Flash and 0.025 to 0.039 $ with GLM-5.3 at RedPill. The prices are code (the sdk's
+ * `AI_UNIT_PRICES`, in the image), hence measured: changing them means a new image and a new admission.
  */
-import { aiModelLabel } from "@am/sdk";
+import { AI_PACK_UNITS, AI_UNIT_PRICES, aiModelLabel } from "@am/sdk";
 
 export type GatewayModel = {
   /** The model id, as RedPill and our receipts name it. */
@@ -18,26 +20,26 @@ export type GatewayModel = {
   label: string;
   /** Price of a pack, base units. */
   packPrice: bigint;
-  /** Requests in a pack. */
-  packRequests: number;
-  /** Price of one request, base units: the pack price divided by its size. */
-  perCallPrice: bigint;
+  /** Size units in a pack (the token's `requests`). */
+  packUnits: number;
+  /** Price of one size unit, base units (a call of 1 MB or less): the pack price divided by its units. */
+  unitPrice: bigint;
   /** What RedPill charges us, micro-dollars per million tokens (VERIFIED 1/12, spec S2 § 2): the declared off-chain cost. */
   upstreamCost: { input: bigint; output: bigint };
 };
 
-export const PACK_REQUESTS = 10;
-
-function model(id: string, packPrice: bigint, upstreamCost: { input: bigint; output: bigint }): GatewayModel {
-  return { id, label: aiModelLabel(id), packPrice, packRequests: PACK_REQUESTS, perCallPrice: packPrice / BigInt(PACK_REQUESTS), upstreamCost };
+function model(id: string, upstreamCost: { input: bigint; output: bigint }): GatewayModel {
+  const unitPrice = AI_UNIT_PRICES[id];
+  if (unitPrice === undefined) throw new Error(`no unit price for ${id}`);
+  return { id, label: aiModelLabel(id), packPrice: unitPrice * BigInt(AI_PACK_UNITS), packUnits: AI_PACK_UNITS, unitPrice, upstreamCost };
 }
 
 /** The default model. */
 export const DEFAULT_MODEL_ID = "deepseek/deepseek-v4.1-flash-1017";
 
 export const GATEWAY_MODELS: readonly GatewayModel[] = [
-  model(DEFAULT_MODEL_ID, 150_000n, { input: 300_000n, output: 1_200_000n }),
-  model("z-ai/glm-5.3", 500_000n, { input: 1_400_000n, output: 4_400_000n }),
+  model(DEFAULT_MODEL_ID, { input: 300_000n, output: 1_200_000n }),
+  model("z-ai/glm-5.3", { input: 1_400_000n, output: 4_400_000n }),
 ];
 
 /** The model cost of one request, micro-dollars, from the token counts the provider reports. */

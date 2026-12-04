@@ -88,6 +88,7 @@ export function createBridgeRuntime(config: ResolvedConfig, overrides: BridgeOve
     leaks,
     receipts,
     creditsPath: configPath(config.configDir, "credits"),
+    perCallCap: config.caps.perCall,
     ...(accountOf ? { accountOf } : {}),
     now,
   });

@@ -1,7 +1,9 @@
 /**
- * Credit packs (spec S2 § 2; COMMON.md "Credit token"): `POST /v1/credits` sells 10 requests in one
- * x402 payment (Blocky402 lets about 50 paid calls a minute through for the whole gateway). The
- * gateway returns a signed token bound to the payer:
+ * Credit packs (spec S2 § 2; COMMON.md "Credit token"): `POST /v1/credits` sells 10 size units in
+ * one x402 payment (Blocky402 lets about 50 paid calls a minute through for the whole gateway). A call
+ * takes as many units as its sealed size in started units of 1 MB + 16 KiB (`aiSizeUnits` of the
+ * sdk): a usual call one, a 3.2 MB call four. The token's `requests` counts units. The gateway
+ * returns a signed token bound to the payer:
  *
  *   { "token": "<base64url of canonical JSON>.<signature>", "requests": 10, "model": "…", "payer": "0x…", "expiresAt": ISO-8601 }
  *
@@ -16,6 +18,11 @@
  * `<name> credit v1\n<pack id>\n<sha256 of JSON.stringify(body)>`. A proof signed by another key
  * is refused (the token of another payer); with `requireProof` (the default, `CREDIT_PROOF=required`),
  * a token without proof is refused too: a stolen token alone spends nothing.
+ *
+ * A call larger than what is left in its pack is refused (`402` with `X-Credit-Refused`: the units
+ * left and the units needed): the client buys a new pack, or pays this call in x402. Every receipt
+ * of a pack names its units in `payment` (`credit:<pack id>-<units>u`) and its `amount` is units ×
+ * the unit price, so its ledger line carries the amount of the units used.
  *
  * Packs live in memory: a restarted VM has new keys, so its old tokens are refused anyway.
  */
@@ -38,8 +45,9 @@ export const CreditFieldsSchema = z.strictObject({
   payer: Address,
   payerAccount: EntityIdSchema,
   model: z.string().min(1).max(80),
+  /** Size units in the pack (a call of 1 MB or less takes one). */
   requests: z.number().int().min(1).max(1000),
-  /** Base units of one request. */
+  /** Base units of one size unit. */
   perRequest: z.string().regex(/^[1-9]\d{0,17}$/),
   /** The x402 settlement that bought the pack (dash form). */
   purchaseTx: z.string().regex(/^\d+\.\d+\.\d+-\d{1,12}-\d{9}$/),
@@ -105,14 +113,19 @@ export class CreditBook {
     };
   }
 
-  /** Requests left in a pack (tests, `/health`). */
+  /** Units left in a pack (tests, `/health`). */
   remaining(packId: string): number | null {
     const pack = this.#packs.get(packId);
     return pack ? pack.fields.requests - pack.used - pack.reserved : null;
   }
 
-  /** Reads a token and takes one request from its pack (to commit after a successful answer). */
-  async use(token: string, request: { model: string; body: unknown; proof?: string | undefined }): Promise<{ use: PrepaidUse } | { refused: string }> {
+  /**
+   * Reads a token and takes `units` from its pack (to commit after a successful answer; one by
+   * default). The units come from the size the gateway measured, never from the caller.
+   */
+  async use(token: string, request: { model: string; body: unknown; proof?: string | undefined; units?: number }): Promise<{ use: PrepaidUse } | { refused: string }> {
+    const units = request.units ?? 1;
+    if (!Number.isSafeInteger(units) || units < 1) return { refused: "invalid call size" };
     const dot = token.lastIndexOf(".");
     if (dot <= 0) return { refused: "invalid credit token" };
     let fields: CreditFields;
@@ -137,29 +150,37 @@ export class CreditBook {
     } else if (this.#requireProof) {
       return { refused: "credit proof required" };
     }
-    if (pack.used + pack.reserved >= fields.requests) return { refused: "credit pack used up" };
-    pack.reserved++;
+    const left = fields.requests - pack.used - pack.reserved;
+    if (left <= 0) return { refused: "credit pack used up" };
+    if (units > left) return { refused: `credit pack has ${left} units left, this call needs ${units} (one per started MB): buy a new pack` };
+    // taken before any await: two calls at the same time cannot both spend the last units
+    pack.reserved += units;
     let settled = false;
     return {
       use: {
         payer: { accountId: fields.payerAccount, evmAddress: fields.payer as `0x${string}` },
-        amount: BigInt(fields.perRequest),
-        payment: `credit:${fields.id}`,
+        amount: BigInt(fields.perRequest) * BigInt(units),
+        payment: creditPayment(fields.id, units),
         txId: fields.purchaseTx,
         commit() {
           if (settled) return;
           settled = true;
-          pack.reserved--;
-          pack.used++;
+          pack.reserved -= units;
+          pack.used += units;
         },
         release() {
           if (settled) return;
           settled = true;
-          pack.reserved--;
+          pack.reserved -= units;
         },
       },
     };
   }
+}
+
+/** A receipt's `payment` for a call served from a pack: `credit:<pack id>-<units>u` (the receipt's amount is units × the unit price). */
+export function creditPayment(packId: string, units: number): string {
+  return `credit:${packId}-${units}u`;
 }
 
 /** For callers that want the token's fields without checking it (display, tests). */

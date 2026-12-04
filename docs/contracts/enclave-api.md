@@ -146,7 +146,8 @@ skill's split); the hook never changes the answer.
     off and its `maxConcurrentSealed` slot freed, so a few trickling connections cannot hold them all;
   - `413`: over the machine's limit (`{ "error": "request too large (<n> bytes at most)" }`);
   - `503`: the machine refuses to serve: not admitted yet, the gateway's model provider not
-    verified now (I2), payments unavailable, or busy (`MachineConfig.maxConcurrentSealed`: more
+    verified now (I2), the gateway's daily provider budget spent (below, "Provider budget"),
+    payments unavailable, or busy (`MachineConfig.maxConcurrentSealed`: more
     sealed requests held at once than it allows, refused before the body is read, `Retry-After: 5`;
     a skill machine with a limit above 1 MB allows its worker's queue plus 3; a 1 MB one, no bound;
     the gateway has no bound on calls of 1 MB or less and holds 12 larger ones at once, in its own
@@ -161,7 +162,8 @@ signed by the admitted key, and one ledger line (its hash only) on the machine's
 topic. `requestHash` = sha256 of the exact inner plaintext bytes; `responseHash` = sha256 of
 `JSON.stringify(inner.body)`; on the gateway `gpuCheckHash` = sha256 of the canonical JSON of the
 model attestation (below, without its signature); `payment` = the x402 settlement transaction
-id, or `credit:<pack id>` for a call served from a pack.
+id, or `credit:<pack id>-<units>u` for a call served from a pack (the units its size took, below
+"Price by size"; `amount` = those units × the unit price, so the ledger line carries it too).
 
 <!-- schema: SignedReceiptSchema -->
 ```json
@@ -171,16 +173,16 @@ id, or `credit:<pack id>` for a call served from a pack.
     "role": "inference",
     "skillVersion": "",
     "payer": "0x5b38da6a701c568545dcfcb03fcb875f56beddc4",
-    "amount": "15000",
-    "payment": "credit:3f0c1e2a9b8d7c6e5f4a3b2c1d0e9f8a",
+    "amount": "60000",
+    "payment": "credit:3f0c1e2a9b8d7c6e5f4a3b2c1d0e9f8a-4u",
     "requestHash": "0xed7f4ec22029c196219091282677a96fbf25592738dd460fb2460d3a3c590a43",
     "responseHash": "0xbb5c7bd53c64af187b660d8ae131d5ea5be76d33c2c6e69ca41261ddffe6bf50",
     "gpuCheckHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
     "timestamp": 1796900000,
     "nonce": "0x0dafb07e98454f104f07b4814202d0c95c6574f4ef46810168e0cfb746cc083d"
   },
-  "signer": "0x730bba28959fb38f3c52a6bd33802d7e6663a2dd",
-  "signature": "0x12855c11999adb7310974732a96592f2ff8b8bacae8a6c68409b6588dbf0d8e77adc6700805723b95767426706b43007b7e64a2f86b853d2b329f45cec3510f51b"
+  "signer": "0x726fad4e5cc3b51b2b842102333936e990841f9b",
+  "signature": "0x3784b8316176d95b21a71d58918147e0d27d0ab3ec0a59428e83defb38f57dfd099e3d23fc989b9f11a7da4efee8e828077297af9a9c72cfd10e0f25df15ab091c"
 }
 ```
 
@@ -201,10 +203,14 @@ duplicate transaction), so it cannot buy two packs.
 ```json
 { "object": "list", "has_more": false, "data": [
   { "id": "deepseek/deepseek-v4.1-flash-1017", "object": "model", "type": "model", "display_name": "DeepSeek V4.1 Flash", "owned_by": "redpill", "default": true,
-    "pricing": { "currency": "USDC", "asset": "0.0.429274", "pack": { "requests": 10, "price": "0.15" }, "perCall": "0.015" } },
+    "pricing": { "currency": "USDC", "asset": "0.0.429274", "pack": { "requests": 10, "price": "0.15" }, "perCall": "0.015", "unitBytes": 1016384 } },
   { "id": "z-ai/glm-5.3", "object": "model", "type": "model", "display_name": "GLM-5.3", "owned_by": "redpill", "default": false,
-    "pricing": { "currency": "USDC", "asset": "0.0.429274", "pack": { "requests": 10, "price": "0.50" }, "perCall": "0.05" } } ] }
+    "pricing": { "currency": "USDC", "asset": "0.0.429274", "pack": { "requests": 10, "price": "0.50" }, "perCall": "0.05", "unitBytes": 1016384 } } ] }
 ```
+
+`perCall` is the price of one **size unit** (a call whose sealed body is `unitBytes` = 1 MB + 16
+KiB or less); a larger call costs `perCall` per started unit (below, "Price by size"). A pack holds
+`requests` units.
 
 ### `GET /model-attestation?model=<id>`
 
@@ -233,8 +239,10 @@ When the provider is not verified now: `503` with a signed `{ "v": 1, "provider"
 ### `POST /v1/credits` (x402)
 
 Body `{ "model": "<id>" }` (empty: the default model), 4 KB at most. Price: 0.15 USDC (10
-requests, DeepSeek V4.1 Flash) or 0.50 USDC (10 requests, GLM-5.3). The provider is checked
-before the payment (I2: `503`, nothing charged). Answer, once the payment settled:
+size units, DeepSeek V4.1 Flash) or 0.50 USDC (10 units, GLM-5.3); a call takes one unit per
+started MB of its sealed body (below, "Price by size"). The provider is checked before the
+payment (I2: `503`, nothing charged), and so is the day's provider budget (`503` once it is
+spent: no pack is sold that could not be served). Answer, once the payment settled:
 
 ```json
 {
@@ -248,20 +256,26 @@ before the payment (I2: `503`, nothing charged). Answer, once the payment settle
 
 - `token` = `base64url(canonical JSON of the pack).<EIP-191 signature by the machine key>`; the
   pack is `{ v, id, machine, payer, payerAccount, model, requests, perRequest, purchaseTx,
-  issuedAt, expiresAt }` (7 days).
+  issuedAt, expiresAt }` (7 days); `requests` counts size units and `perRequest` is the price of
+  one unit.
 - It rides in the inner header `x-credit-token`. Bound to the payer: every receipt of the pack
   names the payer. Proof of possession: `x-credit-proof` = the payer's EIP-191 signature over
   `sealcell credit v1\n<pack id>\n<sha256 of JSON.stringify(inner body)>`; a proof by another key
   is refused, and with `CREDIT_PROOF=required` (the default) a token without proof too
   (`optional` accepts a bare token: only for a client that cannot sign).
 - Refused tokens (forged, of another machine, expired, for another model, used up) fall back to
-  x402 (`402` with `X-Credit-Refused`). A call that fails (inner status ≥ 400) gives its request
-  back to the pack.
+  x402 (`402` with `X-Credit-Refused`). **A call larger than what is left in its pack** is refused
+  the same way (`X-Credit-Refused: credit pack has 6 units left, this call needs 7 (one per started
+  MB): buy a new pack`; nothing taken, the pack keeps its units): the client buys a new pack, or
+  pays this call in x402 at its price. A call that fails (inner status ≥ 400) gives its units back
+  to the pack. The units are taken before any await of the call: two calls at once never spend the
+  same last units.
 
 ### Inner `POST /v1/chat/completions` (OpenAI format) and `POST /v1/messages` (Messages API format)
 
 - `model`: one of `/v1/models` (absent: the default); anything else is an inner `400` before any
-  payment. Paid by a credit token, else one x402 payment per call (0.015 or 0.05 USDC).
+  payment. Paid by a credit token (the units of its size), else one x402 payment of **the price of
+  its size** (0.015 or 0.05 USDC per started MB; below, "Price by size").
 - Forwarded to RedPill (`REDPILL_BASE_URL`, measured in the compose; key `REDPILL_API_KEY`,
   encrypted env) only on the TLS channel pinned by the verified attestation, only while that
   verification is fresh (I2: else `503` and not one byte forwarded). `stream` forced to false,
@@ -273,7 +287,10 @@ before the payment (I2: `503`, nothing charged). Answer, once the payment settle
 - 20 paid calls in flight per payer (`429` beyond), of which 4 at most over 1 MB (`429` with
   `Retry-After: 5`, not charged); 12 calls over 1 MB held by the gateway at once, all payers
   together (outer `503` with `Retry-After: 5` beyond, before the body is read); 120 s per call (`504`).
-- The body is 12 MB at most (below, "Request size"), **at the same price per call** whatever its size.
+- The body is 12 MB at most (below, "Request size"), **priced by its size** (below, "Price by size").
+- Before forwarding, the call's provider cost is estimated from its size and held against the
+  day's provider budget (below, "Provider budget"): past it, an inner `503` with the reason, not
+  charged, nothing forwarded.
 - The model's cost (RedPill's token prices) is counted and declared once a day on the ledger as
   an `offchain-cost` line, as the VM's daily cost is.
 
@@ -323,16 +340,99 @@ take 56 s to arrive. **What is left:** anyone may hold the 12 large slots withou
 sending large bodies at that least pace (about 1 to 3 MiB/s in all, COMPUTED) and garbage at the end (`400` at
 the open): long coding sessions then wait (`503`, retry), the usual calls do not.
 
-**The price stays per call.** A credit pack is 10 calls (0.15 USDC with DeepSeek V4.1 Flash, 0.50
-with GLM-5.3), and one x402 call costs 0.015 or 0.05 USDC, whatever the request's size. What the
-gateway pays RedPill grows with the tokens (0.30 $ per million input tokens with Flash, 1.40 $ with
-GLM-5.3), so a call at a full 1 M-token context costs the gateway about 0.30 $ (Flash) or 1.40 $
-(GLM-5.3) for 0.015 or 0.05 USDC earned (COMPUTED): the per-call price assumes the usual sizes of
-spec S2 § 2 (0.006 to 0.039 $ a request). Its daily `offchain-cost` line shows the real cost. **Open
-(the team's decision):** nothing ties the input size to the price, so a buyer can make the gateway
-spend about 20 to 28 times what it paid at RedPill, and once the budget is spent every caller gets
-`503`; the choices are a price by size (one credit per started N MB), an input cap per credit, or
-an alert when one payer's daily cost passes what it paid.
+### Price by size (since 4/12)
+
+Before 4/12 the price was per call whatever its size, so a buyer could make the gateway spend at
+RedPill about 20 to 28 times what it paid, with full 1 M-token calls (0.30 $ with Flash, 1.40 $
+with GLM-5.3, for 0.015 or 0.05 USDC earned; COMPUTED). The team chose to **price by size**
+(`aiPricing.ts` of `@am/sdk`, shared by the gateway and the bridge):
+
+- **one size unit** = 1 MB + 16 KiB of **sealed body** (`AI_SIZE_UNIT_BYTES` = 1 016 384 bytes: the
+  limit every call had before 4/12, so every call that fitted then costs one unit, as then);
+- **the price of a call** = the model's unit price × its started units, at least one;
+- **a credit pack** holds 10 units; a call takes as many as its size;
+- **the size is the bytes the gateway reads**: its machine's app counts the body stream as the kit
+  reads it, whatever the way in (the front door or the app itself) (never a `content-length` header, which a chunked body does not even have), and
+  `price()` computes the amount from that count; the `402` asks for that exact amount, with the
+  bazaar extension as before. A plaintext padded with whitespace or `\u` escapes pays what it
+  sends, not the size of its JSON once parsed. With no count (a way in the meter would not
+  wrap), the price **fails closed** at the largest call's (12 units).
+
+| Sealed body | Units | DeepSeek V4.1 Flash | GLM-5.3 |
+|---|---|---|---|
+| ≤ 1 MB (+ 16 KiB): every usual call | 1 | 0.015 USDC | 0.05 USDC |
+| 3.2 MB | 4 | 0.06 USDC | 0.20 USDC |
+| 6.5 MB | 7 | 0.105 USDC | 0.35 USDC |
+| 10 MB | 10 | 0.15 USDC (a whole pack) | 0.50 USDC |
+| 12 MB (the largest, `AI_SEALED_MAX_BYTES`) | 12 | 0.18 USDC | 0.60 USDC |
+
+**What a payer cannot do:** lower the price (the size is measured on the actual body, after the
+envelope is read); pay a larger call with the payment of a smaller one (an x402 payment carries its
+amount: the gateway's requirements for the larger call do not match it, `402` "the payment does not
+match these requirements", nothing forwarded, and the payment stays usable for its own call); take
+more units than its pack holds (refused before anything is forwarded).
+
+**The bridge** computes the same price before sealing (the inner request's JSON plus the 48 bytes
+of the HPKE envelope: the bytes the gateway will count), and keeps the I11 caps on it: **a call
+whose price by size is above the per-call cap (0.20 USDC by default) is refused before anything is
+signed** (no credit proof, no pack, no payment), with the way to raise the cap
+(`<name> wallet caps --per-call 0.60`, then restart the bridge; or `SEALCELL_CAP_PER_CALL=0.60`
+with the working name, in the bridge's environment). A call of up to 10 units takes them from a
+pack (a new pack is bought when none has enough left; the older one is kept for smaller calls;
+**a pack is bought only when its price is within the per-call cap**, as I11 applies to the pack
+purchase too); a call of 11 or 12 units, or a call no held pack covers when a pack costs more than
+the cap, is paid alone in one x402 payment of exactly its price (any other amount is refused before
+signing). So with the default cap every Flash call passes (packs of 0.15 USDC; 12 units = 0.18
+USDC), and GLM-5.3 calls up to 4 units (≈ 4 MB, 0.20 USDC) pass **paid one by one**, its 0.50 pack
+being above 0.20: a GLM-5.3 user who wants packs raises the cap to 0.50 or more. One call buys
+**two packs at most** (the first, and one more after the gateway refused a pack with a `402`),
+then stops with a clear error. Units taken for a call stay counted on their pack until the call
+ends (a failed call gives them back even if another call bought a pack meanwhile). Each receipt's
+amount is checked against the price of the size sent.
+
+**The small callers** pay one unit, as before: the fleet host's AI decision (a system prompt, the
+rule and its facts: about 1 KB), the data seller's summary (about 1 KB) and the skill base's plan
+for video-cut (5 clips at most, 30 scenes and 181 loudness values each, a 300-character request:
+under 10 KB). All three pin 0.015 USDC and refuse any other amount before signing, so a body that
+grew past one unit would be refused, never overpaid.
+
+**What is left (COMPUTED):** for **ordinary code** one unit is about 250 000 tokens (3.5 to 4 bytes
+per token, ESTIMATED), so a call costs RedPill about 0.075 $ per MB with Flash (0.35 $ with GLM-5.3)
+for 0.015 (0.05) USDC earned per MB: about 5 to 7 times what was paid. **An adversary does not send
+ordinary code:** text that tokenizes densely (digits split one by one, rare characters) comes close
+to one token per byte, so one unit (0.015 USDC) can still cost about 0.30 $ with Flash (1 M tokens;
+≈ 1.40 $ for 0.05 USDC with GLM-5.3): **about 20 times what was paid per unit, the same worst case
+as before the price by size** (ESTIMATED). The price by size only helps with ordinary use. What
+bounds the total is the daily provider budget (below) **together with the spend limit set in
+RedPill's dashboard**; a higher price per unit is the team's choice.
+
+### Provider budget
+
+A **daily budget of provider cost**, in dollars per UTC day (`PROVIDER_DAILY_BUDGET_USD`, 20 by
+default, ≈ 2 000 usual Flash calls), is a safety net next to the spend limit set in RedPill's own
+dashboard (a team task: that limit is the real stop; this one keeps the gateway's answer clear):
+
+- before a call is forwarded, its cost is **estimated from its size as an upper bound**: one input
+  token per sealed byte (a byte-level tokenizer never makes more), at most one context window of
+  1 048 576 tokens, plus the 8 192 output tokens the gateway allows (a 1 MB call: ≈ 0.31 $ with
+  Flash; a 12 MB call: ≈ 0.32 $ with Flash, ≈ 1.50 $ with GLM-5.3); for ordinary code the hold is
+  about 4 times the real cost, so calls in flight can never take more than the budget;
+- the estimate is **held** in one synchronous step (check and hold together), so calls at the same
+  time cannot all pass a budget that has room for one only; when RedPill answers, the hold becomes
+  the real cost from its token counts (**the estimate when the answer has no readable usage**);
+- **a failed call RedPill may have billed counts its estimate**, although the caller pays nothing:
+  a timeout after the request was sent (`504`), a `200` too large or not JSON, a `5xx`. Only a call
+  that never left (connection refused, no route, no name) or a refusal RedPill does not bill (`402`,
+  `429`, another `4xx`) gives its hold back. So calls made to fail cannot drain RedPill outside the
+  budget;
+- a call whose estimate would pass the budget even alone gets an **inner `503`** with the reason
+  (not charged: no receipt, its credit units given back, its x402 payment released); when only the
+  holds of calls in flight fill the day, the inner `503` carries **`Retry-After: 10`** and "try
+  again shortly" (room comes back as they settle), and packs are still sold;
+- once the day's real cost reaches the budget, every paid route answers an **outer `503`** (no
+  `Retry-After`) with the reason, before any payment is looked at, and `POST /v1/credits` sells no
+  pack, until 00:00 UTC. The bridge shows the reason to its client (`the gateway refuses to serve:
+  this gateway's daily model budget (20.00 $ of provider cost) is spent: …`).
 
 **`POST /v1/messages/count_tokens`** (the coding assistant sizes its context with it) is never sent
 to any machine: the bridge answers it with a local **estimate**, `{ "input_tokens": n }`, on the

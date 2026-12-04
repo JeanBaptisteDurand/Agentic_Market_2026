@@ -66,8 +66,10 @@ export type PaymentExpectation = {
   role: string;
   /** The ERC-8004 identity the machine claims (its `/attestation`); verified on chain by I16. */
   agentId: string | null;
-  /** When set, any other amount is refused (a skill's price registered in `SkillRegistry`). */
+  /** When set, any other amount is refused (a skill's price registered in `SkillRegistry`, or the gateway's price by size). */
   exactAmount?: bigint;
+  /** Where `exactAmount` comes from, for the refusal message; default "registered on Hedera". */
+  exactAmountSource?: string;
 };
 
 export type PaymentRecord = {
@@ -140,7 +142,7 @@ export function createX402Payer(options: {
         if (typeof r.amount !== "string" || !/^[1-9]\d{0,30}$/.test(r.amount)) return refuse("invalid-amount", `amount ${JSON.stringify(r.amount)} is not a positive integer of base units`);
         const amount = BigInt(r.amount);
         if (expectation.exactAmount !== undefined && amount !== expectation.exactAmount) {
-          return refuse("unexpected-amount", `the machine asks ${formatUsdc(amount)} USDC, the price registered on Hedera is ${formatUsdc(expectation.exactAmount)} USDC`);
+          return refuse("unexpected-amount", `the machine asks ${formatUsdc(amount)} USDC, the price ${expectation.exactAmountSource ?? "registered on Hedera"} is ${formatUsdc(expectation.exactAmount)} USDC`);
         }
         // I16, before anything is reserved or signed.
         const payTo = await checkPayTo({ payTo: String(r.payTo), role: expectation.role, agentId: expectation.agentId }, options.payToReads);

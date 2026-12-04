@@ -2,14 +2,33 @@
  * The bridge's side of the gateway (spec S3 § 2, ARCHITECTURE F2):
  * - at the session start and every 10 minutes: the gateway's key admitted for `inference`
  *   on Hedera (I1), its HPKE key from the chain, and its signed `/model-attestation`;
- * - per request: a credit pack bought in x402 when needed (I16, I11), the request sealed to
- *   the admitted key, the answer opened, its receipt checked and kept, the counters updated.
+ * - per request: its **price by size** (the sdk's `aiSizePrice`: the model's unit price per started
+ *   1 MB + 16 KiB of the sealed body, docs/contracts/enclave-api.md "Price by size"), checked
+ *   against the I11 per-call cap before the wallet signs anything; then the units of a credit pack
+ *   bought in x402 when needed (I16, I11; two packs at most per call), or one x402 payment of
+ *   exactly that price for a call larger than a pack (11 or 12 units) or when a pack costs more than
+ *   the per-call cap (GLM-5.3's 0.50 under the default 0.20); the request sealed to the admitted key, the answer opened,
+ *   its receipt checked and kept, the counters updated.
  * No silent fallback: when the gateway refuses or fails, the client gets a clear error.
  */
-import { AI_REQUEST_MAX_BYTES, AI_SEALED_MAX_BYTES, BRAND, hashBody, toLongZeroAddress } from "@am/sdk";
+import {
+  AI_PACK_UNITS,
+  AI_REQUEST_MAX_BYTES,
+  AI_SEALED_MAX_BYTES,
+  AI_UNIT_PRICES,
+  BRAND,
+  INIT_WALLET_CAPS,
+  aiSizeUnits,
+  aiUnitPrice,
+  formatMegabytes,
+  formatUsdc,
+  hashBody,
+  sealedBytesOf,
+  toLongZeroAddress,
+} from "@am/sdk";
 import { z } from "zod";
 import type { ChainReads } from "../chain.ts";
-import { isSoldModel, soldModels } from "../config.ts";
+import { envName, isSoldModel, soldModels } from "../config.ts";
 import type { LeakCounter, ReceiptStore } from "../ledger.ts";
 import {
   MachineRefusedError,
@@ -21,10 +40,13 @@ import {
 } from "../machine.ts";
 import { PaymentRefusedError, type X402Payer } from "../payments.ts";
 import { readTextIfExists, writeAtomic } from "../secureFile.ts";
-import { SEALED_PATH, checkReceipt, openInner, sealInner, type ReceiptCheck } from "../sealed.ts";
+import { SEALED_PATH, checkReceipt, openInner, sealInner, type ReceiptCheck, type SealedMessage } from "../sealed.ts";
 
 /** The Anthropic version and beta headers the bridge forwards: 4 KB at most each (the sealed wrapping's budget, `AI_SEALED_MAX_BYTES`). */
 export const MAX_FORWARDED_HEADER_BYTES = 4096;
+
+/** Credit packs one call may buy: the first, and one more after the gateway refused a pack (402). */
+export const MAX_PACKS_PER_CALL = 2;
 
 /** Re-check the admission and the GPU link this often (spec S3 § 2). */
 export const REVERIFY_MS = 10 * 60_000;
@@ -56,9 +78,24 @@ const CreditsFileSchema = z.object({
   credits: z.array(z.object({ model: z.string(), gateway: z.string(), token: z.string(), remaining: z.number().int().min(0), expiresAt: z.string() })),
 });
 
-/** Credit packs, per model and gateway key, kept in `credits.json` (0600) so a restart does not waste them. */
+/**
+ * Credit packs, per model and gateway key, kept in `credits.json` (0600) so a restart does not
+ * waste them. `remaining` counts size units (a call of N started MB takes N); a call's units are
+ * taken before it is sent (so two calls at once never count on the same units) and, until the call
+ * ends, counted as **in flight** for its pack: a pack is only dropped as spent when nothing is in
+ * flight on it, so a call that fails can always give its units back (`giveBack`); a call served
+ * ends with `used`.
+ */
 function createCreditStore(path: string | null, now: () => number) {
   let entries: CreditEntry[] | null = null;
+  /** Units taken by calls not yet ended, per token (in memory only). */
+  const inFlight = new Map<string, number>();
+  const flying = (token: string) => inFlight.get(token) ?? 0;
+  const land = (token: string, units: number) => {
+    const left = flying(token) - units;
+    if (left > 0) inFlight.set(token, left);
+    else inFlight.delete(token);
+  };
   const load = async (): Promise<CreditEntry[]> => {
     if (entries !== null) return entries;
     entries = [];
@@ -71,30 +108,55 @@ function createCreditStore(path: string | null, now: () => number) {
     }
     return entries;
   };
-  const save = async () => {
+  // One write at a time, each of the state at the time it runs: concurrent calls never leave an older state on disk.
+  let writing: Promise<void> = Promise.resolve();
+  const write = async () => {
     if (path !== null && entries !== null) await writeAtomic(path, `${JSON.stringify({ version: 1, credits: entries }, null, 2)}\n`);
   };
-  const usable = (e: CreditEntry, model: string, gateway: string) => e.model === model && e.gateway === gateway && e.remaining > 0 && Date.parse(e.expiresAt) > now();
+  const save = (): Promise<void> => {
+    writing = writing.then(write, write);
+    return writing;
+  };
+  const usable = (e: CreditEntry, model: string, gateway: string, units: number) => e.model === model && e.gateway === gateway && e.remaining >= units && Date.parse(e.expiresAt) > now();
   return {
-    async get(model: string, gateway: string): Promise<CreditEntry | null> {
-      return (await load()).find((e) => usable(e, model, gateway)) ?? null;
+    /** Takes `units` from a pack that still has them (the smallest that fits, so large packs stay whole); null when none has. */
+    async take(model: string, gateway: string, units: number): Promise<CreditEntry | null> {
+      const fits = (await load()).filter((e) => usable(e, model, gateway, units)).sort((a, b) => a.remaining - b.remaining);
+      const entry = fits[0];
+      if (entry === undefined) return null;
+      entry.remaining -= units;
+      inFlight.set(entry.token, flying(entry.token) + units);
+      await save();
+      return { ...entry };
     },
-    /** Adds a pack; every other pack still usable is kept (only spent or expired ones go). */
+    /** Adds a pack; every other pack still usable is kept (only spent or expired ones go, never one with units in flight). */
     async put(entry: CreditEntry): Promise<void> {
       const list = await load();
-      entries = [...list.filter((e) => e.token !== entry.token), entry].filter((e) => e.remaining > 0 && Date.parse(e.expiresAt) > now());
+      entries = [...list.filter((e) => e.token !== entry.token), entry].filter((e) => (e.remaining > 0 || flying(e.token) > 0) && Date.parse(e.expiresAt) > now());
       await save();
     },
-    /** One request of this pack was served. */
-    async consume(token: string): Promise<void> {
+    /** The gateway did not serve the call: its units go back to the pack. */
+    async giveBack(token: string, units: number): Promise<void> {
+      land(token, units);
       const entry = (await load()).find((e) => e.token === token);
-      if (entry && entry.remaining > 0) {
-        entry.remaining -= 1;
+      if (entry) {
+        entry.remaining += units;
+        await save();
+      }
+    },
+    /** The call was served (or may have been): its units stay spent; a pack left empty with nothing in flight goes. */
+    async used(token: string, units: number): Promise<void> {
+      land(token, units);
+      const list = await load();
+      const entry = list.find((e) => e.token === token);
+      if (entry && entry.remaining <= 0 && flying(token) === 0) {
+        entries = list.filter((e) => e !== entry);
         await save();
       }
     },
     /** The gateway refused this pack (spent or unknown): only this one goes. */
     async drop(token: string): Promise<void> {
+      inFlight.delete(token);
       entries = (await load()).filter((e) => e.token !== token);
       await save();
     },
@@ -149,6 +211,8 @@ export type GatewayDeps = {
   creditsPath: string | null;
   /** Mirror node: the `0.0.x` of an EVM address (for the status); optional. */
   accountOf?: (address: string) => Promise<string | null>;
+  /** I11: the init wallet's per-call cap (base units), applied to each call's price by size. Default 0.20 USDC. */
+  perCallCap?: bigint;
   now?: () => number;
   reverifyMs?: number;
 };
@@ -161,8 +225,22 @@ export type GatewayClient = {
   complete(path: "/v1/chat/completions" | "/v1/messages", body: Record<string, unknown>, headers?: Record<string, string>): Promise<Completion>;
 };
 
+/** The models the gateway sells, with a price (`AI_UNIT_PRICES` of the sdk). */
+function pricedModels(): string {
+  return Object.keys(AI_UNIT_PRICES).join(", ");
+}
+
+const usdc = (amount: bigint) => formatUsdc(amount, { minFractionDigits: 2 });
+
+/** The reason in the gateway's outer error body (`{ "error": "…" }`), when there is one. */
+async function outerReason(response: Response): Promise<string | null> {
+  const body = (await response.json().catch(() => null)) as { error?: unknown } | null;
+  return body !== null && typeof body.error === "string" ? body.error.slice(0, 300) : null;
+}
+
 export function createGatewayClient(deps: GatewayDeps): GatewayClient {
   const now = deps.now ?? (() => Date.now());
+  const perCallCap = deps.perCallCap ?? INIT_WALLET_CAPS.perCall;
   const reverifyMs = deps.reverifyMs ?? REVERIFY_MS;
   const credits = createCreditStore(deps.creditsPath, now);
   let current: { machine: VerifiedMachine; gpu: ModelCheck & { ok: true } } | null = null;
@@ -223,16 +301,28 @@ export function createGatewayClient(deps: GatewayDeps): GatewayClient {
   // turn) wait for it instead of each buying a pack.
   const buying = new Map<string, Promise<CreditEntry>>();
 
-  async function ensureCredit(model: string, machine: VerifiedMachine, handle: PayerHandle): Promise<CreditEntry> {
-    const existing = await credits.get(model, machine.address);
-    if (existing !== null) return existing;
-    const key = `${model}|${machine.address}`;
-    let purchase = buying.get(key);
-    if (purchase === undefined) {
-      purchase = buyCredit(model, machine, handle).finally(() => buying.delete(key));
-      buying.set(key, purchase);
+  /**
+   * Takes `units` from a pack, buying a new pack when none has them left (the older ones are kept
+   * for smaller calls). `call.bought` counts the packs this call has paid for: at most
+   * `MAX_PACKS_PER_CALL` (waiting for another call's purchase is not one). Null when no pack holds
+   * the units and none may be bought (`canBuy` false: the pack's price is above the per-call cap).
+   */
+  async function takeCredit(model: string, machine: VerifiedMachine, handle: PayerHandle, units: number, call: { bought: number; canBuy: boolean }): Promise<CreditEntry | null> {
+    for (let round = 0; round < 4; round++) {
+      const taken = await credits.take(model, machine.address, units);
+      if (taken !== null) return taken;
+      if (!call.canBuy) return null;
+      const key = `${model}|${machine.address}`;
+      let purchase = buying.get(key);
+      if (purchase === undefined) {
+        if (call.bought >= MAX_PACKS_PER_CALL) break;
+        call.bought += 1;
+        purchase = buyCredit(model, machine, handle).finally(() => buying.delete(key));
+        buying.set(key, purchase);
+      }
+      await purchase;
     }
-    return purchase;
+    throw new BridgeError(402, "credit-refused", `the credit packs bought for this call were taken by other calls at the same time, or refused; nothing more is paid; retry (${units} units needed)`);
   }
 
   async function buyCredit(model: string, machine: VerifiedMachine, handle: PayerHandle): Promise<CreditEntry> {
@@ -249,6 +339,8 @@ export function createGatewayClient(deps: GatewayDeps): GatewayClient {
     }
     if (!paid.response.ok) {
       if (paid.payment) await handle.payer.releaseUnsettled(paid.payment);
+      // a refusal to serve (I2, the day's provider budget) says why, as on the sealed route
+      if (paid.response.status === 503) throw await outerError(paid.response);
       throw new BridgeError(502, "credit-error", `the gateway did not sell a credit pack (HTTP ${paid.response.status}); no other provider is tried`);
     }
     const parsed = CreditResponseSchema.safeParse(await paid.response.json().catch(() => null));
@@ -281,6 +373,8 @@ export function createGatewayClient(deps: GatewayDeps): GatewayClient {
       if (typeof model !== "string" || !isSoldModel(model)) {
         throw new BridgeError(400, "unknown-model", `model ${JSON.stringify(model)} is not sold by the gateway; use one of: ${soldModels().map((m) => m.id).join(", ")}`);
       }
+      const unitPrice = aiUnitPrice(model);
+      if (unitPrice === null) throw new BridgeError(400, "unknown-model", `model ${JSON.stringify(model)} has no price at the gateway; use one of: ${pricedModels()}`);
       const forwarded: Record<string, unknown> = { ...body };
       delete forwarded.stream;
       delete forwarded.stream_options;
@@ -293,24 +387,66 @@ export function createGatewayClient(deps: GatewayDeps): GatewayClient {
       for (const [name, value] of Object.entries(headers)) {
         if (Buffer.byteLength(value) > MAX_FORWARDED_HEADER_BYTES) throw new BridgeError(400, "invalid-request", `the ${name} header is longer than ${MAX_FORWARDED_HEADER_BYTES} bytes`);
       }
+
+      // Price by size: the same sealed bytes the gateway will count (the inner request's JSON plus
+      // the HPKE envelope), so the same units and the same price on both ends.
+      const inner = (credit: Record<string, string>) => ({ v: 1 as const, method: "POST" as const, path, headers: { ...credit, ...headers }, body: forwarded });
+      const sealedSize = (credit: Record<string, string>) => sealedBytesOf(Buffer.byteLength(JSON.stringify(inner(credit)), "utf8"));
+      // I11, before anything is signed: the price of this size, at most the per-call cap.
+      const checkCap = (bytes: number) => {
+        const units = aiSizeUnits(bytes);
+        const price = unitPrice * BigInt(units);
+        if (price > perCallCap) {
+          throw new BridgeError(
+            402,
+            "over-per-call-cap",
+            `this request is ${formatMegabytes(bytes)} sealed: ${units} size units × ${usdc(unitPrice)} USDC = ${usdc(price)} USDC (${model} is priced per started MB), above the per-call cap of ${usdc(perCallCap)} USDC (I11). Nothing was signed or paid. ` +
+              `To allow it, raise the cap: \`${BRAND.name} wallet caps --per-call ${usdc(price)}\` (then restart the bridge), or ${envName("CAP_PER_CALL")}=${usdc(price)} in the bridge's environment; or shorten the conversation (compact it or start a new one).`,
+          );
+        }
+        return { units, price };
+      };
+      // Without the credit headers: the least this call can cost.
+      const least = checkCap(sealedSize({}));
       const handle = await deps.getPayer().catch((error: unknown) => {
         throw new BridgeError(503, "wallet", error instanceof Error ? error.message : String(error));
       });
+      if (least.units > AI_PACK_UNITS) return payPerCall(machine, handle, path, inner({}), forwarded, checkCap);
 
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const credit = await ensureCredit(model, machine, handle);
+      // A pack costs AI_PACK_UNITS units at once: when that is above the per-call cap (GLM-5.3's
+      // 0.50 under the default 0.20), no pack is bought and a call that no held pack covers is paid
+      // alone, in x402, at the exact price of its size (checked against the cap above).
+      const call = { bought: 0, canBuy: unitPrice * BigInt(AI_PACK_UNITS) <= perCallCap };
+      let units = least.units;
+      let refused = 0;
+      let resized = 0;
+      for (;;) {
+        const credit = await takeCredit(model, machine, handle, units, call);
+        if (credit === null) return payPerCall(machine, handle, path, inner({}), forwarded, checkCap);
         // Proof of possession: a stolen token is useless without the init wallet's signature.
         const packId = creditPackId(credit.token);
-        const proof = packId !== null && handle.signMessage ? await handle.signMessage(creditProofMessage(packId, forwarded)) : null;
-        const message = await sealInner(machine.hpkePublicKey, {
-          v: 1,
-          method: "POST",
-          path,
-          headers: { "x-credit-token": credit.token, ...(proof !== null ? { "x-credit-proof": proof } : {}), ...headers },
-          body: forwarded,
-        });
+        const proves = packId !== null && handle.signMessage !== undefined;
+        // The exact size with this token and a proof (always 65 bytes: 132 characters), before signing it.
+        const exact = sealedSize({ "x-credit-token": credit.token, ...(proves ? { "x-credit-proof": `0x${"0".repeat(130)}` } : {}) });
+        const needed = aiSizeUnits(exact);
+        if (needed !== units) {
+          await credits.giveBack(credit.token, units);
+          checkCap(exact);
+          if (needed > AI_PACK_UNITS) return payPerCall(machine, handle, path, inner({}), forwarded, checkCap);
+          // the token's length moves the size across a unit boundary: at most twice, then a clear error
+          resized += 1;
+          if (resized > 2) throw new BridgeError(500, "size-mismatch", `the sealed request's size keeps changing with the credit token (${units} → ${needed} units); nothing was sent`);
+          units = needed;
+          continue;
+        }
+        const proof = proves ? await handle.signMessage!(creditProofMessage(packId!, forwarded)) : null;
+        const message = await sealInner(machine.hpkePublicKey, inner({ "x-credit-token": credit.token, ...(proof !== null ? { "x-credit-proof": proof } : {}) }));
         // Cannot happen with the checks above (body ≤ 12 MB, headers bounded); never send what the gateway would refuse.
-        if (message.sealed.message.length > AI_SEALED_MAX_BYTES) throw new BridgeError(413, "request-too-large", `the sealed request is larger than ${AI_SEALED_MAX_BYTES} bytes; nothing was sent`);
+        if (message.sealed.message.length > AI_SEALED_MAX_BYTES || aiSizeUnits(message.sealed.message.length) !== units) {
+          await credits.giveBack(credit.token, units);
+          if (message.sealed.message.length > AI_SEALED_MAX_BYTES) throw new BridgeError(413, "request-too-large", `the sealed request is larger than ${AI_SEALED_MAX_BYTES} bytes; nothing was sent`);
+          throw new BridgeError(500, "size-mismatch", "the sealed request's size differs from the one priced; nothing was sent");
+        }
         await deps.leaks.recordEncrypted(machine, message.plaintext.length);
         let response: Response;
         try {
@@ -320,43 +456,117 @@ export function createGatewayClient(deps: GatewayDeps): GatewayClient {
             body: message.sealed.message,
           });
         } catch {
+          await credits.giveBack(credit.token, units);
           throw new BridgeError(502, "gateway-unreachable", "the gateway did not answer; no other provider is tried");
         }
         if (response.status === 402) {
-          // The pack is spent or refused: drop it and buy one more, once.
+          // The pack is spent, too small for this call, or refused: drop it and try once more (one new pack at most).
           await credits.drop(credit.token);
+          refused += 1;
+          if (refused >= 2) {
+            const reason = response.headers.get("x-credit-refused");
+            throw new BridgeError(402, "credit-refused", `the gateway refused ${refused} credit packs for this call${reason ? ` (${reason})` : ""}; nothing more is paid`);
+          }
           continue;
         }
-        if (response.status === 503) {
-          // The kit answers a full machine with Retry-After; every other 503 is a refusal to serve (I2, not admitted).
-          if (response.headers.get("retry-after") !== null) throw new BridgeError(503, "gateway-busy", "the gateway is busy with other requests; retry in a few seconds (nothing was paid)");
-          throw new BridgeError(503, "gateway-refused", "the gateway refuses to serve: its model provider is not verified now (I2); no other provider is tried");
+        if (response.status !== 200) {
+          await credits.giveBack(credit.token, units);
+          throw await outerError(response);
         }
-        if (response.status === 413) throw new BridgeError(413, "request-too-large", "the gateway refused the request as too large; nothing was paid");
-        if (response.status !== 200) throw new BridgeError(502, "gateway-error", `the gateway answered HTTP ${response.status}; no other provider is tried`);
-        let inner;
+        let opened;
         try {
-          inner = await openInner(message, new Uint8Array(await response.arrayBuffer()));
+          opened = await openInner(message, new Uint8Array(await response.arrayBuffer()));
         } catch (error) {
+          // served or not, we cannot tell: the units stay spent
+          await credits.used(credit.token, units);
           throw new BridgeError(502, "gateway-error", error instanceof Error ? error.message : "the gateway's answer cannot be read");
         }
-        if (inner.status >= 400 && (inner.receipt === null || inner.receipt === undefined)) {
-          // An error answer is not paid: no receipt, and the pack keeps its request.
-          return { status: inner.status, body: inner.body, receipt: { ok: false, reason: "unpaid error answer" } };
+        if (opened.status >= 400 && (opened.receipt === null || opened.receipt === undefined)) {
+          // An error answer is not paid: no receipt, and the pack keeps its units.
+          await credits.giveBack(credit.token, units);
+          return { status: opened.status, body: opened.body, receipt: { ok: false, reason: "unpaid error answer" } };
         }
-        const receipt = await checkReceipt(inner.receipt, { signer: machine.address, role: "inference", payer: handle.address, sent: message, sentBody: forwarded });
-        if (receipt.ok) {
-          state.receiptsChecked += 1;
-          await deps.receipts.append(receipt.signed);
-        } else {
-          state.receiptProblems += 1;
-        }
-        await credits.consume(credit.token);
-        return { status: inner.status, body: inner.body, receipt };
+        await credits.used(credit.token, units);
+        const receipt = await keepReceipt(opened.receipt, machine, handle, message, forwarded, unitPrice * BigInt(units));
+        return { status: opened.status, body: opened.body, receipt };
       }
-      throw new BridgeError(402, "credit-refused", "the gateway refused a fresh credit pack; nothing more is paid");
     },
   };
+
+  /** The outer error of the gateway (the envelope: busy, I2, budget spent, too large, other) as a bridge error. */
+  async function outerError(response: Response): Promise<BridgeError> {
+    if (response.status === 503) {
+      // The kit answers a full machine with Retry-After; every other 503 is a refusal to serve (I2, not admitted, the day's provider budget).
+      if (response.headers.get("retry-after") !== null) return new BridgeError(503, "gateway-busy", "the gateway is busy with other requests; retry in a few seconds (nothing was paid)");
+      const reason = (await outerReason(response)) ?? "its model provider is not verified now (I2)";
+      return new BridgeError(503, "gateway-refused", `the gateway refuses to serve: ${reason}; no other provider is tried`);
+    }
+    if (response.status === 413) return new BridgeError(413, "request-too-large", "the gateway refused the request as too large; nothing was paid");
+    return new BridgeError(502, "gateway-error", `the gateway answered HTTP ${response.status}; no other provider is tried`);
+  }
+
+  /** Checks the gateway's receipt (signer, role, payer, request, and the amount of this size) and keeps it. */
+  async function keepReceipt(raw: unknown, machine: VerifiedMachine, handle: PayerHandle, message: SealedMessage, forwarded: unknown, amount: bigint): Promise<ReceiptCheck> {
+    let receipt = await checkReceipt(raw, { signer: machine.address, role: "inference", payer: handle.address, sent: message, sentBody: forwarded });
+    if (receipt.ok && receipt.signed.receipt.amount !== amount.toString()) {
+      receipt = { ok: false, reason: `the receipt says ${formatUsdc(BigInt(receipt.signed.receipt.amount))} USDC, the price of this size is ${formatUsdc(amount)} USDC` };
+    }
+    if (receipt.ok) {
+      state.receiptsChecked += 1;
+      await deps.receipts.append(receipt.signed);
+    } else {
+      state.receiptProblems += 1;
+    }
+    return receipt;
+  }
+
+  /**
+   * A call larger than a pack (11 or 12 units): one x402 payment of exactly its price by size, on
+   * the sealed request itself (I16 and I11 in the payer's hook; any other amount is refused before
+   * signing).
+   */
+  async function payPerCall(
+    machine: VerifiedMachine,
+    handle: PayerHandle,
+    path: string,
+    request: { v: 1; method: "POST"; path: string; headers: Record<string, string>; body: unknown },
+    forwarded: unknown,
+    checkCap: (bytes: number) => { units: number; price: bigint },
+  ): Promise<Completion> {
+    const message = await sealInner(machine.hpkePublicKey, request);
+    if (message.sealed.message.length > AI_SEALED_MAX_BYTES) throw new BridgeError(413, "request-too-large", `the sealed request is larger than ${AI_SEALED_MAX_BYTES} bytes; nothing was sent`);
+    const { price } = checkCap(message.sealed.message.length);
+    await deps.leaks.recordEncrypted(machine, message.plaintext.length);
+    let paid;
+    try {
+      paid = await handle.payer.fetchPaying(
+        `${deps.gatewayUrl}${SEALED_PATH}`,
+        { method: "POST", headers: { "content-type": "application/octet-stream" }, body: message.sealed.message as Uint8Array<ArrayBuffer> },
+        { role: "inference", agentId: machine.agentId, exactAmount: price, exactAmountSource: `of this request's size (${formatMegabytes(message.sealed.message.length)})` },
+      );
+    } catch (error) {
+      if (error instanceof PaymentRefusedError) throw new BridgeError(402, error.code, error.message);
+      throw new BridgeError(502, "gateway-unreachable", `the gateway did not answer the ${path} request; no other provider is tried`);
+    }
+    const response = paid.response;
+    if (response.status !== 200) {
+      if (paid.payment) await handle.payer.releaseUnsettled(paid.payment);
+      throw await outerError(response);
+    }
+    let opened;
+    try {
+      opened = await openInner(message, new Uint8Array(await response.arrayBuffer()));
+    } catch (error) {
+      throw new BridgeError(502, "gateway-error", error instanceof Error ? error.message : "the gateway's answer cannot be read");
+    }
+    if (opened.status >= 400 && (opened.receipt === null || opened.receipt === undefined)) {
+      // Not settled by the kit after an error answer: the day's count gets it back.
+      if (paid.payment) await handle.payer.releaseUnsettled(paid.payment);
+      return { status: opened.status, body: opened.body, receipt: { ok: false, reason: "unpaid error answer" } };
+    }
+    const receipt = await keepReceipt(opened.receipt, machine, handle, message, forwarded, price);
+    return { status: opened.status, body: opened.body, receipt };
+  }
 }
 
 /** One English line for the terminal: what was verified. */

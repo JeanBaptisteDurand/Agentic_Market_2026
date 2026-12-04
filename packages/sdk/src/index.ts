@@ -48,6 +48,7 @@ export * from "./jsonRpc.ts";
 
 // Safety rules
 export * from "./caps.ts";
+export * from "./aiPricing.ts";
 export * from "./payTo.ts";
 export * from "./textFilter.ts";
 export * from "./agentState.ts";
