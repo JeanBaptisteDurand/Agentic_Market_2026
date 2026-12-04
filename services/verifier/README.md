@@ -42,15 +42,19 @@ node services/verifier/src/cli.ts skills/video-cut --dry-run
    extension (`.md`, `.txt`, `.json`…) are read as code. The demo's marked fake values
    (`SEALCELL_FAKE_KEY_` and four digits) are not secrets. A secret is never copied into the report.
    **The worker's final stage** must leave our supervisor and its `node` untouched: it starts
-   directly `FROM` an allowed base, its only `RUN` is the system step (apt of allowed packages, user
-   and folder set-up; anything else is built in an earlier stage and copied in), `COPY` and
+   directly `FROM` an allowed base, its only `RUN` is the system step, before every `COPY` (apt of
+   allowed packages; `groupadd`, `useradd` with listed options and `--no-create-home` (never a home
+   made from a skeleton), `mkdir`, `chmod` (no setuid, setgid or sticky bit) and `chown` on `/app`,
+   `/in`, `/out`, `/tmp` only; anything else is built in an earlier stage and copied in), `COPY` and
    `WORKDIR` stay under `/app` (one `COPY --from` at most, after every other `COPY`), `ENV` only `NODE_ENV`, `LANG`, `LC_ALL`, `TZ`, no `ARG`; stage names
    `sealcell-*` are ours.
 6. **The build from source, as the skill machine runs it** (`src/docker.ts`, I13): the regenerated
    Dockerfile, then **our wrapper stage** (`workerWrapperStage`): `FROM <the creator's final stage>`,
-   `USER 0:0`, `/ctl`, the skill base's supervisor (`@am/skill-base/worker/supervisor`, from a build
+   `USER 0:0`, `/skill-base` and `/ctl` removed and made afresh (whatever the creator's stage left
+   there), the skill base's supervisor (`@am/skill-base/worker/supervisor`, from a build
    context of ours holding that file alone, `--build-context sealcell-supervisor=…`) as entry point
-   with the base image's `/usr/local/bin/node`, and `SKILL_WORKER_COMMANDS` = the commands per mode
+   with the base image's `/usr/local/bin/node` (both checked to be plain files, not links or
+   folders, in the build), and `SKILL_WORKER_COMMANDS` = the commands per mode
    (ours: `plans/<id>.json` `modes`; else the package's exec-form `ENTRYPOINT` + `CMD` as mode `run`).
    The supervisor runs each command as 10001. `docker build --pull --no-cache --network <none unless
    the apt step>` on our copy, with a tag of ours; then, if `VERIFIER_PUSH_REPOSITORY` is set, a push

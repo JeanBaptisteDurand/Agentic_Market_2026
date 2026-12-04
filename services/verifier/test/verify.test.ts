@@ -272,6 +272,16 @@ describe("the creator cannot get code into the image around the checks", () => {
       ["a final stage from another stage", `FROM node@${NODE_DIGEST} AS base\nRUN cp /app/x /usr/local/bin/node\nFROM base\nWORKDIR /app\nUSER 10001\nENTRYPOINT ["node", "/app/x.ts"]\n`, /final stage must start FROM an allowed base/],
       ["one of our stage names", original.replace(/^FROM (\S+)$/m, "FROM $1 AS sealcell-worker"), /stage names starting with sealcell-/],
       ["a COPY after a COPY --from (could write through a copied link)", `FROM node@${NODE_DIGEST} AS build\nRUN mkdir -p /app && ln -s /usr/local/bin /app/bin\n${original.replace("COPY src/worker/ ./src/worker/", "COPY --from=build /app/bin ./bin\nCOPY src/worker/ ./bin/")}`, /one COPY --from at most, after every other COPY/],
+      // the reviewer's escape: a home made from the creator's skeleton at the supervisor's path, so
+      // `node /skill-base/supervisor.ts` would load the creator's package as root
+      ["a home copied from a skeleton onto the supervisor's path", `FROM node@${NODE_DIGEST}\nWORKDIR /app\nCOPY skel/ /app/skel/\nRUN mkdir -p /skill-base && useradd -m -k /app/skel -d /skill-base/supervisor.ts evil && chmod 0755 /skill-base/supervisor.ts\nUSER 10001\nCMD ["node", "/app/skel/index.js"]\n`, /system step comes before every COPY/],
+      ["useradd -m -k, even before any COPY", original.replace("--no-create-home", "-m -k /app/skel"), /useradd option not allowed in the worker's final stage: -m/],
+      ["useradd without --no-create-home", original.replace("--no-create-home ", ""), /useradd needs --no-create-home/],
+      ["useradd -K CREATE_HOME=yes", original.replace("--no-create-home", "--no-create-home -K CREATE_HOME=yes"), /useradd option not allowed in the worker's final stage: -K/],
+      ["a folder at the supervisor's path", original.replace("mkdir -p /in /out", "mkdir -p /in /out /skill-base/supervisor.ts"), /mkdir may only touch \/app, \/in, \/out, \/tmp in the worker's final stage \(not \/skill-base\/supervisor.ts\)/],
+      ["chown of node", original.replace("chown worker:worker /out", "chown worker:worker /out /usr/local/bin/node"), /chown may only touch/],
+      ["a path through ..", original.replace("chown worker:worker /out", "chown -R worker:worker /app/../usr"), /chown may only touch/],
+      ["a setuid bit", original.replace("chown worker:worker /out", "chmod u+s /app"), /chmod needs a plain mode/],
       ["a build argument for the system step", original.replace("WORKDIR /app", "WORKDIR /app\nCOPY package.json /app/x.so\nARG LD_PRELOAD=/app/x.so\nRUN mkdir -p /app/y"), /ARG is not allowed in the worker's final stage/],
     ];
     for (const [label, text, problem] of cases) {

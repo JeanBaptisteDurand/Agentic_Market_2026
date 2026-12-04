@@ -22,16 +22,19 @@
  * must leave our supervisor and the `node` that runs it untouched (the creator's code runs as
  * 10001, the supervisor as root; skill-machine.md § 2):
  * - it starts directly `FROM` an allowed base (not from another stage of the file);
- * - its only `RUN` is the system step (apt of allowed packages, user and folder set-up): anything
- *   else is built in an earlier stage and copied in with `COPY --from`;
+ * - its only `RUN` is the system step (apt of allowed packages, user and folder set-up), before
+ *   every `COPY`: `useradd` with listed options and `--no-create-home` (no home made from a
+ *   skeleton), `groupadd`, `mkdir`, `chmod` (no setuid bit), `chown` on `/app`, `/in`, `/out`, `/tmp`
+ *   only; anything else is built in an earlier stage and copied in with `COPY --from`;
  * - `COPY` and `WORKDIR` stay under `/app` (no `$` in them): nothing lands on the system's paths;
  *   one `COPY --from` at most, after every other `COPY` (a stage's output may hold a link that a
  *   later `COPY` would write through);
  * - `ENV` only `NODE_ENV`, `LANG`, `LC_ALL`, `TZ` (no `NODE_OPTIONS`, `LD_PRELOAD`, `PATH`…), and
  *   no `ARG` (a build argument is in the environment of its `RUN`, which runs as root);
  * - stage names starting with `<brand>-` are ours.
- * Then the verifier appends **its own last stage** (`workerWrapperStage`): `USER 0:0`, `/ctl`, our
- * supervisor (from a build context of ours) as the entry point, the commands per mode. That final
+ * Then the verifier appends **its own last stage** (`workerWrapperStage`): `USER 0:0`, `/ctl` and
+ * `/skill-base` made afresh, our supervisor (from a build context of ours) as the entry point, checked
+ * to be a plain file, the commands per mode. That final
  * image is the one measured, pushed and pinned.
  */
 import { readFile } from "node:fs/promises";
@@ -129,6 +132,95 @@ export function isSystemStep(command: string): boolean {
     .split("&&")
     .map((s) => s.trim().replace(/\s+/g, " "))
     .every((segment) => segment === "apt-get update" || segment === "rm -rf /var/lib/apt/lists/*" || SETUP_SEGMENT.test(segment) || /^apt-get install(?: [A-Za-z0-9.+:=~-]+)+$/.test(segment));
+}
+
+/** The folders outside `/app` the worker's final stage may create or set up (exact paths). */
+export const FINAL_SETUP_PATHS: ReadonlySet<string> = new Set(["/in", "/out", "/tmp"]);
+
+/** Options of the set-up commands in the final stage, with their number of values. */
+const SETUP_OPTIONS: Readonly<Record<string, Readonly<Record<string, 0 | 1>>>> = {
+  // no -m/-k/-b/-R/-P/-K/-D…: a home created from a skeleton (or a login.defs override) would copy
+  // the creator's files anywhere on the system, as root
+  useradd: { "--system": 0, "-r": 0, "--uid": 1, "-u": 1, "--gid": 1, "-g": 1, "--groups": 1, "-G": 1, "--no-create-home": 0, "-M": 0, "--home-dir": 1, "-d": 1, "--shell": 1, "-s": 1, "--no-user-group": 0, "-N": 0, "--user-group": 0, "-U": 0, "--no-log-init": 0, "-l": 0, "--comment": 1, "-c": 1 },
+  groupadd: { "--system": 0, "-r": 0, "--gid": 1, "-g": 1, "--force": 0, "-f": 0 },
+  mkdir: { "-p": 0, "--parents": 0, "-m": 1, "--mode": 1 },
+  chmod: { "-R": 0, "--recursive": 0 },
+  chown: { "-R": 0, "--recursive": 0 },
+};
+const OCTAL_MODE = /^0?[0-7]{3}$/;
+const SYMBOLIC_MODE = /^[ugoa]*[-+=][rwxX]*(?:,[ugoa]*[-+=][rwxX]*)*$/;
+const ACCOUNT = /^[a-z_][a-z0-9_-]{0,31}$/;
+const OWNER = /^[A-Za-z0-9_-]{1,32}(?::[A-Za-z0-9_-]{0,32})?$/;
+
+/** True when a path of the final stage's set-up is `/app` (or under it) or one of `FINAL_SETUP_PATHS`. */
+function finalSetupPathAllowed(path: string): boolean {
+  if (!path.startsWith("/") || path.split("/").some((part) => part === "." || part === "..")) return false;
+  const p = path.length > 1 ? path.replace(/\/+$/, "") : path;
+  if (p.includes("//")) return false;
+  return underApp(p) || FINAL_SETUP_PATHS.has(p);
+}
+
+/**
+ * Why one `&&` segment of the final stage's system step is refused (null when it is fine). The
+ * segment runs as root in the image the skill machine runs: user and folder set-up only, with
+ * listed options, on `/app`, `/in`, `/out`, `/tmp` only; never anything that could reach the
+ * supervisor's folder or `node`.
+ */
+export function finalSetupSegmentProblem(segment: string): string | null {
+  if (segment === "apt-get update" || segment === "rm -rf /var/lib/apt/lists/*" || /^apt-get install(?: [A-Za-z0-9.+:=~-]+)+$/.test(segment)) return null;
+  if (!SETUP_SEGMENT.test(segment)) return `not a set-up command: ${segment.slice(0, 60)}`;
+  const [command, ...tokens] = segment.split(" ") as [string, ...string[]];
+  const table = SETUP_OPTIONS[command] as Readonly<Record<string, 0 | 1>>;
+  const options = new Map<string, string | null>();
+  const operands: string[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i] as string;
+    if (!token.startsWith("-") || (command === "chmod" && operands.length === 0 && SYMBOLIC_MODE.test(token))) {
+      operands.push(token);
+      continue;
+    }
+    const eq = token.startsWith("--") ? token.indexOf("=") : -1;
+    const name = eq > 0 ? token.slice(0, eq) : token;
+    const arity = table[name];
+    if (arity === undefined) return `${command} option not allowed in the worker's final stage: ${name.slice(0, 30)}`;
+    if (arity === 0) {
+      if (eq > 0) return `${command} ${name} takes no value`;
+      options.set(name, null);
+      continue;
+    }
+    const value = eq > 0 ? token.slice(eq + 1) : tokens[++i];
+    if (value === undefined || value === "") return `${command} ${name} needs a value`;
+    options.set(name, value);
+  }
+  if (command === "useradd" || command === "groupadd") {
+    if (operands.length !== 1 || !ACCOUNT.test(operands[0] as string)) return `${command} takes one account name`;
+    if (command === "useradd" && !options.has("-M") && !options.has("--no-create-home")) return "useradd needs --no-create-home in the worker's final stage";
+    return null;
+  }
+  let paths = operands;
+  if (command === "mkdir") {
+    const mode = options.get("-m") ?? options.get("--mode");
+    if (mode !== undefined && mode !== null && !OCTAL_MODE.test(mode)) return `mkdir mode not allowed: ${mode.slice(0, 10)}`;
+  } else {
+    const first = operands[0];
+    if (command === "chmod" && (first === undefined || !(OCTAL_MODE.test(first) || SYMBOLIC_MODE.test(first)))) return "chmod needs a plain mode (no setuid, setgid or sticky bit)";
+    if (command === "chown" && (first === undefined || !OWNER.test(first))) return "chown needs an owner";
+    paths = operands.slice(1);
+  }
+  if (paths.length === 0) return `${command} needs a path`;
+  const outside = paths.find((p) => !finalSetupPathAllowed(p));
+  if (outside !== undefined) return `${command} may only touch ${APP_DIR}, ${[...FINAL_SETUP_PATHS].join(", ")} in the worker's final stage (not ${outside.slice(0, 60)})`;
+  return null;
+}
+
+/** Why the final stage's `RUN` is refused (empty when it is the system step, checked segment by segment). */
+export function finalSystemStepProblems(command: string): string[] {
+  if (command.startsWith("[")) return ["exec-form RUN"];
+  return command
+    .split("&&")
+    .map((s) => s.trim().replace(/\s+/g, " "))
+    .map(finalSetupSegmentProblem)
+    .filter((p): p is string => p !== null);
 }
 
 /** Environment names the worker's final stage may set (the supervisor's `node` reads none of them). */
@@ -231,6 +323,7 @@ export function prepareDockerfile(source: string): PreparedDockerfile {
   let cmd: string[] | null = null;
   let finalProblems: string[] = [];
   let copiedFromStage = false;
+  let copied = false;
   // Instructions since the current FROM, and whether that FROM is an allowed base.
   let sinceFrom = 0;
   let fromAllowedBase = false;
@@ -294,6 +387,7 @@ export function prepareDockerfile(source: string): PreparedDockerfile {
       cmd = null;
       finalProblems = [];
       copiedFromStage = false;
+      copied = false;
       out.push(parts.length === 3 ? `FROM ${args}` : `FROM ${args} AS ${finalName}`);
       continue;
     }
@@ -312,6 +406,9 @@ export function prepareDockerfile(source: string): PreparedDockerfile {
       }
       if (refused) continue;
       if (!isSystemStep(rest)) finalProblems.push(`${at}: the worker's final stage may RUN only the system step (apt-get of allowed packages, user and folder set-up): build in an earlier stage and COPY --from it into ${APP_DIR}`);
+      else for (const problem of finalSystemStepProblems(rest)) finalProblems.push(`${at}: ${problem}`);
+      // the system step runs as root: before any of the creator's files is in the stage
+      if (copied) finalProblems.push(`${at}: in the worker's final stage, the system step comes before every COPY`);
       const packages = options.length === 0 && sinceFrom === 1 && fromAllowedBase ? aptStepPackages(rest) : null;
       if (packages !== null) {
         const outside = packages.filter((p) => !ALLOWED_APT_PACKAGES.has(p));
@@ -348,6 +445,7 @@ export function prepareDockerfile(source: string): PreparedDockerfile {
     if (instruction === "COPY") {
       // A stage's output may hold a link (/app/bin -> /usr/local/bin): nothing is copied after it,
       // so no later COPY can write through such a link onto the system's files.
+      copied = true;
       if (copiedFromStage) finalProblems.push(`${at}: in the worker's final stage, one COPY --from at most, after every other COPY`);
       if (splitOptions(args).options.some((o) => o.startsWith("--from="))) copiedFromStage = true;
       const dest = copyDestination(splitOptions(args).rest);
@@ -393,7 +491,8 @@ export function prepareDockerfile(source: string): PreparedDockerfile {
 /** The build context name of the verifier's supervisor (`--build-context`). */
 export const SUPERVISOR_CONTEXT = `${RESERVED_STAGE_PREFIX}supervisor`;
 /** Where the supervisor goes in the worker image, and the `node` that runs it (the base image's). */
-export const SUPERVISOR_PATH = "/skill-base/supervisor.ts";
+export const SUPERVISOR_DIR = "/skill-base";
+export const SUPERVISOR_PATH = `${SUPERVISOR_DIR}/supervisor.ts`;
 export const SUPERVISOR_NODE = "/usr/local/bin/node";
 const MODE = /^[a-z][a-z0-9-]{0,31}$/;
 const COMMAND_ARG = /^[A-Za-z0-9_./=:-]{1,200}$/;
@@ -424,8 +523,11 @@ export function workerWrapperStage(finalStage: string, commands: Record<string, 
     `FROM ${finalStage} AS ${RESERVED_STAGE_PREFIX}worker`,
     "USER 0:0",
     "WORKDIR /",
-    "RUN --network=none mkdir -p /ctl",
+    // whatever the creator's stage left there, the supervisor's folder and /ctl are made afresh by
+    // us, and the entry point is checked to be our file (not a folder holding a package of theirs)
+    `RUN --network=none rm -rf ${SUPERVISOR_DIR} /ctl && mkdir -m 0755 ${SUPERVISOR_DIR} /ctl`,
     `COPY --from=${SUPERVISOR_CONTEXT} --chown=0:0 --chmod=0444 supervisor.ts ${SUPERVISOR_PATH}`,
+    `RUN --network=none test -d ${SUPERVISOR_DIR} && test ! -L ${SUPERVISOR_DIR} && test -f ${SUPERVISOR_PATH} && test ! -L ${SUPERVISOR_PATH} && test -f ${SUPERVISOR_NODE} && test ! -L ${SUPERVISOR_NODE}`,
     `ENV SKILL_WORKER_COMMANDS='${JSON.stringify(commands)}'`,
     "STOPSIGNAL SIGTERM",
     `ENTRYPOINT ["${SUPERVISOR_NODE}", "${SUPERVISOR_PATH}"]`,

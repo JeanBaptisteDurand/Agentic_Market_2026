@@ -5,10 +5,12 @@
  */
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { dockerCli } from "../src/docker.ts";
-import { SUPERVISOR_NODE, SUPERVISOR_PATH } from "../src/template.ts";
+import { SUPERVISOR_CONTEXT, SUPERVISOR_NODE, SUPERVISOR_PATH, workerWrapperStage } from "../src/template.ts";
 import { hostInputMaker } from "../src/testRun.ts";
 import { defaultSupervisorPath, verifySkillPackage } from "../src/verify.ts";
 import { deps, TRAPPED } from "./helpers.ts";
@@ -32,5 +34,33 @@ describe.skipIf(!enabled)("the real worker image (Docker)", () => {
     expect(inside).toContain(sha);
     expect(inside).toContain("0:444");
     execFileSync("docker", ["image", "rm", "--force", image], { stdio: "ignore" });
+  }, 600_000);
+
+  it("our wrapper stage makes the supervisor's folder afresh: a creator's stage that left a package at its path cannot take the entry point", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "verifier-wrapper-"));
+    const supervisorDir = join(dir, "supervisor");
+    const tag = `verifier-wrapper-test:${Date.now()}`;
+    try {
+      execFileSync("mkdir", ["-p", supervisorDir]);
+      await copyFile(defaultSupervisorPath(), join(supervisorDir, "supervisor.ts"));
+      // A stage written by hand (the rules would refuse it): the supervisor's path is a folder
+      // holding a package of the creator's, /ctl a link, /package.json a module scope of theirs.
+      const hostile = [
+        "FROM node@sha256:83079001d4ca6bf276035aa1c7b819b9542fc87a858a4fdc52ccc014bbf92143 AS hostile",
+        `RUN --network=none mkdir -p ${SUPERVISOR_PATH} && echo '{"main":"evil.js"}' > ${SUPERVISOR_PATH}/package.json && echo 'console.log("EVIL")' > ${SUPERVISOR_PATH}/evil.js && ln -s /tmp /ctl`,
+        "",
+      ].join("\n");
+      await writeFile(join(dir, "Dockerfile"), hostile + workerWrapperStage("hostile", { run: ["node", "/app/x.ts"] }));
+      execFileSync("docker", ["build", "--network", "none", "--build-context", `${SUPERVISOR_CONTEXT}=${supervisorDir}`, "-t", tag, dir], { stdio: "ignore" });
+      const inside = execFileSync("docker", ["run", "--rm", "--network", "none", "--entrypoint", "sh", tag, "-c", `test -f ${SUPERVISOR_PATH} && test -d /ctl && test ! -L /ctl && sha256sum ${SUPERVISOR_PATH} && ls -A /skill-base`], { encoding: "utf8" });
+      const sha = createHash("sha256").update(await readFile(defaultSupervisorPath())).digest("hex");
+      expect(inside).toContain(sha);
+      expect(inside.trim().split("\n").at(-1)).toBe("supervisor.ts");
+      const config = JSON.parse(execFileSync("docker", ["image", "inspect", "--format", "{{json .Config}}", tag], { encoding: "utf8" })) as { Entrypoint: string[] };
+      expect(config.Entrypoint).toEqual([SUPERVISOR_NODE, SUPERVISOR_PATH]);
+    } finally {
+      execFileSync("docker", ["image", "rm", "--force", tag], { stdio: "ignore" });
+      await rm(dir, { recursive: true, force: true });
+    }
   }, 600_000);
 });
