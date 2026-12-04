@@ -6,7 +6,7 @@ relay, real HTS precompiles) before anything goes to testnet. What it found: [`d
 ```sh
 ops/rehearsal/local-node.sh start          # @hashgraph/hedera-local 2.40.2, installed in ops/rehearsal/.local (git-ignored)
 node ops/rehearsal/src/run.ts all          # setup (stand-ins, our deploy scripts, our topics script), then the flows
-node ops/rehearsal/src/run.ts flows fleet  # one flow again: gateway, bridge, skill, x402, fleet, fleet-ai, data-seller, video-cut, trapped, indexer
+node ops/rehearsal/src/run.ts flows fleet  # one flow again: gateway, bridge, skill, x402, fleet, fleet-ai, data-seller, video-cut, trapped, indexer, clients
 node ops/rehearsal/src/run.ts clean        # this run's containers and images (label am.rehearsal=rehearsal2), the chain 298 broadcasts
 ops/rehearsal/local-node.sh stop           # always, even after a failure
 ```
@@ -17,6 +17,11 @@ run in **real Docker containers with no network**, from images built from the re
 (`buildWorkerImages` in `src/skillMachine.ts`, tagged `rehearsal2/*:local`), and `ffmpeg` must be on
 this machine (it makes the test clips). Every container and image the run creates carries the label
 `am.rehearsal=rehearsal2`, and only those are removed at the end.
+
+The `clients` flow (`docs/rehearsal.md` § 6) runs only when named: it needs Claude Code's native binary (the editor
+extension's, or `REHEARSAL_CLAUDE_BIN`) and downloads OpenCode 1.19.6 from npm and 2.4.4 from its GitHub release
+into a temporary folder, removed at the end with the clients' temporary HOMEs. A fresh clone first needs
+`(cd contracts && forge soldeer install && forge build)` for the stand-ins' artifacts.
 
 The Docker engine must already be running: `local-node.sh start` and the image build refuse to go on without it and never start it (starting Docker Desktop brings back other projects' containers; that is the machine owner's choice). Docker needs about 6 GB free (plus 1.5 GB for the video-cut worker's limit). The network is the tool's, with two changes made by `local-node.sh` in its
 own installed copy so it never collides with other projects of the machine: the mirror node's Postgres on
@@ -58,3 +63,4 @@ checks that every container running before (other than its own compose project's
 | `src/dataSeller.ts` | the data seller machine, its x402 sales, its AI summaries, its adaptive price |
 | `src/skillMachine.ts` | video-cut and trapped-demo: the gate in process, the worker in a container with no network, `skill_add` / `skill_run` |
 | `src/costs.ts` | HBAR paid per payer, read on the mirror node |
+| `src/clients.ts` | the real clients through the bridge (`run.ts flows clients`, never part of `all`): Claude Code's own binary started by `sealcell claude`, OpenCode 1.19.6 (npm) and 2.4.4 (GitHub release, SHA-256 pinned) configured by the real `sealcell init`, each in a temporary HOME behind a refusing proxy; report: `docs/rehearsal.md` § 6 |

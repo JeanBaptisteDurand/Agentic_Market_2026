@@ -30,10 +30,16 @@ async function guarded(flow: string, run: () => Promise<void>): Promise<void> {
 }
 
 /** The flows of the second rehearsal that need the gateway running. */
-const NEEDS_GATEWAY = ["gateway", "bridge", "fleet-ai", "data-seller", "video-cut"];
+const NEEDS_GATEWAY = ["gateway", "bridge", "fleet-ai", "data-seller", "video-cut", "clients"];
+
+/**
+ * Flows run only when named (`run.ts flows clients`): they download the real clients (OpenCode from npm
+ * and from its GitHub release) and run the coding assistant's binary of this machine.
+ */
+const ONLY_WHEN_NAMED = new Set(["clients"]);
 
 export async function runFlows(only: string[] = []): Promise<void> {
-  const want = (name: string) => only.length === 0 || only.includes(name);
+  const want = (name: string) => (only.length === 0 ? !ONLY_WHEN_NAMED.has(name) : only.includes(name));
   const standIns = JSON.parse(readFileSync(`${OUT_DIR}/stand-ins.json`, "utf8")) as LocalStandIns;
   await applyLocalProfile(standIns);
   pointX402SdkAtLocalNode();
@@ -70,6 +76,10 @@ export async function runFlows(only: string[] = []): Promise<void> {
     const gw = gateway as Awaited<ReturnType<typeof gatewayFlow>>;
     const gatewayUp = gw !== null && gw.machine.state.erc8004AgentId !== null;
     if (want("bridge") && gatewayUp) await guarded("bridge", () => bridgeFlow({ accounts, deployments: reader.deployments as never, facilitator }, gw!, reader.path));
+    if (want("clients") && gatewayUp) {
+      const { clientsFlow } = await import("./clients.ts");
+      await guarded("clients", () => clientsFlow({ accounts, deployments: reader.deployments as never, facilitator }, gw!, reader.path));
+    }
     if (want("skill") || want("x402")) await guarded("skill", async () => {
       const ctx = { accounts, deployments: reader.deployments as never, facilitator };
       const m = await skillFlow(ctx, 18_101);
