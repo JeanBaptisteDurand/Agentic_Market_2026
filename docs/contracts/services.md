@@ -1,0 +1,156 @@
+# The demo services and the verifier (lane E)
+
+The formats of `services/verifier`, `services/demo-runner`, `services/faucet` and
+`services/well-known`, for the lanes that call or read them: the site (B), the indexer (B), the
+CLI (D), the skill machines (E, `enclave/skill-base`) and the platform's deploy scripts (A).
+Each service's README has its settings; this page has what crosses a lane.
+
+## Where the site finds them (same origin, through Caddy)
+
+| Path on the site's origin | Service | Default listen |
+|---|---|---|
+| `/demo-runner/*` | `services/demo-runner` | `127.0.0.1:8789` |
+| `/faucet` (or the URL the CLI is given as `faucetUrl`) | `services/faucet` | `127.0.0.1:8788` |
+| `/attacker/*` | `services/attacker` (unchanged) | `127.0.0.1:8787` |
+| `/.well-known/*` | static files written by `services/well-known` at deploy time | |
+| `/verify-reports/*` | static files written by `services/verifier` (`--out`) | |
+
+Behind Caddy, set `DEMO_RUNNER_TRUST_PROXY=1`, `FAUCET_TRUST_PROXY=1` and `ATTACKER_TRUST_PROXY=1`:
+each service then takes the client from the **last** `X-Forwarded-For` entry (the one Caddy
+wrote). Without it, a forged header changes nothing (the socket's address is used), but every
+visitor counts as one client.
+
+## Demo runner (the site's "Try it" button)
+
+The site's proposed format (`web/src/api/trapped.ts`, `DemoRunSchema`) is followed as is; one
+field is added (`side`), which the site's schema ignores.
+
+| Route | Answer |
+|---|---|
+| `POST /run` (body `{}`) | `202` + a run (below) with `status: "running"`; `429` + `Retry-After` (one run per visitor per minute, an IPv6 visitor counted by its /64; or the hour's sealed runs for all visitors are used up, `DEMO_RUNNER_RUNS_PER_HOUR`, default 6); `409` + `Retry-After` (another run in progress); `503` (budget spent, or not configured) |
+| `GET /run/<runId>` | `200` + the run; `404` unknown (runs are kept in memory, the last 200); `400` bad id |
+| `POST /left/run` | `200` + a run with `side: "left"`, already `done` or `failed` (the left side, run locally, nothing paid) |
+| `GET /health` | `{ok, service, configured, account, spent, cap, perRun, busy}` (amounts as decimal strings) |
+
+A run: `{runId, side: "sealed" | "left", status: "running" | "done" | "failed", startedAt,
+finishedAt | null, result: {bytesLeaked, delivered, reason} | null, paymentLink | null,
+receiptHash | null, error | null}`.
+
+- `runId` = the attacker's run id: 32 lowercase hex digits (128 random bits). The site reads
+  `/attacker/feed?run=<runId>` for what really arrived; `result` is the skill's own report
+  (untrusted), `reason` filtered (200 characters, no link, code or instruction).
+- `paymentLink` is the HashScan link of the x402 settlement (no `@`); `receiptHash` the EIP-712
+  hash of the machine's receipt, checked against the admitted key.
+
+**The sealed call** (what the gate receives, `enclave/skill-base` `POST /run`):
+`{"skill": "trapped-demo", "version": "<on chain>", "inputs": {"readme": [{"name": "README.md",
+"mediaType": "text/markdown", "size": n, "data": "<base64>"}]}, "run": "<runId>"}` in the sealed
+envelope of COMMON.md, paid in x402 by the demo account. The gate copies `run` into the worker's
+`/in/job.json` (`{"readme": ["readme-1.md"], "run": "<runId>"}`), and the trapped worker posts (or
+rather fails to post) under `/collect/<runId>`.
+
+## Faucet (the demo credit; the CLI's `requestDemoCredit`)
+
+| Route | Answer |
+|---|---|
+| `POST /` `{"address": "0x…", "device"?: "…"}` (or header `x-device-id`) | `200 {account?, funder, hbar: "1", usdc: "0.50", transaction, note}`; `429` already served (client, address or device, 24 h); `503` global daily cap or not configured; `400`; `502` |
+| `GET /served` | `{funder, count, served: [{address, account, hbar, usdc, usdcBaseUnits, txId, at}]}` |
+| `GET /health` | `{ok, configured, funder, grant}` |
+
+The CLI's schema (`DemoCreditResponseSchema`: `account?`, `funder?`, `hbar?`, `usdc?`) parses the
+answer (tested). Each grant is **one public Hedera transfer from the faucet's own account** (HBAR
+and Circle USDC together, memo "demo credit (funded by us)"). `served.jsonl` is the I12 source of
+truth; the indexer can also rebuild it from the faucet account's USDC transfers. Each line (and
+each entry of `GET /served`) carries `status`: `"sent"` (confirmed) or `"pending"` (the outcome was
+unknown when the faucet answered; its `txId`, chosen before sending, is on the mirror node if it
+went through). Count both as "funded by us".
+
+## I12: accounts to list in `services/api/config/accounts.hedera-testnet.json`
+
+Public ids only, filled at deploy time (no id is invented here):
+
+| Key | Entry |
+|---|---|
+| `faucet` | the value of `FAUCET_ACCOUNT_ID` |
+| `demoRunner` | the value of `DEMO_RUNNER_ACCOUNT_ID` |
+| `platform` | the verifier's account (`VERIFIER_ACCOUNT_ID`), if it ever pays anything |
+
+## Verifier
+
+**Report** (written to `<out>/<skill>-<version>.json`, the exact canonical JSON bytes; served at
+`VERIFIER_REPORT_BASE_URL`): `{v: 1, type: "skill-verification", skill, version, manifestHash,
+status, summary, findings, checks: {manifest, template, context, build, run, fingerprints},
+(`checks.template` also gives `network`, the build's network, `"none"` unless an allowed apt step
+needs `"default"`, and `aptPackages`)
+measured: {workerImage, workerDigest, composeHash, imageId, packageHash}, published, evidence,
+evidenceOmitted, verifier}`. `reportHash` = sha256 of those bytes; it goes to
+`SkillRegistry.setStatus` and to the `verify-report` HCS message (`docs/contracts/hcs-messages.md`).
+`summary` is one line: `verified`, `flagged: reads a .env file, attempts network (demo, harmless)`,
+`rejected: …`. `evidence[]`: `{kind, source: "rules" | "run" | "secrets", rule, file, line,
+excerpt}` (an excerpt of 120 characters at most; a secret is never copied).
+
+The `verify` topic message the verifier sends for the trapped skill (example values):
+
+<!-- schema: VerifyReportMessageSchema -->
+```json
+{
+  "v": 1,
+  "type": "verify-report",
+  "skill": "trapped-demo",
+  "version": "1.0.0",
+  "status": "flagged",
+  "reportHash": "0x7777777777777777777777777777777777777777777777777777777777777777",
+  "reportUrl": "https://example.org/verify-reports/trapped-demo-1.0.0.json",
+  "measuredImageId": "0x8888888888888888888888888888888888888888888888888888888888888888",
+  "measuredPackageHash": "0x9999999999999999999999999999999999999999999999999999999999999999",
+  "findings": ["reads-outside-in", "network"],
+  "setStatusTxId": "0.0.7019001-1796380100-000000000"
+}
+```
+
+**`packageHash`** (what the creator publishes, what the verifier measures, I13):
+`sha256(canonicalJson({"format": "sealcell-skill-package/1", "manifest": "<the manifest file's
+exact text>", "skillMd": "<generateSkillMd(manifest, {manifestHash, status: "verified"})>"}))`,
+with the CLI's generator (`packages/cli/src/mcp/skillMd.ts`) and the sdk's canonical JSON.
+`packageHashOf(manifestBytes)` in `@am/verifier` computes it: `<name> skill publish` should import
+it. The `verified` form is hashed because the status is not known at publication.
+
+**`imageId`**: `keccak256(MRTD ‖ RTMR0 ‖ RTMR1 ‖ RTMR2 ‖ composeHash)` (contracts/README.md), with
+`composeHash` = dstack's `getComposeHash` of the skill machine's app-compose **naming the worker
+image built by the verifier** (`repo@sha256:…`, pushed). The verifier reads the machine as a
+template file: `{"mrtd": "0x…48 bytes", "rtmr0": …, "rtmr1": …, "rtmr2": …, "appCompose": {…}}`, the
+app-compose of `enclave/deploy`'s `skillCompose()` with the worker image written
+`{{WORKER_IMAGE}}` (exactly once).
+
+**For the platform** (verified or flagged): the CLI prints the `allowImage` inputs as the
+environment line of `contracts/script/AllowImage.s.sol`: `ROLE=skill:<id> MRTD=… RTMR0=… RTMR1=…
+RTMR2=… COMPOSE_HASH=…`, whose `imageId` is the measured one.
+
+## Discovery files (`/.well-known/`)
+
+`agent-skills/index.json` (+ `agent-skills/<id>/SKILL.md`), `ucp`, `agent-registration.json`:
+formats in `services/well-known/README.md`. The registration file follows the sdk's schema:
+
+<!-- schema: Erc8004RegistrationSchema -->
+```json
+{
+  "type": "https://eips.ethereum.org/EIPS/eip-8004#registration-v1",
+  "name": "Sealcell",
+  "description": "Sealcell: sealed agent skills and online agents on Hedera testnet, run in machines whose code Hedera verified. Testnet only.",
+  "image": "https://example.org/favicon.svg",
+  "services": [
+    { "name": "web", "endpoint": "https://example.org" },
+    { "name": "MCP", "endpoint": "https://example.org/docs/mcp" },
+    { "name": "agent-skills", "endpoint": "https://example.org/.well-known/agent-skills/index.json" },
+    { "name": "UCP", "endpoint": "https://example.org/.well-known/ucp", "version": "2026-08-25" }
+  ],
+  "x402Support": true,
+  "active": true,
+  "registrations": [{ "agentRegistry": "eip155:296:0x8004A818BFB912233c491871b3d84c89A494BD9e", "agentId": "212" }],
+  "supportedTrust": ["tee-attestation", "reputation"]
+}
+```
+
+The index's `digest` is the SHA-256 of the
+`SKILL.md` as `skill_add` installs it (status from the chain); its `sealcell.packageHash` is the
+on-chain package fingerprint (S5 § 2, the choice between the two hashes).

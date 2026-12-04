@@ -1,0 +1,12 @@
+# The verifier's .dockerignore for its template (stored without the dot so that it does not
+# apply to this folder). Tests, dependencies, git and any real environment file stay out.
+node_modules
+.git
+test
+tests
+**/*.test.ts
+**/*.spec.ts
+Dockerfile
+.dockerignore
+.env
+.env.*

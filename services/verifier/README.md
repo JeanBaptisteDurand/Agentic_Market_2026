@@ -1,0 +1,101 @@
+# `@am/verifier`: the mini verification of sealed skills
+
+Spec S5 § 8 (and S1 § 2, ARCHITECTURE F5, invariant I13). Input: a skill package, a folder with
+`manifest.json`, the worker's source and a `Dockerfile` written from our template (or none: the
+verifier then uses its own template, `template/Dockerfile`, a Node worker that runs `src/cli.ts`).
+
+```sh
+node services/verifier/src/cli.ts skills/trapped-demo --dry-run
+# flagged: reads a .env file, attempts network (demo, harmless)
+node services/verifier/src/cli.ts skills/video-cut --dry-run
+# verified
+```
+
+## What it does, in order
+
+1. **The manifest**, with the sdk's `SkillManifestSchema` (the validator of spec S5 § 1). Only
+   sealed skills are verified here.
+2. **Our copy of the package** (`src/context.ts`): regular files only, `node_modules` and `.git`
+   skipped, limits (2 000 files, 20 MB per file, 50 MB in all, 12 levels). A symbolic link is
+   never followed nor copied: the package is refused.
+3. **The Dockerfile** (`src/template.ts`). It is parsed, checked, and **regenerated**: the
+   verifier builds its own one-instruction-per-line copy (no comment, no directive), kept outside
+   the build context, never the creator's text. Rules: every `FROM` is a base of
+   `ALLOWED_BASE_IMAGES` (by digest and repository name) or an earlier stage; no parser directive
+   (`# syntax=`, `# escape=`, `# check=`); no `ADD`, `SHELL`, `ONBUILD` or heredoc; no `RUN`
+   option (`--mount`, `--security`, `--network`); `COPY --from` only from its own stages; a
+   non-root `USER` at the end. **Every `RUN` is built with `--network=none`**, except one form: the
+   first instruction of a stage on an allowed base made only of `apt-get update`, `apt-get install`
+   of `ALLOWED_APT_PACKAGES` (today `ffmpeg`), `rm -rf /var/lib/apt/lists/*` and plain
+   `groupadd`/`useradd`/`mkdir`/`chown`/`chmod`. The build's network is `none` unless that step is
+   there.
+4. **The build context = what the rules read.** The package's `.dockerignore` (or our template's)
+   is applied by the verifier itself: ignored files are deleted from our copy, and so are every
+   `*.dockerignore`, `Dockerfile`, `.gitleaks.toml` and `.gitleaksignore`. Docker then reads no
+   ignore file at all.
+5. **The rules** (`src/rules.ts`, `src/secrets.ts`) on every file of that context and on the
+   regenerated Dockerfile: network calls (HTTP libraries, `fetch`, sockets, `curl`, `wget`, URLs),
+   reads outside `/in` (a `.env` path, the home folder, `/etc`, `.ssh`…), obfuscated code (`eval`,
+   `new Function`, large Base64 or escaped blobs, install scripts, binary bytes outside a real media
+   file, a file over 2 MB), secrets (built-in patterns, and gitleaks when installed, with **our**
+   config `[extend] useDefault = true` and our empty ignore folder). Files with no known data
+   extension (`.md`, `.txt`, `.json`…) are read as code. The demo's marked fake values
+   (`SEALCELL_FAKE_KEY_` and four digits) are not secrets. A secret is never copied into the report.
+6. **The build from source** (`src/docker.ts`): `docker build --pull --no-cache --network <none
+   unless the apt step> -f <the regenerated Dockerfile>` on our copy, with a tag of ours; then, if
+   `VERIFIER_PUSH_REPOSITORY` is set, a push and the pinned `repo@sha256:…` read back. **This image
+   is the one that runs** (I13); a creator's prebuilt image is never pulled or run. Needs BuildKit
+   (the default builder of Docker 23 and later) for `RUN --network=none`.
+7. **The run without network** (`src/testRun.ts`): our own test inputs (`plans/<skill>.json`, or
+   derived from the manifest's tool), `docker run --network none --read-only --cap-drop ALL
+   --security-opt no-new-privileges --user 10001:10001 --ulimit fsize=256 MB`, limits on processes,
+   memory, CPU and time, `/in` read-only and `/out` as the only mounts; `/out` is watched during the
+   run and the container is killed past 512 MB or 1 000 files. Connection attempts are read from the
+   worker's output (they all fail).
+8. **The fingerprints**: `packageHash` (the manifest and the CLI's generated `SKILL.md`),
+   `imageId` = `keccak256(MRTD ‖ RTMR0 ‖ RTMR1 ‖ RTMR2 ‖ composeHash)` with the skill machine's
+   compose naming the image built here (`--machine-template`), compared with what the creator
+   published in `SkillRegistry` (or `--published-image-id` / `--published-package-hash`).
+9. **The status** (spec S5 § 8.5): `rejected` (manifest refused, package or Dockerfile refused,
+   build or run failed, a fingerprint different from the published one: I13), `flagged` (a
+   finding, but the build and the run pass), `verified` (nothing found, the run passes).
+10. **The report**: JSON and one line; written to `--out` as the exact canonical bytes whose
+   sha256 is `reportHash`. No clock, no path, no build log in it: the same package gives the
+   same hash.
+11. **On chain** (`src/onchain.ts`, skipped with `--dry-run`): `SkillRegistry.setStatus` (the
+    verifier key), then a `verify-report` message on the `verify` topic citing that transaction.
+    For `verified` and `flagged`, the platform runs `allowImage` with the verifier's measurements:
+    the command prints the exact `AllowImage.s.sol` environment line (the verifier never holds the
+    platform key). The CLI refuses `verified` or `flagged` without a measured `imageId` and matching
+    published fingerprints, before any fee (the contract refuses them too).
+
+What we never say: that the verification catches everything. **The real protection is the box
+without network**, not the detection.
+
+## Settings (environment)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `VERIFIER_PUSH_REPOSITORY` | none | registry repository for built images (`ghcr.io/<org>/<name>-skills`); without it the image stays local and no `imageId` is computed |
+| `VERIFIER_MACHINE_TEMPLATE` | none | JSON file `{mrtd, rtmr0, rtmr1, rtmr2, appCompose}`: the skill machine's registers and app-compose with the worker image written `{{WORKER_IMAGE}}` (also `--machine-template`) |
+| `VERIFIER_REPORT_BASE_URL` | none | https base where `--out` is served (the `reportUrl` of the `verify` message); required to publish |
+| `VERIFIER_DEMO_SKILLS` | `trapped-demo` | our skills that are demos on purpose: their summary ends with "(demo, harmless)" |
+| `VERIFIER_DEPLOYMENTS_FILE` | `deployments/hedera-testnet.json` | `SkillRegistry` and the `verify` topic |
+| `HEDERA_JSON_RPC_BACKUP_URL` | none | keyed backup relay, server side only (Hashio first, thirdweb last) |
+| `VERIFIER_ACCOUNT_ID` | none | live only: the verifier's Hedera account (`0.0.x`) |
+| `VERIFIER_PRIVATE_KEY` | none | live only: its ECDSA key (hex), whose EVM address is `SkillRegistry.verifier`; never printed |
+| `DOCKER_BINARY`, `GITLEAKS_BINARY`, `FFMPEG_BINARY` | on PATH | tools |
+
+Run it on a machine of ours whose Docker daemon serves nothing else: only the allowed apt step of
+the build has network (Debian packages of the allow-list, from the base image's own sources); no
+other build step and no run ever does.
+
+**Not yet the skill machine's image** (review, 4/12): the skill machine runs the worker image with
+the skill base's supervisor as its entry point (`enclave/skill-base`, branch `feat/skill-base`).
+Until the lead fixes one recipe for both, the image measured here is the package's own worker
+image; see the journal, "Still open".
+
+## Tests
+
+`pnpm --filter @am/verifier test` (offline: Docker, gitleaks and the chain are fakes; the rules run
+on the real `skills/video-cut` and `skills/trapped-demo`).

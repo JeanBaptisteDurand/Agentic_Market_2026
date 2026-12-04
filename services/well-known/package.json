@@ -1,0 +1,21 @@
+{
+  "name": "@am/well-known",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Writes the discovery files at deploy time (spec S4 \u00a7 3, P1): /.well-known/agent-skills/index.json, /.well-known/ucp (a UCP discovery profile) and /.well-known/agent-registration.json (ERC-8004).",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "generate": "node src/cli.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@am/sdk": "workspace:*",
+    "@am/verifier": "workspace:*",
+    "viem": "2.58.8",
+    "zod": "4.6.7"
+  }
+}
