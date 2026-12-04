@@ -7,29 +7,38 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { REPO_ROOT } from "./helpers.ts";
 
 const script = join(REPO_ROOT, "contracts/script/record-deployment.mjs");
-const broadcastDir = (chain: number) => join(REPO_ROOT, "contracts/broadcast/DeployPlatform.s.sol", String(chain));
 const LOCAL = { HEDERA_LOCAL_REHEARSAL: "1", MIRROR_NODE_URL: "http://127.0.0.1:5551", RECORD_OFFLINE: "1" };
-
-function record(env: Record<string, string>, job = "platform") {
-  const run = spawnSync(process.execPath, [script, job], { encoding: "utf8", env: { PATH: process.env["PATH"] ?? "", ...env }, timeout: 30_000 });
-  return { code: run.status, text: `${run.stdout}${run.stderr}` };
-}
 
 const created: string[] = [];
 afterEach(() => {
   for (const dir of created.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-/** A fake chain-298 broadcast of DeployPlatform (as forge writes it), removed after the test. */
+/**
+ * Each test reads its broadcasts from a temporary folder (RECORD_BROADCAST_DIR), never from the
+ * repository's contracts/broadcast: two test runs in one checkout, or a real local rehearsal's
+ * broadcast there, made these tests fail ("a real local broadcast is there").
+ */
+let broadcastRoot = "";
+beforeEach(() => {
+  broadcastRoot = mkdtempSync(join(tmpdir(), "record-broadcast-"));
+  created.push(broadcastRoot);
+});
+const broadcastDir = (chain: number) => join(broadcastRoot, "DeployPlatform.s.sol", String(chain));
+
+function record(env: Record<string, string>, job = "platform") {
+  const run = spawnSync(process.execPath, [script, job], { encoding: "utf8", env: { PATH: process.env["PATH"] ?? "", RECORD_BROADCAST_DIR: broadcastRoot, ...env }, timeout: 30_000 });
+  return { code: run.status, text: `${run.stdout}${run.stderr}` };
+}
+
+/** A fake chain-298 broadcast of DeployPlatform (as forge writes it), in this test's folder. */
 function fakeLocalBroadcast(): void {
   const dir = broadcastDir(298);
-  if (existsSync(join(dir, "run-latest.json"))) throw new Error("a real local broadcast is there: not overwriting it");
   mkdirSync(dir, { recursive: true });
-  created.push(dir);
   const tx = (name: string, n: number) => ({ transactionType: "CREATE", contractName: name, contractAddress: `0x${n.toString(16).padStart(40, "0")}`, hash: `0x${n.toString(16).padStart(64, "0")}` });
   writeFileSync(join(dir, "run-latest.json"), JSON.stringify({ chain: 298, timestamp: Date.now(), transactions: [tx("EnclaveRegistry", 0x401), tx("SkillRegistry", 0x402), tx("ReceiptVotes", 0x403)], receipts: [] }));
 }
@@ -79,7 +88,6 @@ describe("the deployment recorder's local rehearsal mode", () => {
     const out = mkdtempSync(join(tmpdir(), "record-out-"));
     created.push(out);
     const r = record({ MIRROR_NODE_URL: "http://127.0.0.1:5551", RECORD_OFFLINE: "1", DEPLOYMENTS_DIR: out });
-    if (existsSync(join(broadcastDir(296), "run-latest.json"))) return; // a real testnet broadcast is there: not this test's business
     expect(r.code).toBe(1);
     expect(r.text).toContain("/296/");
     expect(existsSync(join(out, "hedera-local.json"))).toBe(false);

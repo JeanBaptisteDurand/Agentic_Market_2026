@@ -17,7 +17,7 @@ import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, readdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { CONTROL_DIR, doneFileName, RUN_FILE, type DoneReport } from "../worker/supervisor.ts";
+import { CLEAN_TIMEOUT_MS, CONTROL_DIR, doneFileName, POLL_MS, RUN_FILE, type DoneReport } from "../worker/supervisor.ts";
 
 export { CONTROL_DIR, RUN_FILE, doneFileName };
 
@@ -31,6 +31,18 @@ export type WorkerExit =
 export class OutputError extends Error {
   override name = "OutputError";
 }
+
+/**
+ * How long after the time limit the gate still waits for the done report, by default. The gate's
+ * clock starts when it writes the request; the supervisor's time limit starts later, and its report
+ * comes after more bounded steps: its poll, the clean-up before the command and the clean-up after
+ * it (each at most `CLEAN_TIMEOUT_MS`, a slower one stops the supervisor without a report). So a
+ * worker killed at its time limit is reported at most ≈ 20.1 s after it; 5 s more for the files
+ * and the scheduling. (It was 15 s: two slow clean-ups, such as a `/tmp` full of a render's
+ * frames, turned a worker that ran out of time into a no-answer, and freed the slot while the
+ * supervisor was still cleaning up.)
+ */
+export const DEFAULT_GRACE_MS = POLL_MS + 2 * CLEAN_TIMEOUT_MS + 5_000;
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref?.());
 
@@ -95,7 +107,7 @@ export type FileWorkerOptions = {
   ctlDir: string;
   /** The supervisor's time limit for one command (ms); default 120 s. */
   timeoutMs?: number;
-  /** How long after the time limit the gate still waits for the done report (ms); default 15 s. */
+  /** How long after the time limit the gate still waits for the done report (ms); default `DEFAULT_GRACE_MS` (≈ 25 s). */
   graceMs?: number;
   pollMs?: number;
 };
@@ -114,7 +126,7 @@ export class FileWorker {
     this.outDir = options.outDir;
     this.ctlDir = options.ctlDir;
     this.timeoutMs = options.timeoutMs ?? 120_000;
-    this.#graceMs = options.graceMs ?? 15_000;
+    this.#graceMs = options.graceMs ?? DEFAULT_GRACE_MS;
     this.#pollMs = options.pollMs ?? 100;
   }
 

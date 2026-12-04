@@ -201,7 +201,10 @@ export async function cleanUp(job: CleanJob): Promise<void> {
 }
 
 const CLEAN_ENV = "SKILL_BASE_CLEAN_JOB";
-const CLEAN_TIMEOUT_MS = 10_000;
+/** The time limit of one clean-up (a slower one fails: the supervisor stops, no report). */
+export const CLEAN_TIMEOUT_MS = 10_000;
+/** The supervisor's poll of `/in` in a container (ms). */
+export const POLL_MS = 100;
 
 /** Runs the clean-up under the command's user (its files are its own), with a time limit. */
 function cleanAs(runAs: { uid: number; gid: number }, job: CleanJob): Promise<void> {
@@ -396,7 +399,7 @@ export function optionsFromEnv(env: Record<string, string | undefined>): Supervi
   for (const name of Object.keys(extra)) {
     if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(name) || name.startsWith("SKILL_WORKER_") || name.startsWith("SKILL_BASE_")) throw new Error(`SKILL_WORKER_ENV: ${name} is not allowed`);
   }
-  const common = { commands: checked, timeoutMs, pollMs: 100, env: extra as Record<string, string> };
+  const common = { commands: checked, timeoutMs, pollMs: POLL_MS, env: extra as Record<string, string> };
   if (canSweep()) {
     // In a container, nothing of the clean-up can be moved or turned off by the environment, and
     // the command never runs as the supervisor's user.
