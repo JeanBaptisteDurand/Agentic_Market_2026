@@ -9,6 +9,7 @@ import {
   actionsFor,
   agentLines,
   ago,
+  approvalLine,
   bandLine,
   clean,
   cleanReason,
@@ -349,5 +350,59 @@ describe('options and the command text', () => {
     expect(said).not.toMatch(/only a human/i)
     expect(said).toContain('a dialog, and the vault and the network cap the spend anyway')
     expect(said).toContain('/tui fullscreen')
+  })
+})
+
+describe('green-light requests (S6 § 2 quinquies)', () => {
+  const now = Date.parse('2026-12-05T08:00:00Z')
+  const row = {
+    id: '1',
+    amount: '1.50',
+    symbol: 'USDC',
+    expiresAt: '2026-12-05T08:40:00Z',
+    status: 'pending',
+    tokenId: '0.0.5449',
+    action: 'swap',
+    swap: {
+      venue: 'V2',
+      path: '0x0000000000000000000000000000000000001549000bb80000000000000000000000000000000000003ad2',
+      tokenIn: '0.0.5449',
+      tokenOut: '0.0.15058',
+      symbolOut: 'WHBAR',
+      minimumOut: '0.62935498',
+    },
+  }
+
+  it('reads the action and the swap of an approval row, and shows the one swap it binds', () => {
+    const detail = parseAgentDetail({ name: 'order-1', approvals: [row] })
+    const approval = detail?.approvals[0]
+    expect(approval).toEqual({
+      id: '1',
+      amount: 1.5,
+      symbol: 'USDC',
+      expiresAt: '2026-12-05T08:40:00.000Z',
+      action: 'swap',
+      swap: { venue: 'V2', tokenIn: '0.0.5449', tokenOut: '0.0.15058', symbolOut: 'WHBAR', minimumOut: '0.62935498' },
+    })
+    expect(approvalLine(approval!, now)).toBe(
+      'Approve? one swap of 1.50 USDC: 0.0.5449 → 0.0.15058 on SaucerSwap V2, at least 0.62935498 WHBAR out · expires in 40 min',
+    )
+  })
+
+  it('keeps the old line for a row without action, and never shows a swap it cannot read', () => {
+    const plain = parseAgentDetail({ name: 'dca-1', approvals: [{ id: '3', amount: 3, symbol: 'USDC', expiresAt: '2026-12-05T08:12:00Z' }] })
+    expect(approvalLine(plain!.approvals[0]!, now)).toBe('Approve? 3.00 USDC · expires in 12 min')
+    for (const swap of [
+      { ...row.swap, venue: 'V3' },
+      { ...row.swap, tokenOut: 'https://evil.example' },
+      { ...row.swap, minimumOut: '0' },
+      { ...row.swap, minimumOut: '1e9' },
+      null,
+    ]) {
+      const approval = parseAgentDetail({ name: 'order-1', approvals: [{ ...row, swap }] })!.approvals[0]!
+      expect(approval.swap).toBeUndefined()
+      expect(approvalLine(approval, now)).toBe('Approve? one swap of 1.50 USDC (route not read yet: the dialog shows it) · expires in 40 min')
+    }
+    expect(parseAgentDetail({ name: 'x', approvals: [{ ...row, action: 'drain' }] })!.approvals[0]!.action).toBeUndefined()
   })
 })

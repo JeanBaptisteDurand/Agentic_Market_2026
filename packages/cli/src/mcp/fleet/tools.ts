@@ -106,6 +106,7 @@ const USDC = HEDERA_TESTNET_EXTERNAL.usdc;
 const LAUNCH_FEES_TINYBARS = 1_500_000_000n;
 const GAS = { associate: 2_500_000n, pause: 200_000n, kill: 200_000n, register: 600_000n, guardian: 300_000n, approve: 300_000n } as const;
 const txLink = (txId: string) => hashscanTransactionUrl(txId);
+const isoSeconds = (seconds: number) => new Date(seconds * 1000).toISOString().replace(".000Z", "Z");
 
 function errorText(e: unknown): string {
   return (e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").slice(0, 200);
@@ -306,6 +307,7 @@ export function createFleetTools(deps: FleetDeps) {
     if (isFailure(env)) return env;
     const { reads, host, deployments } = env;
     const isSentinel = stored.templateId === "sentinel";
+    const isOrder = stored.templateId === "threshold-order";
     const factory = deployments.contracts.AgentVaultFactory;
     if (!isSentinel && !factory) return fail("not-supported", "The vault factory is not deployed yet (AgentVaultFactory is not in the deployments).");
 
@@ -338,22 +340,39 @@ export function createFleetTools(deps: FleetDeps) {
 
     // The final rules: the end date counts from now (the dialog shows these values).
     const rules = rulesAtLaunch(stored, deps.now());
+    if (rules.endsAt <= Math.floor(deps.now() / 1000) + 600) return fail("draft-expired", `The draft ${input.draftId} ends too soon (${isoSeconds(rules.endsAt)}): call fleet_plan again with a later end.`);
     const rulesJson = canonicalRulesJson(rules);
     const rulesHash = rulesHashOfText(rulesJson);
-    const endsAt = new Date(rules.endsAt * 1000).toISOString().replace(".000Z", "Z");
-    const total = isSentinel ? `${formatHbar(budget.hbar)} HBAR` : `${formatUsdc(budget.saucer)} USDC + ${money(budget.circle)} USDC AI + ${formatHbar(budget.hbar)} HBAR`;
+    const endsAt = isoSeconds(rules.endsAt);
+    const softLimit = rules.tokens[0]!.softLimit ? BigInt(rules.tokens[0]!.softLimit) : null;
+    const total = isSentinel
+      ? `${formatHbar(budget.hbar)} HBAR`
+      : budget.circle > 0n
+        ? `${formatUsdc(budget.saucer)} USDC + ${money(budget.circle)} USDC AI + ${formatHbar(budget.hbar)} HBAR`
+        : `${formatUsdc(budget.saucer)} USDC + ${formatHbar(budget.hbar)} HBAR`;
     const typed = isSentinel ? formatHbar(budget.hbar) : formatUsdc(budget.saucer);
+    const askLine = softLimit === null ? [] : [`Above ${money(softLimit)} USDC it asks you first: nothing larger is swapped until you approve that exact swap (fleet_approve).`];
+    const thresholdBps = stored.params.thresholdBps ?? 0;
     const lines = isSentinel
       ? [
           `Launch the Sentinel "${name}": it watches ${watched.map((a) => a.id).join(", ")} and can only pause their vaults (never resume, stop or spend).`,
           `Total budget: ${total} for its fees. It becomes the guardian of each watched vault (their rules hash changes).`,
         ]
-      : [
-          `Launch ${stored.draft.template} "${name}": it buys HBAR with SaucerSwap test USDC, ${stored.draft.maxPerOperation} per trade at most, ${stored.draft.dailyCap} per day at most, until ${endsAt}.`,
-          `Total budget: ${total} (allowances to its vault, and HBAR for its fees). Its AI decisions: ${stored.draft.aiModel ?? "none"}.`,
-          `Rules hash ${rulesHash}.`,
-          "Funds stay in your account; the vault can only pull what these rules allow.",
-        ];
+      : isOrder
+        ? [
+            `Launch the threshold order "${name}": it buys ${stored.draft.maxPerOperation} USDC of HBAR with SaucerSwap test USDC once, when HBAR drops ${(thresholdBps / 100).toFixed(2)} % below the price at its start (both oracles agreeing; without such a price within 1 h, it closes), until ${endsAt}; then it stops.`,
+            `Total budget: ${total} (an allowance of the order's amount to its vault, and HBAR for its fees). No AI.`,
+            ...askLine,
+            `Rules hash ${rulesHash}.`,
+            "Funds stay in your account; the vault can only pull what these rules allow.",
+          ]
+        : [
+            `Launch ${stored.draft.template} "${name}": it buys HBAR with SaucerSwap test USDC, ${stored.draft.maxPerOperation} per trade at most, ${stored.draft.dailyCap} per day at most, until ${endsAt}.`,
+            `Total budget: ${total} (allowances to its vault, and HBAR for its fees). Its AI decisions: ${stored.draft.aiModel ?? "none"}.`,
+            ...askLine,
+            `Rules hash ${rulesHash}.`,
+            "Funds stay in your account; the vault can only pull what these rules allow.",
+          ];
     const refusal = await confirmSpend(deps, {
       message: [...lines, "Hedera testnet. Not investment advice."].join("\n"),
       requiredField: { kind: "type-exact", name: "totalBudget", title: `Type the total budget to confirm (${typed})`, mustEqual: typed },
@@ -388,10 +407,14 @@ export function createFleetTools(deps: FleetDeps) {
 
         // 3. The two HIP-336 allowances, from the owner account to the vault.
         step(3, "setting the allowances");
-        const allowed = await chain.approveAllowances(vaultId, [
-          { tokenId: SAUCER.tokenId, amount: budget.saucer },
-          { tokenId: USDC.tokenId, amount: budget.circle },
-        ]);
+        // Only the tokens the agent may spend (a threshold order, or Smart DCA+ without AI, has no Circle USDC).
+        const allowed = await chain.approveAllowances(
+          vaultId,
+          [
+            { tokenId: SAUCER.tokenId, amount: budget.saucer },
+            { tokenId: USDC.tokenId, amount: budget.circle },
+          ].filter((a) => a.amount > 0n),
+        );
         launch.stepLinks.push(txLink(allowed.txId));
         done.push("allowances to the vault");
       }
@@ -414,7 +437,7 @@ export function createFleetTools(deps: FleetDeps) {
         vaultId: vault?.id ?? null,
         ordersTopic: orders.topicId,
         rulesJson: vault === null ? null : rulesJson,
-        params: {},
+        params: stored.params,
         aiModel: stored.aiModelId,
         turnSeconds: stored.turnSeconds,
         ...(isSentinel ? { watch: watched.map((a) => ({ name: a.id, account: a.account, vault: vaultAddressOf(a)! })) } : {}),

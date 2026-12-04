@@ -155,6 +155,9 @@ export function fakeHedera(options: { rules?: VaultRules; chainlinkUsd?: bigint;
   let nextAgentId = 212n;
   const chainlink = { price: options.chainlinkUsd ?? 5_036_552n, count: 2400 };
   let supraPrice = options.supraUsd18 ?? 50_500_000_000_000_000n;
+  let mirrorDown = false;
+  /** Vault functions whose receipts come back without logs (a receipt read that lost them). */
+  const logsDropped = new Set<string>();
 
   const ts = () => `${clock}.${String(++txCounter).padStart(9, "0")}`;
 
@@ -264,6 +267,10 @@ export function fakeHedera(options: { rules?: VaultRules; chainlinkUsd?: bigint;
         .filter((m) => Number(m.consensusTimestamp) > after)
         .map((m) => ({ sequenceNumber: m.sequenceNumber, lastSequenceNumber: m.sequenceNumber, consensusTimestamp: m.consensusTimestamp, payerAccountId: m.payer, bytes: m.bytes }));
       return { messages, resumeAfter: messages.at(-1)?.consensusTimestamp ?? afterTimestamp ?? null, incompleteChunks: 0 };
+    },
+    async hasLog(contract, topic0) {
+      if (mirrorDown) throw new Error("mirror node unreachable (network error)");
+      return sent.some((s) => s.outcome.logs.some((l) => lower(l.address) === lower(contract) && l.topics[0]?.toLowerCase() === topic0.toLowerCase()));
     },
   };
 
@@ -398,7 +405,7 @@ export function fakeHedera(options: { rules?: VaultRules; chainlinkUsd?: bigint;
         hash: `0x${txCounter.toString(16).padStart(64, "0")}`,
         status: result.revert === null ? "success" : "reverted",
         revertReason: result.revert,
-        logs: result.logs,
+        logs: logsDropped.has(fn) ? [] : result.logs,
         feeTinybars: 1_234_567n,
       };
       sent.push({ from, to, fn, args, outcome });
@@ -444,6 +451,19 @@ export function fakeHedera(options: { rules?: VaultRules; chainlinkUsd?: bigint;
     fund: (address: string, tinybars: bigint, accountId: string) => accounts.set(lower(address), { accountId, balanceTinybars: tinybars }),
     setSupra: (price18: bigint) => {
       supraPrice = price18;
+    },
+    /** The latest Chainlink round's price (8 decimals); the last 10 rounds move with it. */
+    setChainlink: (price8: bigint) => {
+      chainlink.price = price8;
+    },
+    /** The receipts of vault function `fn` come back without their logs (or with them again). */
+    dropReceiptLogs: (fn: string, dropped = true) => {
+      if (dropped) logsDropped.add(fn);
+      else logsDropped.delete(fn);
+    },
+    /** The mirror node's contract logs fail (`hasLog` throws). */
+    setMirrorDown: (down: boolean) => {
+      mirrorDown = down;
     },
     advance: (seconds: number) => {
       clock += seconds;

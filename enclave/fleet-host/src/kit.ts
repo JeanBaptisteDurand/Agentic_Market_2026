@@ -12,7 +12,7 @@
  *   only writer.
  * - `AgentEvm`: EVM transactions signed by an agent's key (vault calls, the ERC-8004
  *   registration), so `msg.sender` is the agent's address.
- * - `HostReads`: `eth_call`, and the mirror node (accounts, topics).
+ * - `HostReads`: `eth_call`, and the mirror node (accounts, topics, contract logs).
  */
 import type { AssembleResult, HpkeKeyPair } from "@am/sdk";
 import type { Hex } from "viem";
@@ -75,4 +75,9 @@ export type HostReads = {
   account(evmAddressOrId: string): Promise<MirrorAccount | null>;
   /** Whole messages of a topic after a consensus timestamp (sdk `mirror.readTopic`). */
   readTopic(topicId: string, afterTimestamp?: string): Promise<AssembleResult>;
+  /**
+   * True when the contract ever emitted an event with this `topic0` (the mirror node's contract
+   * logs; a contract the mirror node does not know yet has none). Throws when it cannot tell.
+   */
+  hasLog(contract: Address, topic0: Hex): Promise<boolean>;
 };

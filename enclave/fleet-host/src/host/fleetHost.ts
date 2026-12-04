@@ -29,7 +29,7 @@ import {
   type SignedBirthCertificate,
   type VaultRules,
 } from "@am/sdk";
-import type { Hex } from "viem";
+import { encodeEventTopics, type Hex } from "viem";
 import { AGENT_VAULT_ABI, ENCLAVE_REGISTRY_ABI, VAULT_ACTION, VAULT_REQUEST_TTL_SECONDS } from "../abi.ts";
 import {
   ACTIVATE_WITHIN_SECONDS,
@@ -51,6 +51,7 @@ import type { AgentEvm, AgentHcs, HostKit, HostReads } from "../kit.ts";
 import { getRecipe, isAllowedVaultFunction, type Decision, type RecipeAction, type RecipeInfo, type SwapAction } from "../../recipes/index.ts";
 import { finishBuy, planBuy, poolSample, SMART_DCA_PLUS_ID, type PoolSample, type SmartDcaPlusParams, type VenueQuotes } from "../../recipes/smartDcaPlus.ts";
 import { decide as sentinelDecide, SENTINEL_ID, type SentinelParams, type WatchedVault } from "../../recipes/sentinel.ts";
+import { checkOrder, finishOrder, THRESHOLD_ORDER_ID, type OrderHold, type OrderReference, type OrderStatus, type ThresholdOrderParams } from "../../recipes/thresholdOrder.ts";
 import { createAgentKey, type AgentKey } from "./agentKey.ts";
 import type { AiDecider, AiDecisionResult } from "./ai.ts";
 import { agentIdFromLogs, agentUri, buildAgentCard, encodeRegister, REGISTER_GAS } from "./erc8004.ts";
@@ -154,10 +155,30 @@ type AgentRecord = {
   pendingTest: TestReading | null;
   /** P2 (I18): a swap above the soft limit, waiting for the owner's `approve(id)`; made with exactly these terms. */
   pendingSwap: { id: bigint; action: SwapAction; requestedAt: number } | null;
+  /** The threshold order (P2): its reference, where it stands, and the last status journaled; null for other templates. */
+  order: ThresholdOrderState | null;
   busy: boolean;
 };
 
+/**
+ * The threshold order's life: `watching` until its threshold is crossed; `firing` while its one swap
+ * (or its request, above the soft limit) is sent; `asked` while the owner's approval is pending;
+ * `closed` once a swap was sent (made or refused), or at its end date. It never leaves `closed`.
+ */
+type ThresholdOrderState = {
+  reference: OrderReference | null;
+  /** Without a reference at launch: the order closes if none is set by then (its first registered check + 1 h). */
+  referenceBy: number | null;
+  state: "watching" | "firing" | "asked" | "closed";
+  lastStatus: OrderStatus | null;
+};
+
+/** topic0 of the vault's `Swapped` event: a threshold order is launched only on a vault that never swapped. */
+const SWAPPED_TOPIC0 = encodeEventTopics({ abi: AGENT_VAULT_ABI, eventName: "Swapped" })[0] as Hex;
+
 const UNREGISTERED_GIVE_UP_SECONDS = 2 * 3600;
+/** A threshold order without a reference at launch must set one within this of its first registered check. */
+const REFERENCE_WITHIN_SECONDS = 3600;
 const ERROR_TEXT = (e: unknown): string => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").slice(0, 160);
 
 export function createFleetHost(options: FleetHostOptions) {
@@ -229,6 +250,27 @@ export function createFleetHost(options: FleetHostOptions) {
 
   // ------------------------------------------------------------------ launch
 
+  /**
+   * A threshold order executes once (spec S6 § 2 quater): its vault must never have swapped, so an
+   * owner who removes the agent and launches again on the same vault does not get a second
+   * execution by accident. Read on-chain (the day's spend) and on the mirror node (`Swapped` logs);
+   * a mirror node that cannot answer refuses the launch (nothing is signed).
+   */
+  async function checkFreshOrderVault(vault: Address, token: Address, amount: bigint): Promise<void> {
+    if (amount <= 0n) throw new HostError("bad-request", "a threshold order needs a non-zero amount (the rules' per-operation maximum)", 400);
+    let spent: bigint;
+    let swapped: boolean;
+    try {
+      [spent, swapped] = await Promise.all([
+        readContract(reads.ethCall, { address: vault, abi: AGENT_VAULT_ABI, functionName: "spentInWindow", args: [token] }),
+        reads.hasLog(vault, SWAPPED_TOPIC0),
+      ]);
+    } catch (e) {
+      throw new HostError("vault-not-ready", `cannot confirm that this vault never swapped: ${ERROR_TEXT(e)}`, 409);
+    }
+    if (spent > 0n || swapped) throw new HostError("vault-not-ready", "this vault has already swapped: a threshold order executes once; launch it with a new vault", 409);
+  }
+
   async function launch(raw: unknown): Promise<LaunchResponse> {
     const parsed = LaunchRequestSchema.safeParse(raw);
     if (!parsed.success) {
@@ -283,9 +325,10 @@ export function createFleetHost(options: FleetHostOptions) {
       } catch {
         throw new HostError("bad-request", "rulesJson is not in the vault rules format", 400);
       }
-      if (recipe.id === SMART_DCA_PLUS_ID && lower(rules.tokens[0]!.token) !== lower(deployments.saucerUsdc.address)) {
-        throw new HostError("bad-request", "Smart DCA+ trades SaucerSwap USDC: it must be the rules' first token", 400);
+      if ((recipe.id === SMART_DCA_PLUS_ID || recipe.id === THRESHOLD_ORDER_ID) && lower(rules.tokens[0]!.token) !== lower(deployments.saucerUsdc.address)) {
+        throw new HostError("bad-request", `${recipe.name} trades SaucerSwap USDC: it must be the rules' first token`, 400);
       }
+      if (recipe.id === THRESHOLD_ORDER_ID) await checkFreshOrderVault(vault, lower(rules.tokens[0]!.token), BigInt(rules.tokens[0]!.maxPerOp));
       if (!(await waitForSetRules(req.ordersTopic, rulesHash))) {
         throw new HostError("orders-not-ready", "the orders topic does not start with set-rules for these rules (yet)", 409);
       }
@@ -313,7 +356,12 @@ export function createFleetHost(options: FleetHostOptions) {
       rulesHash: vault !== null ? rulesHash : null,
       aiModel: recipe.usesAi ? req.aiModel : null,
       turnSeconds: req.turnSeconds,
-      checkSeconds: recipe.id === SENTINEL_ID ? Math.min(req.turnSeconds, recipe.defaultTurnSeconds) : req.turnSeconds,
+      checkSeconds:
+        recipe.checkSeconds !== undefined
+          ? Math.min(req.turnSeconds, recipe.checkSeconds)
+          : recipe.id === SENTINEL_ID
+            ? Math.min(req.turnSeconds, recipe.defaultTurnSeconds)
+            : req.turnSeconds,
       watch: req.watch ?? [],
       key,
       certificate,
@@ -339,6 +387,7 @@ export function createFleetHost(options: FleetHostOptions) {
       spendSamples: new Map(),
       pendingTest: null,
       pendingSwap: null,
+      order: recipe.id === THRESHOLD_ORDER_ID ? { reference: null, referenceBy: null, state: "watching", lastStatus: null } : null,
       busy: false,
     };
     agents.set(key.address, record);
@@ -427,6 +476,14 @@ export function createFleetHost(options: FleetHostOptions) {
       log("erc8004-failed", { reason: ERROR_TEXT(e).slice(0, 80) });
     }
 
+    // The threshold order's reference: the price at launch, when both oracles are fresh and agree
+    // now (the same guards as every check); it goes in `born` and in the decision line after it.
+    const reference = record.order !== null ? await launchReference(record) : null;
+    const bornText =
+      reference !== null && typeof reference.decision.data.refPrice === "string" && typeof reference.decision.data.triggerPrice === "string"
+        ? `Born; reference ${reference.decision.data.refPrice} USD, buys at ${reference.decision.data.triggerPrice} USD or under.`
+        : `Born in the fleet host${record.erc8004AgentId === null ? "" : `, ERC-8004 identity ${record.erc8004AgentId}`}.`;
+
     // 4. `born`, always the first journal message.
     await writers.journal({
       v: 1,
@@ -437,9 +494,15 @@ export function createFleetHost(options: FleetHostOptions) {
       turnSeconds: record.turnSeconds,
       certificate: record.certificate,
       erc8004AgentId: record.erc8004AgentId,
-      text: storedText(`Born in the fleet host${record.erc8004AgentId === null ? "" : `, ERC-8004 identity ${record.erc8004AgentId}`}.`),
+      ordersTopic: record.ordersTopic,
+      text: storedText(bornText),
     });
     record.lastJournalAt = nowS();
+    if (reference !== null && record.order !== null) {
+      record.order.reference = reference.reference;
+      await writeDecision(record, reference.decision, { model: null, receiptHash: null });
+      record.order.lastStatus = "watching";
+    }
     record.phase = "active";
     record.nextTurnAt = nowS();
     record.activation = {
@@ -457,6 +520,20 @@ export function createFleetHost(options: FleetHostOptions) {
     };
     log("agent-active", { template: record.templateId, identity: record.erc8004AgentId !== null });
     return record.activation;
+  }
+
+  /** The threshold order's reference at launch (both oracles fresh and agreeing now), or null. */
+  async function launchReference(record: AgentRecord): Promise<OrderHold | null> {
+    const rules = record.rules;
+    if (rules === null) return null;
+    const [chainlink, supra] = await Promise.all([
+      readOracle<OraclePrice>(() => readChainlinkLatest(reads.ethCall, deployments.chainlinkHbarUsd)),
+      readOracle<OraclePrice>(() => readSupra(reads.ethCall, deployments.supraPush)),
+    ]);
+    const amount = BigInt(rules.tokens[0]!.maxPerOp);
+    const trading = { token: lower(rules.tokens[0]!.token), tokenId: deployments.saucerUsdc.tokenId, tokenOut: WHBAR_ADDRESS, amount, remaining: amount };
+    const check = checkOrder({ now: nowS(), endsAt: rules.endsAt, chainlink, supra, reference: null, trading }, record.params as ThresholdOrderParams);
+    return check.kind === "hold" && check.status === "reference-set" && check.reference !== null ? check : null;
   }
 
   // ------------------------------------------------------------------ status
@@ -587,19 +664,20 @@ export function createFleetHost(options: FleetHostOptions) {
       return result;
     }
     if (result.status === "requested") {
-      if (action.fn !== "swap" || result.requestId === null) {
+      const requestId = action.fn !== "swap" ? null : (result.requestId ?? (await recoverRequestId(record, action)));
+      if (action.fn !== "swap" || requestId === null) {
         await journal(record, { v: 1, type: "error", turn: record.turn > 0 ? record.turn : null, reason: storedReason("The vault recorded a request whose id could not be read; nothing more done.") });
         return result;
       }
-      record.pendingSwap = { id: result.requestId, action, requestedAt: at };
+      record.pendingSwap = { id: requestId, action, requestedAt: at };
       await journal(record, {
         v: 1,
         type: "approval-request",
-        id: result.requestId.toString(),
+        id: requestId.toString(),
         amount: action.amountIn.toString(),
         tokenId: tokenId ?? deployments.saucerUsdc.tokenId,
         expiresAt: at + VAULT_REQUEST_TTL_SECONDS,
-        text: storedText(`Asks the owner to approve a swap of ${formatUsdc(action.amountIn, { minFractionDigits: 2 })} USDC on ${action.venue.toUpperCase()} (request ${result.requestId})`),
+        text: storedText(`Asks the owner to approve a swap of ${formatUsdc(action.amountIn, { minFractionDigits: 2 })} USDC on ${action.venue.toUpperCase()} (request ${requestId})`),
       });
       return result;
     }
@@ -628,6 +706,24 @@ export function createFleetHost(options: FleetHostOptions) {
     return result;
   }
 
+  /**
+   * A request the vault accepted but whose `LargeSwapRequested` log was not in the receipt: its id is
+   * the vault's pending swap request, if that one is this agent's, unused and for this amount (the
+   * vault binds the rest of the terms: a different request would refuse this swap). Null otherwise.
+   */
+  async function recoverRequestId(record: AgentRecord, action: SwapAction): Promise<bigint | null> {
+    if (record.vault === null) return null;
+    try {
+      const id = await readContract(reads.ethCall, { address: record.vault, abi: AGENT_VAULT_ABI, functionName: "pendingRequestOf", args: [VAULT_ACTION.swap] });
+      if (id === 0n) return null;
+      const request = await readContract(reads.ethCall, { address: record.vault, abi: AGENT_VAULT_ABI, functionName: "requestOf", args: [id] });
+      const ours = lower(request.agent) === record.key.address && !request.executed && request.approvedUntil === 0n && request.amount === action.amountIn;
+      return ours ? id : null;
+    } catch {
+      return null;
+    }
+  }
+
   async function writeDecision(record: AgentRecord, decision: Decision, ai: { model: string | null; receiptHash: Hex | null }): Promise<void> {
     await journal(record, {
       v: 1,
@@ -641,13 +737,17 @@ export function createFleetHost(options: FleetHostOptions) {
       aiModel: ai.model,
       aiReceiptHash: ai.receiptHash,
       data: decision.data,
-      text: storedText(decisionLine(decision)),
+      text: storedText(decisionLine(decision, record.templateId)),
     });
   }
 
-  function decisionLine(d: Decision): string {
+  function decisionLine(d: Decision, templateId: string): string {
     if (d.verb === "buy" && d.amount !== null && d.venue !== null) return `Buy ${formatUsdc(d.amount, { minFractionDigits: 2 })} USDC of HBAR on ${d.venue.toUpperCase()}`;
     if (d.verb === "pause") return `Pause ${d.actions.length} vault${d.actions.length === 1 ? "" : "s"}`;
+    if (d.verb === "watch" && templateId === THRESHOLD_ORDER_ID) {
+      const amount = typeof d.data.amountIn === "string" ? `${d.data.amountIn} USDC of HBAR` : "HBAR";
+      return typeof d.data.triggerPrice === "string" ? `Watching: buys ${amount} at ${d.data.triggerPrice} USD or under` : "Watching the price";
+    }
     if (d.verb === "watch") return "All watched vaults look normal";
     if (d.verb === "stop") return "Stopped: the rules have ended";
     return d.verb === "wait" ? "Wait for a cheaper hour" : "Skip this turn";
@@ -802,7 +902,10 @@ export function createFleetHost(options: FleetHostOptions) {
     }
     if (gate.paused || record.pausedByOrder) return;
     // P2 (I18): a large swap waiting for the owner comes first; no new decision while it waits.
-    if (record.pendingSwap !== null && (await settlePendingSwap(record, vault)) !== "cleared") return;
+    if (record.pendingSwap !== null) {
+      const settled = await settlePendingSwap(record, vault);
+      if (settled.kind !== "cleared" && settled.kind !== "used") return;
+    }
     record.turn += 1;
     const now = nowS();
     const trading = rules.tokens[0]!;
@@ -881,7 +984,7 @@ export function createFleetHost(options: FleetHostOptions) {
    * request, or not approved within `REQUEST_TTL` (1 hour), and the agent decides again on fresh
    * quotes. "waiting": the owner has not answered yet.
    */
-  async function settlePendingSwap(record: AgentRecord, vault: Address): Promise<"waiting" | "done" | "cleared"> {
+  async function settlePendingSwap(record: AgentRecord, vault: Address): Promise<{ kind: "waiting" | "cleared" | "used" } | { kind: "done"; result: ExecutionResult | null }> {
     const pending = record.pendingSwap!;
     const now = nowS();
     let request: { approvedUntil: bigint; executed: boolean; agent: string };
@@ -892,22 +995,28 @@ export function createFleetHost(options: FleetHostOptions) {
         readContract(reads.ethCall, { address: vault, abi: AGENT_VAULT_ABI, functionName: "pendingRequestOf", args: [VAULT_ACTION.swap] }),
       ]);
     } catch {
-      return "waiting";
+      return { kind: "waiting" };
     }
     const approved = request.approvedUntil !== 0n;
     const usable = approved && !request.executed && BigInt(now) <= request.approvedUntil && lower(request.agent) === record.key.address;
     if (usable) {
       record.pendingSwap = null;
       record.turn += 1;
-      await runAction(record, pending.action, { test: false, approved: true });
-      return "done";
+      const result = await runAction(record, pending.action, { test: false, approved: true });
+      // Paused between the gate and the send: nothing was sent, and the pause wins. The approval
+      // stays the vault's to judge (30 minutes): kept, used after a resume, or dropped once lapsed.
+      if (result !== null && result.status === "blocked" && result.reason === "the vault is paused") {
+        record.pendingSwap = pending;
+        return { kind: "waiting" };
+      }
+      return { kind: "done", result };
     }
     const expired = request.executed || latest !== pending.id || (approved ? BigInt(now) > request.approvedUntil : now > pending.requestedAt + VAULT_REQUEST_TTL_SECONDS);
-    if (!expired) return "waiting";
+    if (!expired) return { kind: "waiting" };
     // Not an error: the owner said nothing (the site shows the request as expired from the vault).
     record.pendingSwap = null;
     log("large-request-dropped", { executed: request.executed });
-    return "cleared";
+    return { kind: request.executed ? "used" : "cleared" };
   }
 
   /** `topUp` for the agent's own x402 purchases, through the executor (Smart DCA+ may call it). */
@@ -919,6 +1028,109 @@ export function createFleetHost(options: FleetHostOptions) {
     if (send <= 0n || send < minimum) return false;
     const result = await runAction(record, { fn: "topUp", amount: send }, { test: false });
     return result !== null && result.status === "done";
+  }
+
+  /** Writes a threshold order's check when its status changed, or as the heartbeat the panel needs. */
+  async function journalHold(record: AgentRecord, hold: OrderHold): Promise<void> {
+    const order = record.order!;
+    const heartbeatDue = record.lastJournalAt === null || nowS() - record.lastJournalAt >= record.turnSeconds;
+    if (hold.status !== order.lastStatus || heartbeatDue) await writeDecision(record, hold.decision, { model: null, receiptHash: null });
+    // Right after the reference line, "watching" is no news.
+    order.lastStatus = hold.status === "reference-set" ? "watching" : hold.status;
+  }
+
+  /** Closes the threshold order for good, and stops the agent with the reason. */
+  async function closeOrder(record: AgentRecord, reason: string): Promise<void> {
+    record.order!.state = "closed";
+    await stopAgent(record, reason);
+  }
+
+  /**
+   * The threshold order (spec S6 § 2 quater). One execution only: the state moves to `firing`
+   * before the first await of the firing path (turns of one agent never overlap: `busy`), and any
+   * swap the agent sent (made, or refused by the vault, or of unknown fate) closes the order. A
+   * request above the soft limit (P2, I18) waits for the owner; once approved, the host makes
+   * exactly that swap and the order closes; dropped unapproved, the order watches again.
+   */
+  async function thresholdTurn(record: AgentRecord): Promise<void> {
+    const order = record.order!;
+    if (order.state === "closed" || order.state === "firing") return;
+    const vault = record.vault!;
+    const params = record.params as ThresholdOrderParams;
+    const gate = await readVaultGate(reads.ethCall, vault);
+    if (gate.killed) return closeOrder(record, "The vault is stopped: the order closes.");
+    if (gate.isStopped) return closeOrder(record, "The order reached its end date without its threshold being crossed; nothing bought.");
+    record.registered = gate.agent === record.key.address;
+    if (!record.registered) {
+      if (nowS() - record.bornAt > UNREGISTERED_GIVE_UP_SECONDS) {
+        await journal(record, { v: 1, type: "error", turn: null, reason: storedReason("The owner did not register this agent in its vault within 2 hours; stopping.") });
+        await closeOrder(record, "Not registered in time: the order closes.");
+      }
+      return;
+    }
+    // The Sentinel's pause (or the owner's) wins: nothing is read or sent while paused.
+    if (gate.paused || record.pausedByOrder) return;
+    if (record.pendingSwap !== null) {
+      const settled = await settlePendingSwap(record, vault);
+      if (settled.kind === "waiting") return;
+      if (settled.kind === "used") return closeOrder(record, "The approved swap was already used: the order closes.");
+      if (settled.kind === "done") return closeOrder(record, closingReason(settled.result, true));
+      order.state = "watching"; // dropped unapproved: nothing was swapped, the order watches again
+    }
+
+    record.turn += 1;
+    const now = nowS();
+    const tradingToken = lower(record.rules!.tokens[0]!.token);
+    const [chainlink, supra, window] = await Promise.all([
+      readOracle<OraclePrice>(() => readChainlinkLatest(reads.ethCall, deployments.chainlinkHbarUsd)),
+      readOracle<OraclePrice>(() => readSupra(reads.ethCall, deployments.supraPush)),
+      readTokenWindow(reads.ethCall, vault, tradingToken),
+    ]);
+    const trading = { token: tradingToken, tokenId: deployments.saucerUsdc.tokenId, tokenOut: WHBAR_ADDRESS, amount: window.maxPerOp, remaining: window.remaining };
+    const input = { now, endsAt: record.rules!.endsAt, chainlink, supra, reference: order.reference, trading };
+    const check = checkOrder(input, params);
+    if (check.kind === "hold") {
+      order.reference = check.reference;
+      if (check.status === "ended") return closeOrder(record, check.decision.reason);
+      // "Below now" must stay near the price at launch: no reference within the bound, no order.
+      if (order.reference === null) {
+        order.referenceBy ??= now + REFERENCE_WITHIN_SECONDS;
+        if (now >= order.referenceBy) {
+          return closeOrder(record, "No price both oracles agreed on within 1 h of the start: the order closes without buying; launch it again.");
+        }
+      }
+      return journalHold(record, check);
+    }
+    const finished = finishOrder(check, await readQuotes(trading.amount, now, record), params, trading);
+    if (finished.kind === "hold") return journalHold(record, finished);
+
+    // Fire: from here on, the order is never evaluated again until this swap's fate is known.
+    order.state = "firing";
+    order.lastStatus = null;
+    await writeDecision(record, finished.decision, { model: null, receiptHash: null });
+    const action = finished.decision.actions[0]!;
+    let result: ExecutionResult | null = null;
+    try {
+      result = await runAction(record, action, { test: false });
+    } finally {
+      if (result !== null && result.status === "requested" && record.pendingSwap !== null) {
+        order.state = "asked";
+      } else if (result !== null && result.status === "blocked" && result.reason === "the vault is paused") {
+        order.state = "watching"; // nothing was sent: paused between the gate and the send
+      } else {
+        order.state = "closed";
+      }
+    }
+    if (order.state === "closed") await stopAgent(record, closingReason(result, false));
+  }
+
+  /** Why the order closed after its one swap was sent (or could not be). */
+  function closingReason(result: ExecutionResult | null, approved: boolean): string {
+    if (result === null) return "The order's swap could not be confirmed: closed, never sent again.";
+    if (result.status === "done") return approved ? "Order filled once, as the owner approved: closed." : "Order filled once: closed.";
+    if (result.status === "refused") return "The vault refused the order's swap: closed, never sent again.";
+    if (result.status === "requested") return "The order's request to the owner could not be tracked: closed, never asked again.";
+    return "The host could not send the order's swap: closed.";
   }
 
   async function sentinelTurn(record: AgentRecord): Promise<void> {
@@ -979,6 +1191,7 @@ export function createFleetHost(options: FleetHostOptions) {
     try {
       if (record.templateId === SMART_DCA_PLUS_ID) await dcaTurn(record);
       else if (record.templateId === SENTINEL_ID) await sentinelTurn(record);
+      else if (record.templateId === THRESHOLD_ORDER_ID) await thresholdTurn(record);
       record.lastError = null;
     } catch (e) {
       record.lastError = `turn failed: ${ERROR_TEXT(e)}`.slice(0, 200);

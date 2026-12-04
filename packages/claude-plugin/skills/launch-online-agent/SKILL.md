@@ -7,6 +7,13 @@ description: Plan and launch an online agent on Hedera testnet from one sentence
 
 An online agent runs in a sealed machine and spends from its owner's account only through a vault whose rules the owner sets. You transcribe the person's rule; the person decides; the module's MCP server signs only after the person confirms in a dialog.
 
+## What can be planned
+
+- **Smart DCA+**: "Launch an agent that buys HBAR every hour when it's cheap, max 2 USDC a day, for a week" (with AI decisions; add "without AI" for the rule alone).
+- **The threshold order**: "Buy 1 USDC of HBAR if it drops 1 % below now, until Sunday." One swap when HBAR falls that share below the price the agent reads first (both oracles agreeing), then it stops; no AI.
+- **The Sentinel**: "Watch my agents: if prices look wrong or one of them spends too fast, pause it and tell me."
+- **The green light**, added to Smart DCA+ or the threshold order: "Above 1 USDC, ask me first." Above that amount the agent asks, and swaps only once the person approves (`fleet_approve`). It must be under the most per trade (or the order's amount), otherwise it would never trigger: `fleet_plan` says so; ask the person for a lower amount.
+
 ## Steps
 
 1. **Plan.** Call `fleet_plan` with the person's sentence, word for word. It signs nothing.

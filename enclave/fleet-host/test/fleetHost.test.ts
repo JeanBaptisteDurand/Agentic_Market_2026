@@ -225,7 +225,7 @@ describe("fleet host", () => {
       expect(active.agent.account).toBe("0.0.7019501");
       expect(active.agent.erc8004AgentId).toBe("212");
       const journal = journalOf(world, active.agent.journalTopic);
-      expect(journal[0]).toMatchObject({ type: "born", name: "dca-1", template: "smart-dca-plus", aiModel: AI_MODEL, turnSeconds: 3600, erc8004AgentId: "212" });
+      expect(journal[0]).toMatchObject({ type: "born", name: "dca-1", template: "smart-dca-plus", aiModel: AI_MODEL, turnSeconds: 3600, erc8004AgentId: "212", ordersTopic: world.ordersTopic });
       const born = journal[0] as Extract<JournalMessage, { type: "born" }>;
       expect((await verifyBirthCertificate(born.certificate, { expectedHost: HOST, expectedVault: VAULT })).ok).toBe(true);
       // The registration was sent by the agent itself (it owns the identity: agentWallet = its address).
