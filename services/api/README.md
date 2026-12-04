@@ -49,21 +49,34 @@ last snapshot (its `updatedAt` ages) and `/api/health` says `degraded`.
   ends it), and, for `skill:<id>`, a `verified` or `flagged` version still naming its image (I13).
   The operator is the one named by `OperatorSet`; `EnclaveAdmitted.sender` gets no right and is
   not shown. A verdict withdrawn after its last answer is not shown.
-- **Green light (I18):** the vault's `LargeRequested`, `LargeApproved`, `LargeExecuted`. A request
-  is `pending` only while it is the latest of its action, from the agent registered when it was
-  made (still the agent), and at most 1 h old (`REQUEST_TTL`); an approval lasts 30 minutes.
+- **Green light (I18):** the vault's `LargeRequested`, `LargeSwapRequested`, `LargeApproved`,
+  `LargeExecuted` (every request the vault recorded, plus those the journal announced, newest
+  first). A request is `pending` only while it is the latest of its action, from the agent
+  registered when it was made (still the agent), and at most 1 h old (`REQUEST_TTL`); an approval
+  lasts 30 minutes. The vault's amount and token win over the journal's; a swap request carries
+  `action: "swap"` and `swap` (venue, path, tokens, minimum output) exactly as `LargeSwapRequested`
+  recorded them (fleet-api.md).
 - **Ledgers:** a sealed machine's `ledger-<agent>` topic is the first topic its account created
   (spec S2 § 1: its first transaction). Lines that are not valid `ledger-line` messages, or that
   another account than the machine's paid for, are counted and skipped.
-- **Revenue classes (I12):** `config/accounts.hedera-testnet.json` lists our public accounts (the
-  5 team members, platform, operators, faucet, demo button, test agents); our machines and the demo
-  owner (`API_DEMO_OWNER`) are added. The faucet's grants are read from its public USDC transfers.
-  A payment by an online agent counts as its owner's: every agent a vault ever registered, not only
-  its current one. Until every list is filled, `/api/revenue` says `complete: false` with what is
+- **Revenue classes (I12):** `config/accounts.hedera-testnet.json` lists our public accounts by
+  role (`team` (5), `platform`, `operators`, `verifier`, `faucet`, `demoRunner`, `testAgents`; shape
+  and meaning in `config/accounts.hedera-testnet.example.json`). Every role must be present (`[]`
+  when empty); a file that does not match is ignored and `/api/health` says which roles are
+  missing, which keys are unknown, which lists are wrong. Our machines and the demo owner
+  (`API_DEMO_OWNER`) are added. The faucet's grants are read from its public USDC transfers and,
+  with `API_FAUCET_SERVED_FILE`, from its `served.jsonl` (`sent` and `pending` both count as funded
+  by us; a transaction the mirror node already showed counts once; an address-only line is matched
+  to its account when the network has created it). A payment by an online agent counts as its
+  owner's: every agent a vault ever registered, and every guardian it ever had (the Sentinels),
+  not only its current ones. Until every list is filled, `/api/revenue` says `complete: false` with what is
   missing, and no external figure is served anywhere: `external` is `null` (totals, per agent, per
   line), a line that would be external or mixed is `unclassified`, and no skill creator is called
   external.
-- **Store:** `SkillRegistry` (`SkillPublished`, `SkillStatusChanged`), `ReceiptVotes` (`Voted`),
+- **Store:** `SkillRegistry` (`SkillPublished`, `SkillStatusChanged`, `CreatorSet`: the skill
+  page's `idReassigned`, the id given to another creator for its next versions), `ReceiptVotes`
+  (`Voted`, also of the earlier deployments listed in `API_PREVIOUS_RECEIPT_VOTES`, each receipt
+  once, as `isUsed` decides),
   the `verify` and `skills` (HCS-2) topics (a verify report is shown only if its hash is the one
   `SkillStatusChanged` recorded), the skill machine's ledger. Manifest bytes come from
   `API_MANIFEST_DIRS` (`<dir>/<skill>/manifest.json`), indexed by keccak256.
@@ -75,6 +88,16 @@ last snapshot (its `updatedAt` ages) and `/api/health` says `degraded`.
   while its machine is verified; otherwise `host` is `null` and an `other` alert says why. The
   orders topic is the one `born` names (`ordersTopic`, if the host writes it), else the first topic
   the owner created after the vault whose first message is `set-rules` with the vault's rules hash.
+  The rules are the newest `set-rules` text whose hash is the vault's (served parsed, `swapRoutes`
+  included, with its hash); if the vault's own routes (`SwapRouteSet`) differ from them, an `other`
+  alert says so. `pausedBy` is `sentinel` when the vault's guardian of that moment paused it.
+  **The Sentinel** (`vault: null`, `watching`): each non-zero guardian of the vaults read (16 at
+  most); its journal is the first topic its account created, whose `born` must be of the
+  `sentinel` template with a certificate naming this key, the zero address as vault and the
+  watched vaults' owner, signed by the host it names (shown only while that host is verified). Its
+  orders topic is the newest topic the owner created in the 30 minutes before its birth that does
+  not start with `set-rules` and matches every `order-ack` it journaled. Its state follows its
+  journal and the `pause`, `resume`, `stop` orders it acknowledged.
   Allowances and HBAR are read every 4th refresh. Anyone can create a vault, so a refresh reads at
   most 64 vaults with an agent (or of a team or demo owner) and 8 empty ones, in rotation; a
   transient failure on one vault or agent keeps its last read and is listed in `issues`.
@@ -82,5 +105,6 @@ last snapshot (its `updatedAt` ages) and `/api/health` says `degraded`.
 ## Settings
 
 See `src/config.ts`: `API_HOST`, `API_PORT`, `API_DEPLOYMENTS_FILE`, `API_ACCOUNTS_FILE`,
-`API_MANIFEST_DIRS`, `MIRROR_NODE_URL`, `API_REFRESH_MS`, `API_DEMO_OWNER`, `API_SITE_URL`. None is a
+`API_MANIFEST_DIRS`, `MIRROR_NODE_URL`, `API_REFRESH_MS`, `API_DEMO_OWNER`, `API_SITE_URL`,
+`API_PREVIOUS_RECEIPT_VOTES`, `API_FAUCET_SERVED_FILE`. None is a
 secret.

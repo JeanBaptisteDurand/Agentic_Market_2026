@@ -22,11 +22,12 @@ import {
   Bytes32Schema,
   EntityIdSchema,
   HashscanUrlSchema,
+  HexBytesSchema,
   HttpsUrlSchema,
   IsoDateTimeSchema,
   TemplateIdSchema,
 } from "./primitives.ts";
-import { VaultRulesSchema } from "./vaultRules.ts";
+import { SWAP_VENUES, VaultRulesSchema, isSwapPathShape } from "./vaultRules.ts";
 
 /** Where the data comes from: our indexer, or the panel's direct fallback on the mirror node. */
 export const DataSourceSchema = z.enum(["indexer", "mirror node"]);
@@ -170,14 +171,44 @@ export const VAULT_APPROVAL_WINDOW_SECONDS = 1800;
  * is `requestedAt + VAULT_REQUEST_TTL_SECONDS` while pending, then `approvedUntil` once approved;
  * a request replaced by a newer one of the same action, or older than the TTL, is `expired`.
  */
+/** `AgentVault.Action` of a request, in words. */
+export const APPROVAL_ACTIONS = ["pay", "top-up", "swap"] as const;
+
+/**
+ * The one swap a request is for, as the vault recorded it (`LargeSwapRequested`): once approved,
+ * the agent can make exactly this swap (same venue, path and minimum output) and nothing else.
+ */
+export const ApprovalSwapSchema = z
+  .object({
+    venue: z.enum(SWAP_VENUES),
+    /** The packed path (V2: token, 3-byte fee, token, …; V1: token, token, …), lowercase hex. */
+    path: HexBytesSchema,
+    tokenIn: EntityIdSchema,
+    tokenOut: EntityIdSchema,
+    /** The output token's symbol (`WHBAR`). */
+    symbolOut: z.string().min(1).max(24),
+    /** The least output the swap accepts (`amountOutMin`), in `tokenOut` units. */
+    minimumOut: TokenAmountSchema,
+  })
+  .superRefine((swap, ctx) => {
+    if (typeof swap.path !== "string" || (swap.venue !== "V2" && swap.venue !== "V1")) return;
+    if (!isSwapPathShape(swap.venue, (swap.path.length - 2) / 2)) ctx.addIssue({ code: "custom", path: ["path"], message: "not a swap path of this venue" });
+  });
+export type ApprovalSwap = z.infer<typeof ApprovalSwapSchema>;
+
 export const ApprovalRowSchema = z.object({
   /** The vault's request id (what `fleet_approve` takes). */
   id: z.string().regex(/^[0-9]{1,20}$/),
+  /** The amount in (for a swap: what leaves the vault). */
   amount: TokenAmountSchema,
   symbol: z.string().min(1).max(24),
   expiresAt: IsoDateTimeSchema,
   status: z.enum(["pending", "approved", "executed", "expired"]).optional(),
   tokenId: EntityIdSchema.optional(),
+  /** Optional (added later; older readers ignore it): what the request is for. */
+  action: z.enum(APPROVAL_ACTIONS).optional(),
+  /** Optional, for `action: "swap"`: the exact route and minimum output the agent asked for. */
+  swap: ApprovalSwapSchema.optional(),
 });
 export type ApprovalRow = z.infer<typeof ApprovalRowSchema>;
 

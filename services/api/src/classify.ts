@@ -72,11 +72,16 @@ export function classifyRevenue(lines: readonly RevenueInput[], rules: PayerRule
       out.set(line.key, { ...base, payerClass: "funded-by-us", reason: "demo button", external: 0n, fundedByUs: line.amount, ours: 0n });
       continue;
     }
-    // A faucet grant to the owner (or, unusually, to the agent itself) pays first.
-    const grantHolder = remaining.has(effective) ? effective : remaining.has(line.payer) ? line.payer : null;
-    const left = grantHolder === null ? 0n : (remaining.get(grantHolder) ?? 0n);
-    const funded = left < line.amount ? left : line.amount;
-    if (grantHolder !== null) remaining.set(grantHolder, left - funded);
+    // The faucet grants pay first: the payer's own (unusual for an agent), then its owner's. So
+    // mapping a payer to an owner can only add funding to its line, never take its own away.
+    let funded = 0n;
+    for (const holder of effective === line.payer ? [line.payer] : [line.payer, effective]) {
+      const left = remaining.get(holder);
+      if (left === undefined) continue;
+      const take = left < line.amount - funded ? left : line.amount - funded;
+      remaining.set(holder, left - take);
+      funded += take;
+    }
     const external = line.amount - funded;
     const payerClass: PayerClass = funded === 0n ? "external" : external === 0n ? "funded-by-us" : "mixed";
     const reason = funded === 0n ? "external" : external === 0n ? "faucet grant" : "beyond its faucet grant";
@@ -96,11 +101,12 @@ export function totals(classified: Iterable<ClassifiedRevenue>): RevenueTotals {
   return t;
 }
 
-/** What the configuration still lacks for an honest external figure (I12). */
+/** What the configuration still lacks for an honest external figure (I12), by role. */
 export function missingForClassification(config: {
   team: readonly string[];
   platform: readonly string[];
   operators: readonly string[];
+  verifier?: readonly string[];
   faucet: readonly string[];
   demoRunner: readonly string[];
 }): string[] {
@@ -108,6 +114,7 @@ export function missingForClassification(config: {
   if (config.team.length < 5) missing.push(`team accounts (${config.team.length} of 5)`);
   if (config.platform.length === 0) missing.push("platform account");
   if (config.operators.length === 0) missing.push("operator account");
+  if (config.verifier !== undefined && config.verifier.length === 0) missing.push("verifier account (list it even if it is the platform's)");
   if (config.faucet.length === 0) missing.push("faucet account");
   if (config.demoRunner.length === 0) missing.push("demo button account");
   return missing;

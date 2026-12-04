@@ -92,6 +92,13 @@ export function argBytes32(event: ChainEvent, name: string): `0x${string}` {
   return v.toLowerCase() as `0x${string}`;
 }
 
+/** Dynamic bytes (a swap path), lowercase. */
+export function argBytes(event: ChainEvent, name: string): `0x${string}` {
+  const v = arg(event, name);
+  if (typeof v !== "string" || !/^0x(?:[0-9a-fA-F]{2})*$/.test(v)) throw new EventShapeError(`${event.name}.${name} is not bytes`);
+  return v.toLowerCase() as `0x${string}`;
+}
+
 export function argBigint(event: ChainEvent, name: string): bigint {
   const v = arg(event, name);
   if (typeof v === "bigint") return v;

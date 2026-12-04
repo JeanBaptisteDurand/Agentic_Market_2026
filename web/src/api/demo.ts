@@ -187,6 +187,7 @@ export const demoSkillDetail: SkillDetail = {
   measuredPackageHash: "0x4444444444444444444444444444444444444444444444444444444444444444",
   reportHash: "0x6666666666666666666666666666666666666666666666666666666666666666",
   fingerprints: { imageMatches: true, packageMatches: true },
+  idReassigned: null,
   manifest: {
     name: "video-cut",
     version: "1.0.0",

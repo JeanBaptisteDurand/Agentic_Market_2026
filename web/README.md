@@ -6,6 +6,7 @@ phone width, light and dark. It holds no key and asks for no wallet.
 ```sh
 pnpm --filter @am/api start        # the indexer, http://127.0.0.1:8788 (proxied at /api in dev)
 pnpm --filter @am/attacker start   # the fake attacker, http://127.0.0.1:8787 (proxied at /attacker/)
+pnpm --filter @am/demo-runner start # the demo runner, http://127.0.0.1:8789 (proxied at /demo-runner/)
 pnpm --filter @am/web dev          # the site
 pnpm --filter @am/web build        # static files in web/dist
 pnpm --filter @am/web test         # offline (happy-dom)
@@ -17,8 +18,8 @@ pnpm --filter @am/web test         # offline (happy-dom)
 |---|---|---|
 | `/` | the rule in one sentence, `npx <name> init`, three live proofs (machines, a paid skill, an online agent) | `/api/machines`, `/api/skills`, `/api/health` (demo owner), `/api/fleet` |
 | `/proofs` | "Machines verified on Hedera: N", each admission on HashScan, expiry, compose hash, system image, and "Verify it yourself" (reads `EnclaveRegistry` from the browser through Hashio, then thirdweb) | `/api/machines`, Hashio |
-| `/skills`, `/skills/<id>` | the store and one skill: status (`flagged` included), price, split, receipts, votes, the creator | `/api/skills`, `/api/skills/<id>` |
-| `/agents`, `/agents/<name>?owner=0.0.x` | the agents' books (revenue in three classes, I12) and the agent page: the panel for a judge without the coding assistant, read-only | `/api/ledger`, `/api/revenue`, `/api/owners`, `/api/fleet`, `/api/agents/<name>` |
+| `/skills`, `/skills/<id>` | the store and one skill: status (`flagged` included), price, split, receipts, votes, the creator (and the id given to another creator, `CreatorSet`) | `/api/skills`, `/api/skills/<id>` |
+| `/agents`, `/agents/<name>?owner=0.0.x` | the agents' books (revenue in three classes, I12) and the agent page: the panel for a judge without the coding assistant, read-only. A swap waiting for the owner is shown as one swap on its exact route and minimum output; a Sentinel has no vault and lists the agents it watches; a paused agent says who paused it | `/api/ledger`, `/api/revenue`, `/api/owners`, `/api/fleet`, `/api/agents/<name>` |
 | `/templates` | the agent templates that really ran | `/api/templates` |
 | `/inference` | "Use our private inference from your agent": setup for OpenCode and the coding assistant | `/api/machines` |
 | `/trapped` | same trapped skill, two fates: the attacker's feed (left), "Try it" through the demo runner (right) | `<attacker>/feed`, `<runner>/run` |
@@ -41,7 +42,34 @@ keyed relay URL in a `VITE_*` setting: it would ship in the public bundle.
 Static files. The paths are real paths: the host answers every unknown path with `index.html`
 (Caddy: `try_files {path} /index.html`), and proxies `/api/*` to the indexer, `/attacker/*` to the
 fake attacker (prefix stripped; set `ATTACKER_SITE_ORIGINS` there) and `/demo-runner/*` to the demo
-runner.
+runner (prefix stripped; `DEMO_RUNNER_TRUST_PROXY=1` there).
+
+### Deploy step: the discovery files (`/.well-known/`)
+
+The site writes none of them. At deploy time, after the build, lane E's generator writes them from
+the chain and the indexer (`services/well-known/README.md`; with any input missing it writes
+nothing), and this step copies its output into the built site:
+
+```sh
+pnpm --filter @am/web build
+node services/well-known/src/cli.ts --out /tmp/well-known --domain <host> --agent-id <id> \
+  --mcp-url https://<host>/docs/mcp --machine video-cut=https://<machine> --machine trapped-demo=https://<machine>
+node web/scripts/well-known.ts /tmp/well-known          # → web/dist/.well-known/
+```
+
+`scripts/well-known.ts` copies only `agent-skills/index.json`, `agent-skills/<skill id>/SKILL.md`,
+`ucp` and `agent-registration.json`, byte for byte, and replaces any older copy; it refuses (and
+copies nothing) on a missing file, any other file, a link, a file over 1 MB or a JSON file that
+does not parse. `/.well-known/ucp` has no extension: serve it as JSON.
+
+```caddyfile
+@ucp path /.well-known/ucp
+header @ucp Content-Type application/json
+@skillmd path /.well-known/agent-skills/*/SKILL.md
+header @skillmd Content-Type "text/markdown; charset=utf-8"
+```
+
+(`vite preview` sets the same type for `/.well-known/ucp`.)
 
 ## Safety
 

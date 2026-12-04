@@ -12,6 +12,8 @@
  * | `API_REFRESH_MS` | `8000` (5000 to 60000) | how often the cache is rebuilt (spec S4 § 2: every 5 to 10 s) |
  * | `API_DEMO_OWNER` | none | the demo fleet's owner account (`0.0.x`), opened by default on the site |
  * | `API_SITE_URL` | none | the site's https origin, for `liveAgentUrl` in `/api/templates` |
+ * | `API_PREVIOUS_RECEIPT_VOTES` | none | the `ReceiptVotes` deployments the current one replaces (`0.0.x`, comma-separated, 4 at most; the deploy script's `PREVIOUS_RECEIPT_VOTES_ADDRESS` chain): their votes count too, each receipt once |
+ * | `API_FAUCET_SERVED_FILE` | none | the faucet's `served.jsonl` (same machine): its grants, `sent` or `pending`, count as funded by us (I12), on top of the faucet's transfers read on the mirror node |
  */
 import { fileURLToPath } from "node:url";
 import { HEDERA_TESTNET, isEntityId } from "@am/sdk";
@@ -29,7 +31,14 @@ export type ApiConfig = {
   refreshMs: number;
   demoOwner: string | null;
   siteUrl: string | null;
+  /** Earlier `ReceiptVotes` deployments (`0.0.x`), newest first. */
+  previousReceiptVotes: string[];
+  /** The faucet's `served.jsonl`; null when not on this machine. */
+  faucetServedFile: string | null;
 };
+
+/** At most this many earlier `ReceiptVotes` deployments are read. */
+export const MAX_PREVIOUS_RECEIPT_VOTES = 4;
 
 export class ConfigError extends Error {
   override name = "ConfigError";
@@ -68,6 +77,12 @@ export function configFromEnv(env: Record<string, string | undefined> = process.
   if (demoOwner !== null && !isEntityId(demoOwner)) throw new ConfigError("API_DEMO_OWNER must be a Hedera account id like 0.0.1234");
   const siteUrl = env.API_SITE_URL?.trim() ? baseUrl(env.API_SITE_URL.trim(), "API_SITE_URL", { httpsOnly: true }) : null;
   if (siteUrl !== null && !siteUrl.startsWith("https://")) throw new ConfigError("API_SITE_URL must be https (it is published in liveAgentUrl)");
+  const previousReceiptVotes = (env.API_PREVIOUS_RECEIPT_VOTES ?? "")
+    .split(",")
+    .map((x) => x.trim())
+    .filter((x) => x.length > 0);
+  if (previousReceiptVotes.some((x) => !isEntityId(x))) throw new ConfigError("API_PREVIOUS_RECEIPT_VOTES must list contract ids like 0.0.1234, comma-separated");
+  if (previousReceiptVotes.length > MAX_PREVIOUS_RECEIPT_VOTES) throw new ConfigError(`API_PREVIOUS_RECEIPT_VOTES lists more than ${MAX_PREVIOUS_RECEIPT_VOTES} deployments`);
   const manifestDirs = (env.API_MANIFEST_DIRS?.trim() ? env.API_MANIFEST_DIRS.split(",") : [`${REPO_ROOT}skills`])
     .map((d) => d.trim())
     .filter((d) => d.length > 0);
@@ -83,5 +98,7 @@ export function configFromEnv(env: Record<string, string | undefined> = process.
     refreshMs: int(env.API_REFRESH_MS, DEFAULT_REFRESH_MS, "API_REFRESH_MS", MIN_REFRESH_MS, MAX_REFRESH_MS),
     demoOwner,
     siteUrl,
+    previousReceiptVotes,
+    faucetServedFile: env.API_FAUCET_SERVED_FILE?.trim() || null,
   };
 }
