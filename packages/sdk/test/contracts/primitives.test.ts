@@ -67,9 +67,10 @@ describe("primitives", () => {
   });
 
   it("machine roles and paid roles", () => {
-    for (const role of ["inference", "fleet-host", "verifier", "skill:video-cut"]) expect(ok(MachineRoleSchema, role), role).toBe(true);
+    for (const role of ["inference", "fleet-host", "verifier", "data-seller", "skill:video-cut"]) expect(ok(MachineRoleSchema, role), role).toBe(true);
     for (const role of ["skill:", "skill:Video", "admin", "skill:video cut"]) expect(ok(MachineRoleSchema, role), role).toBe(false);
     expect(ok(PaidRoleSchema, "skill:subtitle-burn")).toBe(true);
     expect(ok(PaidRoleSchema, "fleet-host")).toBe(false);
+    expect(ok(PaidRoleSchema, "data-seller")).toBe(true);
   });
 });

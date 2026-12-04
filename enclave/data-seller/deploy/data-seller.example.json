@@ -1,0 +1,16 @@
+{
+  "name": "sealcell-data-seller",
+  "image": "TODO: <registry>/sealcell-data-seller@sha256:<digest> (machine.Dockerfile, PACKAGE=@am/data-seller, ENTRY=enclave/data-seller/src/main.ts)",
+  "imageVersion": "0.1.0",
+  "enclaveRegistry": "TODO: EnclaveRegistry address from deployments/hedera-testnet.json",
+  "settings": {
+    "GATEWAY_URL": "TODO: https://<the inference gateway>",
+    "SNAPSHOT_PRICE": "20000",
+    "PRICE_STEP": "5000",
+    "PRICE_CAP": "50000",
+    "BALANCE_FLOOR": "15000",
+    "SUMMARY_PRICE": "15000",
+    "SUMMARY_WINDOW_MS": "900000",
+    "AI_DAILY_CAP": "360000"
+  }
+}
