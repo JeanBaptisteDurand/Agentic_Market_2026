@@ -16,12 +16,12 @@
  */
 import { createServer } from "node:http";
 import { BRAND } from "@am/sdk";
-import { CostMeter, createLogger, createMachineFromEnv, DEFAULT_REQUEST_TIMEOUT_MS, readMachineEnv, scheduleCostLines } from "@am/enclave-kit";
+import { CostMeter, createLogger, createMachineFromEnv, readMachineEnv, scheduleCostLines } from "@am/enclave-kit";
 import { serve } from "@hono/node-server";
 import { ProviderBudget } from "./budget.ts";
 import { CreditBook } from "./credits.ts";
 import { GatewayEnvSchema } from "./env.ts";
-import { GATEWAY_MACHINE_LIMITS, installGateway } from "./gateway.ts";
+import { GATEWAY_MACHINE_LIMITS, GATEWAY_REQUEST_TIMEOUT_MS, installGateway } from "./gateway.ts";
 import { createAciVerifier, ProviderGuard } from "./provider.ts";
 
 async function main(): Promise<void> {
@@ -44,7 +44,8 @@ async function main(): Promise<void> {
         ],
       },
       maxInFlightPerPayer: 20,
-      requestTimeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
+      // under the x402 payment's window: an honest buyer's call always ends in time to settle
+      requestTimeoutMs: GATEWAY_REQUEST_TIMEOUT_MS,
       // Long coding sessions: 12 MB AI bodies (the large calls wait in the front door's own pool).
       ...GATEWAY_MACHINE_LIMITS,
     },

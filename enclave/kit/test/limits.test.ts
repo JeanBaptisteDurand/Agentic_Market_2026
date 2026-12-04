@@ -242,9 +242,11 @@ describe("the post-settlement hook", () => {
     expect((await verifyReceipt(event.receipt, { expectedSigner: t.machine.keys.address })).ok).toBe(true);
     expect(t.facilitator.settled).toHaveLength(1);
 
-    // a replay of the paid request is refused: the hook does not fire again
-    expect((await post(t.machine, first.sealed.message, { "payment-signature": first.header })).status).toBe(400);
+    // a replay of the paid request gets the kept answer again (remains 3), never a second charge: the hook does not fire again
+    const replay = await post(t.machine, first.sealed.message, { "payment-signature": first.header });
+    expect((await first.sealed.openResponse(new Uint8Array(await replay.arrayBuffer()))).receipt).toEqual(inner.receipt);
     expect(events).toHaveLength(1);
+    expect(t.facilitator.settled).toHaveLength(1);
 
     await paidCall(t.machine, { n: 2 });
     expect(events.map((e) => e.body)).toEqual([{ n: 1 }, { n: 2 }]);

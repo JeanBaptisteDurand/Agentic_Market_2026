@@ -61,11 +61,11 @@ that goal's fixes (all fixed, see [Review of the fixes](#review-of-the-fixes)).
 | 2. Stored injection on the site | 17 | 15 | 1 medium (S1), 1 low (S2) | 0 | 1 low (look-alike `USD`, `U5DC`) |
 | 3. Prompt injection into the coding assistant | 17 | 12 | 1 medium (P1), 4 low (P2 to P5) | 0 | 1 low (tool names with other separators) |
 | 4. Exfiltration through a sealed skill's side doors | 15 | 10 | 1 medium (R4-1), 1 low (R4-2) | 3 low (timing, size, numbers to the gateway) | |
-| 5. Getting paid without delivering | 18 | 13 | 1 medium (U1), 4 low (U2, U3, R1, F1) | 0 | 1 low (U1's limit could lock out our own buyers) |
+| 5. Getting paid without delivering | 18 | 13 | 1 medium (U1), 4 low (U2, U3, R1, F1); and on 4/12 the six items left open (HP1 to HP6) | 0 | 1 low (U1's limit could lock out our own buyers) |
 | 6. The fleet host and the vault | 19 | 13 | 3 medium (P1, P2, P5), 2 low (P3, P4); then H1 medium (the floor), H2 and H3 low | 0 (H1 closed the medium) | 1 low (junk launches filled P5's window) |
 | 7. The verifier and the allowlists | 18 | 14 | 1 medium (V1), 3 low (V2 to V4) | 0 | |
 | 8. The supply chain and the install paths | 16 | 12 | 1 critical (S8-1), 1 high (S8-2), 1 medium (S8-3), 1 low (S8-4) | 0 | |
-| **Total** | **136** | **102** | **30** (1 critical, 1 high, 9 medium, 19 low), then 3 closed after the report (H1 to H3) | **3** (was 4) | **4 low, fixed** |
+| **Total** | **136** | **102** | **30** (1 critical, 1 high, 9 medium, 19 low), then 9 closed after the report (H1 to H3, HP1 to HP6) | **3** (was 4) | **4 low, fixed** |
 
 ## What held and what remains, per goal
 
@@ -75,7 +75,7 @@ that goal's fixes (all fixed, see [Review of the fixes](#review-of-the-fixes)).
 | 2. Stored injection on the site | 1 medium (S1), 1 low (S2) | script and HTML (React text only), `javascript:`/`data:` links, shell syntax in copied commands, Unicode in names and ids, forged topic messages | no CSP header on the site; ASCII typosquatting of skill ids |
 | 3. Prompt injection into the coding assistant | 1 medium (P1), 4 low (P2 to P5) | every fleet spend's dialog, the dialog's mandatory field, strict tool inputs, filtered reasons and summaries, neutral skill names, outputs as files, forged journals | the assistant's own shell can read the 0600 wallets; a word list cannot stop every sentence; `fleet_stop` stays one call; the MCP trusts the indexer's display strings |
 | 4. Exfiltration through a sealed skill's side doors | 1 medium (R4-1), 1 low (R4-2) | undeclared output files, the worker's stdout, stderr and errors, logs, ledger lines, the gateway's logs, text in the AI plan request, state carried from one call to the next | the run's duration is public (about 4 bits per paid call); the answer's size is seen by the operator; numbers of the analysis can carry the file to the admitted gateway |
-| 5. Getting paid without delivering, or making the platform pay | 1 medium (U1), 4 low (U2, U3, R1, F1) | x402 replay of one payload, `payTo` and amount checks before signing (I16, I11), receipts only after settlement, credit packs bound to their payer, units held per call, the provider budget under concurrent calls, the demo runner's caps, the adaptive price, the split's sums | a few sybil payers can still spend the day's provider budget (bounded now per payer); credit packs bought with the faucet's own USDC; settlement trusted to the facilitator; an answer lost during its settlement is paid; faucet money moved on once counts as external |
+| 5. Getting paid without delivering, or making the platform pay | 1 medium (U1), 4 low (U2, U3, R1, F1); 4/12: HP1 to HP6 (long skill calls prepaid, honest buyers never counted, billed errors counted, a lost answer served again, settlements audited on the mirror node, faucet money followed) | x402 replay of one payload, `payTo` and amount checks before signing (I16, I11), receipts only after settlement, credit packs bound to their payer, units held per call, the provider budget under concurrent calls, the demo runner's caps, the adaptive price, the split's sums | a few sybil payers can still spend the day's provider budget (bounded per payer); credit packs bought with the faucet's own USDC; an honest payer facing a failing provider is paused 5 minutes after ten billed errors; a gateway credit pack bought in the clear and lost on the way is not served again; the bridge does not retry yet |
 | 6. The fleet host and the vault from the network | 3 medium (P1, P2, P5), 2 low (P3, P4); after the report H1 (the vault's price floor), H2 (a quote at every turn), H3 (launches signed by the vault's owner) | the AI's size (clamped, never raised), venue and route (the vault's exact routes), the caps and the 24 h window, the top-up sub-cap, the soft limit's approval, pause and kill under a race, the guardian's pause-only key, the orders topic, birth certificates for another vault, sealed replays | a hacked host can still sell at half the pool's rate (the floor), within the caps; a pool moved at the launch sets a floor too low or too high; new owners' launches can be kept `busy` by forged ones (the allowlist closes it for the demo); an owner with several accounts holds more slots |
 | 7. The verifier and the allowlists | 1 medium (V1), 3 low (V2 to V4) | the image built from source and its fingerprints on chain (I13), the Dockerfile regenerated from its parse, the reuse of an image only from our repository, the role and skill binding of an approved image, YAML merge keys, tags, directives, documents, aliases, `extends`, `include`, `profiles`, extensions, `env_file`, the OS allowlist, a quote used once, a debug TD, the compose hash measured in RTMR3 | the verifier trusts its machine template; the admission script's checks are advice (anyone can send `admit`), the platform's allowlist is the gate; the app-compose's own keys are not allowlisted; the event log's other digests are not recomputed |
 | 8. The supply chain and the install paths | 1 critical (S8-1, the rehearsal's C1), 1 high (S8-2), 1 medium (S8-3), 1 low (S8-4) | exact dependency versions and a frozen lockfile everywhere, no install script run by pnpm, Soldeer checksums, every image a machine runs by digest (compose builders, I14 check, skill manifests, the verifier's base list), `skill_add` installing only the hash on chain, placeholders on `.invalid`, `payTo` checked against our registry and not the ERC-8004 one | the npm name `sealcell` is still not reserved; the marketplace follows `main`; CI fetches gitleaks without a checksum and uses actions by tag; tools installed outside our lockfile (Phala CLI, hedera-local) float their own dependencies; `packageManager` has no hash; the new base digest is not built yet |
@@ -601,6 +601,82 @@ package that builds on the kit stays green (gateway, data seller, skill base, fl
 CLI, ops). Docs: `docs/contracts/enclave-api.md` (the two refusals and the replay key),
 `services/faucet/README.md` (`FAUCET_PER_NETWORK`).
 
+### Closed on 4/12 (lane `hardpay`): the items this section left open
+
+Each with a test that fails without its fix (journal `docs/ai/journal/2026-12-04-hardpay.md`).
+
+**HP1 (was remains 6, and polish5's request 1): the payment window of a long skill call.** One x402
+transfer is valid ≈ 112 to 117 s from its signature and the kit stops the work 15 s before its end,
+so a call paid per call had ≈ 97 s of work; video-cut's worst case is 232 s. **Fix:** every skill
+gate sells a **one-call prepaid credit** (`POST /v1/credits`, x402 at the registered price, settled at
+once because it does no work; `enclave/skill-base/src/credit.ts`), bound to its payer (the payer's
+EIP-191 proof over the body, as the gateway's packs), held while its call runs, given back on a
+refused or failed call, consumed by a charged answer only. The receipt's `payment` and the revenue
+line's `txId` are the purchase's settlement, the split runs once per purchase (the kit's `settled`
+hook now fires for credits, `via: "credit"`): I12's sums are those of one x402 call. `skill_run`
+buys one before the upload, keeps an unspent one for the next run, and pays per call a machine that
+sells none. Tests: `enclave/skill-base/test/hardpay.test.ts` (a 1.5 s run on a payment whose window
+left 0.5 s: `504` per call, `200` with the credit), `packages/cli/test/skillCredit.test.ts` (end to
+end against a real skill machine), `packages/cli/test/timeoutChain.test.ts` (no skill over the window
+is left to be paid per call; before: `["video-cut"]`).
+
+**HP2 (was remains 6, and the conflict of RV2 with polish5's plan budget): no honest buyer is counted
+as leaving work unpaid.** The gateway's request limit is now **90 s** (`GATEWAY_REQUEST_TIMEOUT_MS` =
+the kit's `X402_PAID_CALL_LIMIT_MS`: the shortest payment window, 112 s, less the settlement margin
+and 7 s for the paid upload), so an honest x402 buyer always ends in time to settle. And a plan
+purchase already signed and sent is **no longer aborted** by the gate's 30 s plan budget or the
+skill's own limit: it finishes in the background (bounded by `PAID_CALL_TIMEOUT_MS`) and settles; the
+gate stops waiting, renders with the fallback plan, counts the price as a cost of the call (the split
+on the safe side), and writes the plan's cost line when it lands (`PlanPurchaseError.settling`). Test:
+`enclave/skill-base/test/hardpay.test.ts` "the exact sequence" (signed, sent, budget over while the
+provider answers; before: the gateway saw its caller gone, settled nothing and counted the skill
+machine as unpaid) and the same in a video-cut run; the limit: `enclave/gateway/test/hardpay.test.ts`.
+
+**HP3 (was remains 2): a billed error counts.** An answer of 400 or more whose work the machine was
+billed for (`InnerResult.billed`, set by the gateway from `callUpstream`: a provider `5xx`, an
+unreadable answer, a time-out after sending) is still not charged, but counts against its payer:
+each charged call of the payer takes one off; at `billedErrorsPerPayerDaily` (10), inner `429` before
+any work for 5 minutes (`billedErrorCoolDownMs`), then one call again (review of 4/12: until 00:00 UTC
+before, which locked our own machines out for the day after a short provider outage). A refusal the
+provider does not bill (`429`, `402`, `4xx`, never sent) does not count. Tests:
+`enclave/kit/test/hardpay.test.ts` (an outage then recovery, one try per cool-down, a charged call
+takes one off), `enclave/gateway/test/hardpay.test.ts` (before: every one forwarded, forever).
+
+**HP4 (was remains 3): an answer lost during its settlement.** The kit keeps every **charged** sealed
+answer 5 minutes (64 MiB in all, oldest first), keyed by the sha256 of the **whole** sealed request,
+and serves it again, byte for byte with its `PAYMENT-RESPONSE`, to exactly those bytes, whatever
+payment the retry carries: nothing run, settled or consumed again. One retry during the first call
+waits for it without holding a slot (a further copy gets `409` at once: copies cannot hold the
+machine's slots), and is the caller: a first connection dropped mid-work still settles, the retry
+gets the answer, no hang-up counted. Other bytes never get it (the same request sealed again is a new
+call; bytes with the same `enc` but another ciphertext do not open); only the sender can open it.
+Uncharged answers are not kept. `skill_run` sends the same bytes once more after a network error
+before the answer and after a body that broke off during its download. Tests:
+`enclave/kit/test/hardpay.test.ts` (8), `enclave/gateway/test/hardpay.test.ts`,
+`packages/cli/test/skillCredit.test.ts` (a dropped answer and a broken download fetched again,
+charged once).
+
+**HP5 (was remains 4): the settlement is no longer trusted blindly.** **The indexer** (it is what
+counts revenue; the machines' HCS lines cannot be taken back) reads each revenue line's `txId` on the
+mirror node (`services/api/src/settlementAudit.ts`) and counts the line only when that transaction
+succeeded, credited the machine's own account with Circle USDC and debited the line's payer; the lines
+of one ledger naming one transaction (a pack and its calls) count in their order while they stay
+within what it moved, so a fake line naming a stranger's pack is refused and never flips the honest
+lines before it. Rows say `settlement`: `verified`, `pending` (not read yet, or not shown yet while no
+look-up after 180 s has missed it) or `refused` (never counted, flagged, listed in `/api/health`).
+Look-ups: new transactions first, 8 at once, 3 misses after the grace then never asked again (a
+restart or a backlog leaves revenue pending; missing settlements cannot starve new ones). Tests:
+`services/api/test/hardpay.test.ts` (another account credited, a failed transfer, less than claimed,
+another token, never shown, a pack over-claimed, a fake line naming a stranger's pack; before: all
+counted) and `services/api/test/settlementAudit.test.ts` (restart, backlog, misses, starvation).
+
+**HP6 (was remains 5): faucet money moved on.** The indexer follows each grant's USDC to the accounts
+it was sent to, hop after hop (3 hops, 500 accounts, each read once a minute;
+`services/api/src/faucetFollow.ts`), and marks their payments funded by us up to what reached them;
+transfers to our accounts and machines are not followed. Test: `services/api/test/hardpay.test.ts`
+(a served address's second account paying video-cut: before `external`, now `funded-by-us`; two
+hops; never past the grant; an outsider's own money stays external).
+
 ### What remains (honest)
 
 1. **Sybil payers can still spend the day's provider budget, bounded per payer.** A payer may leave
@@ -612,34 +688,35 @@ CLI, ops). Docs: `docs/contracts/enclave-api.md` (the two refusals and the repla
    billed even when its caller has gone (as model providers bill an interrupted request: nothing new
    is paid, the pack is prepaid), keeping the release for x402; that is a product decision (the
    "never pays for an answer it cannot get" promise of `enclave-api.md`), so it is left to the team.
-2. **A billed error is not charged and not counted.** A call that times out (504) or gets a provider
-   5xx counts its estimate against the budget and charges nothing (`sizePrice.test.ts:271`). If a
-   request shape could trigger that on purpose, it would be free work again. Not proven offline (it
-   depends on RedPill). Exact fix: count a billed error answer as unpaid work too (`serve()` knows
-   `result.billed`; return it to the kit with the inner result).
-3. **An answer lost during its settlement is paid.** The kit checks that the caller is still there
-   before settling, but a settlement takes a few seconds (the facilitator submits to Hedera); a
-   client that drops then has paid without the answer (its wallet counts it as spent, nothing is
-   hidden). The same holds for paid routes in the clear (a credit pack bought, its token never
-   received). Exact fix: keep each sealed answer a few minutes, keyed by the sealed request's hash,
-   and serve it again (no new charge, only the sender can open it) when the same sealed bytes come
-   back; the bridge retries once with the same bytes after a network error.
-4. **The settlement is trusted to the facilitator.** The kit does not read the settlement
-   transaction on the mirror node: a dishonest facilitator could report a settlement that never
-   happened, and the machine would serve and write a revenue line for it. Exact fix: an audit that
-   reads each settlement on the mirror node within a minute and flags (and stops counting as
-   revenue) a transaction that did not credit the machine's account with the price.
-5. **Faucet money moved on once counts as external revenue.** The indexer marks as "funded by us"
-   the payments of an address the faucet served, up to what it got (I12), but not of an address it
-   then sent the USDC to. Exact fix: follow each grant's USDC on the mirror node to the accounts it
-   was sent to, and mark their payments funded by us up to that amount.
-6. **An honest buyer can still be counted in two edge cases.** A provider answer that arrives between
-   about 112 s and 120 s finds the x402 payment expired (valid 120 s from signing, backdated 3 to 8 s),
-   so the settlement is refused and counts against the buyer (U3's rule). And a skill run that reaches
-   the skill's own `requestTimeoutMs` while its plan is being bought aborts that purchase. Both need a
-   provider close to its time limit five times in a day. Exact fix: set the gateway's
-   `requestTimeoutMs` under the payment's validity (for example 100 s), and buy the plan first in a
-   skill run.
+2. **An honest payer facing a failing provider is paused 5 minutes after ten billed errors** (HP3,
+   net of its charged calls). A provider that times out or answers `5xx` ten times in a row to one
+   payer (a long coding session whose generations pass 90 s, or our own skill machine buying plans
+   during an outage) pauses that payer 5 minutes, then one try at a time (the skill renders with its
+   fallback plan meanwhile). A payer shaping its requests to fail gets one free billed error per 5
+   minutes at most. The alternative, taking a credit pack's units for a billed error, is the
+   product decision of item 1.
+3. **A paid answer in the clear is not kept.** HP4 keeps sealed answers only: a gateway credit pack
+   (`POST /v1/credits`) or a skill credit bought, whose token is lost on the way, is not served again
+   (the payer's wallet counts it as spent, the transfer is on HashScan). A skill credit lost that way
+   is at most one call's price; a gateway pack ten units.
+4. **The bridge does not retry a lost answer yet.** HP4's machine side serves it again; `skill_run`
+   retries once; the bridge (another lane) does not, so a coding session whose answer is lost during
+   its settlement still pays for it. Exact fix: on a network error after the body was sent, send the
+   same sealed bytes once more (`packages/cli/src/bridge/gateway.ts`).
+5. **The settlement audit trusts the mirror node** (a public read; anyone can redo it), and counts a
+   line `pending` until it is read: the site's revenue lags a refresh or two behind the machines
+   (longer after a restart with a large backlog, 100 look-ups a refresh). A lying facilitator may
+   still name a real transaction of the same payer to the same machine with units left (a pack that
+   payer bought): the line is counted, but the revenue counted from one transaction never exceeds
+   what it moved from that payer to the machine, so no money is invented; the line written for the
+   pack's last real call is then refused instead.
+8. **A retry of the same bytes keeps a dropped call alive.** Whoever sends the very bytes of a call
+   in flight (only its sender, or someone who copied them off the wire) makes the machine settle
+   that call even if the first connection dropped; the sender gets the kept answer on its own
+   retry. TLS to the machine keeps the bytes private.
+6. **A plan purchase finished in the background holds the gateway's x402 slot of the skill machine**
+   (one payment at a time per payer, U2) until it settles: a second run's plan purchase in that time
+   gets an inner `429` (not charged) and renders with the fallback plan.
 7. **The demo runner's hourly runs can be used up** by 6 visitors from 6 networks (a judge then
    waits for the next hour); that is the cap working (2 USDC must last the demo). Counting its
    visitors by network (`networkKeyOf`, as the faucet now does) would make it harder, not impossible.

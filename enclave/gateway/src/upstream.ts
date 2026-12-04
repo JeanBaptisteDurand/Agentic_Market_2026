@@ -7,7 +7,7 @@
  * - Limits: 8 192 output tokens at most (`max_tokens` and `max_completion_tokens` are capped, and
  *   set when absent), one completion per request (`n`, `best_of` and the log-probability fields
  *   are removed: each would multiply what one call costs); the request is 12 MB at most (the sealed
- *   envelope, `GATEWAY_MACHINE_LIMITS`); 120 s at most (the signal).
+ *   envelope, `GATEWAY_MACHINE_LIMITS`); 90 s at most (the signal, `GATEWAY_REQUEST_TIMEOUT_MS`).
  * - RedPill's budget exhausted (`402 insufficient_quota`) becomes a clear 503, never a silent
  *   switch to another provider.
  * - Every failure says whether the provider **may have billed** the call (`billed`): a request that
@@ -112,7 +112,7 @@ export async function callUpstream(input: {
       signal: input.signal,
     });
   } catch (error) {
-    // Aborted (120 s): the request was sent and the provider may be serving it. A connection that
+    // Aborted (the request limit): the request was sent and the provider may be serving it. A connection that
     // never opened (refused, no route, no name, the pinned key not matching) sent nothing.
     if (input.signal.aborted) return { ok: false, status: 504, message: "the model took too long", billed: true };
     return { ok: false, status: 502, message: "the model provider could not be reached on the verified channel", billed: !neverSent(error) };

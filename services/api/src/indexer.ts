@@ -16,6 +16,7 @@ import {
   AgentDetailSchema,
   FleetAgentSchema,
   JournalMessageSchema,
+  LedgerLineMessageSchema,
   OrderMessageSchema,
   TemplateSchema,
   isEntityId,
@@ -72,6 +73,8 @@ import { buildFleet, dataSellerTemplate, isVerifiedFleetHost, sentinelOwner, vau
 import { buildFaucetGrants, buildLedgers, classificationSummary, keepsLedger, type LedgerBuild } from "./views/ledger.ts";
 import { approvedSkillImages, buildMachines } from "./views/machines.ts";
 import { buildSkills, type SkillsBuild } from "./views/skills.ts";
+import { SettlementAudit } from "./settlementAudit.ts";
+import { FOLLOW_MAX_HOPS, FOLLOW_POLL_SECONDS, FOLLOW_POLLS_PER_REFRESH, followFaucetMoney } from "./faucetFollow.ts";
 
 export type Snapshot = {
   updatedAt: string;
@@ -149,6 +152,10 @@ export class Indexer implements IndexerView {
   private readonly notOrders = new Set<string>();
   private readonly certificates = new Map<string, boolean>();
   private readonly faucetStreams = new Map<string, OutgoingTransfers>();
+  /** The settlement audit of the revenue lines (red team goal 5, remains 4). */
+  private settlements: SettlementAudit | null = null;
+  /** The accounts the faucet's USDC reached, their outgoing USDC read incrementally (remains 5). */
+  private readonly grantFollow = new Map<string, { stream: OutgoingTransfers; from: string | null; polledAt: number }>();
   private readonly tokenCache = new Map<string, TokenInfo>();
   private identityRegistryId: Cached<string | null> | null = null;
   /** The refresh cycle at which each vault's logs were last read. */
@@ -303,6 +310,8 @@ export class Indexer implements IndexerView {
     // 4. The faucet's grants (its public USDC transfers) and the revenue classes (I12).
     const usdcTokenId = d.external.usdc.tokenId;
     const grants = new Map<string, { granted: bigint; first: string | null }>();
+    /** When each address first got the faucet's USDC (its moves are followed from then). */
+    const grantedAt = new Map<string, string>();
     for (const faucet of this.accounts.faucet) {
       const stream = this.faucetStreams.get(faucet) ?? new OutgoingTransfers(faucet, usdcTokenId);
       this.faucetStreams.set(faucet, stream);
@@ -311,6 +320,8 @@ export class Indexer implements IndexerView {
       for (const t of stream.transfers) {
         const g = grants.get(t.to) ?? { granted: 0n, first: null };
         grants.set(t.to, { granted: g.granted + t.amount, first: g.first ?? t.transactionId });
+        const at = grantedAt.get(t.to);
+        if (at === undefined || t.consensusTimestamp < at) grantedAt.set(t.to, t.consensusTimestamp);
       }
     }
     // The faucet's own served list (sent or pending): the grants the mirror node does not show (yet).
@@ -337,10 +348,20 @@ export class Indexer implements IndexerView {
       const mapped = sentinelOwner(sentinel);
       if (mapped && !agentOwners.has(mapped.account)) agentOwners.set(mapped.account, mapped.owner);
     }
+    // The faucet's USDC moved on to other accounts counts as funded by us there too (remains 5).
+    const demoRunners = new Set(this.accounts.demoRunner);
+    const faucetFunded = new Map([...grants].map(([k, v]) => [k, v.granted]));
+    const moved = await this.followGrants(
+      new Map([...grants].map(([k, v]) => [k, { amount: v.granted, from: grantedAt.get(k) ?? null }])),
+      (account) => ours.has(account) || demoRunners.has(account),
+      usdcTokenId,
+      now,
+    );
+    for (const [account, amount] of moved) faucetFunded.set(account, (faucetFunded.get(account) ?? 0n) + amount);
     const rules: PayerRules = {
       ours,
-      demoRunner: new Set(this.accounts.demoRunner),
-      faucetGrants: new Map([...grants].map(([k, v]) => [k, v.granted])),
+      demoRunner: demoRunners,
+      faucetGrants: faucetFunded,
       agentOwners,
     };
     const missing = missingForClassification(this.accounts);
@@ -352,7 +373,21 @@ export class Indexer implements IndexerView {
         if (!m.ledgerTopic || !keepsLedger(m.role)) return [];
         return [{ machine: m, ledgerTopic: m.ledgerTopic, messages: this.topicStreams.get(m.ledgerTopic)?.messages ?? [] }];
       });
-      const build = buildLedgers(sealed, rules, missing.length === 0);
+      // The settlement audit: each revenue line counts only once the mirror node shows its
+      // transaction moving the price from its payer to the machine (a facilitator is not trusted blindly).
+      this.settlements ??= new SettlementAudit({ tokenId: usdcTokenId });
+      const audit = this.settlements;
+      const toAudit = sealed.flatMap((s) =>
+        s.messages.flatMap((m) => {
+          if (m.payerAccountId !== s.machine.account) return [];
+          const p = LedgerLineMessageSchema.safeParse(m.json);
+          return p.success && p.data.line.kind === "revenue" ? [{ txId: p.data.line.txId, at: p.data.line.at }] : [];
+        }),
+      );
+      await audit.refresh(this.mirror, toAudit, now);
+      const build = buildLedgers(sealed, rules, missing.length === 0, (input) => audit.verdicts({ ...input, now }));
+      const refused = build.rows.filter((r) => r.settlement?.status === "refused").length;
+      if (refused > 0) issues.push(`settlement audit: ${refused} revenue line${refused === 1 ? "" : "s"} not counted (the mirror node does not show the machine credited with the price)`);
       build.rows = keepValid(build.rows, LedgerRowSchema, issues, "ledger line");
       build.agents = keepValid(build.agents, LedgerAgentSchema, issues, "ledger");
       const classification = ClassificationSchema.parse(
@@ -966,6 +1001,43 @@ export class Indexer implements IndexerView {
   }
 
   /** Runs one entity's read: a transient failure stops the refresh, anything else is an issue. */
+  /**
+   * Follows the faucet's grants to the accounts their USDC was sent to (src/faucetFollow.ts): each
+   * followed account's outgoing USDC is read at most once a minute, a bounded number per refresh;
+   * returns what tainted accounts moved to each account. A mirror node error leaves an account to
+   * the next refresh.
+   */
+  private async followGrants(grants: Map<string, { amount: bigint; from: string | null }>, excluded: (account: string) => boolean, tokenId: string, now: number): Promise<Map<string, bigint>> {
+    const transfersOf = (account: string) => this.grantFollow.get(account)?.stream.transfers;
+    let polls = 0;
+    let result = followFaucetMoney({ grants, transfersOf, excluded });
+    // a few rounds: an account found this refresh is read in the same one, while reads are left
+    for (let round = 0; round <= FOLLOW_MAX_HOPS && polls < FOLLOW_POLLS_PER_REFRESH; round++) {
+      let read = 0;
+      for (const f of result.follow) {
+        if (polls >= FOLLOW_POLLS_PER_REFRESH) break;
+        if (excluded(f.account) || !isEntityId(f.account)) continue;
+        let entry = this.grantFollow.get(f.account);
+        if (entry === undefined) {
+          entry = { stream: new OutgoingTransfers(f.account, tokenId), from: f.from, polledAt: Number.NEGATIVE_INFINITY };
+          this.grantFollow.set(f.account, entry);
+        }
+        if (now - entry.polledAt < FOLLOW_POLL_SECONDS) continue;
+        polls++;
+        read++;
+        try {
+          await entry.stream.poll(this.mirror, entry.from, 2);
+          entry.polledAt = now;
+        } catch {
+          // read again next refresh
+        }
+      }
+      result = followFaucetMoney({ grants, transfersOf, excluded });
+      if (read === 0) break;
+    }
+    return result.moved;
+  }
+
   private async soft<T>(issues: string[], label: string, fn: () => Promise<T>): Promise<T | null> {
     try {
       return await fn();

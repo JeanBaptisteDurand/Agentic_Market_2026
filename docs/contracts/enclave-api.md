@@ -146,17 +146,50 @@ kit bounds it per payer (red team U1 to U3, [`../security-review.md`](../securit
 - **replays**: an x402 payment is known by the Hedera transaction id of its signed transfer, not by
   its JSON: the same transfer re-wrapped (another field next to `transaction`, its base64 written
   otherwise) is refused as already used, before any work (red team R1).
+- **billed errors** (since 4/12, red team goal 5, remains 2): an answer of 400 or more whose work
+  the machine was still billed for (`InnerResult.billed`: the gateway's provider answered a `5xx`
+  or an unreadable answer, or the call timed out after its request was sent) is not charged, but
+  counts against its payer, and each charged call of that payer takes one off (`BilledErrors`):
+  at `billedErrorsPerPayerDaily` (10 by default), the payer's calls get an inner `429` before any
+  work for `billedErrorCoolDownMs` (5 minutes, `Retry-After` says how long), then one call is
+  allowed again (one more billed error pauses it again). A refusal the provider does not bill
+  (`429`, `402`, another `4xx`, a request that never left) does not count. So a request shaped to
+  fail after the provider's work is not free work (one free error per cool-down at most), and an
+  honest payer whose provider failed for a while, our own machines included, is served again a
+  few minutes after it recovers (since the review of 4/12; before: until 00:00 UTC).
 
-After a settled x402 payment (and the receipt and its revenue line), the kit calls the route's
-`settled(request, { payer, amount, transaction, receipt })` hook once, if the route has one (a
-skill's split); the hook never changes the answer. A call whose work answered under 400 but that
+**A charged answer lost on the way** (since 4/12, red team goal 5, remains 3): the machine keeps
+each sealed answer it charged (it has a receipt) a few minutes (`AnswerCache`: 5 minutes, 64 MiB in
+all, oldest first; an answer larger than that is not kept), keyed by the sha256 of **the whole
+sealed request**. When exactly those bytes come back (the client lost the answer while the payment
+settled, and retries once with the bytes it sent), the machine answers the same sealed bytes and the
+same outer headers (`PAYMENT-RESPONSE` included), and **nothing is run, settled or consumed again**,
+whatever payment the retry carries. Other bytes never get it (the same request sealed again is a
+new call), and only the sender can open it. **One** retry that arrives while the first call is
+still being served waits for it, without holding a `maxConcurrentSealed` slot, then gets its answer
+if it was charged; a further copy meanwhile gets an outer `409` at once (`Retry-After: 5`), so copies
+of one call's bytes cannot hold the machine's slots. A waiting retry is the caller: when the first
+connection dropped during the work (the client's network error), the call still settles, and the
+retry gets the answer, with no hang-up counted. If the first call ends with no sealed answer at all
+(its caller had gone before the retry came, a refusal in the clear), the retry is served as a new
+call. An answer that was not charged (an error, a free route) is not kept: its bytes get the `400`
+replay as before (the client seals a new request). `skill_run` sends the same bytes once more after
+a network error before the answer, and after a `200` whose body broke off during its download.
+
+After a charged call (a settled x402 payment, or a prepaid credit consumed; and the receipt and
+its revenue line), the kit calls the route's `settled(request, { payer, amount, transaction,
+receipt, via })` hook once, if the route has one (a skill's split); `via` is `x402` or `credit`
+(`transaction` is then the x402 settlement that bought the credit); the hook never changes the answer. A call whose work answered under 400 but that
 was not charged (the caller had gone, or the settlement failed) calls the route's
 `unsettled(request, "caller-gone" | "settlement-failed")` hook once instead, if it has one (a skill
 gives back its plan reserve); it never changes the answer either.
 
 - Outer errors (in the clear, JSON `{ "error": "…" }`), for the envelope only:
   - `400`: cannot open (sealed for another key, altered), malformed inner request, or **a replay**
-    (`"this sealed request was already served"`: a message answered once is never served again);
+    (`"this sealed request was already served"`: a message answered once is never served again;
+    a charged answer is given again to the very same bytes for a few minutes, above);
+  - `409`: the same sealed bytes are being served now and one copy already waits for that answer
+    (`"this sealed request is being served: retry shortly"`, `Retry-After: 5`);
   - `402`: payment required, the x402 v2 requirements in the `PAYMENT-REQUIRED` header and the
     body; the client pays with `PAYMENT-SIGNATURE` (or `X-PAYMENT`) **on the same outer request**
     and retries, with the same sealed bytes or new ones (a 402 does not count as served);
@@ -215,6 +248,37 @@ Facilitators in order (env `FACILITATOR_URLS`): Blocky402, `https://x402.org/fac
 `https://testnet.facilitator.launa.dev`; one that fails goes to the end. A settlement that fails
 answers 402 and neither the result nor a receipt. A payment settles once (Hedera refuses a
 duplicate transaction), so it cannot buy two packs.
+
+## Prepaid skill credit (a skill machine, since 4/12)
+
+One x402 transfer on Hedera is valid ≈ 112 to 117 s from its signature (`@x402/hedera` 2.33.0
+signs with the SDK's defaults), and the kit stops a call paid per call 15 s before its end: such a
+call has ≈ 97 s of work, less its second upload. video-cut's worst case is 232 s. So a skill
+machine also sells **one call, prepaid**, settled at once because its purchase does no work; the
+sealed call that spends it then has the skill's whole request limit (`enclave/skill-base/src/credit.ts`).
+
+- `POST /v1/credits` (in the clear, x402), body `{}` or `{ "skill": "<id>", "version": "<v>" }` (1 KB
+  at most; another skill: `400`, no `402`). The price is **the price registered on chain now, for
+  one call** (I11's per-call cap is unchanged). `200`:
+  `{ "token": "<base64url of canonical JSON>.<signature>", "requests": 1, "skill": "…", "version": "…", "payer": "0x…", "expiresAt": ISO-8601 }`.
+  The token's JSON: `{ v: 1, kind: "skill-credit", id, machine, payer, payerAccount, skill, version, price, purchaseTx, issuedAt, expiresAt }`,
+  signed EIP-191 by the machine key. Valid one day; a machine holds 10 000 unspent credits at most
+  (`503` before any payment beyond).
+- The sealed `/run` carries the inner headers `x-credit-token` and `x-credit-proof` (the payer's
+  EIP-191 signature over `<name> credit v1\n<credit id>\n<sha256 of JSON.stringify(body)>`, the
+  gateway's format). A token without the proof, with another key's proof, of another machine,
+  skill or version, unknown, expired or spent gets the x402 `402` with `X-Credit-Refused` (the
+  reason), before any work.
+- **One call per credit**: held while the call runs (a second call with it at the same time is
+  refused), consumed only by a charged answer (status under 400, caller still there), given back
+  otherwise: a failed run leaves it for the next run.
+- The same receipt, revenue line and split as an x402 call: the receipt's `payment` and the
+  revenue line's `txId` are the purchase's settlement (one purchase pays exactly one call), and the
+  gate's split runs once per purchase (`settled` hook, `via: "credit"`). I12's sums are unchanged.
+- `skill_run` buys one before the upload whenever the wallet can sign the proof, keeps an unspent
+  one (`<config>/skills/<id>/credits.json`, 0600) for the next run of the same version on the same
+  machine, and pays per call, as before, a machine that sells none (`404`). The demo runner pays
+  `trapped-demo` per call (its run takes about a second).
 
 ## The gateway (role `inference`)
 
@@ -307,8 +371,13 @@ spent: no pack is sold that could not be served). Answer, once the payment settl
 - 20 paid calls in flight per payer (`429` beyond), of which 4 at most over 1 MB (`429` with
   `Retry-After: 5`, not charged), and one x402 payment at a time (above: calls in parallel go on a
   credit pack); 12 calls over 1 MB held by the gateway at once, all payers
-  together (outer `503` with `Retry-After: 5` beyond, before the body is read); 120 s per call (`504`),
-  counted from the body's receipt (the payment's verification is inside it; every machine).
+  together (outer `503` with `Retry-After: 5` beyond, before the body is read); **90 s per call**
+  (`504`; `GATEWAY_REQUEST_TIMEOUT_MS` = the kit's `X402_PAID_CALL_LIMIT_MS`, since 4/12; the kit's
+  default is 120 s), counted from the body's receipt (the payment's verification is inside it;
+  every machine). 90 s is an x402 payment's shortest window (112 s from its signature) less the
+  settlement margin (15 s) and the paid request's upload (7 s): an honest buyer that sends its paid
+  request at once always ends in time to settle, and its payment never expires during its own call
+  (red team goal 5, remains 6). A time-out after the request was sent is a billed error (above).
   A call paid by one x402 transfer (not a credit) is stopped sooner, 15 s before that transfer
   stops being valid on Hedera (≈ 112 to 117 s after its signature): inner `504`, not charged; a
   payment already that close to its end gets an x402 `402` (requirements in the clear) before any work (every machine, the kit's

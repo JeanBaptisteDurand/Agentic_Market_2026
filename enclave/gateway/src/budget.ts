@@ -55,7 +55,7 @@ export type BudgetHold = {
 /** Why a hold was refused: the day is spent (until 00:00 UTC), or the calls in flight hold the rest for now. */
 export type BudgetRefusal = { ok: false; reason: string; retryAfterSeconds: number | null };
 
-/** Seconds a caller is told to wait when only the calls in flight fill the day (they settle within 120 s). */
+/** Seconds a caller is told to wait when only the calls in flight fill the day (they settle within the request limit, 90 s). */
 export const BUDGET_BUSY_RETRY_SECONDS = 10;
 
 const utcDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);

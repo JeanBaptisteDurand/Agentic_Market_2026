@@ -87,6 +87,30 @@ last snapshot (its `updatedAt` ages) and `/api/health` says `degraded`.
   missing, and no external figure is served anywhere: `external` is `null` (totals, per agent, per
   line), a line that would be external or mixed is `unclassified`, and no skill creator is called
   external.
+- **The faucet's money moved on (I12, since 4/12):** each grant's USDC is followed on the mirror
+  node to the accounts it was sent to (`src/faucetFollow.ts`): an account's tainted amount is its
+  grant plus what tainted accounts moved to it, and it moves on, transfer after transfer, at most
+  what it holds tainted; their payments to our agents are funded by us up to that amount. Transfers
+  to our accounts and machines are not followed (a payment to a machine is revenue); an account's
+  own payments do not lower what it can move on (the faucet's money may be counted twice as funded
+  by us, never once as external). Bounded: 3 hops, 500 accounts, each read at most once a minute
+  (40 reads a refresh), from its first tainted transfer. The public `faucetGrants` list keeps the
+  direct grants only.
+- **The settlement audit (since 4/12):** the machines write a revenue line when their facilitator
+  says a payment settled; the indexer counts it only once the mirror node shows its `txId`
+  succeeded, credited the machine's own account with Circle USDC and debited the line's payer
+  (its `counterparty`). The revenue lines of one ledger naming one transaction (a gateway pack and
+  its calls) are taken in their order on the topic: a line counts while it and the counted lines
+  before it stay within what the transaction credited the machine and debited that payer; past
+  that it is refused and takes nothing from the lines after it (`src/settlementAudit.ts`). Each
+  revenue row says `settlement`: `verified` (counted), `pending` (not read yet, or not shown yet
+  while no look-up after 180 s from the line has missed it: not counted yet) or `refused`
+  (failed, crediting another account, not paid by the line's payer, past what it moved, or missed
+  by a look-up after 180 s: never counted, its `payerClass` and `split` null, and `/api/health`
+  lists how many). A transaction seen is final; one not seen is asked again on the next refreshes
+  until 3 look-ups after the grace have missed it (then never again). 100 look-ups a refresh at
+  most, 8 at once, the transactions never asked first: a restart or a backlog leaves revenue
+  `pending`, and missing settlements cannot starve new ones.
 - **Store:** `SkillRegistry` (`SkillPublished`, `SkillStatusChanged`, `CreatorSet`: the skill
   page's `idReassigned`, the id given to another creator for its next versions), `ReceiptVotes`
   (`Voted`, also of the earlier deployments listed in `API_PREVIOUS_RECEIPT_VOTES`, each receipt

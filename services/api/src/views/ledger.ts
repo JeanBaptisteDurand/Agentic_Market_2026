@@ -11,6 +11,14 @@ import type { TopicMessage } from "../chain.ts";
 import { classifyRevenue, totals, type ClassifiedRevenue, type PayerRules } from "../classify.ts";
 import { HBAR_DECIMALS, USDC_DECIMALS, fmtAmount, fmtSignedAmount, unixToIso } from "../format.ts";
 import type { Classification, LedgerAgent, LedgerRow, Machine, PayerClass, RevenueResponse, ServiceState } from "../schemas.ts";
+import type { AuditedLine, SettlementVerdict } from "../settlementAudit.ts";
+
+/**
+ * The settlement audit's verdicts for the revenue lines of one machine that name one transaction,
+ * in their order on its topic, one per line (`services/api/src/settlementAudit.ts`): only
+ * `verified` lines count as revenue.
+ */
+export type SettlementCheck = (input: { account: string | null; txId: string | null; lines: readonly AuditedLine[] }) => SettlementVerdict[];
 
 export type SealedAgentInput = {
   machine: Machine;
@@ -58,7 +66,7 @@ const decimalsOf = (asset: LedgerLine["asset"]): number => (asset === "HBAR" ? H
  * looks external could be a team member's: no external figure is published (null), and such a
  * line's class is `unclassified`.
  */
-export function buildLedgers(sealed: readonly SealedAgentInput[], rules: PayerRules, complete: boolean): LedgerBuild {
+export function buildLedgers(sealed: readonly SealedAgentInput[], rules: PayerRules, complete: boolean, settlement?: SettlementCheck): LedgerBuild {
   const parsed: ParsedLine[] = [];
   const invalid = new Map<string, number>();
   for (const s of sealed) {
@@ -75,9 +83,36 @@ export function buildLedgers(sealed: readonly SealedAgentInput[], rules: PayerRu
     invalid.set(s.ledgerTopic, bad);
   }
 
+  // The settlement audit: the revenue lines of one ledger that name one transaction are checked
+  // together, in their order on the topic, against what that transaction credited the machine and
+  // debited each line's payer (one pack, many calls).
+  const accountOf = new Map(sealed.map((s) => [s.ledgerTopic, s.machine.account]));
+  const groups = new Map<string, ParsedLine[]>();
+  const groupKey = (p: ParsedLine) => `${p.ledgerTopic}|${p.line.txId ?? ""}`;
+  for (const p of parsed) {
+    if (p.line.kind !== "revenue") continue;
+    groups.set(groupKey(p), [...(groups.get(groupKey(p)) ?? []), p]);
+  }
+  const verdicts = new Map<string, SettlementVerdict>();
+  const lineKey = (p: ParsedLine) => `${p.ledgerTopic}/${p.sequence}`;
+  if (settlement !== undefined) {
+    for (const lines of groups.values()) {
+      lines.sort((a, b) => a.sequence - b.sequence);
+      const first = lines[0]!;
+      const got = settlement({
+        account: accountOf.get(first.ledgerTopic) ?? null,
+        txId: first.line.txId,
+        lines: lines.map((p) => ({ counterparty: p.line.counterparty, amount: BigInt(p.line.amount), at: p.line.at })),
+      });
+      lines.forEach((p, i) => verdicts.set(lineKey(p), got[i]!));
+    }
+  }
+  const verdictOf = (p: ParsedLine): SettlementVerdict | null => (p.line.kind === "revenue" ? (verdicts.get(lineKey(p)) ?? null) : null);
+
   const classified = classifyRevenue(
     parsed
-      .filter((p) => p.line.kind === "revenue" && p.line.counterparty !== null)
+      // only a line whose settlement the mirror node shows counts (when audited)
+      .filter((p) => p.line.kind === "revenue" && p.line.counterparty !== null && (verdictOf(p)?.status ?? "verified") === "verified")
       .map((p) => ({
         key: `${p.ledgerTopic}/${p.sequence}`,
         payer: p.line.counterparty!,
@@ -115,6 +150,7 @@ export function buildLedgers(sealed: readonly SealedAgentInput[], rules: PayerRu
       messageLink: hashscanTransactionUrl(p.consensusTimestamp),
       change: changeOf(line),
       kept: keptOf(line),
+      settlement: verdictOf(p),
     };
   });
   rows.sort((a, b) => b.at.localeCompare(a.at) || b.sequence - a.sequence);

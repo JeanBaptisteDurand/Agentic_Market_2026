@@ -238,7 +238,8 @@ describe("POST /sealed/v1 (properties)", () => {
             const s = batch[k]!;
             if (s.altered) expect(response.status).toBe(400);
             else if (response.status === 200) okBy.set(s.pick % count, (okBy.get(s.pick % count) ?? 0) + 1);
-            else expect(response.status).toBe(400);
+            // 409: a second copy sent while the first is served and another copy already waits for it
+            else expect([400, 409]).toContain(response.status);
           }
         }
         const sentReal = new Set(batches.flat().filter((s) => !s.altered).map((s) => s.pick % count));

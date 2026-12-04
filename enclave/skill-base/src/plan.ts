@@ -63,12 +63,20 @@ export class PlanPurchaseError extends Error {
    * gate counts it as a cost of the call (the split stays on the safe side) without a ledger line.
    */
   readonly unconfirmed: bigint;
-  constructor(code: PlanRefusalCode, message: string, nothingSigned: boolean, after: { purchase?: Purchase; unconfirmed?: bigint } = {}) {
+  /**
+   * The caller stopped waiting (its budget, `timed-out`) after the payment was signed and sent:
+   * the paid call goes on in the background (bounded by `PAID_CALL_TIMEOUT_MS`) so the gateway
+   * serves and settles it and never counts this machine as a payer that hung up. Resolves with its
+   * purchase once settled (the caller writes its cost line then), null when it was not charged.
+   */
+  readonly settling: Promise<Purchase | null> | null;
+  constructor(code: PlanRefusalCode, message: string, nothingSigned: boolean, after: { purchase?: Purchase; unconfirmed?: bigint; settling?: Promise<Purchase | null> } = {}) {
     super(message);
     this.code = code;
     this.nothingSigned = nothingSigned;
     this.purchase = after.purchase ?? null;
     this.unconfirmed = after.purchase ? 0n : (after.unconfirmed ?? 0n);
+    this.settling = after.settling ?? null;
   }
 }
 
@@ -291,12 +299,13 @@ export class PlanBuyer {
     const gateway = await this.#gateway(signal);
     const sealed = await sealInnerRequest(gateway.hpke, { path: "/v1/chat/completions", body });
     const url = `${this.#o.gatewayUrl.replace(/\/+$/, "")}${SEALED_PATH}`;
-    const post = (headers: Record<string, string>) =>
-      fetchWithTimeout(this.#fetch, url, { method: "POST", headers: { "content-type": "application/octet-stream", ...headers }, body: sealed.message as Uint8Array<ArrayBuffer> }, signal, PAID_CALL_TIMEOUT_MS);
+    // `until`: the caller's budget for the unpaid request; the paid one is never cut by it (below)
+    const post = (headers: Record<string, string>, until: AbortSignal | undefined) =>
+      fetchWithTimeout(this.#fetch, url, { method: "POST", headers: { "content-type": "application/octet-stream", ...headers }, body: sealed.message as Uint8Array<ArrayBuffer> }, until, PAID_CALL_TIMEOUT_MS);
 
     let first: Response;
     try {
-      first = await post({});
+      first = await post({}, signal);
     } catch {
       throw new PlanPurchaseError("gateway-unreachable", "the gateway did not answer", true);
     }
@@ -358,12 +367,41 @@ export class PlanBuyer {
     if (held === null) throw new PlanPurchaseError("payment-failed", "the payment was not checked", true);
     this.signed.push({ amount: held.amount, payTo: held.payTo });
 
+    // Once signed and sent, the paid call is not aborted by the caller's budget (the gate's plan
+    // budget, the skill's own request limit): the gateway would see its payer gone and count it
+    // as work left unpaid (red team U1), and five a day would lock this machine out of plans. It
+    // goes on in the background, bounded by `PAID_CALL_TIMEOUT_MS` (longer than the gateway's
+    // limit plus its settlement), and only the caller stops waiting.
+    const settling = this.#paidCall(() => post({ "payment-signature": payment }, undefined), held, gateway.address, sealed);
+    settling.catch(() => {});
+    try {
+      return await untilAborted(settling, signal);
+    } catch (error) {
+      if (error instanceof PlanPurchaseError || !signal?.aborted) throw error;
+      this.#o.log.info("plan.waiting.stopped", { amount: formatUsdc(held.amount) });
+      throw new PlanPurchaseError("timed-out", "the plan's time was over while the paid call was being answered: it finishes and settles in the background", false, {
+        unconfirmed: held.amount,
+        settling: settling.then(
+          (bought) => bought.purchase,
+          (late: unknown) => (late instanceof PlanPurchaseError ? late.purchase : null),
+        ),
+      });
+    }
+  }
+
+  /** The paid request, sent once, then its answer checked: its text and purchase, or a `PlanPurchaseError` that names what was paid. */
+  async #paidCall(
+    send: () => Promise<Response>,
+    held: { amount: bigint; payTo: string },
+    gatewayAddress: string,
+    sealed: Awaited<ReturnType<typeof sealInnerRequest>>,
+  ): Promise<{ text: string; purchase: Purchase }> {
     // from here on the machine signed: a failure either names its settlement (a purchase with its
     // line) or leaves the amount unconfirmed (a cost of the call, no line)
     const unconfirmed = (code: PlanRefusalCode, message: string) => new PlanPurchaseError(code, message, false, { unconfirmed: held.amount });
     let paid: Response;
     try {
-      paid = await post({ "payment-signature": payment });
+      paid = await send();
     } catch {
       throw unconfirmed("payment-failed", "the paid call failed after signing");
     }
@@ -383,7 +421,7 @@ export class PlanBuyer {
     } catch {
       throw failed("bad-answer", "the gateway's answer cannot be opened");
     }
-    const receipt = await this.#checkReceipt(inner.receipt, gateway.address, sealed.plaintext, inner.body);
+    const receipt = await this.#checkReceipt(inner.receipt, gatewayAddress, sealed.plaintext, inner.body);
     if (txId === null) {
       // an inner error is never charged (enclave-api.md): nothing was paid
       if (inner.status >= 400) {
