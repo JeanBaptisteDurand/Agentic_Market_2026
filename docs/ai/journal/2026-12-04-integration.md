@@ -121,8 +121,9 @@ in tests), `@x402/fetch` / `@x402/hedera` 2.33.0 through `@am/cli`, `viem` 2.58.
 2. **Top-up:** when the agent has less than 0.015, it asks 0.36 (24 decisions), cut by the host to
    the least of the top-up cap left, the token's per-operation maximum and its window; nothing is
    sent below the missing amount. About one `topUp` a day per agent (spec S6: "1 `topUp` par jour").
-3. **Per-agent caps in the decider:** 0.015 per call, 0.40 per UTC day, in memory (`AI_MAX_PRICE`,
-   `AI_DAILY_CAP` in the compose). The vault's top-up cap stays the real bound.
+3. **Per-agent caps in the decider:** 0.015 per call (`AI_MAX_PRICE`), and per UTC day the agent's
+   own vault top-up cap (`topUpDailyCap` of its rules, what the owner confirmed), in memory.
+   `AI_DAILY_CAP` is now only an optional host-wide ceiling (unset by default). Changed in review.
 4. **The gateway is checked every turn** (attestation GET, chain reads, model attestation): no
    cache, since turns are hourly.
 5. **A paid decision refused afterwards** (bad receipt, unreadable answer) is still written as a
@@ -181,8 +182,9 @@ in tests), `@x402/fetch` / `@x402/hedera` 2.33.0 through `@am/cli`, `viem` 2.58.
 - **Lane B (site, API):** a `usdc-cost` line may have `receiptHash: null` (paid, refused); the fleet
   host's `/attestation` is now the kit's document (role `fleet-host`, `erc8004.agentId`,
   `ledgerTopic`).
-- **Lane C (fleet):** the launch request's `aiModel` is shown only: the host's single decider uses
-  `AI_MODEL` of its compose.
+- **Lane C (fleet):** the launch request's `aiModel` must be the host's `AI_MODEL` (the host refuses
+  another model at launch, 400 `bad-request`); `aiModel: null` means no AI at all (no top-up, no
+  purchase).
 - **Lane D (CLI):** nothing more; the bridge's and the MCP's payer handles both sign credit proofs.
 
 ## Blockers
@@ -190,3 +192,52 @@ in tests), `@x402/fetch` / `@x402/hedera` 2.33.0 through `@am/cli`, `viem` 2.58.
 None for the code. Live checks left for the first testnet run (runbook): the agent's x402 transfer
 accepted by Blocky402 with the facilitator as fee payer; `balanceOf` on Circle USDC's ERC-20 facade
 for an alias account; a hollow agent account receiving Circle USDC from `topUp` (auto-association).
+
+## Review (4/12, fix pass)
+
+Main merged (`74d8e10`, no conflict, lockfile unchanged). Root `pnpm typecheck` green (17 packages);
+root `pnpm test` green: claude-plugin 50, sdk 301 (+6 skipped), attacker 82, api 92, kit 45,
+faucet 11, cli 150, verifier 57, video-cut 106, well-known 6, deploy 30, gateway 20, web 32,
+trapped-demo 130, demo-runner 20, fleet-host 114, skill-base 72 (+4 skipped).
+
+Applied (each with a test; the new tests of findings 5, 6 and 7 were run against the old code and fail there):
+1. **(major) One host-wide AI day cap** → each agent's day cap is its own vault `topUpDailyCap`
+   (passed as `AiAgentContext.dailyCap`); `AI_DAILY_CAP` is only an optional ceiling; a counter is
+   kept when the cap changes. Tests: 30 decisions in a day at the 10-minute cap (2.376 USDC); a host
+   ceiling still refuses before signing; the host passes the rules' cap. (`ace1081`)
+2. **AI bought for an agent launched without AI, and the model ignored** → the decider is called only
+   when `record.aiModel !== null`; a launch with another model than the decider's is refused (400).
+   Tests: no decide, no top-up, the rule's swap still made; another model refused. (`e56a25b`)
+3. **Top-up not cut by the owner's allowance** → `readTopUpRoom` also takes the least of the owner's
+   HIP-336 allowance to the vault and the owner's balance (ERC-20 facade of the top-up token; a read
+   that fails does not cut). The fake chain now has the token and refuses `topUp` above allowance or
+   balance. Tests: 0.28 left → one top-up of 0.28, then none; balance 0.05 → 0.05. (`8c2d1cb`)
+4. **A payment of unknown settlement dropped** → `PaymentRefusedError.unconfirmed` (cli) names a
+   payment signed and sent whose request then failed; the decider returns `unconfirmed` for it and
+   for any paid path without a transaction, reports a settled purchase on a non-200 outer answer,
+   and catches any error after payment with what was paid. The host writes an `error` journal line
+   ("A payment of 0.015 USDC to 0.0.x … its settlement is not known") and a log line, since a
+   `usdc-cost` ledger line needs a transaction. Tests in payments, gatewayAi and fleetHost. (`73c21ce`)
+5. **Concurrent activation** → an in-flight promise (`record.activating`) set before the first
+   await; concurrent calls join it; cleared on failure so a retry works. Test: two activations
+   together give one registration and two topics. (`1b4364f`)
+6. **Parallel bridge requests each buy a pack** → one purchase in flight per (model, gateway);
+   `put` keeps other usable packs; `consume` and `drop` act on the pack's token only. Test: three
+   parallel requests, one signature, one pack with 7 left. (`0ff7918`)
+7. **Stale lock broken twice** → the lock folder holds a random owner token; a stale lock is removed
+   only under a breaker lock (`<lock>.break`) and only if its token and age are unchanged; a holder
+   removes the lock at the end only if the token is still its own. Tests: 6 contenders on a stale
+   lock, 10 rounds, one holder at a time; a broken holder does not remove the next one's lock;
+   timeout. (`1e1548c`)
+
+Rejected: none.
+
+Still open:
+- The decider's day counter is in memory and per UTC day, while the vault's top-up window is a
+  rolling 24 h: the vault stays the real bound (the agent only spends what `topUp` sent it).
+- The release of a lock checks the token and then removes the folder: a holder that kept the lock
+  past `staleMs` and is broken in that instant could still remove the new lock (two steps, not one).
+  Only reachable when a task holds the lock over 30 s; the spending task takes milliseconds.
+- An unconfirmed payment is in the journal, not the ledger (the ledger format requires a
+  transaction). If the team wants it on the ledger, the sdk's `LedgerLineSchema` would need a
+  "pending" form: a request to the lead, not done here.
