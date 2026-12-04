@@ -33,6 +33,17 @@ import { pathToFileURL } from "node:url";
 const BASE = process.env.SITE_URL ?? "http://localhost:4173";
 const STRICT = process.env.STRICT === "1";
 const OWNER = "0.0.7019100";
+/**
+ * The owner whose real agents the non-demo agent page shows (`SITE_CHECK_OWNER`, a Hedera account id):
+ * the demo pages keep the example owner above, which only the demo data knows.
+ */
+const LIVE_OWNER = liveOwner(process.env["SITE_CHECK_OWNER"]);
+
+export function liveOwner(value: string | undefined): string {
+  if (value === undefined || value === "") return OWNER;
+  if (!/^0\.0\.[0-9]{1,15}$/.test(value)) throw new Error("SITE_CHECK_OWNER must be a Hedera account id such as 0.0.1234");
+  return value;
+}
 const PAGES: Array<[string, string]> = [
   ["demo-home", "/?demo=1"],
   ["demo-proofs", "/proofs?demo=1"],
@@ -56,7 +67,7 @@ const PAGES: Array<[string, string]> = [
   ["nd-skills", "/skills"],
   ["nd-skill", "/skills/video-cut"],
   ["nd-agents", "/agents"],
-  ["nd-agent", `/agents/dca-1?owner=${OWNER}`],
+  ["nd-agent", `/agents/dca-1?owner=${LIVE_OWNER}`],
   ["nd-templates", "/templates"],
   ["nd-data-seller", "/data-seller"],
   ["nd-inference", "/inference"],

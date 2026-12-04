@@ -30,7 +30,7 @@ const PAYER = privateKeyToAccount("0x503f38a9c967ed597e47fe25643985f032b072db807
 const OTHER = privateKeyToAccount("0x7e5bfb82febc4c2c8529167104271ceec190eafdca277314912eaabdb67c6e5f");
 
 /** The echo worker: /out/copy.txt = the doc; "crash" exits 1; "slow" works `SLOW_MS` first. */
-const SLOW_MS = 3_000;
+const SLOW_MS = 2_000;
 const ECHO = `
 import { readFileSync, writeFileSync } from "node:fs";
 const [inDir, outDir] = process.argv.slice(2);
@@ -41,10 +41,11 @@ if (text === "slow") await new Promise((r) => setTimeout(r, ${SLOW_MS}));
 writeFileSync(outDir + "/copy.txt", text);
 `;
 
-async function echoMachine() {
+/** `now`: the clock of the gate and of the kit (their timers stay real). */
+async function echoMachine(options: { now?: () => number } = {}) {
   const skill = echoSkill();
   const script = await workerScript(ECHO);
-  return createSkillTestMachine({ skill, commands: ({ inDir, outDir }) => ({ run: [node, script, inDir, outDir] }), reads: fakeReads({ manifestHash: skill.manifestHash }) });
+  return createSkillTestMachine({ skill, commands: ({ inDir, outDir }) => ({ run: [node, script, inDir, outDir] }), reads: fakeReads({ manifestHash: skill.manifestHash }), ...options });
 }
 
 const runBody = (text: string) => ({ skill: "echo-skill", version: "1.0.0", inputs: { docs: [fileEntry("notes.txt", "text/plain", text)], note: "n" } });
@@ -112,11 +113,15 @@ describe("a prepaid credit pays a skill call longer than one transfer's window",
 
   it("a payment whose window ends before the work could is refused before the work (402, not charged) when paid per call, served in full when paid by a credit bought with it", async () => {
     // a transfer with a short window: the work of SLOW_MS passes its end less the settlement margin.
-    // Half of SLOW_MS of slack: the signing and the request must reach the machine's check before the
-    // window less the margin has passed (with a third, 500 ms, a loaded machine got the 402 "this
-    // payment expires" instead, and the test failed on opening it, rehearsal4)
-    const validUntil = () => Date.now() + SETTLEMENT_MARGIN_MS + SLOW_MS / 2;
-    const perCall = await echoMachine();
+    // The machines' clock is the test's and stands still (as the kit's paymentWindow test): signing,
+    // sealing and a loaded runner no longer eat the window, so the machine's check before the work
+    // always sees SLOW_MS / 2 left (on the wall clock, a loaded machine got the 402 "this payment
+    // expires" instead, rehearsal4 and polish9); the work's limit is still a real timer of that
+    // length, which the slow work (SLOW_MS) outlives.
+    const NOW = Date.now();
+    const clock = { now: () => NOW };
+    const validUntil = () => NOW + SETTLEMENT_MARGIN_MS + SLOW_MS / 2;
+    const perCall = await echoMachine(clock);
     const sealed = await sealInnerRequest(perCall.machine.keys.hpke.publicKey, { path: "/run", body: runBody("slow") });
     const post = (headers: Record<string, string> = {}) => perCall.machine.app.request("/sealed/v1", { method: "POST", body: sealed.message as Uint8Array<ArrayBuffer>, headers: { "content-type": "application/octet-stream", ...headers } });
     const required = await post();
@@ -127,14 +132,16 @@ describe("a prepaid credit pays a skill call longer than one transfer's window",
     expect(cut.status).toBe(402);
     expect(perCall.facilitator.settled).toHaveLength(0);
 
-    const prepaid = await echoMachine();
+    const prepaid = await echoMachine(clock);
     const bought = await buyCredit(prepaid.machine, { validUntil: validUntil() });
     expect(bought.status).toBe(200);
     const { inner } = await runWithCredit(prepaid.machine, runBody("slow"), ((await bought.json()) as SkillCreditPurchase).token);
     expect(inner!.status).toBe(200);
     expect(inner!.receipt).not.toBeNull();
     expect(prepaid.facilitator.settled).toHaveLength(1);
-  });
+    // real timers on purpose (the cut at SLOW_MS / 2, then the full SLOW_MS): about 3 s of wall time,
+    // so its own limit rather than Vitest's 5 s, which a loaded runner passed (review of polish9).
+  }, 20_000);
 
   it("is bound to its payer: no proof, or another key's proof, is refused before any work", async () => {
     const t = await echoMachine();
