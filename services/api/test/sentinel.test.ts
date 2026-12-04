@@ -22,7 +22,7 @@ const S = { account: "0.0.7019601", journal: "0.0.7019602", orders: "0.0.7019603
 /** After the fixture's last vault event (the chain is append-only: the indexer reads on from where it stopped). */
 const BORN_AT = NOW - 1100;
 
-type Options = { host?: typeof KEYS.host; vault?: string; template?: string; guardian?: boolean; orderAcks?: Array<"pause" | "resume" | "stop"> };
+type Options = { host?: typeof KEYS.host; namedHost?: `0x${string}`; vault?: string; template?: string; guardian?: boolean; orderAcks?: Array<"pause" | "resume" | "stop"> };
 
 /** `fleet_launch` for a Sentinel watching dca-1, then its first turns. */
 async function launchSentinel(s: Started, options: Options = {}) {
@@ -31,10 +31,12 @@ async function launchSentinel(s: Started, options: Options = {}) {
   m.addTopicCreation(S.decoy, ID.owner, ts(BORN_AT - 900));
   m.addTopicCreation(S.orders, ID.owner, ts(BORN_AT - 30));
   // Step 5: the host signs the certificate (vault = zero address).
-  const certificate = await signBirthCertificate(
+  const signed = await signBirthCertificate(
     buildBirthCertificate({ agent: SENTINEL_KEY.address, owner: KEYS.owner.address, templateId: "sentinel", rulesHash: keccak256(toBytes("sentinel rules")), vault: (options.vault ?? ZERO) as `0x${string}`, bornAt: BORN_AT }),
     options.host ?? KEYS.host,
   );
+  // `namedHost`: the certificate names another host than the key that signed it.
+  const certificate = options.namedHost ? { ...signed, host: options.namedHost.toLowerCase() } : signed;
   // Step 6: its HBAR (a hollow account), then its journal, born first.
   m.addAccount(S.account, SENTINEL_KEY.address, ts(BORN_AT + 10), 2_500_000_000n);
   m.addTopicCreation(S.journal, S.account, ts(BORN_AT + 20));
@@ -115,13 +117,42 @@ describe("the Sentinel", () => {
       await launchSentinel(s, options);
       expect((await fleet(s)).agents.map((a) => a.name)).toEqual(["dca-1"]);
     }
-    // Signed by a key that is not an admitted fleet host: shown, but never as running, and without a host.
-    const s = await start();
+    // Signed by the key it names, but that key is not an admitted fleet host: not served, and its
+    // orders topic is not searched (anyone can sign with a key of their own).
+    let s = await start();
     await launchSentinel(s, { host: KEYS.creator });
-    const row = (await fleet(s)).agents.find((a) => a.name === "sentinel-1")!;
-    expect(row.host).toBeNull();
-    expect(row.state).toBe("error");
-    expect(row.alerts[0]?.text).toBe("Its host is not admitted on Hedera");
+    expect((await fleet(s)).agents.map((a) => a.name)).toEqual(["dca-1"]);
+    expect(((await s.get("/api/health")).json as { issues: string[] }).issues).toContain(
+      `the Sentinel ${S.account}: the host its certificate names is not a verified fleet host`,
+    );
+    // Names our admitted host but is signed by another key.
+    s = await start();
+    await launchSentinel(s, { host: KEYS.creator, namedHost: KEYS.host.address });
+    expect((await fleet(s)).agents.map((a) => a.name)).toEqual(["dca-1"]);
+    expect(((await s.get("/api/health")).json as { issues: string[] }).issues).toContain(
+      `the Sentinel ${S.account}: its birth certificate is not signed by the host it names`,
+    );
+  });
+
+  it("bounds the search of its orders topic: none for an unadmitted host, and a failed search is not redone until its journal changes", async () => {
+    const reads = (s: Started) => s.world.mirror.requests.filter((u) => u.includes(`/topics/${S.orders}/`) || u.includes(`/topics/${S.decoy}/`)).length;
+    let s = await start();
+    await launchSentinel(s, { host: KEYS.creator });
+    await s.indexer.refresh();
+    await s.indexer.refresh();
+    expect(reads(s)).toBe(0);
+
+    // An admitted host, but an ack no candidate topic matches: searched once, then not again.
+    s = await start();
+    await launchSentinel(s);
+    s.world.mirror.addMessage(S.journal, { v: 1, type: "order-ack", orderType: "stop", orderSequence: 9 }, ts(NOW - 100), S.account);
+    await s.indexer.refresh();
+    const first = reads(s);
+    expect(first).toBeGreaterThan(0);
+    await s.indexer.refresh();
+    await s.indexer.refresh();
+    expect(reads(s)).toBe(first);
+    expect((await fleet(s)).agents.map((a) => a.name)).toEqual(["dca-1"]);
   });
 
   it("disappears once no vault names it guardian; a non-guardian's pause is not called the Sentinel's", async () => {

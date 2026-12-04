@@ -63,11 +63,12 @@ import {
   SkillListItemSchema,
   type ComponentState,
   type Health,
+  type Machine,
   type MachinesResponse,
   type RevenueResponse,
 } from "./schemas.ts";
 import { mapLimit, messageOf } from "./util.ts";
-import { buildFleet, sentinelOwner, vaultState, type AgentInput, type FleetBuild, type SentinelInput, type VaultInput } from "./views/fleet.ts";
+import { buildFleet, isVerifiedFleetHost, sentinelOwner, vaultState, type AgentInput, type FleetBuild, type SentinelInput, type VaultInput } from "./views/fleet.ts";
 import { buildFaucetGrants, buildLedgers, classificationSummary, type LedgerBuild } from "./views/ledger.ts";
 import { approvedSkillImages, buildMachines } from "./views/machines.ts";
 import { buildSkills, type SkillsBuild } from "./views/skills.ts";
@@ -137,6 +138,8 @@ export class Indexer implements IndexerView {
   private manifests: ManifestStore = manifestStoreOf([]);
   private readonly logStreams = new Map<string, LogStream>();
   private readonly topicStreams = new Map<string, TopicStream>();
+  /** A Sentinel's failed orders-topic search: its journal length and candidates when it failed. */
+  private readonly sentinelOrdersMiss = new Map<string, string>();
   private readonly accountCache = new Map<string, Cached<AccountInfo | null>>();
   private readonly contractIds = new Map<string, Cached<string | null>>();
   private readonly createdTopicCache = new Map<string, Cached<CreatedTopic[]>>();
@@ -290,7 +293,7 @@ export class Indexer implements IndexerView {
     // 3. The vaults, their agents, journals and orders.
     const { agents, sentinels, agentOwners } =
       factory && factoryLogs
-        ? await this.readFleet(factoryLogs.named("VaultCreated"), now, slow, issues)
+        ? await this.readFleet(factoryLogs.named("VaultCreated"), machines?.machines ?? [], now, slow, issues)
         : { agents: [], sentinels: [], agentOwners: new Map<string, string>() };
 
     // 4. The faucet's grants (its public USDC transfers) and the revenue classes (I12).
@@ -470,6 +473,7 @@ export class Indexer implements IndexerView {
    */
   private async readFleet(
     created: readonly ChainEvent[],
+    machines: readonly Machine[],
     now: number,
     slow: boolean,
     issues: string[],
@@ -596,7 +600,7 @@ export class Indexer implements IndexerView {
         return last ? { ...last, vault } : null;
       },
     );
-    const sentinels = await this.readSentinels(known, now, slow, issues);
+    const sentinels = await this.readSentinels(known, machines, now, slow, issues);
     return { agents: inputs.filter((x): x is AgentInput => x !== null), sentinels, agentOwners };
   }
 
@@ -604,9 +608,10 @@ export class Indexer implements IndexerView {
    * The Sentinels: each non-zero guardian of the vaults read (`GuardianSet`, the newest vaults
    * first, `SENTINELS_MAX` at most), with its journal (the first topic it created), its birth
    * certificate checked (signed by the host it names, vault = the zero address), its HBAR, and
-   * its orders topic (`sentinelOrdersTopic`).
+   * its orders topic (`sentinelOrdersTopic`), searched only when the host it names is a verified
+   * fleet host (anyone can sign a certificate with a key of their own).
    */
-  private async readSentinels(vaults: readonly VaultInput[], now: number, slow: boolean, issues: string[]): Promise<SentinelInput[]> {
+  private async readSentinels(vaults: readonly VaultInput[], machines: readonly Machine[], now: number, slow: boolean, issues: string[]): Promise<SentinelInput[]> {
     const watched = new Map<`0x${string}`, VaultInput[]>();
     for (const vault of vaults) {
       const guardian = vaultState(vault).guardian;
@@ -634,7 +639,13 @@ export class Indexer implements IndexerView {
             certificateOk = check.ok && check.certificate.agent === address;
             this.certificates.set(journalTopic, certificateOk);
           }
-          if (certificateOk) ordersTopic = await this.sentinelOrdersTopic(address, born.data.certificate.certificate, first.consensusTimestamp, journal, now);
+          if (certificateOk) {
+            const known = this.ordersTopicOf.get(address) ?? null;
+            if (known) ordersTopic = known;
+            else if (isVerifiedFleetHost(machines, born.data.certificate.host)) {
+              ordersTopic = await this.sentinelOrdersTopic(address, born.data.certificate.certificate, first.consensusTimestamp, journal, now);
+            } else issues.push(`the Sentinel ${info.account}: the host its certificate names is not a verified fleet host`);
+          }
         }
         return { ...base, account: info.account, journalTopic, journal, ordersTopic, hbarTinybars: this.balances.get(info.account) ?? null, certificateOk };
       });
@@ -675,18 +686,29 @@ export class Indexer implements IndexerView {
     });
     const taken = new Set(this.ordersTopicOf.values());
     const candidates = cached.value.filter((t) => compareTimestamps(t.consensusTimestamp, bornTimestamp) < 0 && !taken.has(t.topicId)).reverse();
+    // A failed search is not redone until the journal or the candidates change.
+    const attempt = `${journal.length}|${candidates.map((t) => t.topicId).join(",")}`;
+    if (this.sentinelOrdersMiss.get(address) === attempt) return null;
     for (const candidate of candidates) {
-      const messages = (await this.pollTopic(candidate.topicId)).messages;
+      // One page per candidate (an orders topic is short); a rejected topic's messages are not kept.
+      const kept = this.topicStreams.has(candidate.topicId);
+      const messages = (await this.pollTopic(candidate.topicId, 1)).messages;
       const firstOrder = OrderMessageSchema.safeParse(messages[0]?.json);
-      if (firstOrder.success && firstOrder.data.type === "set-rules") continue;
-      const matches = acks.every((ack) => {
-        const order = OrderMessageSchema.safeParse(messages.find((m) => m.sequenceNumber === ack.orderSequence)?.json);
-        return order.success && order.data.type === ack.orderType;
-      });
-      if (!matches) continue;
+      const matches =
+        !(firstOrder.success && firstOrder.data.type === "set-rules") &&
+        acks.every((ack) => {
+          const order = OrderMessageSchema.safeParse(messages.find((m) => m.sequenceNumber === ack.orderSequence)?.json);
+          return order.success && order.data.type === ack.orderType;
+        });
+      if (!matches) {
+        if (!kept) this.topicStreams.delete(candidate.topicId);
+        continue;
+      }
       this.ordersTopicOf.set(address, candidate.topicId);
+      this.sentinelOrdersMiss.delete(address);
       return candidate.topicId;
     }
+    this.sentinelOrdersMiss.set(address, attempt);
     return null;
   }
 
@@ -748,13 +770,13 @@ export class Indexer implements IndexerView {
     return stream;
   }
 
-  private async pollTopic(topicId: string): Promise<TopicStream> {
+  private async pollTopic(topicId: string, maxPages?: number): Promise<TopicStream> {
     let stream = this.topicStreams.get(topicId);
     if (!stream) {
       stream = new TopicStream(topicId);
       this.topicStreams.set(topicId, stream);
     }
-    await stream.poll(this.mirror);
+    await stream.poll(this.mirror, maxPages);
     return stream;
   }
 
