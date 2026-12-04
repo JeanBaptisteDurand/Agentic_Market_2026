@@ -67,7 +67,7 @@ import {
   type RevenueResponse,
 } from "./schemas.ts";
 import { mapLimit, messageOf } from "./util.ts";
-import { buildFleet, vaultState, type AgentInput, type FleetBuild, type SentinelInput, type VaultInput } from "./views/fleet.ts";
+import { buildFleet, sentinelOwner, vaultState, type AgentInput, type FleetBuild, type SentinelInput, type VaultInput } from "./views/fleet.ts";
 import { buildFaucetGrants, buildLedgers, classificationSummary, type LedgerBuild } from "./views/ledger.ts";
 import { approvedSkillImages, buildMachines } from "./views/machines.ts";
 import { buildSkills, type SkillsBuild } from "./views/skills.ts";
@@ -324,6 +324,12 @@ export class Indexer implements IndexerView {
     add(this.accounts.testAgents, "test agent");
     if (this.config.demoOwner) ours.set(this.config.demoOwner, "demo fleet owner");
     for (const info of machineAccounts.values()) if (info) ours.set(info.account, "our machine");
+    // An accepted Sentinel's payments are its owner's, but never in place of a mapping the vaults
+    // already gave (an agent registered with a certificate keeps its owner).
+    for (const sentinel of sentinels) {
+      const mapped = sentinelOwner(sentinel);
+      if (mapped && !agentOwners.has(mapped.account)) agentOwners.set(mapped.account, mapped.owner);
+    }
     const rules: PayerRules = {
       ours,
       demoRunner: new Set(this.accounts.demoRunner),
@@ -517,20 +523,24 @@ export class Indexer implements IndexerView {
       return last ? [last] : [];
     });
     const agentOwners = new Map<string, string>();
-    // Its agents and its guardians (the Sentinels the owner chose): their payments are the owner's.
-    const everRegistered = everRead.flatMap((vault) =>
-      vault.ownerAccount === null
-        ? []
-        : vault.events.flatMap((e) => {
-            if (e.name !== "AgentRegistered" && e.name !== "GuardianSet") return [];
-            try {
-              const agent = argAddress(e, e.name === "AgentRegistered" ? "agent" : "guardian");
-              return agent === ZERO_ADDRESS ? [] : [{ agent, owner: vault.ownerAccount! }];
-            } catch {
-              return [];
-            }
-          }),
-    );
+    // Its agents: their payments are the owner's. Only `AgentRegistered` (it needs a host's
+    // certificate naming this vault and owner); never `GuardianSet`, which an owner may point at
+    // any address: an accepted Sentinel is mapped later, from its checked certificate.
+    const everRegistered = everRead
+      .flatMap((vault) =>
+        vault.ownerAccount === null
+          ? []
+          : vault.events.flatMap((e) => {
+              if (e.name !== "AgentRegistered") return [];
+              try {
+                const agent = argAddress(e, "agent");
+                return agent === ZERO_ADDRESS ? [] : [{ e, agent, owner: vault.ownerAccount! }];
+              } catch {
+                return [];
+              }
+            }),
+      )
+      .sort((x, y) => byChainOrder(x.e, y.e));
     const resolved = await mapLimit(everRegistered, PARALLEL, async ({ agent, owner }) => {
       const info = await this.soft(issues, `agent ${agent}`, () => this.account(agent, now));
       return info ? { account: info.account, owner } : null;

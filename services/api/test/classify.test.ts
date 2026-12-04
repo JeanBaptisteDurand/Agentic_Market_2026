@@ -49,6 +49,16 @@ describe("revenue classes (I12)", () => {
     expect(c.get("served-agent")).toMatchObject({ payerClass: "funded-by-us", effectivePayer: "0.0.30" });
   });
 
+  it("uses an agent's own faucet grant first, then its owner's: an owner mapping never takes funding away", () => {
+    // 0.0.41 is the agent of 0.0.30 (grant 0.50); the agent itself was also served 0.10.
+    const r = rules({ faucetGrants: new Map([["0.0.30", 500_000n], ["0.0.41", 100_000n]]) });
+    const c = classifyRevenue([line("owner", "0.0.30", 500_000n, 1), line("agent", "0.0.41", 150_000n, 2)], r);
+    expect(c.get("owner")).toMatchObject({ payerClass: "funded-by-us", fundedByUs: 500_000n });
+    expect(c.get("agent")).toMatchObject({ payerClass: "mixed", fundedByUs: 100_000n, external: 50_000n });
+    const unmapped = classifyRevenue([line("owner", "0.0.30", 500_000n, 1), line("agent", "0.0.41", 150_000n, 2)], { ...r, agentOwners: new Map() });
+    expect(unmapped.get("agent")).toMatchObject({ fundedByUs: 100_000n, external: 50_000n });
+  });
+
   it("counts anyone else as external", () => {
     const c = classifyRevenue([line("a", "0.0.99", 50_000n, 1)], rules());
     expect(c.get("a")).toMatchObject({ payerClass: "external", external: 50_000n, fundedByUs: 0n, ours: 0n });

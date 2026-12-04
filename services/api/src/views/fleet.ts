@@ -412,7 +412,7 @@ export function buildFleet(input: FleetInput): FleetBuild {
   for (const sentinel of input.sentinels ?? []) {
     const built = buildSentinel(input, sentinel, watchedName, issues);
     if (!built) continue;
-    if (sentinel.account) agentOwners.set(sentinel.account, built.owner);
+    if (sentinel.account && !agentOwners.has(sentinel.account)) agentOwners.set(sentinel.account, built.owner);
     rows.push({ owner: built.owner, row: built.row, detail: built.detail, templateId: "sentinel", ran: built.ran, vaultAddress: null });
   }
 
@@ -699,6 +699,11 @@ export function sameRoutes(rules: VaultRules, routes: VaultState["routes"]): boo
  * The host and its admission: shown only while it is verified (admitted, not revoked, not
  * expired, its image still allowed). Otherwise `host` is null and the caller says why.
  */
+/** The key is an admitted fleet host's, verified now. */
+export function isVerifiedFleetHost(machines: readonly Machine[], address: string): boolean {
+  return machines.some((m) => m.address === address && m.role === "fleet-host" && m.verified);
+}
+
 function hostOf(machines: readonly Machine[], address: string) {
   const hosts = machines.filter((m) => m.address === address && m.role === "fleet-host");
   hosts.sort((x, y) => Number(y.verified) - Number(x.verified) || y.expiresAt.localeCompare(x.expiresAt));
@@ -728,13 +733,7 @@ function hostAlert(hostMachine: Machine | undefined): Alert {
  * Its state follows its journal (silent for 2 turns: offline) and the owner's orders it obeyed
  * (`order-ack` of `pause`, `resume`, `stop`).
  */
-function buildSentinel(
-  input: FleetInput,
-  sen: SentinelInput,
-  watchedName: ReadonlyMap<string, string>,
-  issues: string[],
-): { owner: string; row: FleetAgent; detail: AgentDetail; ran: boolean } | null {
-  const { now, tokens } = input;
+export function acceptSentinel(sen: SentinelInput, issues: string[]) {
   const label = `the Sentinel ${sen.account ?? sen.address}`;
   if (!sen.account || !sen.journalTopic) {
     issues.push(`${label}: its account or its journal topic is not found yet`);
@@ -768,6 +767,29 @@ function buildSentinel(
     issues.push(`${label}: its orders topic is not found yet`);
     return null;
   }
+  return { label, account: sen.account, journalTopic: sen.journalTopic, entries, invalid, bornEntry, born, cert, watched, owner, ordersTopic: sen.ordersTopic };
+}
+
+/**
+ * The owner account of a Sentinel `buildSentinel` serves, or null: its payments are the owner's
+ * (I12). Only an accepted Sentinel (journal, certificate checked, a guarded vault of the owner it
+ * names, its orders topic found) is mapped.
+ */
+export function sentinelOwner(sen: SentinelInput): { account: string; owner: string } | null {
+  const accepted = acceptSentinel(sen, []);
+  return accepted ? { account: accepted.account, owner: accepted.owner } : null;
+}
+
+function buildSentinel(
+  input: FleetInput,
+  sen: SentinelInput,
+  watchedName: ReadonlyMap<string, string>,
+  issues: string[],
+): { owner: string; row: FleetAgent; detail: AgentDetail; ran: boolean } | null {
+  const { now, tokens } = input;
+  const accepted = acceptSentinel(sen, issues);
+  if (!accepted) return null;
+  const { label, account, journalTopic, ordersTopic, entries, invalid, bornEntry, born, cert, watched, owner } = accepted;
   if (invalid > 0) issues.push(`${label}: ${invalid} journal message(s) not in the journal format were skipped`);
 
   const turnSeconds = born.turnSeconds;
@@ -835,10 +857,10 @@ function buildSentinel(
     aiModel: null,
     state,
     stateSince,
-    account: sen.account,
+    account: account,
     vault: null,
-    journalTopic: sen.journalTopic,
-    ordersTopic: sen.ordersTopic,
+    journalTopic: journalTopic,
+    ordersTopic: ordersTopic,
     erc8004AgentId: born.erc8004AgentId,
     host,
     budget:
@@ -868,8 +890,8 @@ function buildSentinel(
       vault: null,
       identity: input.identityRegistryId && born.erc8004AgentId !== null ? hashscanContractUrl(input.identityRegistryId) : null,
       hostAdmission: host?.admissionLink ?? null,
-      orders: hashscanTopicUrl(sen.ordersTopic),
-      journal: hashscanTopicUrl(sen.journalTopic),
+      orders: hashscanTopicUrl(ordersTopic),
+      journal: hashscanTopicUrl(journalTopic),
     },
   };
   // It "ran" once it paused a vault for real (not a TEST reading's).
