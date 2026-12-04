@@ -171,12 +171,28 @@ export type AgentRefusal = {
   isTest?: boolean
 }
 
+/** The one swap a green-light request is for, as the vault recorded it (`LargeSwapRequested`). */
+export type AgentApprovalSwap = {
+  venue: 'V2' | 'V1'
+  /** `0.0.x` of the token in and of the token out. */
+  tokenIn: string
+  tokenOut: string
+  /** The output token's symbol (`WHBAR`). */
+  symbolOut: string
+  /** The least output the swap accepts (`amountOutMin`), a decimal in `tokenOut` units, as served. */
+  minimumOut: string
+}
+
 /** A green-light request (P2, S6 § 2 quinquies). */
 export type AgentApproval = {
   id: string
   amount: number
   symbol: string
   expiresAt: string
+  /** What the request is for (optional in the API: older rows lack it). */
+  action?: 'pay' | 'top-up' | 'swap'
+  /** For a swap: the exact route and minimum output the approval binds. */
+  swap?: AgentApprovalSwap
 }
 
 export type AgentLinks = {

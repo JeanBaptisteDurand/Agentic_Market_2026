@@ -43,6 +43,7 @@ import {
   ago,
   agoMs,
   amount,
+  approvalLine,
   bandLine,
   compactLine,
   draftLine,
@@ -494,8 +495,9 @@ function detailBody($: EngineInterface, d: Draw, agent: FleetAgent, view: Detail
         <Box flexDirection="column">
           {detail.approvals.map(approval => (
             <Box flexDirection="row" gap={1} flexWrap="wrap">
-              <Text color="warning" wrap="truncate-end">
-                Approve? {amount(approval.amount)} {approval.symbol} · expires {until(approval.expiresAt, d.now)}
+              {/* Wrapped, never cut: the route and the minimum output are what the owner approves. */}
+              <Text color="warning" wrap="wrap">
+                {approvalLine(approval, d.now)}
               </Text>
               <Button
                 key={`approve:${approval.id}`}

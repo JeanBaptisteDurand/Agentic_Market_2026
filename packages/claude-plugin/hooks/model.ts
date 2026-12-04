@@ -5,6 +5,7 @@
 
 import type {
   AgentApproval,
+  AgentApprovalSwap,
   AgentDetail,
   AgentJournalLine,
   AgentLinks,
@@ -475,12 +476,51 @@ function parseRefusal(value: unknown): AgentRefusal | null {
   }
 }
 
+const APPROVAL_ACTIONS = ['pay', 'top-up', 'swap'] as const
+
+/** The swap of an approval row; null when any part is missing or not in the expected shape. */
+function parseApprovalSwap(value: unknown): AgentApprovalSwap | null {
+  if (!isObject(value)) return null
+  const venue = text(value.venue).trim()
+  const tokenIn = text(value.tokenIn).trim()
+  const tokenOut = text(value.tokenOut).trim()
+  const symbolOut = clean(value.symbolOut, 12)
+  const minimumOut = text(value.minimumOut).trim()
+  if ((venue !== 'V2' && venue !== 'V1') || !isEntityId(tokenIn) || !isEntityId(tokenOut) || symbolOut === '') return null
+  if (!/^\d{1,30}(?:\.\d{1,18})?$/.test(minimumOut) || !/[1-9]/.test(minimumOut)) return null
+  return { venue, tokenIn, tokenOut, symbolOut, minimumOut }
+}
+
 function parseApproval(value: unknown): AgentApproval | null {
   if (!isObject(value)) return null
   const id = clean(value.id, 40)
   const asked = toNumber(value.amount)
   if (id === '' || asked === null) return null
-  return { id, amount: asked, symbol: clean(value.symbol, 10) || 'USDC', expiresAt: toIso(value.expiresAt) }
+  const action = APPROVAL_ACTIONS.find(known => known === text(value.action).trim())
+  const swap = action === 'swap' ? parseApprovalSwap(value.swap) : null
+  return {
+    id,
+    amount: asked,
+    symbol: clean(value.symbol, 10) || 'USDC',
+    expiresAt: toIso(value.expiresAt),
+    ...(action !== undefined ? { action } : {}),
+    ...(swap !== null ? { swap } : {}),
+  }
+}
+
+/**
+ * The line of a green-light request: for a swap, the one swap the approval binds ("one swap of
+ * 1.50 USDC: 0.0.5449 → 0.0.15058 on SaucerSwap V2, at least 29.17 WHBAR out"), as
+ * docs/contracts/fleet-api.md says to show it; otherwise the amount.
+ */
+export function approvalLine(approval: AgentApproval, now: number): string {
+  const expires = `expires ${until(approval.expiresAt, now)}`
+  const swap = approval.swap
+  if (approval.action === 'swap' && swap !== undefined) {
+    return `Approve? one swap of ${amount(approval.amount)} ${approval.symbol}: ${swap.tokenIn} → ${swap.tokenOut} on SaucerSwap ${swap.venue}, at least ${swap.minimumOut} ${swap.symbolOut} out · ${expires}`
+  }
+  if (approval.action === 'swap') return `Approve? one swap of ${amount(approval.amount)} ${approval.symbol} (route not read yet: the dialog shows it) · ${expires}`
+  return `Approve? ${amount(approval.amount)} ${approval.symbol} · ${expires}`
 }
 
 function parseLinks(value: unknown): AgentLinks {
