@@ -633,19 +633,20 @@ export function createFleetHost(options: FleetHostOptions) {
       return result;
     }
     if (result.status === "requested") {
-      if (action.fn !== "swap" || result.requestId === null) {
+      const requestId = action.fn !== "swap" ? null : (result.requestId ?? (await recoverRequestId(record, action)));
+      if (action.fn !== "swap" || requestId === null) {
         await journal(record, { v: 1, type: "error", turn: record.turn > 0 ? record.turn : null, reason: storedReason("The vault recorded a request whose id could not be read; nothing more done.") });
         return result;
       }
-      record.pendingSwap = { id: result.requestId, action, requestedAt: at };
+      record.pendingSwap = { id: requestId, action, requestedAt: at };
       await journal(record, {
         v: 1,
         type: "approval-request",
-        id: result.requestId.toString(),
+        id: requestId.toString(),
         amount: action.amountIn.toString(),
         tokenId: tokenId ?? deployments.saucerUsdc.tokenId,
         expiresAt: at + VAULT_REQUEST_TTL_SECONDS,
-        text: storedText(`Asks the owner to approve a swap of ${formatUsdc(action.amountIn, { minFractionDigits: 2 })} USDC on ${action.venue.toUpperCase()} (request ${result.requestId})`),
+        text: storedText(`Asks the owner to approve a swap of ${formatUsdc(action.amountIn, { minFractionDigits: 2 })} USDC on ${action.venue.toUpperCase()} (request ${requestId})`),
       });
       return result;
     }
@@ -672,6 +673,24 @@ export function createFleetHost(options: FleetHostOptions) {
       text: storedText(text),
     });
     return result;
+  }
+
+  /**
+   * A request the vault accepted but whose `LargeSwapRequested` log was not in the receipt: its id is
+   * the vault's pending swap request, if that one is this agent's, unused and for this amount (the
+   * vault binds the rest of the terms: a different request would refuse this swap). Null otherwise.
+   */
+  async function recoverRequestId(record: AgentRecord, action: SwapAction): Promise<bigint | null> {
+    if (record.vault === null) return null;
+    try {
+      const id = await readContract(reads.ethCall, { address: record.vault, abi: AGENT_VAULT_ABI, functionName: "pendingRequestOf", args: [VAULT_ACTION.swap] });
+      if (id === 0n) return null;
+      const request = await readContract(reads.ethCall, { address: record.vault, abi: AGENT_VAULT_ABI, functionName: "requestOf", args: [id] });
+      const ours = lower(request.agent) === record.key.address && !request.executed && request.approvedUntil === 0n && request.amount === action.amountIn;
+      return ours ? id : null;
+    } catch {
+      return null;
+    }
   }
 
   async function writeDecision(record: AgentRecord, decision: Decision, ai: { model: string | null; receiptHash: Hex | null }): Promise<void> {
@@ -1056,7 +1075,7 @@ export function createFleetHost(options: FleetHostOptions) {
     try {
       result = await runAction(record, action, { test: false });
     } finally {
-      if (result !== null && result.status === "requested") {
+      if (result !== null && result.status === "requested" && record.pendingSwap !== null) {
         order.state = "asked";
       } else if (result !== null && result.status === "blocked" && result.reason === "the vault is paused") {
         order.state = "watching"; // nothing was sent: paused between the gate and the send
@@ -1072,6 +1091,7 @@ export function createFleetHost(options: FleetHostOptions) {
     if (result === null) return "The order's swap could not be confirmed: closed, never sent again.";
     if (result.status === "done") return approved ? "Order filled once, as the owner approved: closed." : "Order filled once: closed.";
     if (result.status === "refused") return "The vault refused the order's swap: closed, never sent again.";
+    if (result.status === "requested") return "The order's request to the owner could not be tracked: closed, never asked again.";
     return "The host could not send the order's swap: closed.";
   }
 

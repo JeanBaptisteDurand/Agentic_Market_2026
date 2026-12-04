@@ -358,6 +358,43 @@ describe("the threshold order in the fleet host", () => {
       expect(journal().at(-1)).toMatchObject({ decision: "stop", reason: "Order filled once, as the owner approved: closed." });
     });
 
+    it("a request whose id is missing from the receipt: the id is read back from the vault, and the order asks once", async () => {
+      world.dropReceiptLogs("requestLargeSwap");
+      const { journal } = await start();
+      await host.tick();
+      drop();
+      await check();
+      expect(journal().find((m) => m.type === "approval-request")).toMatchObject({ id: "1" });
+      for (let i = 0; i < 3; i++) await check();
+      expect(world.sent.filter((s) => s.fn === "requestLargeSwap")).toHaveLength(1);
+      world.approve(1n);
+      await check();
+      expect(swaps()).toHaveLength(1);
+      expect(swaps()[0]!.outcome.status).toBe("success");
+    });
+
+    it("a request whose id can be neither read nor recovered closes the order: never asked again", async () => {
+      world.dropReceiptLogs("requestLargeSwap");
+      const pendingRequestOf = encodeFunctionData({ abi: AGENT_VAULT_ABI, functionName: "pendingRequestOf", args: [2] }).slice(0, 10);
+      host = newHost({
+        ...world.reads,
+        ethCall: async (call) => {
+          if (call.data.startsWith(pendingRequestOf)) throw new Error("the relay is down");
+          return world.reads.ethCall(call);
+        },
+      });
+      const { address, journal } = await start();
+      await host.tick();
+      drop();
+      await check();
+      expect(world.sent.filter((s) => s.fn === "requestLargeSwap")).toHaveLength(1);
+      expect(journal().find((m) => m.type === "error")).toMatchObject({ reason: expect.stringMatching(/id could not be read/) });
+      expect(journal().at(-1)).toMatchObject({ decision: "stop", reason: expect.stringMatching(/could not be tracked: closed, never asked again/) });
+      expect(host.status(address).phase).toBe("stopped");
+      for (let i = 0; i < 4; i++) await check();
+      expect(world.sent.filter((s) => s.fn === "requestLargeSwap" || s.fn === "swap")).toHaveLength(1);
+    });
+
     it("an approval that comes after the 30-minute window is not used: the order watches again", async () => {
       await start();
       await host.tick();
