@@ -38,7 +38,7 @@ import { Ledger } from "./ledger.ts";
 import type { Logger } from "./log.ts";
 import { resolvePayer, type PayerDirectory, type PayerIdentity } from "./payers.ts";
 import { signMachineReceipt } from "./receipts.ts";
-import { MAX_SEALED_BYTES, openSealedRequest, ReplayGuard, responseHashOf, SealedEnvelopeError, SEALED_PATH, type InnerRequest, type InnerResponse } from "./sealed.ts";
+import { checkSealedLimit, MAX_SEALED_BYTES, openSealedRequest, ReplayGuard, responseHashOf, SealedEnvelopeError, SEALED_PATH, type InnerRequest, type InnerResponse } from "./sealed.ts";
 import { PaymentUnavailableError, type PaymentGate, type Price, type VerifiedPayment } from "./x402.ts";
 
 /** What a route answers inside the seal. */
@@ -74,6 +74,22 @@ export type SealedRoute = {
   prepaid?(request: InnerRequest, price: Price): Promise<{ use: PrepaidUse } | { refused: string } | null>;
   /** The work. A status of 400 or more is not charged and gets no receipt. */
   handle(request: InnerRequest, context: { payer: PayerIdentity | null; signal: AbortSignal }): Promise<InnerResult>;
+  /**
+   * Called once per settled x402 payment of this route, after the settlement, the receipt and the
+   * revenue line (a skill's split). Never changes the answer: a throw or a rejection is logged.
+   */
+  settled?(request: InnerRequest, event: SettledPayment): void | Promise<void>;
+};
+
+/** A payment the facilitator settled for one sealed call (the `settled` hook of a route). */
+export type SettledPayment = {
+  payer: PayerIdentity;
+  /** Base units settled (the route's price). */
+  amount: bigint;
+  /** The settlement's Hedera transaction id (`0.0.x-sss-nnn`). */
+  transaction: string;
+  /** The receipt signed for this call. */
+  receipt: SignedReceipt;
 };
 
 export type MachineConfig = {
@@ -92,6 +108,12 @@ export type MachineConfig = {
   maxInFlightPerPayer?: number;
   /** Time limit of a sealed call (ms); default 120 s. */
   requestTimeoutMs?: number;
+  /**
+   * The largest sealed body this machine reads (bytes, envelope included), read as a stream:
+   * `MAX_SEALED_BYTES` (1 MB) by default; a skill whose manifest takes large files declares more
+   * (`MAX_SEALED_BYTES_CEILING` at most).
+   */
+  maxSealedBytes?: number;
   /** Poll periods (ms). */
   pollMs?: { funding?: number; admission?: number; retry?: number };
   /** Run the ERC-8004 steps (P0 identity, P1 verdict); default true when `publicUrl` is set. */
@@ -145,10 +167,12 @@ export class Machine {
   readonly #inFlight = new Map<string, number>();
   readonly #replays: ReplayGuard;
   readonly #now: () => number;
+  readonly #maxSealedBytes: number;
   #stopped = false;
 
   private constructor(config: MachineConfig, deps: MachineDeps, proof: MachineProof) {
     this.config = config;
+    this.#maxSealedBytes = config.maxSealedBytes === undefined ? MAX_SEALED_BYTES : checkSealedLimit(config.maxSealedBytes);
     this.keys = deps.keys;
     this.#proof = proof;
     this.#deps = deps;
@@ -192,6 +216,7 @@ export class Machine {
 
   /** Steps 1 and 2: the proof is asked and checked before anything is served. */
   static async create(config: MachineConfig, deps: MachineDeps): Promise<Machine> {
+    if (config.maxSealedBytes !== undefined) checkSealedLimit(config.maxSealedBytes);
     const proof = await proveMachine(deps.keys, config.role, deps.attester);
     deps.log.info("machine.proved", { role: config.role, address: deps.keys.address, composeHash: proof.info.composeHash, dstack: proof.info.dstackVersion });
     return new Machine(config, deps, proof);
@@ -400,10 +425,15 @@ export class Machine {
     else this.#inFlight.set(payer.evmAddress, current - 1);
   }
 
+  /** The sealed body limit of this machine (bytes). */
+  get maxSealedBytes(): number {
+    return this.#maxSealedBytes;
+  }
+
   async #readBody(c: Context): Promise<Uint8Array | Response> {
-    // read as a stream under the limit: a chunked body without content-length stops at 1 MB too
-    const body = await readBodyLimited(c.req.raw, MAX_SEALED_BYTES);
-    if (body === null) return json(413, { error: "request too large (1 MB at most)" });
+    // read as a stream under the limit: a chunked body without content-length stops at the limit too
+    const body = await readBodyLimited(c.req.raw, this.#maxSealedBytes);
+    if (body === null) return json(413, { error: `request too large (${this.#maxSealedBytes} bytes at most)` });
     return body;
   }
 
@@ -414,7 +444,7 @@ export class Machine {
     if (body instanceof Response) return body;
     let opened: Awaited<ReturnType<typeof openSealedRequest>>;
     try {
-      opened = await openSealedRequest(this.keys.hpke, body);
+      opened = await openSealedRequest(this.keys.hpke, body, { maxBytes: this.#maxSealedBytes });
     } catch (error) {
       if (error instanceof SealedEnvelopeError) {
         log.info("sealed.refused", { status: 400, bytes: body.length });
@@ -545,6 +575,7 @@ export class Machine {
 
     const receipt = await this.#receipt({ payer, amount, payment, requestHash: opened.requestHash, body: result.body, gpuCheckHash: result.gpuCheckHash });
     this.#ledgerRevenue(receipt, payer, txId);
+    if (verified && route.settled) this.#settledHook(route, request, { payer, amount, transaction: payment, receipt });
     return answer({ v: 1, status: result.status, headers: result.headers ?? {}, body: result.body, receipt }, outerHeaders);
   }
 
@@ -578,6 +609,17 @@ export class Machine {
       },
       this.#now,
     );
+  }
+
+  /** The route's post-settlement hook: once per settled payment, never awaited, never fatal. */
+  #settledHook(route: SealedRoute, request: InnerRequest, event: SettledPayment): void {
+    const failed = () => this.#deps.log.error("route.settled.failed", { path: request.path });
+    try {
+      const pending = route.settled!(request, event);
+      if (pending instanceof Promise) pending.catch(failed);
+    } catch {
+      failed();
+    }
   }
 
   /** One revenue line per receipt (I9): its hash only, never its content. */
