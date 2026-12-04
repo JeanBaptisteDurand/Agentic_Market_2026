@@ -25,8 +25,13 @@ read by the indexer and the site (lane B: `GET /skill`, the ledger on HCS). Spec
 the image's folder at that path). Why two users in the worker: the command must never be able to
 write the done report nor signal the supervisor; otherwise a hostile command could forge
 "done", get the gate to release the machine while it keeps running, and hand one payer's inputs
-to the next payer. `checkSkillCompose` (`@am/skill-base/compose`) checks the worker service against
-an allowlist (§ 1.1) and runs on top of the deploy lane's I14 checks. Build it with
+to the next payer. `checkSkillCompose` (in `@am/enclave-deploy`, re-exported by `@am/skill-base/compose`) checks the
+worker service against an allowlist (§ 1.1); `checkDockerCompose` runs it, and the binding
+(`checkSkillComposeBinding`: the manifest in the gate's environment is the role's skill, agrees with
+the gate config, names the worker image unless still a placeholder), for every `skill:<id>` role and
+every compose with a `gate` or `worker` service: the deploy wrapper and the admission script (on the
+served app-compose) cannot skip them. The admission of a skill machine also requires the compose
+hash the operator built from the registered inputs (`admit.ts --expected-compose`). Build it with
 `node enclave/skill-base/src/cli/compose.ts --skill <id> --config skills/<id>/machine/compose.json --out out/<id>`.
 
 ### 1.1 What `checkSkillCompose` accepts

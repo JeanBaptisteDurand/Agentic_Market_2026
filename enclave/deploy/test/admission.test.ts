@@ -21,7 +21,9 @@ import {
   type AdmissionWrites,
   type AttestedAdmission,
 } from "../src/admission.ts";
-import { gatewayCompose } from "../src/compose.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { appComposeFor, deterministicJson, gatewayCompose } from "../src/compose.ts";
 
 const REGISTRY = "0x00000000000000000000000000000000006b1a01" as const;
 const machines: Machine[] = [];
@@ -378,5 +380,42 @@ describe("the admission script never prints a key", () => {
     const printed = JSON.stringify([result, signer, plan], (_k, v) => (typeof v === "bigint" ? v.toString() : v)).toLowerCase();
     expect(printed).not.toContain(verifierKey.toLowerCase());
     expect(result.admission?.route).toBe("C");
+  });
+});
+
+describe("the admission of a skill machine (skill:<id>)", () => {
+  const fixture = readFileSync(join(import.meta.dirname, "fixtures/skill-trapped-demo.docker-compose.yml"), "utf8");
+  const skillApp = (dockerCompose: string) => appComposeFor("sealcell-trapped-demo", dockerCompose, ["HEDERA_JSON_RPC_BACKUP_URL", "MACHINE_OPERATOR", "PUBLIC_URL"]);
+  const hashOf = (app: Record<string, unknown>) => sha256(stringToBytes(deterministicJson(app)));
+
+  async function skillDoc(dockerCompose: string) {
+    const t = await createTestMachine({ role: "skill:trapped-demo", config: { skillVersion: "1.0.0" }, attester: createMockAttester({ appCompose: deterministicJson(skillApp(dockerCompose)) }) });
+    machines.push(t.machine);
+    return fetchAttestation("https://skill.example", async (url) => t.machine.app.request(new URL(url).pathname));
+  }
+  const failed = (plan: Awaited<ReturnType<typeof planAdmission>>) => plan.checks.filter((c) => !c.ok).map((c) => c.name);
+
+  it("is refused without the compose built from the registered inputs, and passes with it", async () => {
+    const doc = await skillDoc(fixture);
+    const options = { machineUrl: "x", role: "skill:trapped-demo", route: "A" as const, vmSize: "tdx.small", reads: mockReads() };
+    expect(failed(await planAdmission(doc, options))).toContain("compose-expected");
+    const expected = hashOf(skillApp(fixture));
+    expect(doc.composeHash).toBe(expected);
+    const plan = await planAdmission(doc, { ...options, expectedComposeHash: expected });
+    expect(failed(plan)).not.toContain("compose-expected");
+    expect(failed(plan)).not.toContain("compose-i14");
+    // another compose (another worker image, or other inputs): refused
+    expect(failed(await planAdmission(doc, { ...options, expectedComposeHash: `0x${"0".repeat(64)}` }))).toContain("compose-expected");
+  });
+
+  it("runs the skill machine's checks on the served app-compose: a worker that skips the supervisor is refused even when its hash is the expected one", async () => {
+    const doc0 = parse(fixture) as { services: { worker: Record<string, unknown> } };
+    doc0.services.worker["entrypoint"] = ["node", "/app/src/cli.ts"];
+    const bad = stringify(doc0);
+    const doc = await skillDoc(bad);
+    const plan = await planAdmission(doc, { machineUrl: "x", role: "skill:trapped-demo", route: "A", vmSize: "tdx.small", reads: mockReads(), expectedComposeHash: hashOf(skillApp(bad)) });
+    expect(failed(plan)).toContain("compose-i14");
+    expect(plan.checks.find((c) => c.name === "compose-i14")!.detail).toContain("worker: entrypoint is not allowed");
+    await expect(runAdmission(doc, plan, { dryRun: true, reads: mockReads() })).rejects.toThrow(/compose-i14/);
   });
 });

@@ -32,11 +32,22 @@ node enclave/deploy/src/cli/compose.ts --role inference \
   --config enclave/deploy/config/inference.json --out out/inference
 ```
 
+A skill machine (`skill:<id>`) is built by the skill base's builder, which this command runs:
+`node enclave/deploy/src/cli/compose.ts --role skill --skill video-cut --config
+skills/video-cut/machine/compose.json --out out/video-cut` (the same as
+`node enclave/skill-base/src/cli/compose.ts --skill video-cut …`): the gate, and the worker behind its
+supervisor, with its limits, users and tmpfs volumes.
+
 It writes `out/inference/docker-compose.yml` and `out/inference/app-compose.json`, prints the
 compose hash (`sha256` of `app-compose.json`) and the checks, and exits 1 if one fails:
 `public_logs: false`, `public_sysinfo: false`, `public_tcbinfo: true`; no service with
 `privileged`, `pid: host`, `network_mode: host`, `uts: host`, nor the Docker socket; images pinned
-by digest; a skill's worker without network (I3); no `bash_script`, and no `pre_launch_script`
+by digest; for a skill machine (a `skill:<id>` role, or any compose with a `gate` or `worker`
+service, so it cannot be skipped) the skill checks too: `checkSkillCompose` (the worker without
+network, I3, behind the supervisor: an allowlist of its keys and values, no `entrypoint` or
+`command`, the three tmpfs volumes) and `checkSkillComposeBinding` (the manifest in the gate's
+measured environment is the role's skill, agrees with the gate config, and names the worker image
+unless it is still a placeholder); no `bash_script`, and no `pre_launch_script`
 (it runs as root before the containers) unless the operator read it and pins its sha256 with
 `admit.ts --allow-pre-launch-script <sha256>` (if `phala deploy` adds its own default script to
 the app-compose, read it in the served app-compose, then pin it). Secrets are `${NAME}` references listed in
@@ -85,6 +96,11 @@ node enclave/deploy/src/cli/admit.ts --machine https://<machine> --role inferenc
 node enclave/deploy/src/cli/admit.ts --machine https://<machine> --role inference \
   --vm-size tdx.small --route C --machines-topic 0.0.<machines> --wait-identity
 ```
+
+A skill machine also needs `--expected-compose out/<id>/app-compose.json` (the app-compose the
+skill base's builder wrote from the registered inputs: gate image, the worker image the verifier
+built, the manifest's exact bytes, the gate config): the served compose hash must be its hash
+(`compose-expected`); without it the script refuses.
 
 What it checks (each one named in the JSON it prints): the role; REPORTDATA = `sha256(address ‖
 HPKE key ‖ role)` in the document and in the quote; a TDX quote, not a debug TD; dstack 0.6.6; the

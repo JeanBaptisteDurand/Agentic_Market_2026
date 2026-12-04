@@ -3,7 +3,8 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse, stringify } from "yaml";
 import { toFunctionSignature, type AbiFunction } from "viem";
-import { checkSkillCompose, GATE_VOLUMES, skillMachineCompose, WORKER_VOLUMES, type SkillMachineComposeInput } from "../src/compose.ts";
+import { getComposeHash } from "@phala/dstack-sdk/get-compose-hash";
+import { checkSkillCompose, GATE_VOLUMES, skillMachineCompose, skillMachineTemplate, WORKER_IMAGE_PLACEHOLDER, WORKER_VOLUMES, type SkillMachineComposeInput } from "../src/compose.ts";
 import { ENCLAVE_REGISTRY_ABI, SKILL_REGISTRY_ABI } from "../src/chain.ts";
 import { CONTROL_DIR as GATE_CONTROL_DIR } from "../src/worker.ts";
 import { CONTROL_DIR } from "../worker/supervisor.ts";
@@ -154,6 +155,31 @@ describe("the skill machine compose (I3, I13, I14)", () => {
   it("the trapped-demo worker image starts from a base pinned by digest", () => {
     const dockerfile = read("skills/trapped-demo/machine/worker.Dockerfile").toString();
     expect(dockerfile).toMatch(/^FROM node:[^\s]+@sha256:[0-9a-f]{64}$/m);
+  });
+});
+
+describe("the compose the deploy lane checks, and the verifier's template", () => {
+  it("the deploy package's skill fixture is exactly what this builder gives (its checks test the real thing)", () => {
+    const built = skillMachineCompose({ ...input("trapped-demo"), workerImage: DIGEST("trapped-demo-worker") });
+    expect(built.dockerCompose).toBe(read("enclave/deploy/test/fixtures/skill-trapped-demo.docker-compose.yml").toString());
+  });
+
+  it("the machine template names the worker image once, and gives the same compose hash for any image as the compose itself", () => {
+    for (const skill of ["video-cut", "trapped-demo"] as const) {
+      const { workerImage: _w, ...rest } = input(skill);
+      const template = skillMachineTemplate(rest);
+      const text = JSON.stringify(template.appCompose);
+      expect(text.split(WORKER_IMAGE_PLACEHOLDER)).toHaveLength(2);
+      const image = `registry.example/${skill}-worker@sha256:${"9e".repeat(32)}`;
+      const filled = JSON.parse(text.replace(WORKER_IMAGE_PLACEHOLDER, image)) as Parameters<typeof getComposeHash>[0];
+      expect(`0x${getComposeHash(filled)}`).toBe(skillMachineCompose(input(skill, { workerImage: image })).composeHash);
+    }
+  });
+
+  it("checks run once, through the deploy package: a placeholder manifest image is a warning, a real one binds the worker", () => {
+    const built = skillMachineCompose(input("trapped-demo"));
+    expect(built.check.ok).toBe(true);
+    expect(built.check.warnings.join(" ")).toContain("placeholder");
   });
 });
 

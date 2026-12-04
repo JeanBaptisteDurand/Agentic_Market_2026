@@ -18,26 +18,34 @@
  * `checkSkillCompose` re-reads a compose (ours, or the one a machine serves in `/attestation`) and
  * refuses anything that would let the worker reach a network or the gate's files.
  */
-import { appComposeFor, checkAppCompose, checkDockerCompose, deterministicJson, dockerComposeYaml, ComposeError, DEFAULT_PORT } from "@am/enclave-deploy";
+import {
+  appComposeFor,
+  checkAppCompose,
+  checkDockerCompose,
+  COMMAND_UID,
+  COMPOSE_SIZE,
+  ComposeError,
+  DEFAULT_PORT,
+  deterministicJson,
+  dockerComposeYaml,
+  GATE_UID,
+  GATE_VOLUMES,
+  SUPERVISOR_UID,
+  WORKER_CAPS,
+  WORKER_UID,
+  WORKER_VOLUMES,
+} from "@am/enclave-deploy";
 import { getComposeHash } from "@phala/dstack-sdk/get-compose-hash";
 import type { Hex } from "viem";
 import { parse, stringify } from "yaml";
-import { COMMAND_UID, SUPERVISOR_UID } from "../worker/supervisor.ts";
+import { COMMAND_UID as SUPERVISOR_COMMAND_UID, SUPERVISOR_UID as SUPERVISOR_OWN_UID } from "../worker/supervisor.ts";
 import { loadSkill } from "./config.ts";
 
-export const GATE_UID = 1000;
-/** The user of the creator's command (the supervisor runs it under this user). */
-export const WORKER_UID = COMMAND_UID;
-export { SUPERVISOR_UID };
-/** The worker container's capabilities: all dropped, then these three for the supervisor only. */
-export const WORKER_CAPS = ["KILL", "SETGID", "SETUID"] as const;
-/**
- * The shared folders. `nocopy`: Docker never fills a volume from the image's folder at that path,
- * nor gives the volume that folder's owner (an image with a root-owned `/in` would otherwise take
- * `/in` from the gate); the tmpfs options alone set each owner.
- */
-export const GATE_VOLUMES = ["/var/run/dstack.sock:/var/run/dstack.sock", "jobs-in:/in:nocopy", "jobs-out:/out:ro,nocopy", "jobs-ctl:/ctl:ro,nocopy"] as const;
-export const WORKER_VOLUMES = ["jobs-in:/in:ro,nocopy", "jobs-out:/out:nocopy", "jobs-ctl:/ctl:nocopy"] as const;
+// The checks live in the deploy package (so its wrapper and the admission run them too); the
+// supervisor's users must be the ones they check.
+if (SUPERVISOR_COMMAND_UID !== COMMAND_UID || SUPERVISOR_OWN_UID !== SUPERVISOR_UID) throw new Error("the supervisor's users differ from the compose checks'");
+export { checkSkillCompose, checkSkillComposeBinding } from "@am/enclave-deploy";
+export { GATE_UID, GATE_VOLUMES, SUPERVISOR_UID, WORKER_CAPS, WORKER_UID, WORKER_VOLUMES };
 
 /** Settings passed encrypted, not measured (the same list as the deploy lane's). */
 const OPTIONAL_SECRETS = ["PUBLIC_URL", "HEDERA_JSON_RPC_BACKUP_URL", "MACHINE_OPERATOR"];
@@ -75,7 +83,7 @@ export type BuiltSkillCompose = {
   check: { ok: boolean; errors: string[]; warnings: string[] };
 };
 
-const SIZE = /^\d{1,5}[km]$/;
+const SIZE = COMPOSE_SIZE;
 
 function todo(name: string, value: string): string {
   if (/todo/i.test(value)) throw new ComposeError(`${name} is still a TODO`);
@@ -136,8 +144,8 @@ export function skillMachineCompose(input: SkillMachineComposeInput): BuiltSkill
   const dockerCompose = stringify(doc, { lineWidth: 0 });
   const appCompose = appComposeFor(input.name, dockerCompose, secrets);
   const app = checkAppCompose(appCompose, { role });
+  // the I14 checks, and for a skill role the skill machine's own (checkSkillCompose, the binding)
   const docker = checkDockerCompose(dockerCompose, { role });
-  const ours = checkSkillCompose(dockerCompose);
   return {
     role,
     dockerCompose,
@@ -145,122 +153,26 @@ export function skillMachineCompose(input: SkillMachineComposeInput): BuiltSkill
     appComposeJson: deterministicJson(appCompose),
     composeHash: `0x${getComposeHash(appCompose as Parameters<typeof getComposeHash>[0])}`,
     check: {
-      ok: app.ok && docker.ok && ours.ok,
-      errors: [...new Set([...app.errors, ...docker.errors, ...ours.errors])],
+      ok: app.ok && docker.ok,
+      errors: [...new Set([...app.errors, ...docker.errors])],
       warnings: [...new Set([...app.warnings, ...docker.warnings])],
     },
   };
 }
 
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-
-/** The only keys the worker service may have (an allowlist: anything else is refused). */
-const WORKER_KEYS = new Set(["image", "restart", "network_mode", "environment", "volumes", "read_only", "tmpfs", "cap_drop", "cap_add", "security_opt", "logging", "user", "init", "mem_limit", "memswap_limit", "cpus", "pids_limit"]);
-/** The only environment of the worker container: the supervisor's time limit and the command's own settings. */
-const WORKER_ENV_KEYS = new Set(["SKILL_WORKER_TIMEOUT_MS", "SKILL_WORKER_ENV"]);
-/** The worker's logs stay in the machine (the deploy lane's template); no other driver (some send them over a network). */
-const WORKER_LOGGING = { driver: "json-file", options: { "max-size": "10m", "max-file": "3" } };
-/** Keys the gate service may not have: our image runs our entry point, with no extra power. */
-const GATE_FORBIDDEN = ["entrypoint", "command", "network_mode", "privileged", "cap_add", "pid", "ipc", "devices", "volumes_from", "user", "userns_mode", "runtime"];
-
-/** Checks the worker's environment: only our two keys, no secret reference, valid values. */
-function checkWorkerEnv(env: unknown, errors: string[]): void {
-  if (env === undefined) return;
-  if (!isObject(env)) {
-    errors.push("worker: environment must be a mapping");
-    return;
-  }
-  for (const [key, value] of Object.entries(env)) {
-    if (!WORKER_ENV_KEYS.has(key)) errors.push(`worker: environment ${key} is not allowed (only ${[...WORKER_ENV_KEYS].join(", ")})`);
-    if (typeof value !== "string" || value.includes("${")) errors.push("worker: no secret in its environment");
-  }
-  const timeout = env["SKILL_WORKER_TIMEOUT_MS"];
-  if (timeout !== undefined && !(typeof timeout === "string" && /^\d{4,6}$/.test(timeout) && Number(timeout) >= 1_000 && Number(timeout) <= 600_000)) {
-    errors.push("worker: SKILL_WORKER_TIMEOUT_MS must be 1000 to 600000");
-  }
-  const extra = env["SKILL_WORKER_ENV"];
-  if (extra !== undefined) {
-    let parsed: unknown = null;
-    try {
-      parsed = JSON.parse(String(extra));
-    } catch {
-      // refused below
-    }
-    if (!isObject(parsed) || !Object.values(parsed).every((v) => typeof v === "string")) errors.push("worker: SKILL_WORKER_ENV must be a JSON object of strings");
-    else {
-      for (const name of Object.keys(parsed)) {
-        if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(name) || name.startsWith("SKILL_WORKER_") || name.startsWith("SKILL_BASE_")) errors.push(`worker: SKILL_WORKER_ENV may not set ${name}`);
-      }
-    }
-  }
-}
+/** How the verifier's machine template names the worker image it will build (`@am/verifier`). */
+export const WORKER_IMAGE_PLACEHOLDER = "{{WORKER_IMAGE}}";
+const TEMPLATE_WORKER_IMAGE = `registry.invalid/worker-image-placeholder@sha256:${"f".repeat(64)}`;
 
 /**
- * The skill's own checks on a docker compose (beyond I14): I3 for the worker, the supervisor's
- * clean-up out of the command's reach, and nothing shared with the gate but the three folders.
- * The worker service is checked against an allowlist of keys and exact values (no `entrypoint`
- * or `command`, which would skip the supervisor; no extra `security_opt`, which could turn off
- * seccomp or AppArmor; no `shm_size`, `ipc`, `runtime`, `group_add`…). Errors name the rule broken.
+ * The skill machine's app-compose with the worker image written `{{WORKER_IMAGE}}`: what the
+ * verifier puts in its machine template (`VERIFIER_MACHINE_TEMPLATE`, with the VM's registers), so
+ * that the compose hash it measures for the image it built is exactly the one `skillMachineCompose`
+ * gives for that image (I13).
  */
-export function checkSkillCompose(text: string): { ok: boolean; errors: string[] } {
-  const errors: string[] = [];
-  let doc: unknown;
-  try {
-    doc = parse(text);
-  } catch {
-    return { ok: false, errors: ["not valid YAML"] };
-  }
-  if (!isObject(doc) || !isObject(doc["services"])) return { ok: false, errors: ["no services"] };
-  for (const key of Object.keys(doc)) if (key !== "services" && key !== "volumes") errors.push(`top level: ${key} is not allowed`);
-  const services = doc["services"];
-  const names = Object.keys(services).sort();
-  if (names.join(",") !== "gate,worker") errors.push(`a skill machine has exactly two services, gate and worker (found ${names.join(", ")})`);
-  const worker = services["worker"];
-  const gate = services["gate"];
-  if (isObject(worker)) {
-    for (const key of Object.keys(worker)) if (!WORKER_KEYS.has(key)) errors.push(`worker: ${key} is not allowed`);
-    if (worker["network_mode"] !== "none") errors.push("worker: network_mode must be none (I3)");
-    if (!sameJson(worker["volumes"], [...WORKER_VOLUMES])) errors.push(`worker: its volumes must be exactly ${WORKER_VOLUMES.join(", ")} (no socket, no other folder)`);
-    if (worker["read_only"] !== true) errors.push("worker: read_only must be true");
-    if (worker["init"] !== true) errors.push("worker: init must be true (Docker's init as PID 1)");
-    if (worker["restart"] !== undefined && worker["restart"] !== "unless-stopped") errors.push("worker: restart must be unless-stopped");
-    const tmpfs = worker["tmpfs"];
-    if (tmpfs !== undefined && !(Array.isArray(tmpfs) && tmpfs.length === 1 && typeof tmpfs[0] === "string" && /^\/tmp:size=\d{1,5}[km]$/.test(tmpfs[0]))) errors.push("worker: tmpfs may only be /tmp with a size");
-    if (!sameJson(worker["cap_drop"], ["ALL"])) errors.push("worker: cap_drop must be exactly ALL");
-    const added = worker["cap_add"];
-    if (!Array.isArray(added) || [...added].sort().join(",") !== WORKER_CAPS.join(",")) errors.push(`worker: cap_add must be exactly ${WORKER_CAPS.join(", ")} (the supervisor's)`);
-    if (!sameJson(worker["security_opt"], ["no-new-privileges:true"])) errors.push("worker: security_opt must be exactly no-new-privileges:true (no seccomp, AppArmor or systempaths change)");
-    if (worker["logging"] !== undefined && !sameJson(worker["logging"], WORKER_LOGGING)) errors.push("worker: logging must stay json-file in the machine");
-    if (worker["user"] !== `${SUPERVISOR_UID}:${SUPERVISOR_UID}`) errors.push(`worker: user must be ${SUPERVISOR_UID}:${SUPERVISOR_UID} (the supervisor runs the command as ${WORKER_UID})`);
-    for (const key of ["mem_limit", "cpus", "pids_limit"]) if (worker[key] === undefined) errors.push(`worker: ${key} must be set`);
-    for (const key of ["mem_limit", "memswap_limit"]) if (worker[key] !== undefined && !(typeof worker[key] === "string" && SIZE.test(worker[key]))) errors.push(`worker: ${key} must be a size`);
-    if (worker["cpus"] !== undefined && !(typeof worker["cpus"] === "number" && worker["cpus"] > 0 && worker["cpus"] <= 16)) errors.push("worker: cpus must be a number from 0 to 16");
-    if (worker["pids_limit"] !== undefined && !(Number.isInteger(worker["pids_limit"]) && (worker["pids_limit"] as number) > 0 && (worker["pids_limit"] as number) <= 4096)) errors.push("worker: pids_limit must be 1 to 4096");
-    checkWorkerEnv(worker["environment"], errors);
-    if (typeof worker["image"] !== "string" || !/@sha256:[0-9a-f]{64}$/.test(worker["image"])) errors.push("worker: image must be pinned by its sha256 digest (I13)");
-  } else {
-    errors.push("no worker service");
-  }
-  if (isObject(gate)) {
-    if (!sameJson(gate["volumes"], [...GATE_VOLUMES])) errors.push(`gate: its volumes must be exactly ${GATE_VOLUMES.join(", ")}`);
-    for (const key of GATE_FORBIDDEN) if (gate[key] !== undefined) errors.push(`gate: ${key} is not allowed`);
-    if (!sameJson(gate["security_opt"], ["no-new-privileges:true"])) errors.push("gate: security_opt must be exactly no-new-privileges:true");
-  } else {
-    errors.push("no gate service");
-  }
-  const volumes = doc["volumes"];
-  const tmpfsVolume = (name: string, uid: number) => {
-    const v = isObject(volumes) ? volumes[name] : undefined;
-    const opts = isObject(v) && isObject(v["driver_opts"]) ? v["driver_opts"] : null;
-    const exact = new RegExp(`^size=\\d{1,5}[km],uid=${uid},gid=${uid},mode=0755$`);
-    const ok = isObject(v) && Object.keys(v).sort().join(",") === "driver,driver_opts" && v["driver"] === "local" && opts !== null
-      && Object.keys(opts).sort().join(",") === "device,o,type" && opts["type"] === "tmpfs" && opts["device"] === "tmpfs" && typeof opts["o"] === "string" && exact.test(opts["o"]);
-    if (!ok) errors.push(`volume ${name}: a local tmpfs owned by ${uid}, mode 0755, nothing else`);
-  };
-  tmpfsVolume("jobs-in", GATE_UID);
-  tmpfsVolume("jobs-out", WORKER_UID);
-  tmpfsVolume("jobs-ctl", SUPERVISOR_UID);
-  if (!isObject(volumes) || Object.keys(volumes).sort().join(",") !== "jobs-ctl,jobs-in,jobs-out") errors.push("only the volumes jobs-in, jobs-out and jobs-ctl");
-  return { ok: errors.length === 0, errors };
+export function skillMachineTemplate(input: Omit<SkillMachineComposeInput, "workerImage">): { role: string; appCompose: Record<string, unknown> } {
+  const built = skillMachineCompose({ ...input, workerImage: TEMPLATE_WORKER_IMAGE });
+  const text = JSON.stringify(built.appCompose);
+  if (text.split(TEMPLATE_WORKER_IMAGE).length !== 2) throw new ComposeError("the worker image must appear once in the compose");
+  return { role: built.role, appCompose: JSON.parse(text.replace(TEMPLATE_WORKER_IMAGE, WORKER_IMAGE_PLACEHOLDER)) as Record<string, unknown> };
 }

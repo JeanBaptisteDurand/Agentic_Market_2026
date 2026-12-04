@@ -1,19 +1,23 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { getComposeHash } from "@phala/dstack-sdk/get-compose-hash";
 import { describe, expect, it } from "vitest";
 import { parse, stringify } from "yaml";
-import { ComposeError, fleetHostCompose, gatewayCompose, skillCompose, type BuiltCompose } from "../src/compose.ts";
+import { appComposeFor, ComposeError, fleetHostCompose, gatewayCompose, type BuiltCompose } from "../src/compose.ts";
 import { checkAppCompose, checkDockerCompose } from "../src/composeCheck.ts";
 
 const digest = (c: string) => `@sha256:${c.repeat(64)}`;
 const GATEWAY_IMAGE = `ghcr.io/example/sealcell-gateway${digest("a")}`;
 const common = { imageVersion: "0.1.0", enclaveRegistry: "0x00000000000000000000000000000000006B1A01", facilitatorUrls: ["https://api.testnet.blocky402.com", "https://x402.org/facilitator"] };
 
+/** A skill machine's compose as `@am/skill-base/compose` builds it (trapped-demo; kept equal to it by a skill-base test). */
+const SKILL_COMPOSE = readFileSync(join(import.meta.dirname, "fixtures/skill-trapped-demo.docker-compose.yml"), "utf8");
+
 function built(): BuiltCompose[] {
   return [
     gatewayCompose({ ...common, name: "sealcell-gateway", image: GATEWAY_IMAGE, redpillAcceptedComposeHashes: ["c".repeat(64)] }),
     fleetHostCompose({ ...common, name: "sealcell-fleet", image: `ghcr.io/example/sealcell-fleet-host${digest("b")}`, publicUrl: "https://fleet.example.org" }),
-    skillCompose({ ...common, name: "sealcell-video-cut", skillId: "video-cut", gateImage: `ghcr.io/example/gate${digest("d")}`, workerImage: `ghcr.io/example/video-cut${digest("e")}` }),
   ];
 }
 
@@ -61,11 +65,13 @@ describe("I14: the compose we build", () => {
     expect(env["MACHINE_OPERATOR"]).toBe("${MACHINE_OPERATOR}");
   });
 
-  it("gives a skill's worker no network (I3)", () => {
-    const skill = built()[2]!;
-    const services = (parse(skill.dockerCompose) as { services: Record<string, Record<string, unknown>> }).services;
+  it("gives a skill's worker no network (I3) and passes the skill machine's checks", () => {
+    const services = (parse(SKILL_COMPOSE) as { services: Record<string, Record<string, unknown>> }).services;
     expect(services["worker"]!["network_mode"]).toBe("none");
-    expect(services["worker"]!["volumes"]).toEqual(["jobs-in:/in:ro", "jobs-out:/out"]);
+    expect(services["worker"]!["volumes"]).toEqual(["jobs-in:/in:ro,nocopy", "jobs-out:/out:nocopy", "jobs-ctl:/ctl:nocopy"]);
+    const check = checkAppCompose(appComposeFor("sealcell-trapped-demo", SKILL_COMPOSE, ["PUBLIC_URL"]), { role: "skill:trapped-demo" });
+    expect(check.errors).toEqual([]);
+    expect(check.ok).toBe(true);
   });
 });
 
@@ -120,9 +126,44 @@ describe("I14: a compose that is never allowed", () => {
   });
 
   it("refuses a skill whose worker has a network", () => {
-    const skill = built()[2]!;
-    const doc = parse(skill.dockerCompose) as { services: { worker: Record<string, unknown> } };
+    const doc = parse(SKILL_COMPOSE) as { services: { worker: Record<string, unknown> } };
     delete doc.services.worker["network_mode"];
-    expect(checkDockerCompose(stringify(doc), { role: "skill:video-cut" }).errors).toContain("service worker: network_mode must be none (I3)");
+    expect(checkDockerCompose(stringify(doc), { role: "skill:trapped-demo" }).errors).toContain("service worker: network_mode must be none (I3)");
+  });
+});
+
+describe("a skill machine's compose: its own checks always run (checkSkillCompose, the binding)", () => {
+  type Doc = { services: Record<string, Record<string, unknown>> };
+  const mutate = (change: (doc: Doc) => void): string => {
+    const doc = parse(SKILL_COMPOSE) as Doc;
+    change(doc);
+    return stringify(doc);
+  };
+  const gateEnv = (doc: Doc) => doc.services["gate"]!["environment"] as Record<string, string>;
+  const manifest = (doc: Doc) => JSON.parse(Buffer.from(gateEnv(doc)["SKILL_MANIFEST_B64"]!, "base64").toString("utf8")) as Record<string, unknown>;
+  const withManifest = (doc: Doc, m: Record<string, unknown>) => (gateEnv(doc)["SKILL_MANIFEST_B64"] = Buffer.from(JSON.stringify(m)).toString("base64"));
+
+  it("runs them for a skill: role, and also when no role is given (the deploy wrapper without --role)", () => {
+    const entrypoint = mutate((d) => (d.services["worker"]!["entrypoint"] = ["sh", "-c", "node /app/src/cli.ts"]));
+    expect(checkDockerCompose(entrypoint, { role: "skill:trapped-demo" }).errors).toContain("worker: entrypoint is not allowed");
+    expect(checkDockerCompose(entrypoint).errors).toContain("worker: entrypoint is not allowed");
+    expect(checkDockerCompose(mutate((d) => (d.services["worker"]!["cap_add"] = ["SYS_ADMIN"]))).ok).toBe(false);
+    expect(checkAppCompose(appComposeFor("x", mutate((d) => (d.services["worker"]!["user"] = "10001:10001")), [])).ok).toBe(false);
+  });
+
+  it("refuses a skill compose passed off as another role", () => {
+    expect(checkDockerCompose(SKILL_COMPOSE, { role: "inference" }).errors).toContain("a compose with a gate or worker service is a skill machine, not inference");
+  });
+
+  it("binds the manifest to the role, the gate config and the worker image", () => {
+    expect(checkDockerCompose(SKILL_COMPOSE, { role: "skill:video-cut" }).errors).toContain("the manifest is skill:trapped-demo, not skill:video-cut");
+    // a manifest that names a real worker image: the compose must run that one (I13)
+    const other = mutate((d) => withManifest(d, { ...manifest(d), image: `registry.example/trapped-demo-worker@sha256:${"cd".repeat(32)}` }));
+    expect(checkDockerCompose(other, { role: "skill:trapped-demo" }).errors).toContain("worker: its image is not the manifest's image (the one the verifier built, I13)");
+    const same = mutate((d) => withManifest(d, { ...manifest(d), image: String(d.services["worker"]!["image"]) }));
+    expect(checkDockerCompose(same, { role: "skill:trapped-demo" })).toMatchObject({ ok: true, warnings: [] });
+    expect(checkDockerCompose(SKILL_COMPOSE, { role: "skill:trapped-demo" }).warnings.join(" ")).toContain("placeholder");
+    expect(checkDockerCompose(mutate((d) => (gateEnv(d)["SKILL_GATE_CONFIG"] = JSON.stringify({ skill: "video-cut", version: "1.0.0" })))).errors).toContain("gate: the gate config and the manifest name different skills");
+    expect(checkDockerCompose(mutate((d) => (gateEnv(d)["SKILL_MANIFEST_B64"] = "bm90IGpzb24="))).ok).toBe(false);
   });
 });
