@@ -1,0 +1,12 @@
+{
+  "skill": "trapped-demo",
+  "version": "1.0.0",
+  "driver": "single",
+  "outputs": {
+    "result": { "file": "result.json", "maxBytes": 65536 }
+  },
+  "worker": { "timeoutMs": 30000, "mode": "run" },
+  "requestTimeoutMs": 60000,
+  "maxWaiting": 4,
+  "split": { "base": "net" }
+}

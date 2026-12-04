@@ -14,6 +14,7 @@ Every JSON example in these pages is parsed by its schema in the sdk tests
 | [`hcs-messages.md`](hcs-messages.md) | the messages of the six HCS topics, the rules JSON and `rulesHash` | A, C, E → B, D |
 | [`fleet-host-api.md`](fleet-host-api.md) | the fleet host's HTTP API: launch, activation, status, errors, the agent loop | C (fleet host) → C (`fleet_*` tools) |
 | [`enclave-api.md`](enclave-api.md) | every machine's routes (`/attestation`, `/attestation/renew`, the sealed endpoint, x402) and the gateway's (`/v1/models`, `/model-attestation`, `/v1/credits`, the sealed AI routes) | A (machines) → D (bridge, MCP), the admission script, B |
+| [`skill-machine.md`](skill-machine.md) | a sealed skill machine: the gate and the worker without network, the worker channel, inner `POST /run`, purchases for the worker (video-cut's plan), the split and its ledger lines, `GET /skill` | E (skill machines) → D (`skill_run`), B (indexer, site) |
 | [`services.md`](services.md) | the demo runner (`/run`, `/left/run`), the faucet (`POST /`, `/served`), the I12 accounts, the verifier's report, `packageHash`, `imageId` and machine template, the discovery files | E → B (site, indexer), D (CLI), A (platform) |
 | [`receipts.md`](receipts.md) | receipts and birth certificates: the exact bytes hashed and signed (EIP-712) | A, E (machines) → D (bridge), E (`ReceiptVotes`), C (`AgentVault`) |
 
