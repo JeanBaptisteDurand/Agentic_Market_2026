@@ -88,14 +88,15 @@ export const SETTING_GROUPS: readonly SettingGroup[] = [
     id: "demo-runner",
     label: "demo runner (the site's Try it button, 2 USDC at most)",
     required: ["DEMO_RUNNER_ACCOUNT_ID", "DEMO_RUNNER_PRIVATE_KEY", "DEMO_RUNNER_MACHINE_URL"],
-    optional: ["DEMO_RUNNER_ATTACKER_ORIGIN"],
+    optional: [],
     accounts: [{ label: "demo runner", idName: "DEMO_RUNNER_ACCOUNT_ID", keyName: "DEMO_RUNNER_PRIVATE_KEY", minTinybars: 5n * HBAR, minUsdc: 50_000n, usdcAssociated: true }],
   },
   {
     id: "site",
     label: "site and indexer on the VPS",
-    required: ["SITE_DOMAIN", "API_SITE_URL", "API_DEMO_OWNER", "ATTACKER_SITE_ORIGINS"],
-    optional: ["WELL_KNOWN_AGENT_IDS", "WELL_KNOWN_MACHINES", "WELL_KNOWN_GATEWAY_URL", "WELL_KNOWN_MCP_URL"],
+    // API_SITE_URL, ATTACKER_SITE_ORIGINS and DEMO_RUNNER_ATTACKER_ORIGIN are set from SITE_DOMAIN by ops/vps/compose.yaml
+    required: ["SITE_DOMAIN", "API_DEMO_OWNER"],
+    optional: ["SEALCELL_EDGE_BIND", "WELL_KNOWN_AGENT_IDS", "WELL_KNOWN_MACHINES", "WELL_KNOWN_GATEWAY_URL", "WELL_KNOWN_MCP_URL"],
     // the demo owner launches the demo agent: HBAR for the agent and the launch, USDC for the AI budget
     accounts: [{ label: "demo owner", idName: "API_DEMO_OWNER", keyName: null, minTinybars: 40n * HBAR, minUsdc: 3n * USDC, usdcAssociated: true }],
   },

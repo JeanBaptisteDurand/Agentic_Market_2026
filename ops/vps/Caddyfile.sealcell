@@ -1,0 +1,104 @@
+# Our site's routes, served by our own Caddy ("edge" in ops/vps/compose.yaml), in plain HTTP on
+# :8080 inside its container. HTTPS and the domain are the VPS's front Caddy's job: it forwards
+# the whole site here (ops/vps/Caddyfile.front). The routes follow the services' docs
+# (docs/contracts/services.md, web/README.md "Hosting", services/attacker/README.md).
+#
+# Client addresses: the front Caddy replaces any X-Forwarded-For a visitor sends with the visitor's
+# address. This edge trusts only private addresses as proxies (the front Caddy reaches it through
+# the docker bridge), reads the client from that header, and sends each service exactly one
+# X-Forwarded-For entry: that client. The services run with *_TRUST_PROXY=1 and take the last
+# entry. No other request header is added that a service would trust.
+{
+	admin off
+	auto_https off
+	persist_config off
+	servers {
+		trusted_proxies static private_ranges
+		trusted_proxies_strict
+		client_ip_headers X-Forwarded-For
+	}
+}
+
+(to_service) {
+	header_up X-Forwarded-For {client_ip}
+	header_up -X-Real-IP
+	header_up -Forwarded
+}
+
+:8080 {
+	header {
+		-Server
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+	}
+
+	# The indexer serves /api/* itself (no prefix stripped).
+	handle /api/* {
+		reverse_proxy api:8788 {
+			import to_service
+		}
+	}
+
+	# The fake attacker's page and feed, prefix stripped; its page must be opened with a final /.
+	redir /attacker /attacker/ 308
+	handle_path /attacker/* {
+		reverse_proxy attacker:8787 {
+			import to_service
+			flush_interval -1
+		}
+	}
+	# Where the trapped skill posts its marked fake value: <attacker origin>/collect/<run>. The
+	# attacker origin must be bare (no path), so it is this site's origin, and /collect/* goes to
+	# the attacker as is (it keeps only values with the demo's fake marker).
+	handle /collect/* {
+		reverse_proxy attacker:8787 {
+			import to_service
+		}
+	}
+
+	# The site's "Try it" button, prefix stripped.
+	handle_path /demo-runner/* {
+		reverse_proxy demo-runner:8789 {
+			import to_service
+		}
+	}
+
+	# The demo credit: POST /faucet (the CLI's faucetUrl), GET /faucet/served, GET /faucet/health.
+	handle /faucet {
+		rewrite * /
+		reverse_proxy faucet:8788 {
+			import to_service
+		}
+	}
+	handle_path /faucet/* {
+		reverse_proxy faucet:8788 {
+			import to_service
+		}
+	}
+
+	# The verifier's reports (its --out folder), static.
+	handle_path /verify-reports/* {
+		root * /srv/verify-reports
+		file_server
+	}
+
+	# The discovery files (services/well-known --out), static; `ucp` has no extension: JSON.
+	handle /.well-known/ucp {
+		root * /srv/well-known
+		uri strip_prefix /.well-known
+		header Content-Type application/json
+		file_server
+	}
+	handle_path /.well-known/* {
+		root * /srv/well-known
+		file_server
+	}
+
+	# The site: real paths, every unknown path answered with index.html (SPA fallback).
+	handle {
+		encode gzip
+		root * /srv/site
+		try_files {path} /index.html
+		file_server
+	}
+}

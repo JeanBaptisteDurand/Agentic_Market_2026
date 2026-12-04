@@ -1,0 +1,134 @@
+# The demo's server side on the VPS: the site (static), the indexer, the fake attacker, the faucet
+# and the demo runner, behind our own small Caddy ("edge"). Run from the repository root:
+#
+#   node ops/scripts/vps-env.ts --dotenv <server .env> --out ops/vps      # env/*.env + compose.env, 0600
+#   docker compose --env-file ops/vps/compose.env -f ops/vps/compose.yaml up -d --build
+#
+# Rules (ops/vps/README.md):
+# - every published port is bound to 127.0.0.1 (the edge: SEALCELL_EDGE_BIND, 127.0.0.1 by default;
+#   the docker bridge gateway when the VPS's front Caddy runs in a container), never 0.0.0.0;
+# - no service mounts the Docker socket, none is privileged, none uses the host's network or PID;
+# - each service gets only its own settings (env/<service>.env, written from the server's .env by
+#   vps-env.ts); no value is in this file, only fixed, public settings;
+# - behind the edge every service has *_TRUST_PROXY=1: it takes the client from the last
+#   X-Forwarded-For entry, which the edge always writes itself (Caddyfile.sealcell).
+name: sealcell
+
+x-hardening: &hardening
+  restart: unless-stopped
+  init: true
+  read_only: true
+  tmpfs: ["/tmp:size=16m"]
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: ["ALL"]
+  networks: [sealcell]
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+x-node: &node
+  <<: *hardening
+  image: sealcell-services:local
+  # the same build for the four: one image, cached after the first
+  build: { context: ../.., dockerfile: ops/vps/services.Dockerfile }
+  user: "1000:1000"
+  mem_limit: 256m
+  memswap_limit: 256m
+  cpus: 0.5
+  pids_limit: 128
+  volumes:
+    - ../../deployments:/app/deployments:ro
+
+services:
+  api:
+    <<: *node
+    command: ["node", "services/api/src/main.ts"]
+    mem_limit: 384m
+    memswap_limit: 384m
+    env_file: [{ path: "${SEALCELL_ENV_DIR:-./env}/api.env", required: true }]
+    environment:
+      API_HOST: 0.0.0.0
+      API_PORT: "8788"
+      API_DEPLOYMENTS_FILE: /app/deployments/hedera-testnet.json
+      # the exact manifest bytes of our skills, as committed (I5)
+      API_MANIFEST_DIRS: /srv/manifests
+      API_SITE_URL: "https://${SITE_DOMAIN:?set SITE_DOMAIN in compose.env}"
+    volumes:
+      - ../../deployments:/app/deployments:ro
+      - ../../skills:/srv/manifests:ro
+    ports: ["127.0.0.1:${SEALCELL_API_PORT:-18790}:8788"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8788/api/health').then(r=>process.exit(r.status<500?0:1),()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  attacker:
+    <<: *node
+    command: ["node", "services/attacker/src/main.ts"]
+    depends_on: [api]
+    env_file: [{ path: "${SEALCELL_ENV_DIR:-./env}/attacker.env", required: true }]
+    environment:
+      ATTACKER_HOST: 0.0.0.0
+      ATTACKER_PORT: "8787"
+      ATTACKER_TRUST_PROXY: "1"
+      ATTACKER_SITE_ORIGINS: "https://${SITE_DOMAIN:?set SITE_DOMAIN in compose.env}"
+    ports: ["127.0.0.1:${SEALCELL_ATTACKER_PORT:-18787}:8787"]
+
+  faucet:
+    <<: *node
+    command: ["node", "services/faucet/src/main.ts"]
+    depends_on: [api]
+    env_file: [{ path: "${SEALCELL_ENV_DIR:-./env}/faucet.env", required: true }]
+    environment:
+      FAUCET_HOST: 0.0.0.0
+      FAUCET_PORT: "8788"
+      FAUCET_TRUST_PROXY: "1"
+      FAUCET_STATE_DIR: /app/data/faucet
+    volumes:
+      - ../../deployments:/app/deployments:ro
+      - faucet-state:/app/data/faucet
+    ports: ["127.0.0.1:${SEALCELL_FAUCET_PORT:-18788}:8788"]
+
+  demo-runner:
+    <<: *node
+    command: ["node", "services/demo-runner/src/main.ts"]
+    depends_on: [api, attacker]
+    env_file: [{ path: "${SEALCELL_ENV_DIR:-./env}/demo-runner.env", required: true }]
+    environment:
+      DEMO_RUNNER_HOST: 0.0.0.0
+      DEMO_RUNNER_PORT: "8789"
+      DEMO_RUNNER_TRUST_PROXY: "1"
+      DEMO_RUNNER_STATE_DIR: /app/data/demo-runner
+      DEMO_RUNNER_DEPLOYMENTS_FILE: /app/deployments/hedera-testnet.json
+      # the attacker's origin must be bare (no path): the site's origin, where /collect/* reaches it
+      DEMO_RUNNER_ATTACKER_ORIGIN: "https://${SITE_DOMAIN:?set SITE_DOMAIN in compose.env}"
+    volumes:
+      - ../../deployments:/app/deployments:ro
+      - demo-runner-state:/app/data/demo-runner
+    ports: ["127.0.0.1:${SEALCELL_DEMO_RUNNER_PORT:-18789}:8789"]
+
+  edge:
+    <<: *hardening
+    image: caddy:2-alpine@sha256:78bd35025c7ba85961dd149ae670315129954e77abe2383ac47c89106b35ade9
+    user: "1000:1000"
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
+    depends_on: [api, attacker, faucet, demo-runner]
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    tmpfs: ["/tmp:size=8m", "/data:size=8m,uid=1000,gid=1000", "/config:size=8m,uid=1000,gid=1000"]
+    volumes:
+      - ./Caddyfile.sealcell:/etc/caddy/Caddyfile:ro
+      - ../../web/dist:/srv/site:ro
+      - "${SEALCELL_WELL_KNOWN_DIR:-./data/well-known}:/srv/well-known:ro"
+      - "${SEALCELL_VERIFY_REPORTS_DIR:-./data/verify-reports}:/srv/verify-reports:ro"
+    ports: ["${SEALCELL_EDGE_BIND:-127.0.0.1}:${SEALCELL_EDGE_PORT:-18780}:8080"]
+
+networks:
+  sealcell: {}
+
+volumes:
+  faucet-state: {}
+  demo-runner-state: {}
