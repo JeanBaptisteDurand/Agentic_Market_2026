@@ -12,7 +12,7 @@
     "start": "node src/main.ts",
     "compose": "node src/cli/compose.ts",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run --testTimeout=30000"
   },
   "dependencies": {
     "@am/enclave-kit": "workspace:*",

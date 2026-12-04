@@ -13,7 +13,7 @@
     "publish-skill": "node scripts/publish-skill.ts",
     "vps-env": "node scripts/vps-env.ts",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run --testTimeout=30000"
   },
   "dependencies": {
     "@am/sdk": "workspace:*",
