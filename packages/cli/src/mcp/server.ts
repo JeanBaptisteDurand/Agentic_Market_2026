@@ -95,15 +95,15 @@ export function createMcpServer(deps: McpDeps): { server: McpServer; confirmer: 
     {
       title: "Run a sealed skill",
       description:
-        "Run an installed sealed skill. Checks its machine on Hedera before sending anything, encrypts the files and the instruction to that machine, checks who gets paid, pays the skill's fixed price in USDC from the capped wallet (0.20 per call, 1 per day), checks the signed receipt, and writes the outputs as files. A flagged skill asks you to confirm first.",
+        "Run an installed sealed skill. Checks its machine on Hedera before sending anything, encrypts the files and the instruction to that machine, checks who gets paid, pays the skill's fixed price in USDC from the capped wallet (0.20 per call, 1 per day), checks the signed receipt, and writes the outputs as files (output_1, output_2… as in its SKILL.md). A flagged skill asks you to confirm first.",
       inputSchema: {
         id: z.string().max(64).describe("The skill id, e.g. video-cut"),
-        files: z.array(z.string().max(1024)).max(20).optional().describe("Paths of the files for the skill's first files input"),
-        instruction: z.string().max(2000).optional().describe("The text for the skill's first text input"),
+        files: z.array(z.string().max(1024)).max(20).optional().describe("Paths of the files for the skill's first files input (file_1 in its SKILL.md)"),
+        instruction: z.string().max(2000).optional().describe("The text for the skill's first text input (text_1 in its SKILL.md)"),
         inputs: z
           .record(z.string().max(32), z.union([z.string().max(2000), z.array(z.string().max(1024)).max(20)]))
           .optional()
-          .describe('Any input of the skill by its name in SKILL.md: a list of file paths for a files input, a text for a text input, e.g. {"subtitles": ["subs.srt"], "seconds": "30"}'),
+          .describe('Any input of the skill by its name in SKILL.md (file_1, file_2… or text_1, text_2…): a list of file paths for a files input, a text for a text input, e.g. {"file_2": ["subs.srt"], "text_2": "30"}'),
         outputDir: z.string().max(1024).optional().describe("Folder for the outputs (default: the current folder)"),
       },
       annotations: { openWorldHint: true },

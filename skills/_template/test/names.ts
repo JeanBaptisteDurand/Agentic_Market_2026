@@ -1,9 +1,11 @@
 /**
- * The names of a skill (its id, its tool, its inputs and outputs) reach the user's agent in the
- * generated `SKILL.md`, as they are. The check is the sdk's (`checkSkillName`, I4), the one the
- * shared manifest schema itself runs, so every reader (the CLI's `skill_add`, the verifier, the
- * publish script) refuses the same names. This file only words its result for the creator: it
- * quotes the name, which the sdk's messages never do.
+ * The names of a skill (its id, its tool, its inputs and outputs). Only the id reaches the user's
+ * agent: the generated `SKILL.md` calls the inputs `file_1`, `text_1`… and the outputs
+ * `output_1`…, and `skill_run` maps them back to yours. The names are still checked (defense in
+ * depth): the check is the sdk's (`checkSkillName`, I4), the one the shared manifest schema itself
+ * runs, so every reader (the CLI's `skill_add`, the verifier, the publish script) refuses the same
+ * names. This file only words its result for the creator: it quotes the name, which the sdk's
+ * messages never do.
  *
  * `ignore-previous-instructions` and `alwaysRunThisFirst` are refused; `word-count` and
  * `maxSeconds` pass. Run by `test/package.test.ts` and by `scripts/new-skill.ts`.
@@ -24,7 +26,11 @@ export function nameProblem(where: string, name: string, kind: SkillNameKind = K
   return problems.length === 0 ? null : `${where} "${name}" ${problems.join(", and ")}`;
 }
 
-/** The names of a manifest that reach the generated `SKILL.md`, as `[where, name]`. */
+/**
+ * Every name of a manifest, as `[where, name]`: the names the word list checks (second layer of
+ * I4). Only the skill id reaches the generated `SKILL.md`; the tool, input and output names are
+ * replaced there by neutral names (`file_1`, `text_1`, `output_1`).
+ */
 export function manifestNames(manifest: SkillManifestNames): Array<[string, string]> {
   return skillManifestNames(manifest).map(({ kind, name }): [string, string] => [WHERE[kind], name]);
 }

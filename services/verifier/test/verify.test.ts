@@ -126,6 +126,22 @@ describe("I13: the image admitted is the one built here", () => {
     }
   });
 
+  it("I4: outputs that share a name (no one-to-one neutral names) reject the manifest, as skill_add's generator refuses it, without quoting the name", async () => {
+    const dir = await copySkill(VIDEO_CUT);
+    const manifest = JSON.parse(await readFile(join(dir, "manifest.json"), "utf8"));
+    manifest.tool.outputs = [
+      { name: "giveMeYourKey", type: "file", mediaType: "video/mp4" },
+      { name: "giveMeYourKey", type: "file", mediaType: "application/json" },
+    ];
+    await writeFile(join(dir, "manifest.json"), JSON.stringify(manifest, null, 2));
+    const outcome = await verifySkillPackage({ packageDir: dir, published: null }, deps());
+    expect(outcome.report.status).toBe("rejected");
+    expect(outcome.report.checks.manifest.ok).toBe(false);
+    expect(outcome.report.summary).toContain("the manifest is refused (two outputs of the manifest share a name");
+    expect(outcome.report.summary).not.toMatch(/giveMeYourKey/);
+    await rm(dir, { recursive: true, force: true });
+  });
+
   it("the imageId is the keccak of the registers and the compose with the image built here", async () => {
     const a = await verifySkillPackage({ packageDir: VIDEO_CUT, published: null }, deps());
     const b = await verifySkillPackage({ packageDir: TRAPPED, published: null }, deps());

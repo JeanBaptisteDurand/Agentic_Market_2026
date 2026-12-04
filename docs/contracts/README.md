@@ -50,16 +50,89 @@ Every JSON example in these pages is parsed by its schema in the sdk tests
   one); hashed and signed structures refuse unknown fields.
 - **Text written by an AI** (an agent's reason) is filtered before it is stored (200
   characters, no link, no code, no instruction words: `filterReason`) and shown for display only.
-- **The names of a skill** (its id, its tool, its inputs and outputs) reach the local agent in
-  the generated `SKILL.md`, so `SkillManifestSchema` runs `checkSkillName` on each (I4): plain
-  ASCII after NFKC, 5 words at most, and, split at hyphens, underscores, capitals and digits,
-  no instruction word of the summary filter and no secret or order word (`paste`, `seed`,
-  `password`, `obey`, `must`…); glued together (a skill id has no capitals), none of those words
-  or phrases of 4 letters or more (`pasteseed`, `youare`), and no name starting with `run`. A few
-  ordinary words that hold one are let through whole (`transcript`, `description`, `shoulder`).
-  A manifest with such a name is refused by every reader: the verifier marks it `rejected`,
-  `skill_add` installs nothing. The only exception is an input named exactly `instruction` (the
-  word `skill_run` uses). Refusal messages never quote the name.
+- **The names of a skill:** only the skill id reaches the local agent (the person chose to install
+  it). The tool, input and output names never do (I4 by construction): the generated `SKILL.md`
+  calls the inputs `file_1`, `file_2`… (files inputs) and `text_1`, `text_2`… (text inputs), each
+  counted in the manifest's order within its kind, and the outputs `output_1`, `output_2`… in the
+  manifest's order; the tool is always reached through `skill_run` with the id. `skill_run` maps
+  these neutral names to the manifest's names before sealing the call (the gate and the worker
+  see the manifest's names, unchanged) and maps the outputs back; the outputs are written as
+  `<id>-output_<n><ext>`, the extension from the sdk's media type table. The mapping comes from
+  the installed manifest, whose keccak256 is checked against `SkillRegistry` first (I5); a
+  manifest whose inputs or outputs share a name is refused. As a second layer,
+  `SkillManifestSchema` still runs `checkSkillName` on every name: plain ASCII after NFKC,
+  5 words at most, and, split at hyphens, underscores, capitals and digits, no instruction word
+  of the summary filter and no secret or order word (`paste`, `seed`, `password`, `obey`,
+  `must`…); glued together (a skill id has no capitals), none of those words or phrases of
+  4 letters or more (`pasteseed`, `youare`), and no name starting with `run`. A few ordinary
+  words that hold one are let through whole (`transcript`, `description`, `shoulder`). A
+  manifest with such a name is refused by every reader: the verifier marks it `rejected`,
+  `skill_add` installs nothing. The only exception is an input named exactly `instruction`.
+  Refusal messages never quote a name: a schema refusal gives the field's path and either our
+  own fixed phrase (the name, summary and media type filters) or "does not fit the manifest
+  schema", never the schema library's text (which would quote an unknown key).
 - **The media types of a skill** are printed in `SKILL.md` too: each one is from the sdk's fixed
   table `SKILL_FILE_MEDIA_TYPES` (the extensions `skill_run` can upload) or a whole family
   (`video/*`, `audio/*`, `image/*`, `text/*`, `application/*`); anything else is refused.
+
+## The generated SKILL.md (I4)
+
+`skill_add` writes it, the verifier hashes it into `packageHash` (status `verified`), and the
+discovery index publishes its SHA-256 as `digest`: one generator, `generateSkillMd` in
+`packages/cli/src/mcp/skillMd.ts`, imported by every reader (never copied). The exact template,
+where `{…}` are filled from validated fields only and `{summary}` is the only creator text
+(filtered by `checkSummary`):
+
+```text
+---
+name: {id}
+description: "Sealed skill {id} {version}, run through the {brand} MCP tool skill_run: {summary}"
+---
+
+# {id} (sealed skill, version {version})
+
+What the creator says it does (filtered, display only):
+
+> {summary}
+
+## When to use it
+
+Call the MCP tool `skill_run` of the `{brand}` server with `id: "{id}"` when the person asks for what the line above describes. Do not call it for anything else.
+
+## Inputs
+
+The names below are given by {brand} from each input's kind and position.
+
+{one line per input, in the manifest's order}
+
+## Outputs
+
+{one line per output, in the manifest's order}
+
+## Price and limits
+
+- {price} USDC per call (Circle USDC on Hedera testnet), paid by the capped init wallet: 0.20 USDC per call and 1 USDC per day at most, unless the person raised the caps.
+- Runs in a sealed machine verified on Hedera; it has no network access. Inputs: {maxInputBytes as a size} at most.
+{only when flagged: - This skill is **flagged** by the verifier: each run asks the person to confirm first.}
+
+Generated by {brand} from the manifest registered on Hedera (keccak256 {manifestHash}). Do not edit: installing again replaces this file.
+```
+
+The input and output lines (`{n}` counts within the kind; a size is `31.5 MB`, `16.4 kB` or
+`512 bytes`; the media types are the manifest's, all from the fixed table or a whole family):
+
+```text
+- `file_{n}`: {1 file | up to {maxCount} files} ({mediaTypes, comma-separated}), {maxTotalBytes as a size} in total. Pass {its path | their paths} in `files` (or `inputs.file_1`); required.      ← first files input
+- `file_{n}`: … Pass {its path | their paths} in `inputs.file_{n}`; optional.                                                                                                                       ← any other
+- `text_{n}`: a text of {maxLength} characters at most. Pass it as `instruction` (or `inputs.text_1`); sent empty when not given.                                                                   ← first text input
+- `text_{n}`: a text of {maxLength} characters at most. Pass it in `inputs.text_{n}`; optional.                                                                                                      ← any other
+- `output_{n}`: a file ({mediaType}), written to `{id}-output_{n}{ext}` in the output folder; its path is returned.                                         ← a file output whose media type is in the table
+- `output_{n}`: a file ({family}/*), written to `{id}-output_{n}` with the extension of its media type in the output folder; its path is returned.            ← a file output of a whole family
+- `output_{n}`: a text, written to `{id}-output_{n}.txt` in the output folder; its path is returned.                                                         ← a text output
+```
+
+`skill_run`'s result lists the files as `{ name: "output_<n>", path, bytes, sha256 }`; its
+errors name inputs by their neutral names only. A SKILL.md installed by an earlier generator (its
+SHA-256 in the install record differs from the one generated now) makes `skill_run` answer
+`reinstall-needed` before anything is sent: `skill_add` again.
+

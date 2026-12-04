@@ -9,6 +9,10 @@
  *   `payTo` (I16), pays under the init wallet's caps (I11), with no dialog (I15 is for the
  *   fleet) except for a `flagged` skill; then checks the receipt and writes the outputs to
  *   files: the skill's output never goes back to the model as text.
+ * - Neither tool shows a name chosen by the creator but the skill id (I4 by construction): the
+ *   agent knows the inputs as `file_1`, `text_1`… and the outputs as `output_1`…
+ *   (`neutralNames.ts`); `skill_run` maps them to the names of the installed manifest, whose
+ *   keccak256 is checked against `SkillRegistry` first (I5), and back.
  * - `skill_rate` votes with a receipt of ours (`ReceiptVotes`, one vote per receipt).
  */
 import { createHash } from "node:crypto";
@@ -16,6 +20,7 @@ import { readFile, stat } from "node:fs/promises";
 import { realpath } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, resolve, sep } from "node:path";
 import {
+  BRAND,
   SKILL_FILE_MEDIA_TYPES,
   SemverSchema,
   SkillIdSchema,
@@ -44,6 +49,7 @@ import { ensurePrivateDir, readTextIfExists, writeAtomic } from "../secureFile.t
 import { SEALED_PATH, checkReceipt, openInner, sealInner } from "../sealed.ts";
 import type { PayerHandle } from "../bridge/gateway.ts";
 import type { Confirmer } from "./confirm.ts";
+import { NEUTRAL_INPUT_NAME, NeutralNamesError, mediaTypeAllowed, neutralNames, outputFileName, type NeutralNames } from "./neutralNames.ts";
 import { SkillMdError, generateSkillMd } from "./skillMd.ts";
 
 export type ToolResult = { ok: true; [key: string]: unknown } | { ok: false; error: { code: string; message: string } };
@@ -263,11 +269,6 @@ export async function skillAdd(deps: SkillToolDeps, input: { id: string }): Prom
 
 /** The extension → media type table of the sdk: the same one the manifest schema accepts (I4). */
 const MEDIA_TYPES = SKILL_FILE_MEDIA_TYPES;
-const EXTENSIONS: Record<string, string> = Object.fromEntries(Object.entries(MEDIA_TYPES).map(([ext, type]) => [type, ext]));
-
-function mediaTypeAllowed(type: string, allowed: string[]): boolean {
-  return allowed.some((a) => a === type || (a.endsWith("/*") && type.startsWith(a.slice(0, -1))));
-}
 
 /** The inner `/run` body's outputs: base64 files, or texts. */
 const RunOutputSchema = z.object({
@@ -277,7 +278,11 @@ const RunOutputSchema = z.object({
   ),
 });
 
-/** What `skill_run` takes: `files` and `instruction` fill the manifest's first files and text inputs; `inputs` names any input. */
+/**
+ * What `skill_run` takes: `files` and `instruction` fill the first files input (`file_1`) and the
+ * first text input (`text_1`); `inputs` names any input by its neutral name (`file_2`, `text_2`…),
+ * never by the manifest's own names.
+ */
 export type SkillRunInput = { id: string; files?: string[]; instruction?: string; inputs?: Record<string, string | string[]>; outputDir?: string };
 
 /**
@@ -292,38 +297,45 @@ export const SKILL_RUN_TIMEOUT_MS = 295_000;
 type EncodedFile = { name: string; mediaType: string; size: number; data: string };
 
 /**
- * Every input the manifest declares, by name, read and checked before anything leaves the
- * workstation: a files input from paths (never from the config folder, media types, counts, sizes
- * per input and in total), a text input under its length. The first files input may come from
- * `files` and the first text input from `instruction` (as before); any input from `inputs`.
+ * Every input the manifest declares, read and checked before anything leaves the workstation: a
+ * files input from paths (never from the config folder, media types, counts, sizes per input and
+ * in total), a text input under its length. The agent names them by their neutral names only
+ * (`file_1`, `text_1`…: `files` is `file_1`, `instruction` is `text_1`); the result is keyed by the
+ * manifest's names, for the gate. Messages name inputs by their neutral names only (I4).
  */
 async function collectRunInputs(
   deps: SkillToolDeps,
   manifest: Extract<SkillManifest, { runtime: "sealed" }>,
+  names: NeutralNames,
   id: string,
   input: SkillRunInput,
 ): Promise<{ ok: true; inputs: Record<string, unknown> } | { ok: false; failure: ToolResult }> {
   const bad = (message: string) => ({ ok: false as const, failure: failure("invalid-input", message) });
-  const declared = manifest.tool.inputs;
   const named = input.inputs ?? {};
-  for (const key of Object.keys(named)) if (!declared.some((d) => d.name === key)) return bad(`${id} has no input ${key.slice(0, 32)} (its inputs: ${declared.map((d) => d.name).join(", ")})`);
-  const firstFiles = declared.find((i) => i.type === "files");
-  const firstText = declared.find((i) => i.type === "text");
+  const neutralList = names.inputs.map((i) => i.neutral).join(", ");
+  for (const key of Object.keys(named)) {
+    if (!NEUTRAL_INPUT_NAME.test(key) || !names.inputByNeutral.has(key)) return bad(`${id} has no input of that name (its inputs: ${neutralList}, as in its SKILL.md)`);
+  }
+  const given = (neutral: string): unknown => (Object.hasOwn(named, neutral) ? named[neutral] : undefined);
+  const firstFiles = names.inputs.find((i) => i.first && i.spec.type === "files");
+  const firstText = names.inputs.find((i) => i.first && i.spec.type === "text");
   if (input.files !== undefined && input.files.length > 0 && !firstFiles) return bad(`${id} takes no files`);
-  if (input.files !== undefined && firstFiles && named[firstFiles.name] !== undefined) return bad(`give ${firstFiles.name} once: in files or in inputs`);
-  if (input.instruction !== undefined && firstText && named[firstText.name] !== undefined) return bad(`give ${firstText.name} once: in instruction or in inputs`);
+  if (input.files !== undefined && firstFiles && given(firstFiles.neutral) !== undefined) return bad(`give ${firstFiles.neutral} once: in files or in inputs`);
+  if (input.instruction !== undefined && firstText && given(firstText.neutral) !== undefined) return bad(`give ${firstText.neutral} once: in instruction or in inputs`);
 
   const configReal = await realpath(deps.config.configDir).catch(() => deps.config.configDir);
   const inputs: Record<string, unknown> = {};
   let total = 0;
-  for (const spec of declared) {
+  for (const entry of names.inputs) {
+    const spec = entry.spec;
+    const label = entry.neutral;
     if (spec.type === "files") {
-      const value = spec === firstFiles && input.files !== undefined ? input.files : named[spec.name];
-      if (value !== undefined && (!Array.isArray(value) || !value.every((v) => typeof v === "string"))) return bad(`${spec.name} takes a list of file paths`);
+      const value = entry === firstFiles && input.files !== undefined ? input.files : given(label);
+      if (value !== undefined && (!Array.isArray(value) || !value.every((v) => typeof v === "string"))) return bad(`${label} takes a list of file paths`);
       const paths = (value as string[] | undefined) ?? [];
-      if (spec === firstFiles && paths.length === 0) return bad(`${id} needs files (${spec.mediaTypes.join(", ")})`);
+      if (entry === firstFiles && paths.length === 0) return bad(`${id} needs files (${spec.mediaTypes.join(", ")})`);
       if (paths.length === 0) continue;
-      if (paths.length > spec.maxCount) return bad(`${spec.name} takes ${spec.maxCount} file${spec.maxCount === 1 ? "" : "s"} at most`);
+      if (paths.length > spec.maxCount) return bad(`${label} takes ${spec.maxCount} file${spec.maxCount === 1 ? "" : "s"} at most`);
       let inputBytes = 0;
       const encoded: EncodedFile[] = [];
       for (const file of paths) {
@@ -334,25 +346,25 @@ async function collectRunInputs(
           return bad("files of the config folder (wallets, keys) are never sent");
         }
         const mediaType = MEDIA_TYPES[extname(path).toLowerCase()];
-        if (mediaType === undefined || !mediaTypeAllowed(mediaType, spec.mediaTypes)) return bad(`${basename(path)} is not one of ${spec.mediaTypes.join(", ")} (${spec.name})`);
+        if (mediaType === undefined || !mediaTypeAllowed(mediaType, spec.mediaTypes)) return bad(`${basename(path)} is not one of ${spec.mediaTypes.join(", ")} (${label})`);
         const info = await stat(path).catch(() => null);
         if (info === null || !info.isFile()) return bad(`${basename(path)} is not a readable file`);
         inputBytes += info.size;
         total += info.size;
-        if (inputBytes > spec.maxTotalBytes) return bad(`${spec.name} is larger than the skill accepts (${spec.maxTotalBytes} bytes)`);
+        if (inputBytes > spec.maxTotalBytes) return bad(`${label} is larger than the skill accepts (${spec.maxTotalBytes} bytes)`);
         if (total > manifest.permissions.maxInputBytes) return bad(`the inputs are larger than the skill accepts (${manifest.permissions.maxInputBytes} bytes)`);
         encoded.push({ name: basename(path), mediaType, size: info.size, data: (await readFile(path)).toString("base64") });
       }
-      inputs[spec.name] = encoded;
+      inputs[entry.real] = encoded;
       continue;
     }
-    const value = spec === firstText && input.instruction !== undefined ? input.instruction : named[spec.name];
-    if (value !== undefined && typeof value !== "string") return bad(`${spec.name} takes a text`);
+    const value = entry === firstText && input.instruction !== undefined ? input.instruction : given(label);
+    if (value !== undefined && typeof value !== "string") return bad(`${label} takes a text`);
     // the first text input is always sent (empty when not given), as before; the others only when given
-    const text = (value as string | undefined) ?? (spec === firstText ? "" : undefined);
+    const text = (value as string | undefined) ?? (entry === firstText ? "" : undefined);
     if (text === undefined) continue;
-    if (Array.from(text).length > spec.maxLength) return bad(`${spec === firstText && input.instruction !== undefined ? "the instruction" : spec.name} is longer than ${spec.maxLength} characters`);
-    inputs[spec.name] = text;
+    if (Array.from(text).length > spec.maxLength) return bad(`${entry === firstText && input.instruction !== undefined ? "the instruction" : label} is longer than ${spec.maxLength} characters`);
+    inputs[entry.real] = text;
   }
   return { ok: true, inputs };
 }
@@ -376,11 +388,26 @@ export async function skillRun(deps: SkillToolDeps, input: SkillRunInput): Promi
   if (keccak256(manifestBytes).toLowerCase() !== skill.manifestHash || skill.manifestHash !== record.manifestHash) {
     return failure("fingerprint-mismatch", `the installed manifest of ${id.data} is not the one registered on Hedera now: install it again (I5)`);
   }
-  const manifest = SkillManifestSchema.parse(JSON.parse(new TextDecoder().decode(manifestBytes)));
+  // The mapping comes from this manifest only (its fingerprint checked just above, I5), and the
+  // SKILL.md the agent reads must be the one generated from it now: same names, same template.
+  let manifest: SkillManifest;
+  let names: NeutralNames;
+  let skillMd: string;
+  try {
+    const json = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(manifestBytes)) as unknown;
+    skillMd = generateSkillMd(json, { manifestHash: record.manifestHash, status: record.status });
+    manifest = SkillManifestSchema.parse(json);
+    names = neutralNames(manifest.tool);
+  } catch (error) {
+    return failure("manifest-refused", error instanceof SkillMdError || error instanceof NeutralNamesError ? `${error.message}; nothing was sent` : "the installed manifest cannot be read; nothing was sent");
+  }
   if (manifest.runtime !== "sealed") return failure("not-supported", "only sealed skills run");
+  if (createHash("sha256").update(skillMd).digest("hex") !== record.skillMdSha256) {
+    return failure("reinstall-needed", `the SKILL.md of ${id.data} was generated by another version of ${BRAND.name}: call skill_add again, then read its SKILL.md (input names may have changed); nothing was sent`);
+  }
 
   // The inputs, checked against the manifest before anything leaves the machine.
-  const collected = await collectRunInputs(deps, manifest, id.data, input);
+  const collected = await collectRunInputs(deps, manifest, names, id.data, input);
   if (!collected.ok) return collected.failure;
   const { inputs } = collected;
 
@@ -454,15 +481,18 @@ export async function skillRun(deps: SkillToolDeps, input: SkillRunInput): Promi
   if (!outputs.success) return failure("skill-failed", "the skill's outputs are malformed; nothing was written");
 
   const outDir = input.outputDir ? resolve(deps.cwd, input.outputDir) : deps.cwd;
+  // Back to neutral names: the gate answers with the manifest's names; the agent sees output_<n>
+  // only, and the local file names are ours (`<id>-output_<n><ext>`). An output the manifest
+  // does not declare is dropped. Written in the manifest's order.
+  const returned = new Map(Object.entries(outputs.data.outputs));
   const written: Array<{ name: string; path: string; bytes: number; sha256: string }> = [];
-  for (const [name, output] of Object.entries(outputs.data.outputs)) {
-    const declared = manifest.tool.outputs.find((o) => o.name === name);
-    if (!declared) continue;
+  for (const declared of names.outputs) {
+    const output = returned.get(declared.real);
+    if (output === undefined) continue;
     const data = "data" in output ? Buffer.from(output.data, "base64") : Buffer.from(output.text, "utf8");
-    const ext = "data" in output ? (EXTENSIONS[output.mediaType] ?? ".bin") : ".txt";
-    const path = join(outDir, `${id.data}-${name}${ext}`);
+    const path = join(outDir, outputFileName(id.data, declared, "data" in output ? output.mediaType : null));
     await writeAtomic(path, data, 0o644);
-    written.push({ name, path, bytes: data.length, sha256: createHash("sha256").update(data).digest("hex") });
+    written.push({ name: declared.neutral, path, bytes: data.length, sha256: createHash("sha256").update(data).digest("hex") });
   }
   return {
     ok: true,

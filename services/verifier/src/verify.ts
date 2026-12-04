@@ -23,7 +23,7 @@ import { BRAND, SkillManifestSchema, canonicalJson, checkSkillManifestMediaTypes
 import { ContextError, stageContext } from "./context.ts";
 import { DockerError, type ImageBuilder, type SandboxRunner } from "./docker.ts";
 import { isIgnored, parseDockerignore } from "./dockerignore.ts";
-import { PACKAGE_FORMAT, machineImageId, manifestHashOf, packageHashOf, reportHashOf, sha256Hex, type MachineTemplate } from "./hashes.ts";
+import { PACKAGE_FORMAT, machineImageId, manifestHashOf, packageHashOf, reportHashOf, sha256Hex, skillMdFor, type MachineTemplate } from "./hashes.ts";
 import { RULES_VERSION, analysePackageJson, analyseText, isMediaFile } from "./rules.ts";
 import { isDemoFakeValue, scanSecrets, type SecretScanner } from "./secrets.ts";
 import { BUILD_INPUTS_LABEL, buildInputsOf, reuseProblems } from "./reuse.ts";
@@ -163,6 +163,13 @@ function checkManifest(bytes: Uint8Array): { manifest: SkillManifest | null; che
   // I4, again (the schema runs it too): a name that talks to the agent, or a media type outside the sdk's table, rejects the package.
   const names = [...checkSkillManifestNames(parsed.data), ...checkSkillManifestMediaTypes(parsed.data)];
   if (names.length > 0) return { manifest: parsed.data, check: { ok: false, problems: names.slice(0, 10) } };
+  // The CLI's generator is the last word (I4): what skill_add would refuse (inputs or outputs that
+  // share a name, so no one-to-one neutral names) is rejected here too. Its messages quote no name.
+  try {
+    skillMdFor(bytes, "verified");
+  } catch (error) {
+    return { manifest: parsed.data, check: { ok: false, problems: [error instanceof Error ? error.message.replace(/^the manifest is refused: /, "") : "the SKILL.md generator refuses it"] } };
+  }
   return { manifest: parsed.data, check: { ok: true, problems: [] } };
 }
 
