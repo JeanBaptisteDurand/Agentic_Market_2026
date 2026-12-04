@@ -42,10 +42,12 @@ import {
   agentLines,
   ago,
   agoMs,
-  amount,
+  allowanceText,
   approvalLine,
+  approvalState,
   bandLine,
   compactLine,
+  draftAiLine,
   draftLine,
   glanceLine,
   groupAgents,
@@ -217,9 +219,15 @@ function selectedName(agents: readonly FleetAgent[], ui: PaneUi): string | null 
 
 function draftCard($: EngineInterface, d: Draw, draft: FleetDraft): RenderElement {
   const { Box, Button, Text } = d.el
+  const ai = draftAiLine(draft)
   return (
     <Box flexDirection="column" borderStyle="round" borderColor="suggestion" paddingX={1}>
       <Text wrap="wrap">{draftLine(draft)}</Text>
+      {ai !== '' && (
+        <Text dimColor wrap="wrap">
+          {ai}
+        </Text>
+      )}
       <Box flexDirection="row" gap={1} flexWrap="wrap">
         <Button key="draft-launch" label="Launch" variant="primary" onPress={() => spend($, d.ctx, { action: 'launch', draftId: draft.draftId })} />
         <Button key="draft-edit" label="Edit in chat" onPress={() => fillPrompt($, `Change the draft ${draft.draftId}: `)} />
@@ -448,7 +456,7 @@ function detailBody($: EngineInterface, d: Draw, agent: FleetAgent, view: Detail
       <Box flexDirection="column">
         <Text weight="bold">Allowances left (the network caps them)</Text>
         {tokens.map(token =>
-          linked(d, `  ${amount(token.allowanceLeft)} ${token.symbol} · ${token.tokenId}`, hashscan.token(token.tokenId) ?? ''),
+          linked(d, `  ${allowanceText(token)} · ${token.tokenId}`, hashscan.token(token.tokenId) ?? ''),
         )}
       </Box>,
     )
@@ -490,10 +498,13 @@ function detailBody($: EngineInterface, d: Draw, agent: FleetAgent, view: Detail
         </Box>,
       )
     }
-    if (detail.approvals.length > 0) {
+    // The requests still open first, each with its Approve button; then the last 3 settled ones, no button.
+    const open = detail.approvals.filter(approval => approvalState(approval, d.now) === 'pending')
+    const settled = detail.approvals.filter(approval => approvalState(approval, d.now) !== 'pending').slice(0, 3)
+    if (open.length + settled.length > 0) {
       parts.push(
         <Box flexDirection="column">
-          {detail.approvals.map(approval => (
+          {open.map(approval => (
             <Box flexDirection="row" gap={1} flexWrap="wrap">
               {/* Wrapped, never cut: the route and the minimum output are what the owner approves. */}
               <Text color="warning" wrap="wrap">
@@ -507,6 +518,11 @@ function detailBody($: EngineInterface, d: Draw, agent: FleetAgent, view: Detail
                 onPress={() => spend($, d.ctx, { action: 'approve', agent: agent.name, id: approval.id })}
               />
             </Box>
+          ))}
+          {settled.map(approval => (
+            <Text {...(approvalState(approval, d.now) === 'approved' ? { color: 'success' } : { dimColor: true })} wrap="wrap">
+              {approvalLine(approval, d.now)}
+            </Text>
           ))}
         </Box>,
       )

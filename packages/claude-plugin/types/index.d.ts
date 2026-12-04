@@ -22,8 +22,8 @@ export type FleetTokenBudget = {
   spentToday: number
   dailyCap: number
   maxPerOperation: number
-  /** What is left of the HIP-336 allowance the owner gave the vault. */
-  allowanceLeft: number
+  /** What is left of the HIP-336 allowance the owner gave the vault; null when the indexer could not read it. */
+  allowanceLeft: number | null
 }
 
 /** `budget` (S4 § 2.1). Amounts are token units (0.5 is half a USDC), not base units. */
@@ -149,6 +149,8 @@ export type FleetDraft = {
   budgetUsdc: number | null
   budgetAiUsdc: number | null
   budgetHbar: number | null
+  /** The AI model the agent will buy its decisions from (the host's), null for an agent without AI, absent when not said. */
+  aiModel?: string | null
 }
 
 /** One line of the HCS journal in `GET /api/agents/:id` (S4 § 2.1). */
@@ -183,12 +185,17 @@ export type AgentApprovalSwap = {
   minimumOut: string
 }
 
+/** Where a green-light request stands, as the indexer read it on the vault (fleet-api.md). */
+export type AgentApprovalStatus = 'pending' | 'approved' | 'executed' | 'expired'
+
 /** A green-light request (P2, S6 § 2 quinquies). */
 export type AgentApproval = {
   id: string
   amount: number
   symbol: string
   expiresAt: string
+  /** Absent in older rows: read as pending until `expiresAt`. */
+  status?: AgentApprovalStatus
   /** What the request is for (optional in the API: older rows lack it). */
   action?: 'pay' | 'top-up' | 'swap'
   /** For a swap: the exact route and minimum output the approval binds. */
