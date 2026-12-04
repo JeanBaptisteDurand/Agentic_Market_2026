@@ -242,6 +242,39 @@ describe("the post-settlement hook", () => {
     expect(unsettled.events).toHaveLength(0);
   });
 
+  it("settles nothing when the caller has gone during the call (its client gave up)", async () => {
+    let release: () => void = () => undefined;
+    const working = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const events: SettledPayment[] = [];
+    const route: SealedRoute = {
+      price: () => PRICE,
+      async handle() {
+        await working;
+        return { status: 200, body: { done: true } };
+      },
+      settled(_request, event) {
+        events.push(event);
+      },
+    };
+    const t = await machineWith("skill:video-cut", route);
+    const sealed = await sealInnerRequest(t.machine.keys.hpke.publicKey, { path: "/run", body: { n: 1 } });
+    const { header } = payFor(await post(t.machine, sealed.message));
+    const caller = new AbortController();
+    const pending = t.machine.app.request("/sealed/v1", { method: "POST", body: sealed.message as Uint8Array<ArrayBuffer>, headers: { "content-type": "application/octet-stream", "payment-signature": header }, signal: caller.signal });
+    await new Promise((r) => setTimeout(r, 20));
+    caller.abort();
+    release();
+    expect((await pending).status).toBe(503);
+    expect(t.facilitator.settled).toHaveLength(0);
+    expect(events).toHaveLength(0);
+    // the payment was released, not spent: the same signed payment pays a new call that stays
+    const again = await post(t.machine, sealed.message, { "payment-signature": header });
+    expect(again.status).toBe(200);
+    expect(t.facilitator.settled).toHaveLength(1);
+  });
+
   it("never changes the answer when the hook throws or rejects", async () => {
     for (const options of [{ throws: true }, { rejects: true }]) {
       const { route, events } = hookedRoute(options);

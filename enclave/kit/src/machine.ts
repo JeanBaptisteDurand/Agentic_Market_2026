@@ -589,6 +589,14 @@ export class Machine {
       if (verified) this.#deps.payments.release(verified);
       return answer({ v: 1, status: result.status, headers: result.headers ?? {}, body: result.body, receipt: null });
     }
+    // The caller has gone (its client gave up during a long call): nobody would receive the answer,
+    // so nothing is settled nor consumed (a payer never pays for an answer it cannot get).
+    if (c.req.raw.signal.aborted) {
+      prepaid?.release();
+      if (verified) this.#deps.payments.release(verified);
+      log.info("sealed.unsettled", { path: request.path, reason: "the caller has gone" });
+      return json(503, { error: "the caller has gone: nothing was settled" });
+    }
 
     // Settlement (x402) or consumption (credit).
     let payment: string;

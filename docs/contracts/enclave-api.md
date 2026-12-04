@@ -125,7 +125,9 @@ own key once admitted, so the identity's `agentWallet` is the machine's address,
 { "v": 1, "status": 200, "headers": {}, "body": { "object": "chat.completion", "choices": [] }, "receipt": { "receipt": {}, "signer": "0x…", "signature": "0x…" } }
 ```
 
-An inner status of 400 or more is not charged and has `"receipt": null`.
+An inner status of 400 or more is not charged and has `"receipt": null`. A call whose caller has
+gone before the answer (its client gave up during a long call) is not charged either: the kit
+releases the payment instead of settling it.
 
 After a settled x402 payment (and the receipt and its revenue line), the kit calls the route's
 `settled(request, { payer, amount, transaction, receipt })` hook once, if the route has one (a
