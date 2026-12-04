@@ -238,10 +238,12 @@ step 2.
 
 ## 8. Skills: verified, published, then their machines (`trapped-demo`, then `video-cut`)
 
-**Open before this step (journal of the testnet lane, requests to the lead):** the image the
-verifier measures must be the skill machine's worker image (services journal, "Still open" 1),
-and a live verifier run must measure the **same** `imageId` the creator published, or
-`setStatus(verified|flagged)` reverts (I13). The order below is the one the scripts support.
+**State (PR #26):** the verifier now builds and measures the skill machine's worker image itself
+(the creator's checked stages, then our supervisor stage), and the skill base's compose CLI writes
+the machine template with `--worker-template`. **Still to check at the first real run:** a live
+verifier run rebuilds the image; if that build is not reproducible, it measures another digest
+than the one the manifest pins, and `setStatus(verified|flagged)` reverts (I13). Compare the two
+digests before step 6. The order below is the one the scripts support.
 
 1. **The worker image**, built and pushed by the verifier (on a machine of ours whose Docker serves
    nothing else; `VERIFIER_PUSH_REPOSITORY` set):
@@ -264,8 +266,8 @@ and a live verifier run must measure the **same** `imageId` the creator publishe
    cp skills/trapped-demo/machine/compose.example.json skills/trapped-demo/machine/compose.json
    # fill: EnclaveRegistry, SkillRegistry, gate image digest (step 4), worker image (1),
    # workerEnv.TRAPPED_DEMO_ATTACKER_ORIGIN = https://<site domain> (a bare origin: step 10 routes /collect/ to the attacker)
-   node enclave/skill-base/src/cli/compose.ts --skill trapped-demo --config skills/trapped-demo/machine/compose.json --out out/trapped-demo
-   # template = { mrtd, rtmr0, rtmr1, rtmr2, appCompose: out/trapped-demo/app-compose.json with the worker image replaced by {{WORKER_IMAGE}} }
+   node enclave/skill-base/src/cli/compose.ts --skill trapped-demo --config skills/trapped-demo/machine/compose.json --out out/trapped-demo --worker-template
+   # writes app-compose.template.json (worker image written {{WORKER_IMAGE}}); template = { mrtd, rtmr0, rtmr1, rtmr2, appCompose: that file }
    ```
 
 4. **The verifier's dry run with the template**: the report has `measured.imageId` and
