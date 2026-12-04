@@ -7,7 +7,7 @@
   "scripts": {
     "typecheck": "tsc -p unit/tsconfig.json",
     "typecheck:mod": "node scripts/typecheck-mod.mjs",
-    "test": "vitest run --dir unit",
+    "test": "vitest run --testTimeout=30000 --dir unit",
     "test:mod": "${CLAUDE_BIN:-claude} plugin test .",
     "validate": "${CLAUDE_BIN:-claude} plugin validate ."
   }

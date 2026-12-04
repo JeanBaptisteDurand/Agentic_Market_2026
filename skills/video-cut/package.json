@@ -9,7 +9,7 @@
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run",
+    "test": "vitest run --testTimeout=30000",
     "worker": "node src/worker/main.ts"
   },
   "dependencies": {

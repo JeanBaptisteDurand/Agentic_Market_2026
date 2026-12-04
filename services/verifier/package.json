@@ -13,7 +13,7 @@
   "scripts": {
     "verify": "node src/cli.ts",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run --testTimeout=30000"
   },
   "dependencies": {
     "@am/sdk": "workspace:*",

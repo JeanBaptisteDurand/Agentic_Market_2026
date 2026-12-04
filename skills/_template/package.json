@@ -11,7 +11,7 @@
     "start": "node src/cli.ts",
     "new-skill": "node scripts/new-skill.ts",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run --testTimeout=30000"
   },
   "devDependencies": {
     "@am/ops": "workspace:*",

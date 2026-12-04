@@ -53,7 +53,7 @@ is also accepted on chain.
 | `skillVersion` | `string` | `1.0.0`, or `""` | the version of the skill that served the call; `""` for `inference` |
 | `payer` | `address` | lowercase address | the payer; `ReceiptVotes` requires `payer == msg.sender` |
 | `amount` | `uint256` | base units string, above 0 | what the call cost, Circle USDC base units |
-| `payment` | `string` | `0.0.x-seconds-nanos`, `credit:<id>` or `session:<id>` | the x402 settlement transaction, or the credit pack or session id |
+| `payment` | `string` | `0.0.x-seconds-nanos`, `credit:<pack id>-<units>u` (or the older `credit:<id>`) or `session:<id>` | the x402 settlement transaction, or the credit pack and the units this call took (price by size, `enclave-api.md`), or the session id |
 | `requestHash` | `bytes32` | 32 bytes | sha256 of the request body, in clear (before HPKE): `hashBody` |
 | `responseHash` | `bytes32` | 32 bytes | sha256 of the response body, in clear |
 | `gpuCheckHash` | `bytes32` | 32 bytes | gateway: hash of the GPU verification used; skills: 32 zero bytes |
