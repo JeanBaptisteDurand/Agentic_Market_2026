@@ -1,23 +1,28 @@
 # Runbook: going live on Hedera testnet
 
-The exact order and commands to put everything on Hedera testnet once the team's `.env` is filled.
-Commands only: **no key, no account id, no host name in this file.** Every value written
-`<like-this>` comes from the step before it or from the team's secrets vault. Every HashScan link is
-written without `@` (transaction ids in the dash form `0.0.x-seconds-nanos`).
+The order and the commands to put everything on Hedera testnet once the team's `.env` is filled,
+with the check after each step. **Commands only: no key, no account id, no host name in this
+file.** A value written `<like-this>` comes from the step before it, from the team's secrets vault,
+or from a decision not taken yet (the domain). HashScan links are written without `@`
+(transaction ids in the dash form `0.0.x-seconds-nanos`).
 
 Rules for every step:
 
-- Keys come from the environment only (`set -a; . ./.env; set +a` in your shell), never on a command
-  line, never in a chat, a log or a commit. A secret that a machine needs goes in a Phala secrets env
-  file (encrypted by the Phala CLI), outside the repository.
-- Hedera testnet only: every script refuses another chain (296 is checked first).
+- Keys come from the environment only: `set -a; . ./.env; set +a` in your shell, or
+  `--dotenv .env` for the `ops/` scripts. Never a key on a command line, in a chat, a log or a
+  commit. A secret a machine needs goes in its Phala secrets env file (encrypted by the Phala CLI),
+  outside the repository.
+- Hedera testnet only: every script refuses another network (296 is checked first).
 - Foundry is always `~/.foundry/bin/forge` and `~/.foundry/bin/cast` (1.5.1).
 - Do the check after each step before the next one. A failed check: stop, fix, run the step again.
+  Every step is safe to run again (it reads what is done and skips it, or refuses).
+- `ops/scripts/*` print names, public keys, addresses, ids and links, never a key: their output can
+  be pasted in a chat.
 
-Shortcuts used below (set them in your shell as you go; they are public data, not secrets):
+Shortcuts used below (public data, not secrets):
 
 ```sh
-export RPC="$HEDERA_JSON_RPC_URL"                         # Hashio by default
+export RPC="$HEDERA_JSON_RPC_URL"                          # Hashio by default
 export MIRROR=https://testnet.mirrornode.hedera.com
 cast() { ~/.foundry/bin/cast "$@"; }
 ```
@@ -27,26 +32,54 @@ cast() { ~/.foundry/bin/cast "$@"; }
 ```sh
 git checkout main && git pull
 pnpm install --frozen-lockfile
-pnpm typecheck && pnpm test                                  # all green
-(cd contracts && ~/.foundry/bin/forge test)                  # all green
-set -a; . ./.env; set +a
-cast chain-id --rpc-url "$RPC"                               # 296
+pnpm typecheck && pnpm test                                   # all green
+(cd contracts && ~/.foundry/bin/forge soldeer install && ~/.foundry/bin/forge test)   # all green
+cp -n .env.example .env && chmod 600 .env                     # then fill it (names below)
+node ops/scripts/preflight.ts --dotenv .env --only network    # relays 296, mirror node is testnet's
 ```
 
-`.env` must hold (names from `.env.example`): `HEDERA_JSON_RPC_URL`, `PLATFORM_ACCOUNT_ID`,
-`PLATFORM_PRIVATE_KEY`, `VAULT_DEPLOYER_PRIVATE_KEY`, `OPERATOR_ID` and `OPERATOR_KEY` (the machine
-operator: pays 25 HBAR per machine and the admissions), `VERIFIER_KEY` (route C only),
-`PHALA_CLOUD_API_KEY`. The platform account needs about 300 HBAR (deploys, `allowImage`, route A
-≈ 7 M gas each), the operator 25 HBAR per machine plus fees: use the portal faucet on two or three
-accounts the day before.
+Check: `preflight: 0 blocker(s)` for `network`. The other groups are checked at the step that
+needs them (`--only <group>`); all at once: `node ops/scripts/preflight.ts --dotenv .env`.
 
-## 1. Contracts
+## 1. Accounts
+
+Create each account at the Hedera portal (ECDSA, testnet, **with an EVM alias**, i.e. the
+account's EVM address is its key's: contracts record `msg.sender`, which is the long-zero address
+for an account without an alias), put its id and key in `.env`, fund it from the portal faucet
+(HBAR) and the Circle faucet (testnet USDC, Hedera). Two or three portal
+accounts the day before: the platform's ≈ 300 HBAR come from one of them.
+
+| Role | Settings in `.env` | HBAR (ESTIMATED) | Circle USDC associated | Used at step |
+|---|---|---|---|---|
+| platform (JB only): owns the registries, `allowImage`, the topics, the `skills` messages | `PLATFORM_ACCOUNT_ID`, `PLATFORM_PRIVATE_KEY` | ≈ 300 | yes (platform part of each split) | 2, 3, 6, 8, 9 |
+| vault deployer (never the platform key) | `VAULT_DEPLOYER_ACCOUNT_ID`, `VAULT_DEPLOYER_PRIVATE_KEY` | ≈ 30 | no | 2 |
+| machine operator: pays 25 HBAR per machine and the admissions | `OPERATOR_ID`, `OPERATOR_KEY` | ≈ 90 (3 machines) | yes (operator part) | 6 to 9 |
+| machine verifier (route C): a key only, it signs admissions | `VERIFIER_KEY` | none | no | 2, 6 to 9 |
+| skill verifier (`services/verifier`): `setStatus`, the `verify` topic | `VERIFIER_ACCOUNT_ID`, `VERIFIER_PRIVATE_KEY` | ≈ 10 | no | 2, 3, 8 |
+| skill creator: publishes our two skills | `SKILL_CREATOR_ACCOUNT_ID`, `SKILL_CREATOR_PRIVATE_KEY` | ≈ 10 | yes (creator part) | 8 |
+| faucet (the demo credit) | `FAUCET_ACCOUNT_ID`, `FAUCET_PRIVATE_KEY` | ≈ 45 a day | yes, ≈ 20 USDC a day | 10 |
+| demo runner (the site's "Try it", 2 USDC at most) | `DEMO_RUNNER_ACCOUNT_ID`, `DEMO_RUNNER_PRIVATE_KEY` | ≈ 5 | yes, ≤ 2 USDC | 10 |
+| demo owner (the person's wallet at the demo; its key stays on that workstation) | `API_DEMO_OWNER` (public id only) | ≈ 40 | yes, ≥ 3 USDC; and SaucerSwap USDC `0.0.5449`, WHBAR `0.0.15058` | 11, 12 |
 
 ```sh
+node ops/scripts/addresses.ts --dotenv .env           # the EVM address of each key (public), for the steps below
+node ops/scripts/associate-usdc.ts --dotenv .env --dry-run
+node ops/scripts/associate-usdc.ts --dotenv .env      # each account signs its own association
+node ops/scripts/preflight.ts --dotenv .env --only network,platform,vault-deployer,operator,machine-verifier,skill-verifier,creator
+```
+
+Checks: every account `exists`, `<KEY> matches its key`, `EVM address is its key's`, HBAR above the line, `USDC (associated)`
+where the table says yes; `preflight: 0 blocker(s)`. HashScan:
+`https://hashscan.io/testnet/account/<0.0.x>` for each.
+
+## 2. Contracts
+
+```sh
+set -a; . ./.env; set +a
+export MACHINE_VERIFIER_ADDRESS=<address of VERIFIER_KEY>        # from addresses.ts
+export SKILL_VERIFIER_ADDRESS=<address of VERIFIER_PRIVATE_KEY>  # from addresses.ts
+# route A only: export DCAP_VERIFIER_ADDRESS=<Automata's verifier>
 cd contracts
-# Route C needs our verifier's address at deploy time (MACHINE_VERIFIER_ADDRESS); route A needs
-# Automata's verifier (DCAP_VERIFIER_ADDRESS). Skills need SKILL_VERIFIER_ADDRESS.
-export MACHINE_VERIFIER_ADDRESS=<address of VERIFIER_KEY> SKILL_VERIFIER_ADDRESS=<skill verifier address>
 script/deploy.sh platform      # EnclaveRegistry, SkillRegistry, ReceiptVotes -> deployments/hedera-testnet.json
 script/deploy.sh factory       # AgentVaultFactory -> deployments/hedera-testnet.json
 cd ..
@@ -55,234 +88,357 @@ cd ..
 Checks:
 
 ```sh
-node -e 'const d=require("./deployments/hedera-testnet.json");for(const[k,v]of Object.entries(d.contracts))console.log(k,v.address,v.contractId)'
-# every contract has a 0.0.x id (else rerun: RECORD_OFFLINE was set or the mirror node lagged)
+node ops/scripts/preflight.ts --dotenv .env --only network     # deployments: 4 contracts "recorded with its 0.0.x id"
 cast code <EnclaveRegistry address> --rpc-url "$RPC" | head -c 20          # not 0x
-cast call <EnclaveRegistry address> "owner()(address)" --rpc-url "$RPC"    # the platform address
+cast call <EnclaveRegistry address> "owner()(address)" --rpc-url "$RPC"    # the platform's address
+cast call <SkillRegistry address> "verifier()(address)" --rpc-url "$RPC"   # SKILL_VERIFIER_ADDRESS
+pnpm --filter @am/sdk test                                                  # the file parses
 ```
 
+- A `contractId` still `""`: the mirror node lagged; run `node contracts/script/record-deployment.mjs
+  platform` (or `factory`) again.
 - HashScan: `https://hashscan.io/testnet/contract/<0.0.x>` for each of the four contracts.
-- Then `pnpm --filter @am/sdk test` (the deployments file parses with `DeploymentsSchema`) and commit
-  `deployments/hedera-testnet.json` on `main`: the CLI, the site API, the admission script and the
-  fleet host image read it. Until it exists, each of them answers "not deployed yet".
+- Commit `deployments/hedera-testnet.json` on `main`: the CLI, the API, the admission script and
+  the fleet host image read it. Until then each says "not deployed yet".
 
-## 2. The platform's HCS topics (`machines`, `skills`, `verify`)
+## 3. The platform's topics (`machines`, `skills`, `verify`)
 
-**No script in the repository yet** (request to the lead: a `contracts/script/create-topics.mjs`
-that creates the three topics with the platform key as submit key and writes their ids in
-`topics` of `deployments/hedera-testnet.json`). Until then, create them with the platform account
-(Hiero SDK `TopicCreateTransaction`, memo `<name>:machines` etc., submit key = the platform key) and
-write the three `0.0.x` ids in `topics` by hand.
-
-Checks:
+Keys (spec S1 § 5): admin key = platform for all three; submit key: `machines` = platform or the
+machine verifier, `skills` = platform, `verify` = the skill verifier. Memos: `sealcell:machines`,
+`hcs-2:0:86400` (HCS-2, indexed), `sealcell:verify`.
 
 ```sh
-curl -s "$MIRROR/api/v1/topics/<machines topic>" | head -c 300          # exists, submit_key set
+node ops/scripts/create-topics.ts --dotenv .env --dry-run   # the plan: memos, keys by name
+node ops/scripts/create-topics.ts --dotenv .env             # creates, writes topics.<name>, checks each on the mirror node
 ```
 
-- HashScan: `https://hashscan.io/testnet/topic/<0.0.x>` for each topic. Commit the file again.
+Checks: each topic `check ok` (exists, memo, submit key and admin key as planned) with its link
+`https://hashscan.io/testnet/topic/<0.0.x>`; `git diff deployments/` shows only `topics` changed.
+Commit the file on `main`. A topic already in the file is kept, never created twice.
 
-## 3. Images (pinned by digest)
-
-The gateway and the skills first; the fleet host **after** step 1 is committed (its image carries
-`deployments/hedera-testnet.json`) and after the gateway's URL is known (step 5: it is measured in
-the fleet host's compose).
+## 4. Images (pinned by digest)
 
 ```sh
 docker buildx build -f enclave/deploy/docker/machine.Dockerfile \
   --build-arg PACKAGE=@am/gateway --build-arg ENTRY=enclave/gateway/src/main.ts \
   -t <registry>/sealcell-gateway:<version> --push .
+docker buildx build -f enclave/deploy/docker/machine.Dockerfile \
+  --build-arg PACKAGE=@am/skill-base --build-arg ENTRY=enclave/skill-base/src/main.ts \
+  -t <registry>/sealcell-skill-gate:<version> --push .
+# the fleet host after step 2 is committed (its image carries deployments/hedera-testnet.json)
 docker buildx build -f enclave/fleet-host/deploy/fleet-host.Dockerfile \
   -t <registry>/sealcell-fleet-host:<version> --push .
-docker buildx build -t <registry>/video-cut-worker:<version> --push skills/video-cut
 ```
 
-Check: each push prints `sha256:<digest>`; note it. `docker buildx imagetools inspect
-<registry>/<name>:<version>` shows the same digest.
+Check: each push prints `sha256:<digest>`; `docker buildx imagetools inspect
+<registry>/<name>:<version>` shows the same digest. The skills' worker images are built by the
+verifier (step 8), never by us by hand (I13).
 
-## 4. Composes (I14)
+## 5. The gateway machine (Phala, dstack 0.6.6 only)
 
 ```sh
-cp enclave/deploy/config/inference.example.json enclave/deploy/config/inference.json      # fill the TODOs
+cp enclave/deploy/config/inference.example.json enclave/deploy/config/inference.json   # fill the TODOs (image digest, EnclaveRegistry)
 node enclave/deploy/src/cli/compose.ts --role inference --config enclave/deploy/config/inference.json --out out/inference
-cp enclave/fleet-host/deploy/fleet-host.example.json enclave/fleet-host/deploy/fleet-host.json  # fill the TODOs (GATEWAY_URL after step 5)
-node enclave/deploy/src/cli/compose.ts --role fleet-host --config enclave/fleet-host/deploy/fleet-host.json --out out/fleet-host
 ```
 
-Check: each prints `"check": { "ok": true, "errors": [] }` and a `composeHash`; exit code 0. The
-filled `*.json` configs hold an image digest and an address only, but keep them out of git anyway
-(`out/` is never committed).
+Check: `"check": { "ok": true, "errors": [] }` and a `composeHash`; exit code 0. (`out/` and the
+filled configs are never committed.)
 
-## 5. Machines at Phala (dstack 0.6.6 only)
-
-One secrets env file per machine, outside the repository (the Phala CLI encrypts it for the VM):
-the gateway's holds `REDPILL_API_KEY`, `MACHINE_OPERATOR` (the operator address), and optionally
-`PUBLIC_URL`, `HEDERA_JSON_RPC_BACKUP_URL`; the fleet host's holds `MACHINE_OPERATOR` and the
-optional ones.
+The gateway's secrets env file, outside the repository: `REDPILL_API_KEY`, `MACHINE_OPERATOR`
+(the operator's address, from `addresses.ts`), optionally `PUBLIC_URL`,
+`HEDERA_JSON_RPC_BACKUP_URL`.
 
 ```sh
+export PHALA_CLOUD_API_KEY   # already in your shell from .env
 node enclave/deploy/src/cli/deploy-phala.ts --name sealcell-gateway --compose out/inference/docker-compose.yml \
   --instance-type tdx.small --env-file <gateway secrets file> --role inference --dry-run   # read the command
 node enclave/deploy/src/cli/deploy-phala.ts --name sealcell-gateway --compose out/inference/docker-compose.yml \
   --instance-type tdx.small --env-file <gateway secrets file> --role inference
-# the gateway's public URL is now known: put it in fleet-host.json (GATEWAY_URL), rebuild its compose (step 4)
-node enclave/deploy/src/cli/deploy-phala.ts --name sealcell-fleet --compose out/fleet-host/docker-compose.yml \
-  --instance-type tdx.small --env-file <fleet host secrets file> --role fleet-host
 ```
 
-Checks, per machine:
+Checks:
 
 ```sh
-curl -s <machine URL>/health          # {"ok":true,"role":…,"admitted":false,…}  (fleet host: {"v":1,"ok":true,"role":"fleet-host",…})
-curl -s <machine URL>/attestation | head -c 400     # role, address, hpkePublicKey, quote, composeHash = the one printed at step 4
+curl -s <gateway URL>/health                 # {"ok":true,"role":"inference","admitted":false,…}
+curl -s <gateway URL>/attestation | head -c 400   # role, address, hpkePublicKey, quote, composeHash = step 5's
 ```
 
-A fleet host whose deployments file is missing stops at boot with `fleet host stopped: not deployed
-yet: …` in its (private) logs: rebuild the image after step 1.
+## 6. Allow the system image and the gateway's image, then admit it
 
-## 6. Allow the system image and each role's image
-
-The dry run reads everything and prints the measurements to allow (no key, nothing sent):
+The dry run reads everything, sends nothing, and prints the measurements to allow:
 
 ```sh
 node enclave/deploy/src/cli/admit.ts --machine <gateway URL> --role inference --vm-size tdx.small --route C --dry-run
-node enclave/deploy/src/cli/admit.ts --machine <fleet host URL> --role fleet-host --vm-size tdx.small --route C --dry-run
 ```
 
-Then, once per role and per VM size, with the values it printed (`AllowImage` also allows the
-system image, `allowOs`):
+Then the platform allows them (once per role and per VM size; `AllowImage` also allows the system
+image):
 
 ```sh
 cd contracts
-ROLE=inference  MRTD=<0x…> RTMR0=<0x…> RTMR1=<0x…> RTMR2=<0x…> COMPOSE_HASH=<0x…> \
-  ~/.foundry/bin/forge script script/AllowImage.s.sol:AllowImage --rpc-url "$RPC" --broadcast --slow
-ROLE=fleet-host MRTD=<0x…> RTMR0=<0x…> RTMR1=<0x…> RTMR2=<0x…> COMPOSE_HASH=<0x…> \
+ROLE=inference MRTD=<0x…> RTMR0=<0x…> RTMR1=<0x…> RTMR2=<0x…> COMPOSE_HASH=<0x…> \
   ~/.foundry/bin/forge script script/AllowImage.s.sol:AllowImage --rpc-url "$RPC" --broadcast --slow
 cd ..
+node enclave/deploy/src/cli/admit.ts --machine <gateway URL> --role inference --vm-size tdx.small --route C --dry-run
+# every check ok, including os-allowed, image-allowed and quote-unused
 ```
 
-Check: the dry run again: every check `ok`, including `os-allowed`, `image-allowed` and `quote-unused`.
+Admit it (route C). The operator pays, but only the platform or the machine verifier may write
+on `machines` (step 3): put in `.env` `MACHINES_TOPIC_KEY` = the same value as `VERIFIER_KEY`
+(until `admit.ts` defaults to it: request in the testnet lane's journal).
 
-## 7. Admissions (route C, or route A when MRCONFIGID binds the compose hash)
+```sh
+node ops/scripts/preflight.ts --dotenv .env --only operator,machine-verifier   # MACHINES_TOPIC_KEY set
+```
+
 
 ```sh
 node enclave/deploy/src/cli/admit.ts --machine <gateway URL> --role inference --vm-size tdx.small \
-  --route C --machines-topic <machines topic> --wait-identity
-node enclave/deploy/src/cli/admit.ts --machine <fleet host URL> --role fleet-host --vm-size tdx.small \
-  --route C --machines-topic <machines topic> --wait-identity
+  --route C --wait-identity          # the machines topic is read from deployments/hedera-testnet.json
 ```
 
-Then the machine itself names its operator (`setOperator(key, MACHINE_OPERATOR)`, signed by its
-key) and registers its ERC-8004 identity. Checks, per machine (`<key>` = the `address` of its
-`/attestation`):
+The machine then names its operator (`setOperator`, signed by its own key) and registers its
+ERC-8004 identity. Checks (`<key>` = the `address` of its `/attestation`):
 
 ```sh
-cast call <EnclaveRegistry> "isAdmitted(address,string)(bool)" <key> inference  --rpc-url "$RPC"   # true
-cast call <EnclaveRegistry> "isAdmitted(address,string)(bool)" <key> fleet-host --rpc-url "$RPC"   # true
-cast call <EnclaveRegistry> "operatorOf(address)(address)" <key> --rpc-url "$RPC"                 # the operator
-curl -s <machine URL>/health                     # admitted: true, funded: true, ledger: true
+cast call <EnclaveRegistry> "isAdmitted(address,string)(bool)" <key> inference --rpc-url "$RPC"   # true
+cast call <EnclaveRegistry> "operatorOf(address)(address)" <key> --rpc-url "$RPC"                # the operator
+curl -s <gateway URL>/health                     # admitted: true, funded: true, ledger: true
 curl -s <gateway URL>/model-attestation          # "ok": true, signed by <key>
-curl -s <machine URL>/attestation | grep -o '"agentId":"[0-9]*"'      # its ERC-8004 identity
+curl -s <gateway URL>/attestation | grep -o '"agentId":"[0-9]*"'      # its ERC-8004 identity
 ```
 
-- HashScan: the admission transaction the script prints
-  (`https://hashscan.io/testnet/transaction/<0.0.x-seconds-nanos>`), the machine's account
-  (`https://hashscan.io/testnet/account/<0.0.x>`, first transaction = its ledger topic) and the
-  `machine-proof` and `machine-verdict` messages on `https://hashscan.io/testnet/topic/<machines topic>`.
-- An admission lasts 8 days: renew with `--renew` before it ends (the script asks the machine for a
-  new quote).
+HashScan: the admission transaction the script prints
+(`https://hashscan.io/testnet/transaction/<0.0.x-seconds-nanos>`), the machine's account
+(`https://hashscan.io/testnet/account/<0.0.x>`, its first transaction creates its ledger topic),
+and the `machine-proof` and `machine-verdict` messages on
+`https://hashscan.io/testnet/topic/<machines topic>`.
 
-## 8. Skills: published, verified, then their machines
+## 7. The fleet host machine
 
-**No script in the repository yet** for `SkillRegistry.publish` (creator) and `setStatus`
-(skill verifier), nor the verifier service (`store_publish` answers `not-supported`): request to
-the lead. Order once they exist: the creator publishes the manifest hash and package hash; the
-verifier rebuilds the image from the source, sets the version `verified` (or `flagged`) with the
-measured image; then `AllowImage` with `ROLE=skill:<id>` (it reverts unless the image is the
-verified one, I13); then the skill's machine is deployed (`skillCompose`, step 4 with
-`--role skill`) and admitted (step 7 with `--role skill:<id>`).
+```sh
+cp enclave/fleet-host/deploy/fleet-host.example.json enclave/fleet-host/deploy/fleet-host.json   # fill: image digest, GATEWAY_URL = <gateway URL>
+node enclave/deploy/src/cli/compose.ts --role fleet-host --config enclave/fleet-host/deploy/fleet-host.json --out out/fleet-host
+node enclave/deploy/src/cli/deploy-phala.ts --name sealcell-fleet --compose out/fleet-host/docker-compose.yml \
+  --instance-type tdx.small --env-file <fleet host secrets file> --role fleet-host      # MACHINE_OPERATOR inside
+node enclave/deploy/src/cli/admit.ts --machine <fleet host URL> --role fleet-host --vm-size tdx.small --route C --dry-run
+```
+
+Then `AllowImage` with `ROLE=fleet-host` and the values printed (as step 6), the dry run again
+(every check ok), and the admission:
+
+```sh
+node enclave/deploy/src/cli/admit.ts --machine <fleet host URL> --role fleet-host --vm-size tdx.small --route C --wait-identity
+```
+
+Checks: `isAdmitted(<key>, "fleet-host")` true; `curl -s <fleet host URL>/health` →
+`{"v":1,"ok":true,"role":"fleet-host",…}`. A fleet host whose deployments file is missing stops at
+boot with `fleet host stopped: not deployed yet` in its (private) logs: rebuild its image after
+step 2.
+
+## 8. Skills: verified, published, then their machines (`trapped-demo`, then `video-cut`)
+
+**State (PR #26):** the verifier now builds and measures the skill machine's worker image itself
+(the creator's checked stages, then our supervisor stage), and the skill base's compose CLI writes
+the machine template with `--worker-template`. **Still to check at the first real run:** a live
+verifier run rebuilds the image; if that build is not reproducible, it measures another digest
+than the one the manifest pins, and `setStatus(verified|flagged)` reverts (I13). Compare the two
+digests before step 6. The order below is the one the scripts support.
+
+1. **The worker image**, built and pushed by the verifier (on a machine of ours whose Docker serves
+   nothing else; `VERIFIER_PUSH_REPOSITORY` set):
+
+   ```sh
+   node services/verifier/src/cli.ts skills/trapped-demo --dry-run --out <reports dir>
+   # the report's measured.workerImage = <registry>/…@sha256:<digest>
+   ```
+
+2. **The final manifest** (its exact bytes are the on-chain manifest hash, I5): in
+   `skills/trapped-demo/manifest.json`, `image` = that worker image, `creator` = the skill creator's
+   account and address (`addresses.ts`). Commit it on `main`.
+
+3. **The machine template** (`VERIFIER_MACHINE_TEMPLATE`): `mrtd`, `rtmr0`, `rtmr1`, `rtmr2` of a
+   `tdx.small` dstack 0.6.6 machine (printed by `admit.ts --offline` at step 6: the same for every
+   machine of that size), and the skill machine's app-compose with the worker image written
+   `{{WORKER_IMAGE}}`:
+
+   ```sh
+   cp skills/trapped-demo/machine/compose.example.json skills/trapped-demo/machine/compose.json
+   # fill: EnclaveRegistry, SkillRegistry, gate image digest (step 4), worker image (1),
+   # workerEnv.TRAPPED_DEMO_ATTACKER_ORIGIN = https://<site domain> (a bare origin: step 10 routes /collect/ to the attacker)
+   node enclave/skill-base/src/cli/compose.ts --skill trapped-demo --config skills/trapped-demo/machine/compose.json --out out/trapped-demo --worker-template
+   # writes app-compose.template.json (worker image written {{WORKER_IMAGE}}); template = { mrtd, rtmr0, rtmr1, rtmr2, appCompose: that file }
+   ```
+
+4. **The verifier's dry run with the template**: the report has `measured.imageId` and
+   `measured.packageHash`.
+
+   ```sh
+   node services/verifier/src/cli.ts skills/trapped-demo --dry-run --machine-template <template> --out <reports dir>
+   ```
+
+5. **Publish** (the creator's key; then the platform posts the HCS-2 `register`):
+
+   ```sh
+   node ops/scripts/publish-skill.ts skills/trapped-demo --report <reports dir>/trapped-demo-1.0.0.json --dotenv .env --dry-run
+   node ops/scripts/publish-skill.ts skills/trapped-demo --report <reports dir>/trapped-demo-1.0.0.json --dotenv .env
+   ```
+
+   Checks: every line `ok` (manifest, image, creator = the publishing key, packageHash, imageId =
+   the report's, not published yet, skill id free); then `published:` with its HashScan link,
+   `ok on chain: SkillRegistry.get: pending, same fingerprints, price and split`, and the
+   `register message: sequence <n>` on the `skills` topic.
+
+6. **The verifier sets the status** (`VERIFIER_ACCOUNT_ID`, `VERIFIER_PRIVATE_KEY`,
+   `VERIFIER_REPORT_BASE_URL` = `https://<site domain>/verify-reports`):
+
+   ```sh
+   node services/verifier/src/cli.ts skills/trapped-demo --machine-template <template> --out <reports dir>
+   # trapped-demo: flagged: reads a .env file, attempts network (demo, harmless); video-cut: verified
+   # it prints the AllowImage line: ROLE=skill:trapped-demo MRTD=… RTMR0=… RTMR1=… RTMR2=… COMPOSE_HASH=…
+   node ops/scripts/publish-skill.ts skills/trapped-demo --update --dotenv .env --dry-run
+   node ops/scripts/publish-skill.ts skills/trapped-demo --update --dotenv .env    # HCS-2 update with the status on chain
+   ```
+
+   Copy the report to the VPS (`ops/vps/data/verify-reports/`, step 10) so its `reportUrl` answers.
+
+7. **Allow the skill's image** (platform; reverts unless the image is the verified or flagged one,
+   I13), with the line the verifier printed:
+
+   ```sh
+   cd contracts && ROLE=skill:trapped-demo MRTD=<…> RTMR0=<…> RTMR1=<…> RTMR2=<…> COMPOSE_HASH=<…> \
+     ~/.foundry/bin/forge script script/AllowImage.s.sol:AllowImage --rpc-url "$RPC" --broadcast --slow && cd ..
+   ```
+
+8. **The skill's machine**: the compose of 3 (with the real worker image; its `composeHash` must be
+   the one in the template), deployed and admitted as steps 5 and 6 with `--role skill:trapped-demo`
+   (its secrets file: `MACHINE_OPERATOR`).
 
 Checks:
 
 ```sh
-cast call <SkillRegistry> "latest(string)" <id> --rpc-url "$RPC"       # the version, then the Skill struct: status 2 (verified) or 3 (flagged)
-curl -s <site>/api/skills/<id>/manifest -D - -o /dev/null | grep -i x-manifest-hash   # = the hash on chain (I5)
+cast call <SkillRegistry> "latest(string)" trapped-demo --rpc-url "$RPC"    # the version, status 3 (flagged); video-cut: 2 (verified)
+cast call <EnclaveRegistry> "isAdmitted(address,string)(bool)" <key> skill:trapped-demo --rpc-url "$RPC"   # true
+curl -s <skill machine URL>/skill            # registry.status, price, split, account, ledgerTopic
+curl -s https://<site domain>/api/skills/trapped-demo/manifest -D - -o /dev/null | grep -i x-manifest-hash   # = the hash on chain (I5), after step 10
 ```
 
-## 9. Site and services on the VPS
+HashScan: the `publish` and `setStatus` transactions, the `register` and `update` messages on
+`https://hashscan.io/testnet/topic/<skills topic>`, the `verify-report` on
+`https://hashscan.io/testnet/topic/<verify topic>`. Then the same for `video-cut`.
+
+## 9. Our public accounts (I12)
+
+Fill `services/api/config/accounts.hedera-testnet.json` (format and roles:
+`accounts.hedera-testnet.example.json`): the 5 team members, the platform, the operators, the
+verifier, the faucet, the demo runner, our test agents. Public `0.0.x` ids only. Commit it on
+`main`. Until it is complete, `/api/revenue` says so and shows no external figure.
+
+## 10. The site and the services on the VPS
+
+Our own Caddy ("edge") serves the site and proxies the services; the VPS's front Caddy (another
+project's container) only forwards the domain to it. Details and the safety rules:
+`ops/vps/README.md`.
+
+On the VPS, from the repository root (the server's `.env` holds the faucet's and the demo runner's
+settings, `SITE_DOMAIN`, `API_DEMO_OWNER`, `SEALCELL_EDGE_BIND`):
 
 ```sh
-pnpm --filter @am/web build                                    # web/dist, served by Caddy (web/README.md, "Hosting")
-API_DEPLOYMENTS_FILE=<repo>/deployments/hedera-testnet.json API_DEMO_OWNER=<demo owner 0.0.x> \
-  API_SITE_URL=<site URL> pnpm --filter @am/api start          # 127.0.0.1:8788, proxied at /api
-pnpm --filter @am/attacker start                               # 127.0.0.1:8787, proxied at /attacker/
+git pull && pnpm install --frozen-lockfile
+node ops/scripts/preflight.ts --dotenv <server .env> --only network,faucet,demo-runner,site
+pnpm --filter @am/web build                                              # web/dist
+node ops/scripts/vps-env.ts --dotenv <server .env> --out ops/vps          # env/<service>.env (0600) and compose.env; names only printed
+docker compose --env-file ops/vps/compose.env -f ops/vps/compose.yaml up -d --build
+docker compose --env-file ops/vps/compose.env -f ops/vps/compose.yaml ps  # 5 services running
 ```
 
-The faucet and the demo runner are not in the repository yet (lane E, spec S4 § 3).
-`services/api/config/accounts.hedera-testnet.json` must list our public accounts (the five members,
-platform, operator, faucet, demo button) before any revenue is called external (I12).
+The front Caddy: add the block of `ops/vps/Caddyfile.front` (one site block; `<site domain>` the
+chosen domain), by hand, after review; never any other change to that project's files. Reload it
+the way its project does.
+
+Checks (from the VPS shell, then from outside):
+
+```sh
+curl -s http://127.0.0.1:18790/api/health          # the deployment is read, no "not-deployed"
+curl -s http://127.0.0.1:18788/health               # the faucet: "configured":true
+curl -s https://<site domain>/faucet/health         # the faucet through the edge (the CLI posts to /api/demo-credit, same service)
+curl -s http://127.0.0.1:18789/health               # the demo runner: "configured":true, "cap":"2.00"
+curl -sI https://<site domain>/ | head -1           # 200
+curl -s https://<site domain>/api/machines          # the gateway, the fleet host and the skill machines, verified
+curl -sI https://<site domain>/agents/x | head -1   # 200 (SPA fallback)
+```
+
+## 11. The discovery files and the reports
+
+```sh
+node services/well-known/src/cli.ts --out /tmp/well-known --domain <site domain> --agent-id <id> \
+  --mcp-url https://<site domain>/docs/mcp --machine video-cut=<machine URL> --machine trapped-demo=<machine URL> \
+  --gateway-url <gateway URL>
+node web/scripts/well-known.ts /tmp/well-known      # into web/dist/.well-known/ (byte for byte, checked)
+cp <reports dir>/*.json ops/vps/data/verify-reports/
+```
 
 Checks:
 
 ```sh
-curl -s <site>/api/health          # deployment read, no "not-deployed"
-curl -s <site>/api/machines        # the gateway and the fleet host, verified
+curl -sI https://<site domain>/.well-known/ucp | grep -i content-type             # application/json
+curl -s https://<site domain>/.well-known/agent-skills/index.json | head -c 300   # both skills, their digests
+curl -s https://<site domain>/.well-known/agent-registration.json | head -c 300
+curl -sI https://<site domain>/verify-reports/trapped-demo-1.0.0.json | head -1   # 200
 ```
 
-## 10. The demo owner and its funds
+## 12. The demo owner and the demo agent
 
-On the demo machine (the person's workstation), from the repository root (`npx sealcell …` once the
-npm package is published):
+On the demo workstation, from the repository root (`npx sealcell …` once the npm package is
+published):
 
 ```sh
-export SEALCELL_GATEWAY_URL=<gateway URL> SEALCELL_FLEET_HOST_URL=<fleet host URL> SEALCELL_API_URL=<site URL>
+export SEALCELL_GATEWAY_URL=<gateway URL> SEALCELL_FLEET_HOST_URL=<fleet host URL> SEALCELL_API_URL=https://<site domain>
+# demo credit: the CLI's default <SEALCELL_API_URL>/api/demo-credit reaches the faucet (the edge routes it)
 node packages/cli/src/cli.ts init                    # init wallet (0600), the coding assistant, the panel module
 node packages/cli/src/cli.ts wallet import-owner --key-type ecdsa < <owner key file>   # owner.json (0600); never the init wallet
 node packages/cli/src/cli.ts wallet                  # both accounts, no key shown
 ```
 
-Fund the owner account: HBAR (portal faucet, about 40: 25 for the agent and the launch fees), Circle
-USDC (the Circle testnet faucet, captcha: at least 3 for the AI budget), SaucerSwap test USDC
-`0.0.5449` (the SaucerSwap testnet app: at least the trading budget, 14 for the demo draft), and
-associate WHBAR `0.0.15058` (the swaps' output).
-
-Check:
+Fund the owner: HBAR (portal faucet, ≈ 40: 25 for the agent and the launch fees), Circle USDC (≥ 3
+for the AI budget), SaucerSwap test USDC `0.0.5449` (the SaucerSwap testnet app: the trading budget,
+14 for the demo draft), and associate WHBAR `0.0.15058` (the swaps' output). Check:
 
 ```sh
-curl -s "$MIRROR/api/v1/accounts/<owner 0.0.x>" | grep -o '"balance":[0-9]*' | head -1
 curl -s "$MIRROR/api/v1/accounts/<owner 0.0.x>/tokens?limit=10"      # 0.0.429274, 0.0.5449, 0.0.15058
 ```
 
-## 11. The demo agent
-
 In the coding assistant, through the MCP tools (or the panel's buttons):
 
-1. `fleet_plan` with the sentence "buy HBAR every hour when it's cheap, max 2 USDC a day, for a
-   week" → a draft (signs nothing).
-2. `fleet_launch {draftId}` → the dialog asks to type the total budget (I15; declined, empty or wrong:
-   nothing is signed). Then the 7 steps, each with its HashScan link: vault, association, the two
-   allowances, the orders topic and `set-rules`, the birth on the fleet host (sealed), the agent's
-   HBAR, activation, `registerAgent` (I6: the certificate signed by the admitted fleet host key).
-3. `fleet_status {agent}` and `fleet_logs {agent}`: the `born` line, then one decision per turn; with
-   a gateway, each decision names its AI model and receipt, and `ledger-<agent>` gets a `usdc-cost`
-   line per decision (x402 paid by the agent's own account after the I16 check).
+1. `fleet_plan` with "buy HBAR every hour when it's cheap, max 2 USDC a day, for a week" → a draft
+   (signs nothing).
+2. `fleet_launch {draftId}` → the dialog asks to type the total budget (I15; declined, empty or
+   wrong: nothing is signed). Then the steps, each with its HashScan link: vault, association, the
+   two allowances, the orders topic and `set-rules`, the birth on the fleet host (sealed), the
+   agent's HBAR, `registerAgent` (I6: the certificate signed by the admitted fleet host key).
+3. `fleet_status {agent}` and `fleet_logs {agent}`: the `born` line, then one decision per turn,
+   each with its AI model and receipt; `ledger-<agent>` gets a `usdc-cost` line per decision.
 4. `fleet_test_vault {agent}` → the dialog (tick "I confirm"), then a swap over the rules sent past
    the host's own check: the vault refuses it.
 
 Checks:
 
-- the vault: `https://hashscan.io/testnet/contract/<vault 0.0.x>`; the agent's account and its first
-  transaction (its journal topic): `https://hashscan.io/testnet/account/<agent 0.0.x>`;
-- the refused test: `https://hashscan.io/testnet/transaction/<0.0.x-seconds-nanos>` shows
+- the vault `https://hashscan.io/testnet/contract/<vault 0.0.x>`; the agent's account and its
+  journal topic `https://hashscan.io/testnet/account/<agent 0.0.x>`;
+- the refused test `https://hashscan.io/testnet/transaction/<0.0.x-seconds-nanos>` shows
   `CONTRACT_REVERT_EXECUTED` with the vault's reason, and `fleet_logs` shows "Refused by vault";
-- an AI payment: the `usdc-cost` line's transaction on HashScan moves 0.015 USDC from the agent's
-  account to the gateway's account (`payTo` = the gateway's ERC-8004 agent wallet);
-- `curl -s <site>/api/fleet?owner=<owner 0.0.x>` shows the agent with its host verified.
+- an AI payment: the `usdc-cost` line's transaction moves 0.015 USDC from the agent's account to
+  the gateway's (`payTo` = the gateway's ERC-8004 agent wallet);
+- `curl -s https://<site domain>/api/fleet?owner=<owner 0.0.x>` shows the agent with its host
+  verified; the site's "Try it" on `/trapped` gives a run whose attacker feed stays empty.
 
-## 12. While it runs
+## 13. While it runs
 
-- Admissions end after 8 days: `admit.ts … --renew` (step 7) before.
-- The operator's and the machines' HBAR: `curl -s "$MIRROR/api/v1/accounts/<0.0.x>"`; refill from the
-  faucet, never from a team member's personal account (I12).
-- A restarted machine has new keys: it must be admitted again (step 7), and the fleet host's agents
-  are gone (their vaults bound the loss; the owner launches again).
+- Admissions end after 8 days: `admit.ts … --renew` (step 6) before.
+- Balances: `node ops/scripts/preflight.ts --dotenv .env --only operator,faucet,demo-runner`
+  (HBAR and USDC per account, no value of `.env` printed); refill from the faucets, never from a
+  team member's personal account (I12).
+- A restarted machine has new keys: admit it again (step 6); the fleet host's agents are gone
+  (their vaults bound the loss; the owner launches again).
+- The VPS: `docker compose … ps` and `logs --tail 50 <service>` (no service logs a key or a
+  request body); never `down -v` (the faucet's `served.jsonl` is the I12 record).

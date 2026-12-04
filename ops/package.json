@@ -1,0 +1,26 @@
+{
+  "name": "@am/ops",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Going live on Hedera testnet: the platform topics, skill publication, the preflight checks, and the VPS files (compose, Caddy).",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "preflight": "node scripts/preflight.ts",
+    "create-topics": "node scripts/create-topics.ts",
+    "publish-skill": "node scripts/publish-skill.ts",
+    "vps-env": "node scripts/vps-env.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@am/sdk": "workspace:*",
+    "@am/verifier": "workspace:*",
+    "@hiero-ledger/sdk": "2.91.0",
+    "viem": "2.58.8",
+    "yaml": "2.9.1",
+    "zod": "4.6.7"
+  }
+}

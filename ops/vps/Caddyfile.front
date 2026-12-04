@@ -1,0 +1,13 @@
+# The only change in the VPS's front Caddy (the other project's, in its own container): one site
+# block, added by hand after review, at the end of its Caddyfile. Replace <site domain> with the
+# chosen domain (not decided yet), then reload that Caddy the way its project does.
+#
+# It needs, in the front Caddy's container, `extra_hosts: ["host.docker.internal:host-gateway"]`
+# (check it; never edit the other project's files to add it: ask its owner), and our edge bound
+# to the docker bridge gateway: SEALCELL_EDGE_BIND=<that address> in ops/vps/compose.env
+# (`docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}'`).
+# Caddy gets the certificate; it replaces any X-Forwarded-For a visitor sends with the visitor's
+# address (no trusted proxy is declared there), which our edge then passes on.
+<site domain> {
+	reverse_proxy host.docker.internal:18780
+}
