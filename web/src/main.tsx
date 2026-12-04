@@ -1,3 +1,5 @@
+// First: before any schema parses (the site's CSP has no unsafe-eval).
+import "./zodConfig.ts";
 import "./styles.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";

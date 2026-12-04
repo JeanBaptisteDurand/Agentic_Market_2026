@@ -334,6 +334,49 @@ describe("skill_add (I5, I4)", () => {
     await s3.close();
   });
 
+  it("asks before installing an id that looks like a verified skill's (ASCII typosquatting), naming both and their creators", async () => {
+    const squat = { ...videoCut, name: "videocut" };
+    const listed = [{ id: "videocut", version: "1.0.0", status: "verified", price: "0.05", creator: { account: "0.0.6666666" } }];
+    // no dialog on this host: refused, nothing written
+    const noDialog = await setup({ manifest: squat, listed });
+    const s1 = await connect(noDialog.deps, null);
+    const refused = await call(s1.client, "skill_add", { id: "videocut" });
+    expect(refused.structured.error?.code).toBe("confirmation-unsupported");
+    expect(refused.structured.error?.message).toMatch(/videocut looks like the verified skill video-cut/);
+    await expect(readFile(noDialog.skillMdPath, "utf8")).rejects.toThrow();
+    await s1.close();
+    // declined
+    const declined = await setup({ manifest: squat, listed });
+    const s2 = await connect(declined.deps, { action: "decline" });
+    expect((await call(s2.client, "skill_add", { id: "videocut" })).structured.error?.code).toBe("confirmation-declined");
+    await expect(readFile(declined.skillMdPath, "utf8")).rejects.toThrow();
+    await s2.close();
+    // confirmed: installed, and the dialog named both ids and both creators
+    const accepted = await setup({ manifest: squat, listed });
+    const s3 = await connect(accepted.deps, ACCEPT);
+    const ok = await call(s3.client, "skill_add", { id: "videocut" });
+    expect(ok.structured.ok).toBe(true);
+    expect(ok.structured.lookAlike).toEqual(["video-cut"]);
+    expect(String(ok.structured.message)).toMatch(/You confirmed it is not video-cut/);
+    expect(s3.shown).toHaveBeenCalledTimes(1);
+    const dialog = JSON.stringify(s3.shown.mock.calls[0]?.[0]);
+    expect(dialog).toContain("videocut looks like the verified skill video-cut");
+    expect(dialog).toContain("videocut is by account 0.0.6666666");
+    expect(dialog).toContain("install videocut, not video-cut");
+    await s3.close();
+  });
+
+  it("installs the verified skill itself, and a far id, without a look-alike dialog", async () => {
+    const t = await setup({ listed: [{ id: "video-cuts", version: "1.0.0", status: "flagged", price: "0.05" }, { id: "summarize-pdf", version: "1.0.0", status: "verified", price: "0.05" }] });
+    const session = await connect(t.deps, ACCEPT);
+    const result = await call(session.client, "skill_add", { id: "video-cut" });
+    expect(result.structured.ok).toBe(true);
+    // video-cuts is near but only flagged; summarize-pdf is far
+    expect(result.structured.lookAlike).toEqual([]);
+    expect(session.shown).not.toHaveBeenCalled();
+    await session.close();
+  });
+
   it("refuses pending, rejected and revoked skills", async () => {
     for (const status of ["pending", "rejected", "revoked"] as const) {
       const t = await setup({ status });

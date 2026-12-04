@@ -18,7 +18,7 @@ import { configPath, envName, resolveConfig } from "../src/config.ts";
 import { createBridgeRuntime } from "../src/bridge/up.ts";
 import { createX402Payer } from "../src/payments.ts";
 import { createFileSpendGuard } from "../src/spend.ts";
-import { tempDir, testAccount } from "./helpers.ts";
+import { tempDir, testAccount, TEST_AUTH, TEST_LOCAL_TOKEN } from "./helpers.ts";
 
 const GATEWAY_URL = "https://gateway.example";
 const PAYER_ACCOUNT = "0.0.8123";
@@ -139,6 +139,7 @@ async function world(options: { budget?: ProviderBudget; env?: Record<string, st
   const guard = createFileSpendGuard({ path: configPath(configDir, "spend"), caps: config.caps });
   const proofs = vi.fn((message: string) => payer.signMessage({ message }));
   const runtime = createBridgeRuntime(config, {
+    localToken: TEST_LOCAL_TOKEN,
     fetch: fetchFn,
     reads,
     accountOf: async () => gateway.payTo,
@@ -146,8 +147,8 @@ async function world(options: { budget?: ProviderBudget; env?: Record<string, st
   });
   const host = `127.0.0.1:${config.bridgePort}`;
   const post = (path: string, text: string, headers: Record<string, string> = {}, signal?: AbortSignal) =>
-    runtime.app.request(path, { method: "POST", headers: { host, "content-type": "application/json", "anthropic-version": "2023-06-01", ...headers }, body: text, ...(signal ? { signal } : {}) });
-  const status = async (): Promise<BridgeStatus> => BridgeStatusSchema.parse(await (await runtime.app.request("/local/status", { headers: { host } })).json());
+    runtime.app.request(path, { method: "POST", headers: { ...TEST_AUTH, host, "content-type": "application/json", "anthropic-version": "2023-06-01", ...headers }, body: text, ...(signal ? { signal } : {}) });
+  const status = async (): Promise<BridgeStatus> => BridgeStatusSchema.parse(await (await runtime.app.request("/local/status", { headers: { ...TEST_AUTH, host } })).json());
   const packs = async (): Promise<number[]> => {
     const text = await readFile(configPath(configDir, "credits"), "utf8").catch(() => null);
     return text === null ? [] : (JSON.parse(text) as { credits: Array<{ remaining: number }> }).credits.map((c) => c.remaining);

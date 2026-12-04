@@ -52,7 +52,25 @@ pnpm --filter @am/demo-runner start    # "Try it": without its key it says it ca
 npm install --prefix /tmp/site-check playwright-core@1.63.0 axe-core@4.11.0
 npx --prefix /tmp/site-check playwright-core install chromium-headless-shell   # into Playwright's cache only
 SITE_CHECK_TOOLS=/tmp/site-check node web/scripts/check-site.ts /tmp/site-shots
+# strict mode: every page must carry the CSP header (vite preview sends it), and the Proofs page's
+# "Ask EnclaveRegistry" is pressed so its call to a public relay runs under the policy
+SITE_CHECK_TOOLS=/tmp/site-check STRICT=1 node web/scripts/check-site.ts /tmp/site-shots
 ```
+
+When another program holds 8788, 8787 or 8789, start the services and `vite preview` with the same
+`API_PORT`, `ATTACKER_PORT` and `DEMO_RUNNER_PORT` (the proxies of `vite.config.ts` read them).
+
+### The Content-Security-Policy
+
+One list, [`csp.ts`](csp.ts) (red team goal 2, S3, [`docs/security-review.md`](../docs/security-review.md)):
+`default-src 'self'`, `script-src 'self'`, `style-src 'self'`, … `connect-src 'self'` and the two public
+JSON-RPC relays the Proofs page asks from the browser, `object-src 'none'`, `base-uri 'none'`,
+`frame-ancestors 'none'`; no `unsafe-eval`, no `unsafe-inline`, no wildcard. The VPS's Caddyfile sends it
+on the site's block (a test checks that it is exactly this list), `vite preview` sends it too, and the
+built `index.html` carries it as a meta tag. zod's compiled parsers are turned off first
+(`src/zodConfig.ts`): they probe `new Function`, which the policy refuses. Anything new the site loads
+from another origin (a recording of the trapped page hosted elsewhere, a font, an image) must be added
+to `csp.ts` and the Caddyfile, or the browser refuses it and the strict check reports it.
 
 For each view it keeps a full-page screenshot (outside the repository) and reports the console
 (our code logs nothing), every answer of 400 or more with its URL (only two are expected: a `503`

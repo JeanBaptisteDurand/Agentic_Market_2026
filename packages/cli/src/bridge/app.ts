@@ -8,7 +8,10 @@
  *
  * Guards, before any route: the `Host` header must be `127.0.0.1:<port>` or `localhost:<port>`
  * (DNS rebinding), a browser `Origin` must be local, `Sec-Fetch-Site` (when sent) must be `none` or
- * `same-origin`, a POST must have the media type `application/json` (not only in a parameter), and a body is read as a
+ * `same-origin`, a POST must have the media type `application/json` (not only in a parameter), the
+ * caller must present the local token (`auth.ts`: `authorization: Bearer` or `x-api-key`, compared in
+ * constant time with the token read at start; else 401, with only the bridge's proof when a nonce was
+ * sent, `client.ts`), and a body is read as a
  * stream under its route's limit: 12 MB for the AI routes (`AI_REQUEST_MAX_BYTES`: a coding agent
  * resends its whole history every turn), 1 MB for every other route; over it, 413 before anything
  * is verified, paid or sealed. No header of the client is forwarded: the inner request carries
@@ -20,8 +23,9 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { soldModels } from "../config.ts";
 import { estimateInputTokens } from "./countTokens.ts";
+import { presentedTokens, tokenChecker } from "./auth.ts";
 import { BridgeError, MAX_FORWARDED_HEADER_BYTES, type GatewayClient } from "./gateway.ts";
-import { BRIDGE_NONCE_HEADER, BRIDGE_PROOF_HEADER } from "./proof.ts";
+import { BRIDGE_NONCE_HEADER, BRIDGE_PROOF_HEADER, bridgeProof } from "./proof.ts";
 import { SSE_HEADERS, anthropicMessageToSse, openAiCompletionToSse } from "./sse.ts";
 
 /** Spec S3 § 2: a request of 1 MB at most, on every route but the AI ones. */
@@ -37,15 +41,15 @@ export type BridgeAppDeps = {
   status: () => Promise<unknown>;
   /** The leak page (HTML). */
   leaksPage: () => Promise<string>;
-  /** HMAC of a nonce under the local token (`proof.ts`), null without a token: proves to `claude` that this is the bridge. */
-  prove?: (nonce: string) => Promise<string | null>;
+  /** The local token, read at start (the 0600 `bridge-token`): required on every route; the key of the bridge's proof. */
+  localToken: string;
 };
 
 type Flavor = "openai" | "anthropic";
 
 function errorBody(flavor: Flavor, status: number, code: string, message: string): unknown {
   if (flavor === "anthropic") {
-    const type = status === 400 ? "invalid_request_error" : status === 402 ? "billing_error" : status === 403 ? "permission_error" : status === 413 ? "request_too_large" : "api_error";
+    const type = status === 400 ? "invalid_request_error" : status === 401 ? "authentication_error" : status === 402 ? "billing_error" : status === 403 ? "permission_error" : status === 413 ? "request_too_large" : "api_error";
     return { type: "error", error: { type, message: `${BRAND.name} bridge: ${message}` } };
   }
   return { error: { message: `${BRAND.name} bridge: ${message}`, type: code, code } };
@@ -66,6 +70,7 @@ export function createBridgeApp(deps: BridgeAppDeps): Hono {
   const app = new Hono();
   const allowedHosts = new Set([`127.0.0.1:${deps.port}`, `localhost:${deps.port}`]);
   const allowedOrigins = new Set([`http://127.0.0.1:${deps.port}`, `http://localhost:${deps.port}`]);
+  const isLocalToken = tokenChecker(deps.localToken);
 
   // DNS rebinding: a page of another site resolved to 127.0.0.1 still sends its own Host.
   app.use("*", async (c, next) => {
@@ -81,6 +86,18 @@ export function createBridgeApp(deps: BridgeAppDeps): Hono {
     // type a page may send without preflight (red team L1, docs/security-review.md).
     if (c.req.method === "POST" && !isJsonMediaType(c.req.header("content-type"))) {
       return fail(c, 415, "unsupported-media-type", "send JSON (content-type: application/json)");
+    }
+    // The local token (red team goal 1): a process that reaches 127.0.0.1 but cannot read the 0600 file
+    // gets nothing. The presented value is never echoed. Without it, `/local/status` with a nonce still
+    // gets the bridge's proof (HMAC of the nonce), so a launcher can check the port before sending the token.
+    if (!isLocalToken(presentedTokens({ authorization: c.req.header("authorization"), "x-api-key": c.req.header("x-api-key") }))) {
+      const nonce = c.req.header(BRIDGE_NONCE_HEADER);
+      const proof = c.req.method === "GET" && c.req.path === "/local/status" && nonce !== undefined ? bridgeProof(deps.localToken, nonce) : null;
+      const response = fail(c, 401, "local-token-required", `send the local token (authorization: Bearer, or x-api-key): "${BRAND.name} claude" sends it, and "${BRAND.name} init" writes it into OpenCode's config`);
+      response.headers.set("www-authenticate", `Bearer realm="${BRAND.name}-bridge"`);
+      response.headers.set("cache-control", "no-store");
+      if (proof !== null) response.headers.set(BRIDGE_PROOF_HEADER, proof);
+      return response;
     }
     return next();
   });
@@ -152,7 +169,7 @@ export function createBridgeApp(deps: BridgeAppDeps): Hono {
 
   app.get("/local/status", async (c) => {
     const nonce = c.req.header(BRIDGE_NONCE_HEADER);
-    const proof = nonce !== undefined && deps.prove ? await deps.prove(nonce) : null;
+    const proof = nonce !== undefined ? bridgeProof(deps.localToken, nonce) : null;
     return c.json((await deps.status()) as Record<string, unknown>, 200, { "cache-control": "no-store", ...(proof !== null ? { [BRIDGE_PROOF_HEADER]: proof } : {}) });
   });
   app.get("/local/leaks", async (c) => c.html(await deps.leaksPage(), 200, { "cache-control": "no-store" }));

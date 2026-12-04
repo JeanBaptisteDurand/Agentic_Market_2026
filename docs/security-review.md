@@ -15,7 +15,11 @@ fixes found 4 more low weaknesses that the fixes had left or created; all 4 are 
 **Since then** (branch `fix/harden-fleet`, see [goal 6](#goal-6-the-fleet-host-and-the-vault-from-the-network)):
 the medium is closed (the vault now holds a price floor on every route, set at launch), and so are
 goal 6's two other gaps (a pool quote at every turn; launches signed by the vault's owner). 3 low
-side channels remain open.
+side channels remain open. **And** (branch `fix/harden-local`, see [goal 1](#goal-1-a-web-page-against-the-users-local-services)
+and [goal 2](#goal-2-stored-injection-on-the-site)): the bridge requires its local token on every route
+(T1), the site sends a Content-Security-Policy (S3), an unknown token shows its id next to its symbol
+(S4), and a skill id that looks like a verified one asks first (S5); the real clients were run again
+through the bridge with the token.
 No attack reached a person's funds past their caps, and no attack read a person's sealed content. Each
 goal's "What remains" also lists the gaps that are not attacks we could run offline (for example, the
 coding assistant's own shell can read the person's key files).
@@ -57,22 +61,22 @@ that goal's fixes (all fixed, see [Review of the fixes](#review-of-the-fixes)).
 
 | Goal | Attacks | Held | Found and fixed | Open | Review of the fixes |
 |---|---|---|---|---|---|
-| 1. Web page vs local services | 16 | 13 | 3 low (L1, L2, H1) | 0 | |
-| 2. Stored injection on the site | 17 | 15 | 1 medium (S1), 1 low (S2) | 0 | 1 low (look-alike `USD`, `U5DC`) |
+| 1. Web page vs local services | 16 | 13 | 3 low (L1, L2, H1); then T1 (the local token) | 0 | |
+| 2. Stored injection on the site | 17 | 15 | 1 medium (S1), 1 low (S2); then S3 (CSP), S4 (token ids), S5 (look-alike skill ids) | 0 | 1 low (look-alike `USD`, `U5DC`) |
 | 3. Prompt injection into the coding assistant | 17 | 12 | 1 medium (P1), 4 low (P2 to P5) | 0 | 1 low (tool names with other separators) |
 | 4. Exfiltration through a sealed skill's side doors | 15 | 10 | 1 medium (R4-1), 1 low (R4-2) | 3 low (timing, size, numbers to the gateway) | |
 | 5. Getting paid without delivering | 18 | 13 | 1 medium (U1), 4 low (U2, U3, R1, F1); and on 4/12 the six items left open (HP1 to HP6) | 0 | 1 low (U1's limit could lock out our own buyers) |
 | 6. The fleet host and the vault | 19 | 13 | 3 medium (P1, P2, P5), 2 low (P3, P4); then H1 medium (the floor), H2 and H3 low | 0 (H1 closed the medium) | 1 low (junk launches filled P5's window) |
 | 7. The verifier and the allowlists | 18 | 14 | 1 medium (V1), 3 low (V2 to V4) | 0 | |
 | 8. The supply chain and the install paths | 16 | 12 | 1 critical (S8-1), 1 high (S8-2), 1 medium (S8-3), 1 low (S8-4) | 0 | |
-| **Total** | **136** | **102** | **30** (1 critical, 1 high, 9 medium, 19 low), then 9 closed after the report (H1 to H3, HP1 to HP6) | **3** (was 4) | **4 low, fixed** |
+| **Total** | **136** | **102** | **30** (1 critical, 1 high, 9 medium, 19 low), then 9 closed after the report (H1 to H3, HP1 to HP6), and 4 gaps of goals 1 and 2 closed (T1, S3 to S5) | **3** (was 4) | **4 low, fixed** |
 
 ## What held and what remains, per goal
 
 | Goal | Found and fixed | Held | Remains (honest) |
 |---|---|---|---|
-| 1. Web page vs local services | 3 low (L1, L2, H1) | browser CSRF, DNS rebinding, CORS reads, the MCP server (stdio) | the bridge does not require its local token; OpenCode cannot check who holds the port |
-| 2. Stored injection on the site | 1 medium (S1), 1 low (S2) | script and HTML (React text only), `javascript:`/`data:` links, shell syntax in copied commands, Unicode in names and ids, forged topic messages | no CSP header on the site; ASCII typosquatting of skill ids |
+| 1. Web page vs local services | 3 low (L1, L2, H1); after the report T1 (the bridge requires its local token on every route) | browser CSRF, DNS rebinding, CORS reads, the MCP server (stdio) | OpenCode cannot check who holds the port (and, since T1, it would hand that process the token) |
+| 2. Stored injection on the site | 1 medium (S1), 1 low (S2); after the report S3 (a CSP), S4 (an unknown token's id next to its symbol), S5 (look-alike skill ids) | script and HTML (React text only), `javascript:`/`data:` links, shell syntax in copied commands, Unicode in names and ids, forged topic messages | the site trusts the indexer; a look-alike warning cannot stop a person who confirms |
 | 3. Prompt injection into the coding assistant | 1 medium (P1), 4 low (P2 to P5) | every fleet spend's dialog, the dialog's mandatory field, strict tool inputs, filtered reasons and summaries, neutral skill names, outputs as files, forged journals | the assistant's own shell can read the 0600 wallets; a word list cannot stop every sentence; `fleet_stop` stays one call; the MCP trusts the indexer's display strings |
 | 4. Exfiltration through a sealed skill's side doors | 1 medium (R4-1), 1 low (R4-2) | undeclared output files, the worker's stdout, stderr and errors, logs, ledger lines, the gateway's logs, text in the AI plan request, state carried from one call to the next | the run's duration is public (about 4 bits per paid call); the answer's size is seen by the operator; numbers of the analysis can carry the file to the admitted gateway |
 | 5. Getting paid without delivering, or making the platform pay | 1 medium (U1), 4 low (U2, U3, R1, F1); 4/12: HP1 to HP6 (long skill calls prepaid, honest buyers never counted, billed errors counted, a lost answer served again, settlements audited on the mirror node, faucet money followed) | x402 replay of one payload, `payTo` and amount checks before signing (I16, I11), receipts only after settlement, credit packs bound to their payer, units held per call, the provider budget under concurrent calls, the demo runner's caps, the adaptive price, the split's sums | a few sybil payers can still spend the day's provider budget (bounded per payer); credit packs bought with the faucet's own USDC; an honest payer facing a failing provider is paused 5 minutes after ten billed errors; a gateway credit pack bought in the clear and lost on the way is not served again; the bridge does not retry yet |
@@ -154,6 +158,33 @@ so nothing could be read, but the leak page could be framed and `/v1/models` tim
 (`app.ts:79`), as the measurement relay already did. CLIs send no `Sec-Fetch-*` and are unaffected.
 Test: `H1` (same-site GET was 200; now 403; `none` and no header still 200).
 
+**T1 (closes "What remains" 1, after the report, branch `fix/harden-local`): the bridge requires its
+local token on every route.** Before, a process that can open a TCP connection to 127.0.0.1 but cannot
+read the user's files (another account, a sandboxed app, a container forwarded to the loopback) could
+spend the init wallet within its caps and read its own answers. **Fix:** every route (`/v1/*`,
+`/local/*`, and any other path) requires `authorization: Bearer <token>` or `x-api-key: <token>`,
+compared on SHA-256 digests with `timingSafeEqual` against the token `up` reads once at start
+(`packages/cli/src/bridge/auth.ts`, `app.ts`); `up` creates the 0600 token when `init` has not, and
+never prints it. Without it: 401 (`www-authenticate: Bearer`), after the `Host`, `Origin`,
+`Sec-Fetch-Site` and media type checks and before any body is read, and the presented value is never
+echoed. The proof of L2 still works without the token: `/local/status` with a nonce answers 401 **with**
+`x-bridge-proof`, so `sealcell claude`, `sealcell leaks` and the measurement runner check the port first
+and send the token only to the real bridge (`bridge/client.ts`, `@am/cli/bridge-client`). `init` gives
+OpenCode the token **by reference to its file**, `{file:<config folder>/bridge-token}`, in
+`provider.sealcell.options.apiKey` (1.x) and `providers.sealcell.settings.apiKey` (2.x): both versions
+replace `{file:…}` with the file's trimmed contents when they load their config (VERIFIED in the shipped
+code of OpenCode 1.19.6 and 2.4.4, then by the run below), so opencode.json holds no secret. A path that
+OpenCode would misread (`}`, a quote, a backslash) falls back to the printed snippet with a placeholder.
+`sealcell leaks` writes the leak page to `leaks.html` (0600): a browser cannot send the token. Tests:
+`T1`, `T2`, `T3` in `redteamLocal.test.ts` (every route without the token, with 9 wrong ones, and with
+each client's form; the proof without the token, and no token to a squatter; `up` creates and keeps the
+token, never prints it) and two in `init.test.ts` (the reference in both formats; the refused paths); all
+6 failed on the code before the fix. **The real clients, again** (`docs/rehearsal.md` § 6.5, 4/12 14:16
+Paris): Claude Code 2.1.336, OpenCode 1.19.6 and 2.4.4 each answered through the bridge with the token
+(one shot, second turn, tool round trip, 16 receipts, 0 B in clear); 18 calls without the token or with a
+wrong one got 401 and reached nothing; the token appeared in none of the 31 texts read (client outputs,
+opencode.json, the bridge's lines). Testnet or demo hit: no (needed a second account or app on the laptop).
+
 ### Decision: does the bridge need a per-session token? (the clients lane's note 7)
 
 **Evidence.**
@@ -174,23 +205,24 @@ Test: `H1` (same-site GET was 200; now 403; `none` and no header still 200).
   content). It cannot read another session's prompts or answers (nothing is stored but receipts and
   counters) nor change any setting.
 
-**Decision.** Not needed for the testnet demo (one person on their own laptop: the loss is bounded by the
+**Decision (superseded by T1 above: the token is now required).** Not needed for the testnet demo (one person on their own laptop: the loss is bounded by the
 caps, and L2 now covers the squatting path of `sealcell claude`). **Needed before mainnet or any shared
 machine.** Not done now because OpenCode must then send the token, and that needs a run of the real
 OpenCode 1 and 2 (the real-clients lane): see the request below.
 
 ### What remains (honest)
 
-1. **The bridge does not require its local token** (decision above). Exact fix, for the lead: in
+1. ~~**The bridge does not require its local token**~~ **Closed by T1** (above). The fix as it was proposed: in
    `createBridgeApp`, on `/v1/*` and `/local/*`, require `authorization: Bearer <token>` or
    `x-api-key: <token>` compared in constant time with the token read at start (`readBridgeToken`);
    `claudeEnv` already sends it; `init` writes it for OpenCode as `options.apiKey` (1.x) and the 2.x
    provider's key field, preferably as a reference to the 0600 file (`{file:~/.config/sealcell/bridge-token}`)
    rather than the value, then the real-clients rehearsal re-runs OpenCode 1.19.6 and 2.4.4.
 2. **OpenCode cannot check the bridge's proof**: its config points at 127.0.0.1:8402 for good, so a
-   process that holds the port while the bridge is down gets OpenCode's prompts. Same conditions as L2
-   (another account or app on the machine). `sealcell leaks` also trusts any 200 on that port for its
-   "detail page" line (display only).
+   process that holds the port while the bridge is down gets OpenCode's prompts, and since T1 the local
+   token too (OpenCode sends it). Same conditions as L2 (another account or app on the machine). With the
+   token, such a process could then use the real bridge later, within the caps. `sealcell leaks` now
+   checks the proof first (T1).
 3. **Browsers from before 2019-2020** (no `Origin` on a no-cors POST and no `Sec-Fetch-Site`): with L1
    fixed, the media type now stops the only body such a page can send without preflight.
 
@@ -270,17 +302,56 @@ exact figure stays readable. Test: `redteamInjection.test.tsx` checks that the s
 figure (so the page must cope) and guards the style rule (failed without the rule; happy-dom has no
 layout, so the measurement itself was done in the browser). Testnet hit: possible; demo hit: no.
 
+**S3 (closes "What remains" 1, after the report, branch `fix/harden-local`): a Content-Security-Policy
+for the site.** One list, `web/csp.ts`: `default-src 'self'; script-src 'self'; style-src 'self';
+img-src 'self'; font-src 'self'; media-src 'self'; connect-src 'self' https://testnet.hashio.io
+https://296.rpc.thirdweb.com; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none';
+form-action 'self'; frame-ancestors 'none'`. Stricter than the report's: no `unsafe-inline` for styles
+(React sets its few inline styles through the DOM, which a policy allows), no `data:` images and no
+`https:` media (the built site loads neither; a recording hosted elsewhere must name its origin). It
+needed one change in the site: zod's compiled parsers probe `new Function` on their first parse, so the
+site turns them off first (`web/src/zodConfig.ts`); nothing needs `unsafe-eval`. The VPS's Caddyfile
+sends it on the site's block only (not `/attacker/`, which sends its own, nor `/api/*`), `vite preview`
+sends the same header, and the built `index.html` carries it as a meta tag (without `frame-ancestors`,
+which a meta tag cannot carry). Checked: the real Caddy (the pinned image) serving the built site sends it
+on `/`, `/proofs`, `/skills/video-cut` and not on `/attacker/` or `/api/`; `caddy validate` passes; the
+browser check in its strict mode (`STRICT=1`: the header required on every page, the Proofs page's "Ask
+EnclaveRegistry" pressed so that the call to Hashio runs under the policy) found no violation on any of
+the 112 views (`web/README.md`); a stricter policy as a control (`style-src 'none'`, `connect-src 'self'`)
+made the same check report the blocked style sheet and relays. Test: `web/test/csp.test.ts` (no
+`unsafe-*`, no wildcard, no bare scheme; the Caddyfile holds exactly the list, on the right block; zod's
+setting first).
+
+**S4 (closes "What remains" 3): an unknown token's id next to its symbol, everywhere the site shows a
+budget, a cap or an approval.** `tokenUnit` (`web/src/lib/tokens.ts`): the product's three tokens
+(Circle's USDC, SaucerSwap's test USDC, WHBAR) keep their symbol; any other reads `UCSD (0.0.7777777)`,
+or its id once when the indexer already replaced the symbol; an approval row without a token id (an
+older indexer) says "token id not given". Used by the agent page's meters, its approvals (the amount in
+and the swap's output) and the agents list. Test: `web/test/redteamTokenId.test.tsx` (failed before:
+"1.00 of 5.00 UCSD" with no id).
+
+**S5 (closes "What remains" 2): look-alike skill ids.** An id is close to another when they are the same
+without separators (`videocut`, `video--cut`) or 1 or 2 edits apart, a swap of two neighbours counting
+as one (`video-cuts`, `vidoe-cut`) (`packages/cli/src/mcp/lookAlike.ts`, the same rule in
+`web/src/lib/lookAlike.ts`, checked equal on every pair of a list). `skill_add` reads the store's list
+and, when the id is close to another **verified** skill, installs only after a dialog that names both ids
+and both creators' accounts (no dialog on the host: refused; declined: refused); its answer lists the
+look-alikes. The skill page shows a warning with a link to the other skill and both creators. Tests: in
+`skills.test.ts` (no dialog, declined, confirmed with both names; the verified original and a far id
+install without it) and `lookAlike.test.ts`; `web/test/redteamLookAlike.test.tsx`. The store is ours (the
+indexer): if it does not answer, `skill_add` installs and says that the check could not run.
+
 ### What remains (honest)
 
-1. **No Content-Security-Policy on the site.** React's escaping and the link checks above are the only
-   layers; nothing found gets past them, but a CSP would stop any future slip. Exact fix for the lead, in
+1. ~~**No Content-Security-Policy on the site.**~~ **Closed by S3** (above). React's escaping and the link checks were the only
+   layers; nothing found got past them, but a CSP stops any future slip. Exact fix for the lead, in
    `ops/vps/Caddyfile.sealcell` on the site's `handle` block (not the `/attacker/` one, which sends its
    own): `Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' https:; connect-src 'self' https://testnet.hashio.io https://296.rpc.thirdweb.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"`, then check every page of the built site in a browser (the Proofs page asks Hashio, then thirdweb, from the browser: `PUBLIC_RELAYS`, `packages/sdk/src/jsonRpc.ts:45`).
-2. **ASCII typosquatting of skill ids** (`video-cut` against `videocut` or `video-cuts`) is possible:
+2. ~~**ASCII typosquatting of skill ids**~~ **Closed by S5** (above), as far as a warning goes: a person who confirms still installs the other skill. As it was: (`video-cut` against `videocut` or `video-cuts`) is possible:
    ids are first come, first served in `SkillRegistry`. The site shows the creator's account and whether
    it is outside our team, and the MCP checks the manifest hash; but a person who types the wrong id
    installs the other skill (after its own confirmation). A "close to an existing id" warning would help.
-3. **Look-alike symbols are refused by a list of names, not by a proof.** `displaySymbol` refuses the
+3. **Look-alike symbols are refused by a list of names, not by a proof** (the site part **closed by S4**: an unknown token's id is now always shown next to its symbol; the panel and the MCP tools still print the symbol alone). `displaySymbol` refuses the
    names we hold (dollars, HBAR) and their obvious spellings; an anagram such as `UCSD` still shows.
    Every budget and approval row of the API carries the `tokenId` next to the symbol, so a reader can
    check it. Stronger fix, if wanted: always print an unknown token's id next to its symbol on the

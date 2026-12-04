@@ -2,12 +2,13 @@ import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BRAND } from "@am/sdk";
 import { describe, expect, it, vi } from "vitest";
-import { envName, resolveConfig } from "../src/config.ts";
+import { configPath, envName, resolveConfig } from "../src/config.ts";
 import { commandRunner } from "../src/init/exec.ts";
 import { runInit, type InitDeps } from "../src/init/index.ts";
 import { CLI_ENTRY } from "../src/init/mcpCommand.ts";
 import { modeOf } from "../src/secureFile.ts";
-import { loadWalletSecret, walletPath } from "../src/wallets.ts";
+import { TOKEN_REFERENCE_PLACEHOLDER, tokenFileReference } from "../src/init/opencode.ts";
+import { loadWalletSecret, readBridgeToken, walletPath } from "../src/wallets.ts";
 import { tempDir } from "./helpers.ts";
 
 const FAUCET = "https://faucet.test/api/demo-credit";
@@ -201,6 +202,37 @@ describe("init", () => {
     expect(report.claude.plugin).toBe("skipped");
     expect(report.opencode.action).toBe("skipped");
     expect(s.lines.join("\n")).toContain(`claude plugin install ${BRAND.name}@${BRAND.name}`);
+  });
+
+  it("gives OpenCode the bridge's local token by reference to its 0600 file (1.x options.apiKey, 2.x settings.apiKey), never its value, on the screen or in the file", async () => {
+    for (const version of ["1.19.6", "2.4.4"]) {
+      const s = await scenario({ opencode: version });
+      await runInit(s.deps, { waitMs: 1000 });
+      const tokenPath = configPath(s.config.configDir, "bridgeToken");
+      const token = await readBridgeToken(s.config.configDir);
+      expect(token).toMatch(/^[0-9a-f]{64}$/);
+      expect(await modeOf(tokenPath)).toBe(0o600);
+      const text = await readFile(join(s.openCodeDir, "opencode.json"), "utf8");
+      const oc = JSON.parse(text);
+      const key = version.startsWith("1.") ? oc.provider[BRAND.name].options.apiKey : oc.providers[BRAND.name].settings.apiKey;
+      expect(key, version).toBe(`{file:${tokenPath}}`);
+      expect(text).not.toContain(token as string);
+      expect(s.lines.join("\n")).not.toContain(token as string);
+    }
+  });
+
+  it("refuses to write a token reference OpenCode would misread (a path with } or a quote): the snippet is printed with a placeholder", async () => {
+    expect(tokenFileReference("/home/a/.config/sealcell/bridge-token")).toBe("{file:/home/a/.config/sealcell/bridge-token}");
+    for (const path of ["/home/a}b/bridge-token", '/home/a"b/bridge-token', "/home/a\\b/bridge-token", "/home/a\nb/bridge-token", "relative/bridge-token"]) expect(tokenFileReference(path), path).toBeNull();
+    const home = await tempDir("init-brace-");
+    const s = await scenario({ opencode: "1.19.6" });
+    const odd = { ...s.deps, config: { ...s.config, configDir: join(home, "odd}dir") } };
+    const report = await runInit(odd, { waitMs: 1000 });
+    expect(report.opencode.action).toBe("manual");
+    await expect(readFile(join(s.openCodeDir, "opencode.json"), "utf8")).rejects.toThrow();
+    const log = s.lines.join("\n");
+    expect(log).toContain(TOKEN_REFERENCE_PLACEHOLDER);
+    expect(log).not.toContain((await readBridgeToken(join(home, "odd}dir"))) as string);
   });
 
   it("never prints a key", async () => {

@@ -32,7 +32,7 @@ import {
   type CompleteAccount,
 } from "./funding.ts";
 import { MCP_COMMAND_FILE, mcpCommand, writeMcpCommand } from "./mcpCommand.ts";
-import { applyOpenCodePlan, applyEntries, formatFor, openCodeConfigDir, planOpenCode, type OpenCodeEntries, type OpenCodePlan } from "./opencode.ts";
+import { applyOpenCodePlan, applyEntries, formatFor, openCodeConfigDir, planOpenCode, tokenFileReference, type OpenCodeEntries, type OpenCodePlan } from "./opencode.ts";
 
 export type InitOptions = {
   dryRun?: boolean;
@@ -77,6 +77,8 @@ function openCodeEntries(config: ResolvedConfig, env: Record<string, string | un
   const dirOverride = env[envName("CONFIG_DIR")];
   return {
     bridgeBaseUrl: `http://127.0.0.1:${config.bridgePort}/v1`,
+    // The bridge's local token, by reference to its 0600 file: opencode.json never holds the value.
+    apiKey: tokenFileReference(configPath(config.configDir, "bridgeToken")),
     mcpEnvironment: dirOverride ? { [envName("CONFIG_DIR")]: config.configDir } : {},
     mcpCommand: mcpCommand({ env }),
   };

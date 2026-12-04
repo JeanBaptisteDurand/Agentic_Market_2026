@@ -8,6 +8,7 @@ import { EntityIdSchema, filterReason, fromLongZeroAddress, hashscanAccountUrl, 
 import { Badge, Facts, Freshness, Gate, Hash, HashscanLink, Id, Meter, Notice, PageTitle, Section, StateBadge, Unavailable, When } from "../components/ui.tsx";
 import { useApi, usePolled } from "../hooks.ts";
 import { ratio, utc } from "../lib/format.ts";
+import { tokenUnit } from "../lib/tokens.ts";
 import { Link } from "../router.tsx";
 
 const TOKEN_NAMES: Record<string, string> = {
@@ -16,7 +17,7 @@ const TOKEN_NAMES: Record<string, string> = {
   "0.0.15058": "WHBAR",
 };
 
-const tokenName = (tokenId: string, symbol: string): string => TOKEN_NAMES[tokenId] ?? `${symbol} (${tokenId})`;
+const tokenName = (tokenId: string, symbol: string): string => TOKEN_NAMES[tokenId] ?? tokenUnit(tokenId, symbol);
 
 export function AgentPage({ name, owner }: { name: string; owner: string | null }) {
   const api = useApi();
@@ -142,7 +143,7 @@ export function AgentView({ detail: a }: { detail: AgentDetail }) {
                 {a.budget.tokens.map((t) => (
                   <div key={t.tokenId}>
                     <p className="mb-1 text-sm font-semibold">{tokenName(t.tokenId, t.symbol)}</p>
-                    <Meter spent={t.spentToday} cap={t.dailyCap} ratio={ratio(t.spentToday, t.dailyCap)} unit={t.symbol} />
+                    <Meter spent={t.spentToday} cap={t.dailyCap} ratio={ratio(t.spentToday, t.dailyCap)} unit={tokenUnit(t.tokenId, t.symbol)} />
                     <p className="tabular mt-1 flex flex-wrap gap-x-5 text-sm text-muted">
                       <span>At most {t.maxPerOperation} per operation</span>
                       <span>{t.allowanceLeft !== null ? `${t.allowanceLeft} left in the owner's allowance` : "Allowance not read yet"}</span>
@@ -358,9 +359,9 @@ export function ApprovalText({ row: x }: { row: ApprovalRow }) {
   const status = x.status ?? "pending";
   const what = x.swap ? (
     <>
-      one swap of <span className="tabular font-semibold">{x.amount} {x.symbol}</span>: {pathWords(x.swap.venue, x.swap.path)}, at least{" "}
+      one swap of <span className="tabular font-semibold">{x.amount} {tokenUnit(x.tokenId ?? x.swap.tokenIn, x.symbol)}</span>: {pathWords(x.swap.venue, x.swap.path)}, at least{" "}
       <span className="tabular font-semibold">
-        {x.swap.minimumOut} {x.swap.symbolOut}
+        {x.swap.minimumOut} {tokenUnit(x.swap.tokenOut, x.swap.symbolOut)}
       </span>{" "}
       out
     </>
@@ -368,7 +369,7 @@ export function ApprovalText({ row: x }: { row: ApprovalRow }) {
     <>
       {x.action === "pay" ? "a payment of " : x.action === "top-up" ? "a top-up of " : x.action === "swap" ? "one swap of " : ""}
       <span className="tabular font-semibold">
-        {x.amount} {x.symbol}
+        {x.amount} {tokenUnit(x.tokenId, x.symbol)}
       </span>
       {x.action === "swap" ? " (its route is not read yet; the owner's dialog shows it)" : null}
     </>

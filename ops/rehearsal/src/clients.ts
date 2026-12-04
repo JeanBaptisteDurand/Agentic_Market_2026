@@ -398,6 +398,12 @@ export async function clientsFlow(ctx: GatewayContext, g: LocalGateway, readerCo
     if (!bridge) return;
     closers.push(bridge.close);
     const base = bridge.url;
+    // the bridge requires its local token on every route (red team goal 1): the harness's own reads send it too
+    const token = await wallets.readBridgeToken(configDir);
+    if (token === null) throw new Error("the bridge started without a local token");
+    const auth = { authorization: `Bearer ${token}` };
+    // every client's stdout and stderr, opencode.json as init wrote it, the bridge's terminal lines: the token must be in none
+    const outputs: string[] = [];
     const receipts = () => {
       try {
         return readFileSync(join(configDir, cfg.FILES.receipts), "utf8").split("\n").filter((l) => l.trim() !== "").length;
@@ -406,7 +412,7 @@ export async function clientsFlow(ctx: GatewayContext, g: LocalGateway, readerCo
       }
     };
     const leaks = async () => {
-      const s = (await (await fetch(`${base}/local/status`, { headers: { "user-agent": HARNESS_AGENT } })).json()) as { leaks: { sentInClearToUnverifiedBytes: number; sentEncryptedToVerifiedBytes: number } };
+      const s = (await (await fetch(`${base}/local/status`, { headers: { "user-agent": HARNESS_AGENT, ...auth } })).json()) as { leaks: { sentInClearToUnverifiedBytes: number; sentEncryptedToVerifiedBytes: number } };
       return s.leaks;
     };
     const watch: Watch = {
@@ -427,9 +433,32 @@ export async function clientsFlow(ctx: GatewayContext, g: LocalGateway, readerCo
       },
     };
 
-    await claudeRuns(flow, { root, dir, config, launcher, watch, proxyUrl: proxy.url, model, groups });
+    await step(flow, "without the local token (another local process: the right Host, JSON, no browser header) or with a wrong one: 401 on every route of the bridge, nothing reaches the gateway, the answer carries no token; with the token, 200", async () => {
+      const sealed = g.sealedSeen();
+      const completions = g.provider.completions.length;
+      const routes = [["GET", "/v1/models"], ["POST", "/v1/chat/completions"], ["POST", "/v1/messages"], ["POST", "/v1/messages/count_tokens"], ["GET", "/local/status"], ["GET", "/local/leaks"]] as const;
+      const wrong: Array<Record<string, string>> = [{}, { authorization: `Bearer ${"0".repeat(64)}` }, { "x-api-key": "not-the-local-token" }];
+      let refused = 0;
+      for (const [method, path] of routes) {
+        for (const headers of wrong) {
+          const body = method === "POST" ? JSON.stringify({ model, max_tokens: 16, messages: [{ role: "user", content: "Spend the pack." }] }) : null;
+          const r = await fetch(`${base}${path}`, { method, headers: { "user-agent": HARNESS_AGENT, ...(body !== null ? { "content-type": "application/json" } : {}), ...headers }, ...(body !== null ? { body } : {}) });
+          const text = await r.text();
+          if (r.status !== 401) throw new Error(`${method} ${path} with ${Object.keys(headers).join(",") || "no token"}: HTTP ${r.status}`);
+          if (text.includes(token)) throw new Error(`${method} ${path}: the 401 carries the token`);
+          refused += 1;
+        }
+      }
+      if (g.sealedSeen() !== sealed || g.provider.completions.length !== completions) throw new Error("a call without the token reached the gateway");
+      const ok = await fetch(`${base}/v1/models`, { headers: { "user-agent": HARNESS_AGENT, ...auth } });
+      await ok.arrayBuffer();
+      if (ok.status !== 200) throw new Error(`with the token: HTTP ${ok.status}`);
+      return { value: refused, readback: `${refused} calls (${routes.map(([m, p]) => `${m} ${p}`).join(", ")}; no token, a wrong Bearer, a wrong x-api-key): all 401, gateway sealed requests unchanged (${sealed}); with the token: GET /v1/models 200` };
+    });
+
+    await claudeRuns(flow, { root, dir, config, launcher, watch, proxyUrl: proxy.url, model, groups, outputs });
     for (const version of ["v1", "v2"] as const) {
-      await openCodeRuns(flow, version, { root, dir, stubBin, npxLog, cliEntry, cliEnv, watch, proxyUrl: proxy.url, model, port: CLIENT_PORTS.bridge, brand: sdk.BRAND.name, groups });
+      await openCodeRuns(flow, version, { root, dir, stubBin, npxLog, cliEntry, cliEnv, watch, proxyUrl: proxy.url, model, port: CLIENT_PORTS.bridge, brand: sdk.BRAND.name, groups, outputs, tokenFile: join(configDir, cfg.FILES.bridgeToken), token });
     }
 
     await step(flow, "after every client: the bridge's leak counter (nothing in clear to an unverified machine) and the receipts kept, each signed by the admitted gateway key", async () => {
@@ -439,12 +468,15 @@ export async function clientsFlow(ctx: GatewayContext, g: LocalGateway, readerCo
         if (!v.ok) throw new Error(`receipt refused: ${v.reason}`);
         if (v.receipt.role !== "inference") throw new Error(`receipt role ${v.receipt.role}`);
       }
-      const status = (await (await fetch(`${base}/local/status`, { headers: { "user-agent": HARNESS_AGENT } })).json()) as Record<string, unknown>;
+      const status = (await (await fetch(`${base}/local/status`, { headers: { "user-agent": HARNESS_AGENT, ...auth } })).json()) as Record<string, unknown>;
       const l = status["leaks"] as { sentInClearToUnverifiedBytes: number };
       if (l.sentInClearToUnverifiedBytes !== 0) throw new Error(JSON.stringify(status["leaks"]));
       return { value: kept.length, readback: `${kept.length} receipts, all verified; ${JSON.stringify(status["leaks"])}; spend ${JSON.stringify(status["spend"])}` };
     });
     record({ flow, step: "count_tokens: did a client call POST /v1/messages/count_tokens (answered by the bridge itself, never sent)?", ok: true, readback: `${recorder.requests.filter((r) => r.url.startsWith("/v1/messages/count_tokens")).length} call(s)` });
+    const texts = [...outputs, ...lines];
+    const leaked = texts.filter((t) => t.includes(token)).length;
+    record({ flow, step: "the local token stays local: in no client's output, not in opencode.json (a {file:} reference to the 0600 file), not in the bridge's terminal lines", ok: leaked === 0 && outputs.length > 0, readback: `${texts.length} texts read (${outputs.length} client outputs and config files, ${lines.length} bridge lines): the token in ${leaked}` });
   });
 }
 
@@ -528,6 +560,7 @@ type ClaudeCtx = {
   proxyUrl: string;
   model: string;
   groups: Set<number>;
+  outputs: string[];
 };
 
 async function claudeRuns(flow: string, x: ClaudeCtx): Promise<void> {
@@ -554,9 +587,11 @@ async function claudeRuns(flow: string, x: ClaudeCtx): Promise<void> {
       start: async (command, argv, env) => {
         if (command !== "claude") throw new Error(`unexpected command ${command}`);
         out = await runProcess(binary, argv, { env: env as Record<string, string>, cwd: work, timeoutMs: 180_000, groups: x.groups });
+        x.outputs.push(out.stdout, out.stderr);
         return out.code;
       },
     });
+    x.outputs.push(...logs);
     return { code, out, logs };
   };
   const plain = ["--output-format", "json", "--tools", "", "--strict-mcp-config"];
@@ -619,6 +654,10 @@ type OpenCodeCtx = {
   port: number;
   brand: string;
   groups: Set<number>;
+  outputs: string[];
+  /** The bridge's token file (init writes `{file:<it>}` into opencode.json) and its value (only to check it is written nowhere). */
+  tokenFile: string;
+  token: string;
 };
 
 /** Installs the pinned OpenCode into the temporary tools folder (never globally); the folder of its `opencode` binary. */
@@ -660,6 +699,7 @@ async function openCodeRuns(flow: string, version: "v1" | "v2", x: OpenCodeCtx):
   const configFile = join(env["XDG_CONFIG_HOME"]!, "opencode", "opencode.json");
   const initOk = await step(flow, `${label}: \`sealcell init --no-demo-credit --skip-plugin\` (the real CLI, a child process) writes OpenCode's config in the format of the version it finds`, async () => {
     const r = await runProcess(process.execPath, [x.cliEntry, "init", "--no-demo-credit", "--skip-plugin"], { env: { ...env, ...x.cliEnv, NODE_USE_ENV_PROXY: "1" }, cwd: work, timeoutMs: 120_000, groups: x.groups });
+    x.outputs.push(r.stdout, r.stderr);
     const found = /OpenCode (\d+\.\d+\.\d+) found \(config format ([12]\.x)\)/.exec(r.stdout);
     const wrote = /OpenCode \(([12]\.x)\): (created|updated|already set) (\S+)/.exec(r.stdout);
     if (r.code !== 0 || !found || !wrote) throw new Error(`exit ${r.code}: ${r.stdout.slice(-500)} ${r.stderr.slice(-300)}`);
@@ -668,12 +708,20 @@ async function openCodeRuns(flow: string, version: "v1" | "v2", x: OpenCodeCtx):
     const entry = version === "v1" ? json["provider"]?.[x.brand] : json["providers"]?.[x.brand];
     const baseURL = version === "v1" ? (entry?.["options"] as { baseURL?: string } | undefined)?.baseURL : (entry?.["settings"] as { baseURL?: string } | undefined)?.baseURL;
     if (baseURL !== want) throw new Error(`baseURL ${baseURL}, expected ${want}: ${JSON.stringify(json).slice(0, 400)}`);
+    // the bridge's local token, by reference to its 0600 file (OpenCode reads it at start), never its value
+    const apiKey = version === "v1" ? (entry?.["options"] as { apiKey?: string } | undefined)?.apiKey : (entry?.["settings"] as { apiKey?: string } | undefined)?.apiKey;
+    if (apiKey !== `{file:${x.tokenFile}}`) throw new Error(`apiKey ${apiKey}, expected {file:<the token file>}`);
+    x.outputs.push(readFileSync(configFile, "utf8"));
     const gatewayLine = r.stdout.split("\n").find((l) => l.includes("Gateway machine")) ?? "";
-    return { value: true, readback: `OpenCode ${found[1]} found, format ${wrote[1]}, ${wrote[2]} opencode.json: provider ${x.brand} -> ${baseURL}, models ${Object.keys((entry?.["models"] ?? {}) as object).join(", ")}; init's proof line: ${gatewayLine.trim()}` };
+    return { value: true, readback: `OpenCode ${found[1]} found, format ${wrote[1]}, ${wrote[2]} opencode.json: provider ${x.brand} -> ${baseURL}, key {file:<config folder>/bridge-token}, models ${Object.keys((entry?.["models"] ?? {}) as object).join(", ")}; init's proof line: ${gatewayLine.trim()}` };
   });
   if (initOk === null) return;
   const runArgs = (prompt: string, extra: string[] = []) => ["run", ...(version === "v2" ? ["--standalone"] : []), "--format", "json", "-m", `${x.brand}/${x.model}`, ...extra, prompt];
-  const run = (prompt: string, extra: string[] = []) => runProcess(join(tools, "opencode"), runArgs(prompt, extra), { env, cwd: work, timeoutMs: 180_000, groups: x.groups });
+  const run = async (prompt: string, extra: string[] = []) => {
+    const r = await runProcess(join(tools, "opencode"), runArgs(prompt, extra), { env, cwd: work, timeoutMs: 180_000, groups: x.groups });
+    x.outputs.push(r.stdout, r.stderr);
+    return r;
+  };
   let sessionId: string | null = null;
   let firstMessages = 0;
   await step(flow, `${label}: \`opencode run ${version === "v2" ? "--standalone " : ""}--format json -m ${x.brand}/${x.model} "Say hello in five words."\``, async () => {

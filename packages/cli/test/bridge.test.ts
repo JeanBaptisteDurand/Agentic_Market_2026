@@ -25,7 +25,7 @@ import {
   type MachineBehaviour,
   type SealedCall,
 } from "./fakes.ts";
-import { tempDir, testAccount } from "./helpers.ts";
+import { tempDir, testAccount, TEST_AUTH, TEST_LOCAL_TOKEN, writeTestToken } from "./helpers.ts";
 
 const GATEWAY_URL = "https://gw.test";
 
@@ -76,6 +76,7 @@ async function setup(options: { admitted?: boolean; configureKey?: boolean; beha
   const guard = createFileSpendGuard({ path: configPath(configDir, "spend"), caps: config.caps });
   const payer = createX402Payer({ signer, guard, payToReads: reads, fetch: machine.fetchFn });
   const runtime = createBridgeRuntime(config, {
+    localToken: TEST_LOCAL_TOKEN,
     fetch: machine.fetchFn,
     reads,
     accountOf: async () => GATEWAY_ACCOUNT,
@@ -84,7 +85,7 @@ async function setup(options: { admitted?: boolean; configureKey?: boolean; beha
   });
   const host = `127.0.0.1:${config.bridgePort}`;
   const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
-    runtime.app.request(path, { method: "POST", headers: { host, "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+    runtime.app.request(path, { method: "POST", headers: { ...TEST_AUTH, host, "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
   return { runtime, machine, sign, world, config, gateway, host, post, payerAddress };
 }
 
@@ -102,7 +103,7 @@ describe("I1: a gateway that is not admitted gets nothing", () => {
     expect(JSON.stringify(await response.json())).toMatch(/not admitted/);
     expect(t.machine.log.requests).toEqual([]); // not one request to the gateway
     expect(t.sign).not.toHaveBeenCalled();
-    const status = await json(await t.runtime.app.request("/local/status", { headers: { host: t.host } }));
+    const status = await json(await t.runtime.app.request("/local/status", { headers: { ...TEST_AUTH, host: t.host } }));
     expect(status.leaks).toEqual({ sentInClearToUnverifiedBytes: 0, sentEncryptedToVerifiedBytes: 0, requests: 0 });
     expect(status.machines.gateway.admitted).toBe(false);
   });
@@ -162,7 +163,7 @@ describe("the bridge relays through the seal", () => {
     expect(lines).toHaveLength(2);
     expect(signedReceiptFromJson(lines[0] as string).signer).toBe(t.gateway.address);
 
-    const status = BridgeStatusSchema.parse(await (await t.runtime.app.request("/local/status", { headers: { host: t.host } })).json());
+    const status = BridgeStatusSchema.parse(await (await t.runtime.app.request("/local/status", { headers: { ...TEST_AUTH, host: t.host } })).json());
     expect(status.leaks.sentInClearToUnverifiedBytes).toBe(0);
     expect(status.leaks.requests).toBe(2);
     expect(status.leaks.sentEncryptedToVerifiedBytes).toBeGreaterThan(0);
@@ -203,7 +204,7 @@ describe("the bridge relays through the seal", () => {
     const response = await t.post(
       "/v1/messages",
       { model: "deepseek/deepseek-v4.1-flash-1017", max_tokens: 1024, stream: true, messages: [{ role: "user", content: "Read README" }] },
-      { "anthropic-version": "2023-06-01", "anthropic-beta": "tools-2025", authorization: "Bearer local-token", "x-api-key": "should-not-travel" },
+      { "anthropic-version": "2023-06-01", "anthropic-beta": "tools-2025", authorization: `Bearer ${TEST_LOCAL_TOKEN}`, "x-api-key": "should-not-travel" },
     );
     expect(response.status).toBe(200);
     const events = (await response.text())
@@ -219,6 +220,8 @@ describe("the bridge relays through the seal", () => {
     expect(Object.keys(headers).sort()).toEqual(["anthropic-beta", "anthropic-version", "x-credit-proof", "x-credit-token"]);
     expect(headers).toMatchObject({ "x-credit-token": creditToken(1), "anthropic-version": "2023-06-01", "anthropic-beta": "tools-2025" });
     expect(t.machine.log.sealedCalls[0]?.plaintext).not.toContain("should-not-travel");
+    // the local token stays on the user's machine: never in what is sealed to the gateway
+    expect(t.machine.log.sealedCalls[0]?.plaintext).not.toContain(TEST_LOCAL_TOKEN);
   });
 
   it("does not fall back to another provider when the gateway refuses (503)", async () => {
@@ -230,6 +233,7 @@ describe("the bridge relays through the seal", () => {
       return failing.fetchFn(request);
     }) as typeof globalThis.fetch;
     const runtime = createBridgeRuntime(t.config, {
+    localToken: TEST_LOCAL_TOKEN,
       fetch: refusing,
       reads: fakeChain(t.world),
       accountOf: async () => GATEWAY_ACCOUNT,
@@ -239,7 +243,7 @@ describe("the bridge relays through the seal", () => {
         accountId: PAYER_ACCOUNT,
       }),
     });
-    const response = await runtime.app.request("/v1/chat/completions", { method: "POST", headers: { host: t.host, "content-type": "application/json" }, body: JSON.stringify(chatBody()) });
+    const response = await runtime.app.request("/v1/chat/completions", { method: "POST", headers: { ...TEST_AUTH, host: t.host, "content-type": "application/json" }, body: JSON.stringify(chatBody()) });
     expect(response.status).toBe(503);
     expect(JSON.stringify(await response.json())).toMatch(/no other provider is tried/);
   });
@@ -282,19 +286,19 @@ describe("local guards", () => {
   it("refuses any Host but 127.0.0.1:<port> and localhost:<port> (DNS rebinding)", async () => {
     const t = await setup();
     for (const host of ["evil.example:8402", "127.0.0.1:9999", "localhost", "attacker.test"]) {
-      const response = await t.runtime.app.request("/local/status", { headers: { host } });
+      const response = await t.runtime.app.request("/local/status", { headers: { ...TEST_AUTH, host } });
       expect(response.status, host).toBe(403);
     }
-    const blocked = await t.runtime.app.request("/v1/chat/completions", { method: "POST", headers: { host: "rebound.example:8402", "content-type": "application/json" }, body: JSON.stringify(chatBody()) });
+    const blocked = await t.runtime.app.request("/v1/chat/completions", { method: "POST", headers: { ...TEST_AUTH, host: "rebound.example:8402", "content-type": "application/json" }, body: JSON.stringify(chatBody()) });
     expect(blocked.status).toBe(403);
     expect(t.machine.log.requests).toEqual([]);
-    expect((await t.runtime.app.request("/local/status", { headers: { host: `localhost:${t.config.bridgePort}` } })).status).toBe(200);
+    expect((await t.runtime.app.request("/local/status", { headers: { ...TEST_AUTH, host: `localhost:${t.config.bridgePort}` } })).status).toBe(200);
   });
 
   it("refuses a web page's origin and a non-JSON POST", async () => {
     const t = await setup();
     expect((await t.post("/v1/chat/completions", chatBody(), { origin: "https://evil.example" })).status).toBe(403);
-    const plain = await t.runtime.app.request("/v1/chat/completions", { method: "POST", headers: { host: t.host, "content-type": "text/plain" }, body: JSON.stringify(chatBody()) });
+    const plain = await t.runtime.app.request("/v1/chat/completions", { method: "POST", headers: { ...TEST_AUTH, host: t.host, "content-type": "text/plain" }, body: JSON.stringify(chatBody()) });
     expect(plain.status).toBe(415);
     expect(t.machine.log.requests).toEqual([]);
   });
@@ -303,7 +307,7 @@ describe("local guards", () => {
     const t = await setup();
     const big = JSON.stringify({ padding: "x".repeat(MAX_REQUEST_BYTES) });
     for (const path of ["/v1/models", "/local/status", "/v1/messages/batches", "/v1/other"]) {
-      const response = await t.runtime.app.request(path, { method: "POST", headers: { host: t.host, "content-type": "application/json" }, body: big });
+      const response = await t.runtime.app.request(path, { method: "POST", headers: { ...TEST_AUTH, host: t.host, "content-type": "application/json" }, body: big });
       expect(response.status, path).toBe(413);
     }
     expect(t.machine.log.requests).toEqual([]);
@@ -311,9 +315,9 @@ describe("local guards", () => {
 
   it("lists the gateway's models in the OpenAI and the Anthropic forms", async () => {
     const t = await setup();
-    const openai = await json(await t.runtime.app.request("/v1/models", { headers: { host: t.host } }));
+    const openai = await json(await t.runtime.app.request("/v1/models", { headers: { ...TEST_AUTH, host: t.host } }));
     expect(openai.data.map((m: { id: string }) => m.id)).toContain("deepseek/deepseek-v4.1-flash-1017");
-    const anthropic = await json(await t.runtime.app.request("/v1/models", { headers: { host: t.host, "anthropic-version": "2023-06-01" } }));
+    const anthropic = await json(await t.runtime.app.request("/v1/models", { headers: { ...TEST_AUTH, host: t.host, "anthropic-version": "2023-06-01" } }));
     expect(anthropic.data[0]).toMatchObject({ type: "model", display_name: "DeepSeek V4.1 Flash" });
   });
 });
@@ -321,6 +325,7 @@ describe("local guards", () => {
 describe("the real server", () => {
   it("listens on 127.0.0.1 only and applies the Host check on the wire", async () => {
     const t = await setup({ admitted: false, configureKey: true });
+    await writeTestToken(t.config.configDir);
     const running = await startBridge(t.config, {
       port: 0,
       fetch: t.machine.fetchFn,
@@ -335,7 +340,7 @@ describe("the real server", () => {
     try {
       const get = (host: string) =>
         new Promise<{ status: number; body: string }>((resolve, reject) => {
-          const req = httpRequest({ host: "127.0.0.1", port: running.port, path: "/local/status", headers: { host } }, (res) => {
+          const req = httpRequest({ host: "127.0.0.1", port: running.port, path: "/local/status", headers: { ...TEST_AUTH, host } }, (res) => {
             let body = "";
             res.on("data", (chunk) => (body += chunk));
             res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
@@ -396,7 +401,7 @@ describe("long coding sessions: AI routes up to 12 MB", () => {
     const t = await setup();
     const text = JSON.stringify(longHistory(13));
     expect(text.length).toBeGreaterThan(AI_REQUEST_MAX_BYTES);
-    const declared = await t.runtime.app.request("/v1/messages", { method: "POST", headers: { host: t.host, "content-type": "application/json", "content-length": String(Buffer.byteLength(text)) }, body: text });
+    const declared = await t.runtime.app.request("/v1/messages", { method: "POST", headers: { ...TEST_AUTH, host: t.host, "content-type": "application/json", "content-length": String(Buffer.byteLength(text)) }, body: text });
     expect(declared.status).toBe(413);
     expect(await json(declared)).toMatchObject({ type: "error", error: { type: "request_too_large" } });
     let pulled = 0;
@@ -408,12 +413,12 @@ describe("long coding sessions: AI routes up to 12 MB", () => {
         },
       }),
     );
-    const chunked = await t.runtime.app.request("/v1/chat/completions", { method: "POST", headers: { host: t.host, "content-type": "application/json" }, body: counting, duplex: "half" } as RequestInit);
+    const chunked = await t.runtime.app.request("/v1/chat/completions", { method: "POST", headers: { ...TEST_AUTH, host: t.host, "content-type": "application/json" }, body: counting, duplex: "half" } as RequestInit);
     expect(chunked.status).toBe(413);
     expect(pulled).toBeLessThan(AI_REQUEST_MAX_BYTES + 2 * 256 * 1024); // read as a stream, stopped at the limit
     expect(t.machine.log.requests).toEqual([]); // not even the attestation
     expect(t.sign).not.toHaveBeenCalled();
-    const status = BridgeStatusSchema.parse(await (await t.runtime.app.request("/local/status", { headers: { host: t.host } })).json());
+    const status = BridgeStatusSchema.parse(await (await t.runtime.app.request("/local/status", { headers: { ...TEST_AUTH, host: t.host } })).json());
     expect(status.spend.spentToday).toBe("0.00");
     expect(status.leaks.requests).toBe(0);
   }, 60_000);
@@ -435,6 +440,7 @@ describe("long coding sessions: AI routes up to 12 MB", () => {
       return t.machine.fetchFn(request);
     }) as typeof globalThis.fetch;
     const runtime = createBridgeRuntime(t.config, {
+    localToken: TEST_LOCAL_TOKEN,
       fetch: fetchBusy,
       reads: fakeChain(t.world),
       accountOf: async () => GATEWAY_ACCOUNT,
@@ -444,7 +450,7 @@ describe("long coding sessions: AI routes up to 12 MB", () => {
         accountId: PAYER_ACCOUNT,
       }),
     });
-    const ask = () => runtime.app.request("/v1/messages", { method: "POST", headers: { host: t.host, "content-type": "application/json" }, body: JSON.stringify({ ...chatBody(), max_tokens: 10 }) });
+    const ask = () => runtime.app.request("/v1/messages", { method: "POST", headers: { ...TEST_AUTH, host: t.host, "content-type": "application/json" }, body: JSON.stringify({ ...chatBody(), max_tokens: 10 }) });
     const refused = await ask();
     expect(refused.status).toBe(503);
     expect(JSON.stringify(await refused.json())).toMatch(/busy/);
@@ -467,7 +473,7 @@ describe("POST /v1/messages/count_tokens: a local estimate, never sent", () => {
     expect(answer.input_tokens).toBeGreaterThan(20);
     expect(t.machine.log.requests).toEqual([]); // no attestation read, no seal, nothing
     expect(t.sign).not.toHaveBeenCalled();
-    const status = BridgeStatusSchema.parse(await (await t.runtime.app.request("/local/status", { headers: { host: t.host } })).json());
+    const status = BridgeStatusSchema.parse(await (await t.runtime.app.request("/local/status", { headers: { ...TEST_AUTH, host: t.host } })).json());
     expect(status.leaks).toEqual({ sentInClearToUnverifiedBytes: 0, sentEncryptedToVerifiedBytes: 0, requests: 0 });
   });
 
@@ -519,7 +525,7 @@ describe("price by size at the bridge", () => {
   it("lists only the models the gateway prices in /v1/models (rehearsal 2, B12: GLM-5.3 Flash was listed)", async () => {
     const t = await setup();
     for (const headers of [{}, { "anthropic-version": "2023-06-01" }]) {
-      const response = await t.runtime.app.request("/v1/models", { headers: { host: t.host, ...headers } });
+      const response = await t.runtime.app.request("/v1/models", { headers: { ...TEST_AUTH, host: t.host, ...headers } });
       const ids = ((await json(response)).data as Array<{ id: string }>).map((m) => m.id);
       expect(ids.sort()).toEqual(["deepseek/deepseek-v4.1-flash-1017", "z-ai/glm-5.3"]);
     }

@@ -11,7 +11,8 @@
     ".": "./src/index.ts",
     "./mcp/fleet": "./src/mcp/fleet/index.ts",
     "./gateway-client": "./src/gatewayClient.ts",
-    "./claude-env": "./src/commands/claudeEnv.ts"
+    "./claude-env": "./src/commands/claudeEnv.ts",
+    "./bridge-client": "./src/bridge/client.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",

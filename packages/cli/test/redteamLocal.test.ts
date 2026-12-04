@@ -8,14 +8,19 @@ import { createServer, request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { readFile } from "node:fs/promises";
+import { contactBridge } from "../src/bridge/client.ts";
+import { BRIDGE_NONCE_HEADER, BRIDGE_PROOF_HEADER, checkBridgeProof, newBridgeNonce } from "../src/bridge/proof.ts";
 import { startBridge, type RunningBridge } from "../src/bridge/up.ts";
 import { runClaude } from "../src/commands/claude.ts";
+import { LEAKS_PAGE_FILE, showLeaks } from "../src/commands/leaksCmd.ts";
 import { configPath, envName, resolveConfig } from "../src/config.ts";
+import { modeOf } from "../src/secureFile.ts";
 import { createX402Payer } from "../src/payments.ts";
 import { createFileSpendGuard } from "../src/spend.ts";
-import { ensureBridgeToken } from "../src/wallets.ts";
+import { ensureBridgeToken, readBridgeToken } from "../src/wallets.ts";
 import { GATEWAY_ACCOUNT, GATEWAY_AGENT_ID, PAYER_ACCOUNT, addMachine, emptyWorld, fakeChain, fakeSigner, makeMachine, sealedMachine } from "./fakes.ts";
-import { tempDir, testAccount } from "./helpers.ts";
+import { TEST_AUTH, TEST_LOCAL_TOKEN, tempDir, testAccount, writeTestToken } from "./helpers.ts";
 
 const GATEWAY_URL = "https://gw.test";
 const MODEL = "deepseek/deepseek-v4.1-flash-1017";
@@ -35,6 +40,7 @@ async function bridge(): Promise<{ running: RunningBridge; gatewayRequests: () =
     respond: () => ({ body: { id: "x", object: "chat.completion", created: 1, model: MODEL, choices: [{ index: 0, message: { role: "assistant", content: "the answer" }, finish_reason: "stop" }] } }),
   });
   const config = await resolveConfig({ env: { HOME: home, [envName("CONFIG_DIR")]: configDir, [envName("GATEWAY_URL")]: GATEWAY_URL }, home });
+  await writeTestToken(configDir); // as `init` writes it; `up` keeps an existing token
   const reads = fakeChain(world);
   const guard = createFileSpendGuard({ path: configPath(configDir, "spend"), caps: config.caps });
   const payer = createX402Payer({ signer: fakeSigner().signer, guard, payToReads: reads, fetch: machine.fetchFn });
@@ -112,12 +118,13 @@ describe("goal 1: a web page against the local bridge (attacks that are refused)
         const sameSite = await send(port, "GET", path, { host: `localhost:${port}`, "sec-fetch-site": "same-site", "sec-fetch-mode": "no-cors" });
         expect(sameSite.status, path).toBe(403);
         expect(sameSite.headers["access-control-allow-origin"], path).toBeUndefined();
-        // The person typing the address, or the CLI (no Sec-Fetch-*), still reads it.
-        expect((await send(port, "GET", path, { host: `127.0.0.1:${port}`, "sec-fetch-site": "none" })).status, path).toBe(200);
-        expect((await send(port, "GET", path, { host: `127.0.0.1:${port}` })).status, path).toBe(200);
+        // A caller with the local token (a CLI: no Sec-Fetch-*; or `none`) still reads it; without it, 401.
+        expect((await send(port, "GET", path, { host: `127.0.0.1:${port}`, "sec-fetch-site": "none", ...TEST_AUTH })).status, path).toBe(200);
+        expect((await send(port, "GET", path, { host: `127.0.0.1:${port}`, ...TEST_AUTH })).status, path).toBe(200);
+        expect((await send(port, "GET", path, { host: `127.0.0.1:${port}`, "sec-fetch-site": "none" })).status, path).toBe(401);
       }
       // A path that reflects into the error is answered as JSON, never as a page.
-      const reflected = await send(port, "GET", "/v1/%3Cscript%3Ealert(1)%3C/script%3E", { host: `127.0.0.1:${port}`, "sec-fetch-site": "none" });
+      const reflected = await send(port, "GET", "/v1/%3Cscript%3Ealert(1)%3C/script%3E", { host: `127.0.0.1:${port}`, "sec-fetch-site": "none", ...TEST_AUTH });
       expect(reflected.status).toBe(404);
       expect(String(reflected.headers["content-type"])).toMatch(/^application\/json/);
       // No GET route buys, seals or sends anything.
@@ -142,7 +149,7 @@ describe("goal 1: found and fixed", () => {
       expect(t.gatewayRequests()).toBe(0);
       // The real clients' forms still pass.
       for (const contentType of ["application/json", "application/json; charset=utf-8", "Application/JSON"]) {
-        const answer = await send(port, "POST", "/v1/messages/count_tokens", { host: `127.0.0.1:${port}`, "content-type": contentType }, chatBody);
+        const answer = await send(port, "POST", "/v1/messages/count_tokens", { host: `127.0.0.1:${port}`, "content-type": contentType, ...TEST_AUTH }, chatBody);
         expect(answer.status, contentType).toBe(200);
       }
     } finally {
@@ -177,5 +184,131 @@ describe("goal 1: found and fixed", () => {
       await new Promise<void>((resolve) => squatter.close(() => resolve()));
       await t.running.close();
     }
+  });
+});
+
+describe("goal 1: the bridge requires its local token (closes 'What remains' 1)", () => {
+  const ROUTES: Array<{ method: "GET" | "POST"; path: string }> = [
+    { method: "GET", path: "/v1/models" },
+    { method: "POST", path: "/v1/chat/completions" },
+    { method: "POST", path: "/v1/messages" },
+    { method: "POST", path: "/v1/messages/count_tokens" },
+    { method: "GET", path: "/local/status" },
+    { method: "GET", path: "/local/leaks" },
+    { method: "GET", path: "/v1/other" },
+    { method: "GET", path: "/" },
+  ];
+
+  it("T1: another local process (no browser header, the right Host, JSON) without the token gets 401 on every route, nothing is paid or sent, and nothing it sent is echoed", async () => {
+    const t = await bridge();
+    const port = t.running.port;
+    const host = `127.0.0.1:${port}`;
+    // wrong tokens: none, empty, a near miss (one character, case, length), another scheme, the right one in a URL
+    const wrong: Array<Record<string, string>> = [
+      {},
+      { authorization: "Bearer " },
+      { authorization: `Bearer ${TEST_LOCAL_TOKEN.slice(0, -1)}${TEST_LOCAL_TOKEN.endsWith("a") ? "b" : "a"}` },
+      { authorization: `Bearer ${TEST_LOCAL_TOKEN.toUpperCase()}` },
+      { authorization: `Bearer ${TEST_LOCAL_TOKEN}0` },
+      { authorization: `Basic ${Buffer.from(`user:${TEST_LOCAL_TOKEN}`).toString("base64")}` },
+      { authorization: TEST_LOCAL_TOKEN },
+      { "x-api-key": `${TEST_LOCAL_TOKEN.slice(0, 63)}` },
+      { "x-api-key": "sk-wrong-token-value-that-must-not-be-echoed" },
+    ];
+    try {
+      for (const route of ROUTES) {
+        for (const headers of wrong) {
+          const answer = await send(port, route.method, route.path, { host, ...(route.method === "POST" ? { "content-type": "application/json" } : {}), ...headers }, route.method === "POST" ? chatBody : undefined);
+          expect(answer.status, `${route.method} ${route.path} ${JSON.stringify(headers)}`).toBe(401);
+          expect(String(answer.headers["www-authenticate"])).toMatch(/^Bearer /);
+          expect(answer.headers["x-bridge-proof"]).toBeUndefined();
+          for (const value of Object.values(headers)) if (value.length > 8) expect(answer.body).not.toContain(value.replace(/^(Bearer|Basic) /, ""));
+          expect(answer.body).not.toContain(TEST_LOCAL_TOKEN);
+        }
+      }
+      // the token in the query string does not count (it must never ride in a URL)
+      expect((await send(port, "GET", `/v1/models?key=${TEST_LOCAL_TOKEN}`, { host })).status).toBe(401);
+      expect(t.gatewayRequests()).toBe(0);
+      // with the token, as each real client sends it: OpenAI clients and Claude Code's auth token (Bearer), Claude Code's API key (x-api-key)
+      const good: Array<Record<string, string>> = [TEST_AUTH, { authorization: `bearer ${TEST_LOCAL_TOKEN}` }, { "x-api-key": TEST_LOCAL_TOKEN }, { authorization: `Bearer ${TEST_LOCAL_TOKEN}`, "x-api-key": "" }];
+      for (const headers of good) {
+        expect((await send(port, "GET", "/v1/models", { host, ...headers })).status, JSON.stringify(Object.keys(headers))).toBe(200);
+      }
+      const paid = await send(port, "POST", "/v1/chat/completions", { host, "content-type": "application/json", ...TEST_AUTH }, chatBody);
+      expect(paid.status).toBe(200);
+      expect(paid.body).toContain("the answer");
+    } finally {
+      await t.running.close();
+    }
+  });
+
+  it("T2: without the token, a nonce on /local/status gets only the bridge's proof (401, no status); the proof checks, and a squatter cannot learn the token from the launcher", async () => {
+    const t = await bridge();
+    const port = t.running.port;
+    try {
+      const nonce = newBridgeNonce();
+      const answer = await send(port, "GET", "/local/status", { host: `127.0.0.1:${port}`, [BRIDGE_NONCE_HEADER]: nonce });
+      expect(answer.status).toBe(401);
+      expect(answer.body).not.toMatch(/leaks|spend|gateway/);
+      expect(checkBridgeProof(TEST_LOCAL_TOKEN, nonce, String(answer.headers[BRIDGE_PROOF_HEADER]))).toBe(true);
+      // the launcher's check gives the headers only after the proof
+      const contact = await contactBridge(globalThis.fetch, port, TEST_LOCAL_TOKEN);
+      expect(contact.ok).toBe(true);
+
+      // a squatter that records every request: the launcher's check sends it no token
+      const seen: string[] = [];
+      const squatter: Server = createServer((req, res) => {
+        seen.push(JSON.stringify(req.headers) + (req.url ?? ""));
+        res.writeHead(401, { "content-type": "application/json", [BRIDGE_PROOF_HEADER]: "0".repeat(64) });
+        res.end("{}");
+      });
+      await new Promise<void>((resolve) => squatter.listen(0, "127.0.0.1", resolve));
+      try {
+        const squatterPort = (squatter.address() as AddressInfo).port;
+        expect(await contactBridge(globalThis.fetch, squatterPort, TEST_LOCAL_TOKEN)).toEqual({ ok: false, reason: "not-the-bridge" });
+        const start = vi.fn(async () => 0);
+        expect(await runClaude({ ...t.config, bridgePort: squatterPort }, [], { fetch: globalThis.fetch, start, env: {}, log: () => {} })).toBe(1);
+        expect(start).not.toHaveBeenCalled();
+        const logs: string[] = [];
+        await showLeaks({ ...t.config, bridgePort: squatterPort }, { fetch: globalThis.fetch, log: (l) => logs.push(l) });
+        expect(logs.join("\n")).toMatch(/not running/);
+        expect(seen.length).toBeGreaterThan(0);
+        for (const request of seen) expect(request).not.toContain(TEST_LOCAL_TOKEN);
+      } finally {
+        await new Promise<void>((resolve) => squatter.close(() => resolve()));
+      }
+    } finally {
+      await t.running.close();
+    }
+  });
+
+  it("T3: `up` creates the token when init has not, never prints it, and keeps an existing one; `leaks` writes the detail page from the real bridge", async () => {
+    const home = await tempDir();
+    const configDir = join(home, "cfg");
+    const config = await resolveConfig({ env: { HOME: home, [envName("CONFIG_DIR")]: configDir, [envName("GATEWAY_URL")]: GATEWAY_URL }, home });
+    const lines: string[] = [];
+    const reads = fakeChain(emptyWorld());
+    const running = await startBridge(config, { port: 0, reads, accountOf: async () => null, getPayer: async () => Promise.reject(new Error("no wallet")), log: (l) => lines.push(l), statusLine: (l) => lines.push(l), statusEveryMs: 0 });
+    try {
+      const token = await readBridgeToken(configDir);
+      expect(token).toMatch(/^[0-9a-f]{64}$/);
+      expect(await modeOf(configPath(configDir, "bridgeToken"))).toBe(0o600);
+      expect(lines.join("\n")).not.toContain(token as string);
+      expect(lines.join("\n")).toMatch(/Every request needs the local token/);
+      const logs: string[] = [];
+      expect(await showLeaks({ ...config, bridgePort: running.port }, { fetch: globalThis.fetch, log: (l) => logs.push(l) })).toBe(0);
+      const page = join(configDir, LEAKS_PAGE_FILE);
+      expect(logs.join("\n")).toContain(`Detail page (from the running bridge, open it in a browser): ${page}`);
+      expect(await readFile(page, "utf8")).toMatch(/Leak counter/);
+      expect(await modeOf(page)).toBe(0o600);
+      expect(logs.join("\n")).not.toContain(token as string);
+    } finally {
+      await running.close();
+    }
+    // a second start keeps the token init (or the first start) wrote
+    const before = await readBridgeToken(configDir);
+    const again = await startBridge(config, { port: 0, reads, accountOf: async () => null, log: () => {}, statusEveryMs: 0 });
+    await again.close();
+    expect(await readBridgeToken(configDir)).toBe(before);
   });
 });

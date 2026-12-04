@@ -1,0 +1,78 @@
+/**
+ * Red team, goal 2, "What remains" 1: the site's Content-Security-Policy. One list (`web/csp.ts`):
+ * the VPS's Caddyfile sends it on the site's block only, `vite preview` sends the same header (the
+ * browser check runs under it), and the built page carries it as a meta tag. No `unsafe-eval`, no
+ * `unsafe-inline`, no wildcard, no bare scheme; zod's compiled parsers are off (they probe eval).
+ */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { PUBLIC_RELAYS } from "@am/sdk";
+import { describe, expect, it } from "vitest";
+import { globalConfig } from "zod/v4/core";
+import { SITE_CSP, SITE_CSP_DIRECTIVES, SITE_CSP_META } from "../csp.ts";
+
+const ROOT = join(import.meta.dirname, "..", "..");
+const caddy = readFileSync(join(ROOT, "ops", "vps", "Caddyfile.sealcell"), "utf8");
+
+/** The text of the Caddy block that starts at `opener` (up to its matching brace). */
+function block(text: string, opener: string): string {
+  const start = text.indexOf(opener);
+  if (start < 0) return "";
+  let depth = 0;
+  for (let i = text.indexOf("{", start); i < text.length; i++) {
+    if (text[i] === "{") depth++;
+    if (text[i] === "}" && --depth === 0) return text.slice(start, i + 1);
+  }
+  return "";
+}
+
+describe("the site's Content-Security-Policy", () => {
+  it("has no unsafe-eval, no unsafe-inline, no wildcard, no bare scheme, no plain http origin", () => {
+    for (const [name, sources] of SITE_CSP_DIRECTIVES) {
+      for (const source of sources) {
+        expect(source, name).not.toMatch(/unsafe-|\*|^[a-z][a-z0-9+.-]*:$|^http:/i);
+        expect(source === "'self'" || source === "'none'" || /^https:\/\/[a-z0-9.-]+$/.test(source), `${name} ${source}`).toBe(true);
+      }
+    }
+    expect(SITE_CSP).toContain("default-src 'self'");
+    expect(SITE_CSP).toContain("script-src 'self';");
+    expect(SITE_CSP).toContain("object-src 'none'");
+    expect(SITE_CSP).toContain("base-uri 'none'");
+    expect(SITE_CSP).toContain("frame-ancestors 'none'");
+  });
+
+  it("lets the Proofs page ask the two public relays from the browser, and nothing else outside the site", () => {
+    const connect = SITE_CSP_DIRECTIVES.find(([name]) => name === "connect-src")![1];
+    expect(connect).toEqual(["'self'", ...PUBLIC_RELAYS.map((r) => new URL(typeof r === "string" ? r : r.url).origin)]);
+    expect(connect).toEqual(["'self'", "https://testnet.hashio.io", "https://296.rpc.thirdweb.com"]);
+    const others = SITE_CSP_DIRECTIVES.filter(([name]) => name !== "connect-src").flatMap(([, sources]) => sources);
+    expect(others.every((s) => s === "'self'" || s === "'none'")).toBe(true);
+  });
+
+  it("the Caddyfile sends exactly SITE_CSP, once, on the site's block and not on the attacker page's", () => {
+    const line = `header Content-Security-Policy "${SITE_CSP}"`;
+    expect(caddy.split(line).length - 1).toBe(1);
+    expect(caddy.match(/Content-Security-Policy/g)?.length).toBe(2); // the header, and the comment that names it
+    const site = block(caddy, "\n\thandle {");
+    expect(site).toContain(line);
+    expect(site).toContain("try_files {path} /index.html");
+    expect(block(caddy, "handle_path /attacker/*")).not.toContain("Content-Security-Policy");
+    expect(block(caddy, "handle /api/*")).not.toContain("Content-Security-Policy");
+  });
+
+  it("the meta fallback is the same policy without frame-ancestors (ignored in a meta tag)", () => {
+    expect(SITE_CSP_META).not.toContain("frame-ancestors");
+    expect(SITE_CSP.startsWith(SITE_CSP_META)).toBe(true);
+    const vite = readFileSync(join(ROOT, "web", "vite.config.ts"), "utf8");
+    expect(vite).toContain('preview: { headers: { "Content-Security-Policy": SITE_CSP } }');
+    expect(vite).toContain('apply: "build"');
+  });
+
+  it("zod's compiled parsers are off before anything parses (they probe new Function, which the policy refuses)", async () => {
+    const main = readFileSync(join(ROOT, "web", "src", "main.tsx"), "utf8");
+    const imports = main.split("\n").filter((l) => l.startsWith("import "));
+    expect(imports[0]).toBe('import "./zodConfig.ts";');
+    await import("../src/zodConfig.ts");
+    expect(globalConfig.jitless).toBe(true);
+  });
+});

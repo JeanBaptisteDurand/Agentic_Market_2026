@@ -42,7 +42,7 @@ import {
   type MachineBehaviour,
   type World,
 } from "./fakes.ts";
-import { tempDir, testAccount } from "./helpers.ts";
+import { tempDir, testAccount, TEST_AUTH, TEST_LOCAL_TOKEN } from "./helpers.ts";
 import { call, connect } from "./mcpHarness.ts";
 
 const GATEWAY_URL = "https://gw.test";
@@ -97,13 +97,14 @@ async function bridge(options: BridgeOptions = {}) {
   const guard = createFileSpendGuard({ path: configPath(configDir, "spend"), caps: config.caps });
   const payer = createX402Payer({ signer, guard, payToReads: reads, fetch: fetchFn });
   const runtime = createBridgeRuntime(config, {
+    localToken: TEST_LOCAL_TOKEN,
     fetch: fetchFn,
     reads,
     accountOf: async () => GATEWAY_ACCOUNT,
     getPayer: async () => ({ payer, address: payerAddress, accountId: PAYER_ACCOUNT, signMessage: (message: string) => testAccount("payer").signMessage({ message }) }),
   });
   const host = `127.0.0.1:${config.bridgePort}`;
-  const post = (body: unknown) => runtime.app.request("/v1/chat/completions", { method: "POST", headers: { host, "content-type": "application/json" }, body: JSON.stringify(body) });
+  const post = (body: unknown) => runtime.app.request("/v1/chat/completions", { method: "POST", headers: { ...TEST_AUTH, host, "content-type": "application/json" }, body: JSON.stringify(body) });
   return { world, gateway, machine, wire, sign, guard, post, spendPath: configPath(configDir, "spend") };
 }
 

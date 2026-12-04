@@ -12,6 +12,7 @@ import { configPath, envName, resolveConfig } from "../../../packages/cli/src/co
 import { createX402Payer } from "../../../packages/cli/src/payments.ts";
 import { createFileSpendGuard } from "../../../packages/cli/src/spend.ts";
 import { startBridge, type RunningBridge } from "../../../packages/cli/src/bridge/up.ts";
+import { readBridgeToken } from "../../../packages/cli/src/wallets.ts";
 import { gatewayWorld, payerAccount, payerAddress, type GatewayWorld } from "./gatewayWorld.ts";
 
 const GATEWAY_URL = "https://gateway.example";
@@ -19,6 +20,8 @@ const GATEWAY_URL = "https://gateway.example";
 export type BridgeWorld = {
   gateway: GatewayWorld;
   bridge: RunningBridge;
+  /** The bridge's local token header (it requires it on every route). */
+  auth: { authorization: string };
   /** The init wallet's payments signed so far (credit packs and per-call payments). */
   signed(): number;
   spentToday(): Promise<bigint>;
@@ -73,9 +76,12 @@ export async function bridgeWorld(options: { capDaily?: string; capPerCall?: str
     statusLine: () => undefined,
     statusEveryMs: 0,
   });
+  const token = await readBridgeToken(configDir);
+  if (token === null) throw new Error("the bridge started without its local token");
   return {
     gateway,
     bridge,
+    auth: { authorization: `Bearer ${token}` },
     signed: () => signed,
     spentToday: () => guard.spentToday(),
     async close() {

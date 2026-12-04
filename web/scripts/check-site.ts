@@ -12,6 +12,14 @@
  * dependencies of the site). `SITE_URL` (default http://localhost:4173), `ONLY` (a regular
  * expression on the page names), `CHROME_PATH` (a Chromium; default: Playwright's own).
  *
+ * Strict mode (`STRICT=1`, red team goal 2): every page must arrive with the site's
+ * Content-Security-Policy header (`web/csp.ts`, which `vite preview` and the VPS's Caddyfile send),
+ * and on the Proofs page the "Ask EnclaveRegistry" button is pressed, so that the browser's call
+ * to the public relay runs under the policy (that one request to a relay of `connect-src` is then
+ * expected; it is read-only). In every mode, a policy violation is a finding: the browser reports it
+ * as a console error ("… violates the following Content Security Policy directive …"), and the page
+ * as a `securitypolicyviolation` event.
+ *
  * Every answer of 400 or more is reported with its URL, except two expected ones: a `503` from
  * the indexer (`/api/...`) before anything is deployed, and the `404` of the measurement file
  * before it is published (the browser logs both as "Failed to load resource"; our code logs
@@ -23,6 +31,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const BASE = process.env.SITE_URL ?? "http://localhost:4173";
+const STRICT = process.env.STRICT === "1";
 const OWNER = "0.0.7019100";
 const PAGES: Array<[string, string]> = [
   ["demo-home", "/?demo=1"],
@@ -83,6 +92,9 @@ async function main(): Promise<number> {
   const { chromium } = req("playwright-core") as { chromium: any };
   const axeSource = readFileSync(req.resolve("axe-core/axe.min.js"), "utf8");
   const only = process.env.ONLY ? new RegExp(process.env.ONLY) : null;
+  // the relays the policy lets the Proofs page ask (strict mode presses its button)
+  const { SITE_CSP_DIRECTIVES } = await import("../csp.ts");
+  const relays = new Set((SITE_CSP_DIRECTIVES.find(([name]) => name === "connect-src")?.[1] ?? []).filter((s) => s.startsWith("https://")));
 
   const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
   const report: Entry[] = [];
@@ -106,20 +118,38 @@ async function main(): Promise<number> {
           entry.issues.push(`request failed: ${r.url()} (${reason})`);
         });
         page.on("pageerror", (e: Error) => entry.issues.push(`page error: ${e.message}`));
+        let askedRelay = false;
         page.on("request", (r: { url(): string }) => {
           const url = new URL(r.url());
+          if (askedRelay && relays.has(url.origin)) return; // the Proofs page's own check, pressed below
           if (url.origin !== new URL(BASE).origin && url.protocol !== "data:") entry.issues.push(`request to another origin: ${r.url()}`);
         });
         await page.addInitScript(() => {
-          const w = window as unknown as { __shift: number };
+          const w = window as unknown as { __shift: number; __csp: string[] };
+          w.__csp = [];
+          document.addEventListener("securitypolicyviolation", (e) => w.__csp.push(`${e.effectiveDirective} refused ${e.blockedURI || "(inline)"}${e.sourceFile ? ` from ${e.sourceFile}:${e.lineNumber}` : ""}`));
           w.__shift = 0;
           new PerformanceObserver((list) => {
             for (const e of list.getEntries() as unknown as Array<{ value: number; hadRecentInput: boolean }>) if (!e.hadRecentInput) w.__shift += e.value;
           }).observe({ type: "layout-shift", buffered: true });
         });
-        await page.goto(BASE + path, { waitUntil: "networkidle" });
+        const response: { allHeaders(): Promise<Record<string, string>> } | null = await page.goto(BASE + path, { waitUntil: "networkidle" });
         await page.waitForTimeout(2900); // the home seal draws for 2.9 s
+        if (STRICT) {
+          const header = (await response?.allHeaders())?.["content-security-policy"];
+          if (!header) entry.issues.push("no Content-Security-Policy header on the page (strict mode)");
+          const ask = page.getByRole("button", { name: "Ask EnclaveRegistry" });
+          if (name.includes("proofs") && (await ask.count()) > 0) {
+            askedRelay = true;
+            const asked = page.waitForRequest((r: { url(): string }) => relays.has(new URL(r.url()).origin), { timeout: 15_000 }).catch(() => null);
+            await ask.first().click();
+            if ((await asked) === null) entry.issues.push("strict mode: the Proofs page's button sent nothing to a public relay");
+            await page.getByRole("status").filter({ hasText: /contract answered|relay|not|failed|Hedera/i }).first().waitFor({ timeout: 20_000 }).catch(() => undefined);
+          }
+        }
 
+        const violations: string[] = await page.evaluate(() => (window as unknown as { __csp: string[] }).__csp);
+        for (const v of violations) entry.issues.push(`CSP violation: ${v}`);
         const shift: number = await page.evaluate(() => (window as unknown as { __shift: number }).__shift);
         if (shift > 0.1) entry.issues.push(`layout shift ${shift.toFixed(3)} (over 0.1)`);
         const overflow: string[] = await page.evaluate(() => {
@@ -137,7 +167,8 @@ async function main(): Promise<number> {
           return found.slice(0, 8);
         });
         for (const o of overflow) entry.issues.push(`overflow: ${o}`);
-        await page.addScriptTag({ content: axeSource });
+        // evaluated through the browser's debugging protocol, not as an inline <script>: the site's CSP refuses inline scripts
+        await page.evaluate(axeSource);
         const axe: string[] = await page.evaluate(async () => {
           const run = (window as unknown as { axe: { run(d: Document, o: unknown): Promise<{ violations: Array<{ id: string; nodes: Array<{ target: string[] }> }> }> } }).axe;
           const r = await run.run(document, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "best-practice"] } });

@@ -104,7 +104,10 @@
 	}
 
 	# The site: real paths, every unknown path answered with index.html (SPA fallback).
+	# Its Content-Security-Policy is web/csp.ts's SITE_CSP, word for word (web/test/csp.test.ts checks
+	# it): only this block, never /attacker/ (its page sends its own, hash-only policy).
 	handle {
+		header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; media-src 'self'; connect-src 'self' https://testnet.hashio.io https://296.rpc.thirdweb.com; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 		encode gzip
 		root * /srv/site
 		try_files {path} /index.html

@@ -47,9 +47,21 @@ sealing; the per-call cap applies to that price before anything is signed.
   `{ "input_tokens": n }`;
 - `GET /local/status`: the sdk's `BridgeStatus` (leak counter, today's spending, the gateway); with
   an `x-bridge-nonce` (32 bytes, hex), the answer carries `x-bridge-proof` = HMAC-SHA256(local token,
-  `bridge-proof:<nonce>`): `sealcell claude` starts the coding assistant only after this proof, so a
-  process that took the port while the bridge was down never gets the prompts (`src/bridge/proof.ts`);
-- `GET /local/leaks`: the leak page.
+  `bridge-proof:<nonce>`), **also on the 401 of a request without the token**: `sealcell claude`,
+  `sealcell leaks` and the measurement runner check this proof first and only then send the token
+  (`src/bridge/client.ts`, exported as `@am/cli/bridge-client`), so a process that took the port while
+  the bridge was down never gets the prompts nor the token (`src/bridge/proof.ts`);
+- `GET /local/leaks`: the leak page (`sealcell leaks` writes it to `leaks.html` in the config folder:
+  a browser cannot send the token).
+
+**Every route requires the local token** (`src/bridge/auth.ts`): `authorization: Bearer <token>` or
+`x-api-key: <token>`, compared in constant time (SHA-256 digests, `timingSafeEqual`) with the token
+`up` reads once at start (it creates it, 0600, when `init` has not). Otherwise 401, after the
+`Host`, `Origin`, `Sec-Fetch-Site` and media type checks and before any body is read; the value
+presented is never echoed. `sealcell claude` gives it to Claude Code (`ANTHROPIC_AUTH_TOKEN`); `init`
+gives it to OpenCode **by reference to the file**, `{file:<config folder>/bridge-token}`, in
+`provider.sealcell.options.apiKey` (1.x) and `providers.sealcell.settings.apiKey` (2.x), which both
+versions resolve when they load their config: opencode.json never holds the token.
 
 No silent fallback: a refusal or a failure of the gateway is a clear error to the client.
 
@@ -59,7 +71,8 @@ No silent fallback: a refusal or a failure of the gateway is a clear error to th
 |---|---|---|
 | `wallet.json` | 0600 | the init wallet: `{ version, kind, keyType, address, accountId, privateKey, createdAt }` |
 | `owner.json` | 0600 | the owner wallet (same format; the fleet tools read `version, accountId, keyType, privateKey`) |
-| `bridge-token` | 0600 | the local token `sealcell claude` gives the coding assistant, and the key of the bridge's proof (the bridge does not require it on the AI routes: docs/security-review.md, goal 1) |
+| `bridge-token` | 0600 | the local token every route of the bridge requires: `sealcell claude` gives it to the coding assistant, OpenCode reads it through `{file:…}`; also the key of the bridge's proof |
+| `leaks.html` | 0600 | the leak page, written by `sealcell leaks` from the running bridge |
 | `config.json` | 0600 | settings: `bridgePort`, `caps`, `gatewayUrl`, `gatewayKey`, `apiBaseUrl`, `faucetUrl`, `jsonRpcUrls`, `skillMachines`… |
 | `spend.json`, `leaks.json`, `credits.json`, `receipts.jsonl` | 0600 | the day's spending, the leak counter, credit packs, signed receipts |
 | `skills/<id>/` | 0700 | the exact manifest bytes and the install record |

@@ -6,12 +6,22 @@ import { useApi, usePolled } from "../hooks.ts";
 
 const cli = SITE.cli;
 
-const OPENCODE = `{
+/**
+ * The bridge answers 401 without its local token (red team goal 1), so a hand-written setup must give
+ * it. The token lives only in a 0600 file that `init` writes; OpenCode reads it by reference
+ * (`{file:…}`), so the token itself is never pasted into a config or shown on this page.
+ */
+export const TOKEN_FILE = `~/.config/${cli}/bridge-token`;
+
+export const OPENCODE = `{
   "providers": {
     "${cli}": {
       "name": "${SITE.name} (sealed inference)",
       "package": "@opencode/ai/providers/openai-compatible",
-      "settings": { "baseURL": "http://127.0.0.1:<port>/v1" },
+      "settings": {
+        "baseURL": "http://127.0.0.1:<port>/v1",
+        "apiKey": "{file:<the absolute path of your bridge-token file>}"
+      },
       "models": { "deepseek/deepseek-v4.1-flash-1017": {} }
     }
   },
@@ -25,12 +35,12 @@ const OPENCODE = `{
 // Written as pairs, so that an empty variable is not read as a secret by a scanner.
 const CLAUDE_VARS: Array<[string, string]> = [
   ["ANTHROPIC_BASE_URL", "http://127.0.0.1:<port>"],
-  ["ANTHROPIC_AUTH_TOKEN", "<the local token init printed>"],
+  ["ANTHROPIC_AUTH_TOKEN", "<the contents of your bridge-token file>"],
   ["ANTHROPIC_API_KEY", ""],
   ["ANTHROPIC_MODEL", "<the model you chose>"],
   ["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY", "1"],
 ];
-const CLAUDE_ENV = CLAUDE_VARS.map(([name, value]) => `${name}=${value}`).join("\n");
+export const CLAUDE_ENV = CLAUDE_VARS.map(([name, value]) => `${name}=${value}`).join("\n");
 
 function Block({ text, label, name }: { text: string; label: string; name: string }) {
   return (
@@ -84,13 +94,20 @@ export function InferencePage() {
         <p>
           In <span className="font-mono">opencode.json</span> (OpenCode 2), with the port the bridge printed. OpenCode 1 uses an older format: let <span className="font-mono">init</span> write it.
         </p>
+        <p className="mt-2">
+          The bridge answers only calls that carry its local token. <span className="font-mono">init</span> keeps that token in a file only you can read, by default{" "}
+          <span className="font-mono">{TOKEN_FILE}</span>; OpenCode reads it from there, so write that file's full path (no <span className="font-mono">~</span>) in{" "}
+          <span className="font-mono">apiKey</span>, and never paste the token itself.
+        </p>
         <Block text={OPENCODE} label="Copy the settings" name="The OpenCode settings" />
       </Section>
 
       <Section title="Claude Code, by hand">
         <p>Launch Claude Code through the bridge with one command:</p>
         <Block text={cliCommand("claude")} label="Copy the command" name="The command that launches Claude Code through the bridge" />
-        <p className="mt-3">It sets these variables for that session only; your global settings are not touched:</p>
+        <p className="mt-3">
+          It sets these variables for that session only, and reads the token from <span className="font-mono">{TOKEN_FILE}</span> itself; your global settings are not touched:
+        </p>
         <Block text={CLAUDE_ENV} label="Copy the variables" name="The variables for Claude Code" />
       </Section>
 
