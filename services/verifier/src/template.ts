@@ -25,6 +25,8 @@
  * - its only `RUN` is the system step (apt of allowed packages, user and folder set-up): anything
  *   else is built in an earlier stage and copied in with `COPY --from`;
  * - `COPY` and `WORKDIR` stay under `/app` (no `$` in them): nothing lands on the system's paths;
+ *   one `COPY --from` at most, after every other `COPY` (a stage's output may hold a link that a
+ *   later `COPY` would write through);
  * - `ENV` only `NODE_ENV`, `LANG`, `LC_ALL`, `TZ` (no `NODE_OPTIONS`, `LD_PRELOAD`, `PATH`…), and
  *   no `ARG` (a build argument is in the environment of its `RUN`, which runs as root);
  * - stage names starting with `<brand>-` are ours.
@@ -228,6 +230,7 @@ export function prepareDockerfile(source: string): PreparedDockerfile {
   let entrypoint: string[] | null = null;
   let cmd: string[] | null = null;
   let finalProblems: string[] = [];
+  let copiedFromStage = false;
   // Instructions since the current FROM, and whether that FROM is an allowed base.
   let sinceFrom = 0;
   let fromAllowedBase = false;
@@ -290,6 +293,7 @@ export function prepareDockerfile(source: string): PreparedDockerfile {
       entrypoint = null;
       cmd = null;
       finalProblems = [];
+      copiedFromStage = false;
       out.push(parts.length === 3 ? `FROM ${args}` : `FROM ${args} AS ${finalName}`);
       continue;
     }
@@ -342,6 +346,10 @@ export function prepareDockerfile(source: string): PreparedDockerfile {
       }
     }
     if (instruction === "COPY") {
+      // A stage's output may hold a link (/app/bin -> /usr/local/bin): nothing is copied after it,
+      // so no later COPY can write through such a link onto the system's files.
+      if (copiedFromStage) finalProblems.push(`${at}: in the worker's final stage, one COPY --from at most, after every other COPY`);
+      if (splitOptions(args).options.some((o) => o.startsWith("--from="))) copiedFromStage = true;
       const dest = copyDestination(splitOptions(args).rest);
       if (dest === null || dest.includes("$")) finalProblems.push(`${at}: COPY needs a plain destination (no variable) in the worker's final stage`);
       else if (!underApp(posix.resolve(workdir, dest))) finalProblems.push(`${at}: the worker's final stage copies only under ${APP_DIR}`);

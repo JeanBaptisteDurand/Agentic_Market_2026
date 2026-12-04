@@ -271,6 +271,7 @@ describe("the creator cannot get code into the image around the checks", () => {
       ["LD_PRELOAD", original.replace("ENV NODE_ENV=production", "ENV LD_PRELOAD /app/x.so"), /ENV LD_PRELOAD is not allowed/],
       ["a final stage from another stage", `FROM node@${NODE_DIGEST} AS base\nRUN cp /app/x /usr/local/bin/node\nFROM base\nWORKDIR /app\nUSER 10001\nENTRYPOINT ["node", "/app/x.ts"]\n`, /final stage must start FROM an allowed base/],
       ["one of our stage names", original.replace(/^FROM (\S+)$/m, "FROM $1 AS sealcell-worker"), /stage names starting with sealcell-/],
+      ["a COPY after a COPY --from (could write through a copied link)", `FROM node@${NODE_DIGEST} AS build\nRUN mkdir -p /app && ln -s /usr/local/bin /app/bin\n${original.replace("COPY src/worker/ ./src/worker/", "COPY --from=build /app/bin ./bin\nCOPY src/worker/ ./bin/")}`, /one COPY --from at most, after every other COPY/],
       ["a build argument for the system step", original.replace("WORKDIR /app", "WORKDIR /app\nCOPY package.json /app/x.so\nARG LD_PRELOAD=/app/x.so\nRUN mkdir -p /app/y"), /ARG is not allowed in the worker's final stage/],
     ];
     for (const [label, text, problem] of cases) {
