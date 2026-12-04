@@ -6,7 +6,7 @@
  */
 import { CostMeter, createLogger, createMachineKeys, createMockAttester, Machine, PaymentGate, sealInnerRequest } from "@am/enclave-kit";
 import { createMockAdmission, createMockErc8004, createMockFacilitator, createMockHedera, createMockPayers, createMockRegistryOperator, payFor, type MockFacilitator } from "@am/enclave-kit/testing";
-import { CreditBook, GATEWAY_MACHINE_LIMITS, installGateway, ProviderBudget, ProviderGuard, type GatewayFrontDoor, type ProviderSession } from "@am/gateway";
+import { CreditBook, GATEWAY_MACHINE_LIMITS, GATEWAY_REQUEST_TIMEOUT_MS, installGateway, ProviderBudget, ProviderGuard, type GatewayFrontDoor, type ProviderSession } from "@am/gateway";
 import { keccak256, toBytes } from "viem";
 import { serveFetch, type Served } from "./serve.ts";
 
@@ -119,7 +119,7 @@ export async function gatewayWorld(options: { payers?: number; providerDelayMs?:
       identity: { name: "load gateway", description: "A gateway under load.", services: [] },
       pollMs: { funding: 5, admission: 5, retry: 5 },
       maxInFlightPerPayer: 20,
-      requestTimeoutMs: 120_000,
+      requestTimeoutMs: GATEWAY_REQUEST_TIMEOUT_MS,
       ...GATEWAY_MACHINE_LIMITS,
     },
     {

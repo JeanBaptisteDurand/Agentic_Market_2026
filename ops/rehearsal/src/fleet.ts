@@ -14,10 +14,11 @@
  * - `fleet_test_vault` (200 USDC: the vault refuses on chain), the Sentinel's guardian pause,
  *   `fleet_stop` with the allowances set to 0.
  */
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { formatUnits, type Hex } from "viem";
 import type { LocalAccount, Role } from "./accounts.ts";
+import { b13Verdict } from "./checks.ts";
 import { OUT_DIR, REHEARSAL_ENV } from "./env.ts";
 import { mirrorGet, sleep } from "./hedera.ts";
 import { admitMachine, bootMachine, kit, localMirror, localRelays, localRpc, type LocalMachine } from "./machines.ts";
@@ -30,6 +31,8 @@ export type FleetContext = {
   deployments: import("@am/sdk").Deployments;
   standIns: LocalStandIns;
   facilitators: ConstructorParameters<typeof import("../../../enclave/kit/src/index.ts").PaymentGate>[0]["facilitators"];
+  /** The indexer the MCP reads (`apiBaseUrl`): fleet_plan takes the owner's agent names from it (B13). */
+  apiBaseUrl?: string;
 };
 
 /** Lays down 4 days of Chainlink rounds, 2 h apart, around 0.26 USD, then the latest at 0.25: "cheap now". */
@@ -160,18 +163,30 @@ export async function ownerTools(ctx: FleetContext, host: LocalMachine): Promise
   const dialogs: string[] = [];
   const deps = fleet.createFleetDeps({
     configDir,
-    apiBaseUrl: "http://127.0.0.1:8788",
+    apiBaseUrl: ctx.apiBaseUrl ?? "http://127.0.0.1:8788",
     fleetHostUrl: host.url,
     jsonRpcUrls: [REHEARSAL_ENV.HEDERA_JSON_RPC_URL],
     mirrorNodeUrl: REHEARSAL_ENV.MIRROR_NODE_URL,
     deployments: ctx.deployments,
     // I15: the person reads the dialog and types the value it asks for
     confirm: async (request) => {
-      dialogs.push(request.message.split("\n")[0] ?? "");
+      dialogs.push(request.message);
       return request.requiredField.kind === "type-exact" ? { confirmed: true } : { confirmed: true };
     },
   });
-  const tools: Tools = fleet.createFleetTools({ ...deps, journalWaitMs: 120_000, pollMs: 2000 });
+  // The product reads the owner's names from an https indexer only (fleet/index.ts): the local one is
+  // http on 127.0.0.1, so the same request is made here (a seam of the transport, like B16; the name
+  // logic, `agentNamesOf` and the 4 s limit, is the product's)
+  const local = ctx.apiBaseUrl?.startsWith("http://127.0.0.1:") ? ctx.apiBaseUrl : null;
+  const indexerFleet =
+    local === null
+      ? deps.indexerFleet
+      : async (owner: string) => {
+          const response = await fetch(`${local}/api/fleet?owner=${encodeURIComponent(owner)}`, { headers: { accept: "application/json" } });
+          if (!response.ok) throw new Error(`indexer answered HTTP ${response.status}`);
+          return response.json();
+        };
+  const tools: Tools = fleet.createFleetTools({ ...deps, indexerFleet, journalWaitMs: 120_000, pollMs: 2000 });
   return { tools, dialogs };
 }
 
@@ -183,14 +198,21 @@ export async function fleetFlow(ctx: FleetContext, host: LocalMachine): Promise<
   const plan = await step(flow, "fleet_plan (Smart DCA+ transcription, no AI)", async () => {
     const out = (await tools.call("fleet_plan", { instruction: "Buy HBAR every minute when it's cheap, max 2 USDC a day, 1 USDC per trade, for 3 days, no AI" })) as { ok: boolean; draft?: { draftId: string; summary: string }; error?: { message: string } };
     if (!out.ok || !out.draft) throw new Error(out.error?.message ?? "no draft");
+    // since PR 69 (H1): the draft quotes both routes and says the floor the vault will hold
+    if (!/floor ≥ [0-9.]+ HBAR\/USDC/.test(out.draft.summary)) throw new Error(`no price floor in the summary: ${out.draft.summary}`);
     return { value: out.draft, readback: out.draft.summary };
   });
   if (!plan) return;
   const launched = await step(flow, "fleet_launch: createVault, associateTokens, HIP-336 allowances, orders + set-rules, birth (host key), agent HBAR (hollow), registerAgent", async () => {
     const out = (await tools.call("fleet_launch", { draftId: plan.draftId })) as { ok: boolean; agent?: { id: string; vault: string; vaultAddress: string; account: string; journalTopic: string; ordersTopic: string; rulesHash: string }; stepLinks?: string[]; message?: string; error?: { code: string; message: string } };
     if (!out.ok || !out.agent) throw new Error(`${out.error?.code}: ${out.error?.message}`);
-    return { value: out.agent, txs: out.stepLinks ?? [], readback: `${out.message} · journal ${out.agent.journalTopic} · orders ${out.agent.ordersTopic}`, detail: `dialog: ${dialogs.at(-1)}` };
+    return { value: out.agent, txs: out.stepLinks ?? [], readback: `${out.message} · journal ${out.agent.journalTopic} · orders ${out.agent.ordersTopic}`, detail: `dialog: ${dialogs.at(-1)?.split("\n")[0] ?? ""}` };
   });
+  if (launched) {
+    // since PR 69 (H1, H3): the I15 dialog says the floor measured at launch; the launch was signed with the owner key the mirror node shows
+    const floorLine = (dialogs.at(-1) ?? "").split("\n").find((l) => l.startsWith("Price floor, held by the vault")) ?? null;
+    record({ flow, step: "the launch dialog (I15) states the price floor measured at launch; the host accepted the launch signed by the owner's key (fleet-launch/v1)", ok: floorLine !== null, readback: floorLine ?? "", ...(floorLine === null ? { detail: `dialog: ${(dialogs.at(-1) ?? "").slice(0, 600)}` } : {}) });
+  }
   if (launched) writeFileSync(join(OUT_DIR, "last-agent.json"), `${JSON.stringify(launched)}\n`);
   if (!launched) {
     record({ flow, step: "fleet host log tail", ok: false, detail: host.logs.slice(-8).join(" | ").slice(0, 800) });
@@ -305,10 +327,25 @@ async function sentinelPause(flow: string, tools: Tools, agent: { id: string; va
  * own account (I1, I16 before signing, the receipt checked), writes the cost on `ledger-<agent>`, and
  * swaps on the decision.
  */
-export async function fleetAiFlow(ctx: FleetContext, host: LocalMachine, gateway: { account: string | null; address: string }): Promise<void> {
+export async function fleetAiFlow(ctx: FleetContext, host: LocalMachine, gateway: { account: string | null; address: string }, earlier: string | null = null): Promise<void> {
   const flow = "fleet-ai";
   const sdk = await import("@am/sdk");
   const { tools, dialogs } = await ownerTools(ctx, host);
+  // B13: the names the indexer lists for the owner before fleet_plan (the agent the fleet flow launched
+  // in this run, when it did, must be among them: the indexer refreshes every 5 s)
+  const listed = await step(flow, "B13 setup: the owner's agent names the indexer lists before fleet_plan (GET /api/fleet?owner=)", async () => {
+    const { agentNamesOf } = await import("../../../packages/cli/src/mcp/fleet/tools.ts");
+    const base = ctx.apiBaseUrl ?? "http://127.0.0.1:8788";
+    let names: string[] = [];
+    for (let i = 0; i < 8; i++) {
+      const response = await fetch(`${base}/api/fleet?owner=${encodeURIComponent(ctx.accounts.owner.accountId)}`, { headers: { accept: "application/json" } });
+      if (!response.ok) throw new Error(`indexer answered HTTP ${response.status}`);
+      names = agentNamesOf(await response.json(), ctx.accounts.owner.accountId);
+      if (earlier === null || names.includes(earlier)) break;
+      await sleep(5000);
+    }
+    return { value: names, readback: `[${names.join(", ")}] (launched earlier in this run: ${earlier ?? "none"})` };
+  });
   const plan = await step(flow, "fleet_plan (Smart DCA+ WITH AI: the host's model, the AI top-up cap priced per decision)", async () => {
     const out = (await tools.call("fleet_plan", { instruction: "Buy HBAR every 10 minutes when it's cheap, max 2 USDC a day, 1 USDC per trade, for 3 days" })) as { ok: boolean; draft?: { draftId: string; summary: string }; error?: { message: string } };
     if (!out.ok || !out.draft) throw new Error(out.error?.message ?? "no draft");
@@ -319,13 +356,17 @@ export async function fleetAiFlow(ctx: FleetContext, host: LocalMachine, gateway
   const launched = await step(flow, "fleet_launch with AI: vault (Circle USDC top-up allowed), both allowances, birth, agent HBAR, registerAgent", async () => {
     const out = (await tools.call("fleet_launch", { draftId: plan.draftId })) as { ok: boolean; agent?: { id: string; vault: string; vaultAddress: string; account: string; journalTopic: string; ordersTopic: string; rulesHash: string }; stepLinks?: string[]; message?: string; error?: { code: string; message: string } };
     if (!out.ok || !out.agent) throw new Error(`${out.error?.code}: ${out.error?.message}`);
-    return { value: out.agent, txs: out.stepLinks ?? [], readback: `${out.message} · journal ${out.agent.journalTopic}`, detail: `dialog: ${dialogs.at(-1)}` };
+    return { value: out.agent, txs: out.stepLinks ?? [], readback: `${out.message} · journal ${out.agent.journalTopic}`, detail: `dialog: ${dialogs.at(-1)?.split("\n")[0] ?? ""}` };
   });
   if (!launched) {
     record({ flow, step: "fleet host log tail", ok: false, detail: host.logs.slice(-8).join(" | ").slice(0, 800) });
     return;
   }
   writeFileSync(join(OUT_DIR, "last-ai-agent.json"), `${JSON.stringify(launched)}\n`);
+  // B13 (§ 5.2): launched from another config folder of the same owner, it must not take a name the
+  // indexer already lists for that owner (fleet_plan reads them at apiBaseUrl since PR 59)
+  const b13 = listed === null ? ({ ok: false, why: "the indexer's list was not read" } as const) : b13Verdict(listed, launched.id, earlier);
+  record({ flow, step: "B13: the AI agent, planned from another config folder of the same owner, gets a name the indexer does not already list for that owner", ok: b13.ok, readback: b13.ok ? b13.branch : "", ...(b13.ok ? {} : { detail: b13.why }) });
   await checkVault(flow, ctx, launched);
   // the turn: top-up, AI purchase, decision, swap
   const before = await whbarOf(ctx);

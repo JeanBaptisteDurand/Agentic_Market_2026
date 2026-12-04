@@ -24,8 +24,10 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { hexToBytes, type Hex } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
 import { parse } from "yaml";
 import type { LocalAccount, Role } from "./accounts.ts";
+import { firstPlanVerdict, type Verdict } from "./checks.ts";
 import { LOCAL_DEPLOYMENTS, OUT_DIR, REHEARSAL_ENV, REPO_ROOT } from "./env.ts";
 import { localClientSigner, type FacilitatorLike } from "./facilitator.ts";
 import { mirrorGet, sleep } from "./hedera.ts";
@@ -202,7 +204,18 @@ async function publishAndVerify(flow: string, ctx: SkillMachineContext, input: {
   if (!published) return false;
   const c = ctx.deployments.contracts;
   const reads = await localChainReads({ enclaveRegistry: c["EnclaveRegistry"]!.address, skillRegistry: c["SkillRegistry"]!.address, receiptVotes: null });
-  const onChain = await reads.skillGet(input.id, input.version);
+  // B8: the local relay sometimes closes an idle keep-alive socket as it is reused ("network error"):
+  // the same read again, at most three times (the check itself is unchanged)
+  let onChain: Awaited<ReturnType<typeof reads.skillGet>> = null;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      onChain = await reads.skillGet(input.id, input.version);
+      break;
+    } catch (error) {
+      if (attempt >= 3 || !/network error|other side closed|ECONNRESET/i.test(error instanceof Error ? error.message : String(error))) throw error;
+      await sleep(1000);
+    }
+  }
   if (!onChain) {
     record({ flow, step: "SkillRegistry.get after publish", ok: false, detail: "not on SkillRegistry" });
     return false;
@@ -299,7 +312,8 @@ async function skillMachine(flow: string, ctx: SkillMachineContext, input: { ski
       requestTimeoutMs: skill.config.requestTimeoutMs,
       ...(skill.maxSealedBytes > k.MAX_SEALED_BYTES ? { maxConcurrentSealed: skill.config.maxWaiting + 3 } : {}),
       name: `${skill.manifest.name} (sealed skill, rehearsal)`,
-      services: [{ name: "x402-sealed", endpoint: `${url}/sealed/v1` }],
+      // the services of the shipped runtime (enclave/skill-base/src/runtime.ts): the prepaid credit and the sealed route
+      services: [{ name: "x402", endpoint: `${url}/v1/credits` }, { name: "x402-sealed", endpoint: `${url}/sealed/v1` }, { name: "tee-attestation", endpoint: `${url}/attestation` }],
     },
   });
   const reads = sb.createGateChainReads({ rpcUrls: [REHEARSAL_ENV.HEDERA_JSON_RPC_URL], mirrorUrl: REHEARSAL_ENV.MIRROR_NODE_URL, skillRegistry, enclaveRegistry, identityRegistry: sdk.HEDERA_TESTNET_EXTERNAL.erc8004.identity });
@@ -376,11 +390,13 @@ async function clientSkillTools(ctx: SkillMachineContext, apiBaseUrl: string, ma
   const guard = cliSpend.createFileSpendGuard({ path: cfg.configPath(configDir, "spend"), caps: config.caps });
   const receipts = ledger.createReceiptStore(cfg.configPath(configDir, "receipts"));
   const payer = cliPay.createX402Payer({ signer: localClientSigner(client) as never, guard, payToReads: reads });
+  const signer = privateKeyToAccount(client.keyHex);
   const deps = {
     config,
     reads,
     fetch: globalThis.fetch,
-    getPayer: async () => ({ payer, address: client.evmAddress, accountId: client.accountId }),
+    // as the real MCP (`mcpDepsFromConfig`): the handle signs the prepaid credit's proof, so skill_run buys its one-call credit
+    getPayer: async () => ({ payer, address: client.evmAddress, accountId: client.accountId, signMessage: (message: string) => signer.signMessage({ message }) }),
     leaks: ledger.createLeakCounter(cfg.configPath(configDir, "leaks")),
     receipts,
     confirmer: { confirm: async () => true, confirmWithOutcome: async () => ({ confirmed: true }), confirmAnswer: async () => ({ confirmed: true }) } as never,
@@ -444,44 +460,128 @@ export async function videoCutFlow(ctx: SkillMachineContext, port: number, gatew
     return { value: out, readback: JSON.stringify(out).slice(0, 300) };
   });
   if (!added) return m;
-  const run = (label: string, outDir: string) =>
+  const run = (label: string, outDir: string, runDeps: typeof deps = deps) =>
     step(flow, label, async () => {
-      const out = await skills.skillRun(deps, { id: "video-cut", files: clips, instruction: "A quick, lively cut of both clips.", inputs: { text_2: "6" }, outputDir: outDir });
+      const out = await skills.skillRun(runDeps, { id: "video-cut", files: clips, instruction: "A quick, lively cut of both clips.", inputs: { text_2: "6" }, outputDir: outDir });
       if (!out.ok) throw new Error(`${out.error.code}: ${out.error.message}; gate log: ${m.logs.filter((l) => /worker|plan|refused|driver|error/.test(l)).slice(-4).join(" | ")}`.slice(0, 700));
+      // since PR 70 (HP1): skill_run buys a one-call prepaid credit before the upload; its transaction is the purchase
+      const paid = out["paid"] as { via?: string; amount?: string; transactionId?: string } | null;
+      if (paid?.via !== "credit" || paid.amount !== "0.05" || !paid.transactionId) throw new Error(`not paid by a one-call prepaid credit of 0.05: ${JSON.stringify(paid)}`);
       return { value: out, txs: [String((out["paid"] as { transactionId?: string } | null)?.transactionId ?? "")].filter((x) => x !== ""), readback: JSON.stringify({ files: (out["files"] as Array<{ name: string; bytes: number }>).map((f) => `${f.name} ${f.bytes} B`), paid: out["paid"], receipt: out["receipt"] }).slice(0, 500) };
     });
   const planEvents = () => m.logs.filter((l) => /"event":"plan\./.test(l)).map((l) => { const j = JSON.parse(l) as { event: string; code?: string; signed?: boolean; amount?: string }; return `${j.event}${j.code ? ` ${j.code}` : ""}${j.amount ? ` ${j.amount}` : ""}${j.signed !== undefined ? ` signed=${j.signed}` : ""}`; });
   const first = await run("skill_run video-cut (MCP): I1 (admitted for skill:video-cut, HPKE key from the chain), x402 at the registered price 0.05 (I16, I11), sealed /run; the worker analyzes, the gate makes the plan, the worker renders", join(OUT_DIR, "skill-outputs", "video-cut-1"));
   if (!first) return m;
   await probePromo(flow, first);
-  await step(flow, "B15 reproduced: on its first call the machine holds no USDC (the client's payment settles after the run), so its plan purchase fails and the deterministic fallback plan is used; since PR 62 the call keeps the next plan's price (0.015, plan-reserve) and shares 0.035", async () => {
-    const events = planEvents();
-    const kinds = providerKinds();
-    if (events.some((e) => e.startsWith("plan.bought")) || kinds.includes("video-cut-plan")) throw new Error(`a plan was bought: ${events.join(", ")}`);
-    return { value: events, readback: `gate plan events: ${events.join(", ") || "none"}; provider completions of kind video-cut-plan: ${kinds.filter((k) => k === "video-cut-plan").length}` };
+  // Since PR 70 (HP1) the client buys a one-call credit before the upload: its 0.05 settles before the
+  // run. Whether the gate then buys the AI plan depends on its balance read (the mirror node, seconds
+  // behind consensus: B1's lag): measured both ways (§ 8). Either branch is checked in full
+  // (checks.ts, firstPlanVerdict); the runbook's step 8 margin (USDC sent to the machine before its
+  // first call) is what makes the first filmed call buy it.
+  await step(flow, "B15 with the prepaid credit: on its first call the gate either buys the AI plan once (plan.bought 0.015, one provider completion, one usdc-cost line of 0.015) or, its balance read short, signs nothing and keeps the plan's price (plan.not.bought insufficient-funds, plan.price.kept 0.015, no provider completion, no cost line)", async () => {
+    const providerPlans = () => providerKinds().filter((k) => k === "video-cut-plan").length;
+    let verdict: Verdict = { ok: false, why: "not read" };
+    let ledger: string[] = [];
+    // the gate's events and the ledger line may land a moment after the call's answer
+    for (let i = 0; i < 5 && !verdict.ok; i++) {
+      if (i > 0) await sleep(1500);
+      const bought = planEvents().some((e) => e.startsWith("plan.bought"));
+      ledger = await ledgerKinds(m, (k) => !bought || k.includes("usdc-cost:15000"));
+      verdict = firstPlanVerdict({ events: planEvents(), providerPlans: providerPlans(), ledger });
+    }
+    if (!verdict.ok) throw new Error(verdict.why);
+    return { value: verdict, readback: `${verdict.branch}; gate plan events: ${planEvents().join(", ")}; provider completions of kind video-cut-plan: ${providerPlans()}; ledger ${m.machine.state.ledgerTopic}: ${ledger.join(", ")}` };
   });
+  const firstPlanBought = planEvents().some((e) => e.startsWith("plan.bought"));
   // since PR 62 (plan-reserve): the first call keeps the next plan's 0.015 and shares 0.035, as the second does
   const firstSplit = await checkSplit(flow, ctx, m, 35_000n);
-  // the fix of B15 on the operator's side (runbook): a few plans' worth of Circle USDC to the machine's account
-  await step(flow, "the operator sends 0.05 USDC to the video-cut machine's account (B15: the runbook step this rehearsal asks for)", async () => {
+  // the runbook's step 8 still sends the machine a few plans' worth of Circle USDC (a margin; a client
+  // paying per call, without the credit, would otherwise meet B15 again)
+  await step(flow, "the operator sends 0.05 USDC to the video-cut machine's account (the runbook's step 8 margin)", async () => {
     const txId = await sendUsdc(ctx.accounts.operator, m.machine.state.account!, 50_000n);
     return { value: txId, txs: [txId] };
   });
   await sleep(4000);
   const before = await import("./skill.ts").then((s) => s.usdcBalances([ctx.accounts.client.accountId, m.machine.state.account!]));
-  const second = await run("skill_run video-cut again: this time the gate buys the plan from the gateway in x402 (0.015 USDC from the machine's account, I1, I16, receipt), the worker renders on the model's plan", join(OUT_DIR, "skill-outputs", "video-cut-2"));
+  const second = await run("skill_run video-cut again: the gate buys the plan from the gateway in x402 again (0.015 USDC from the machine's account, I1, I16, receipt), the worker renders on the model's plan", join(OUT_DIR, "skill-outputs", "video-cut-2"));
   if (!second) return m;
   await probePromo(flow, second);
-  await step(flow, "the plan bought by the gate: a completion of kind video-cut-plan at the provider, plan.bought in the gate's log, a usdc-cost line of 0.015 on the skill's ledger", async () => {
-    const kinds = await ledgerKinds(m, (k) => k.includes("usdc-cost:15000"));
+  await step(flow, "the plan bought by the gate on the second call (the machine holds the operator's margin): one more completion of kind video-cut-plan at the provider, plan.bought in the gate's log, a usdc-cost line of 0.015 on the skill's ledger for each plan bought", async () => {
+    const bought = planEvents().filter((e) => e.startsWith("plan.bought")).length;
+    const plans = (k: string[]) => k.filter((x) => x === "usdc-cost:15000").length;
+    const kinds = await ledgerKinds(m, (k) => plans(k) >= bought);
     const events = planEvents();
-    if (!kinds.includes("usdc-cost:15000") || !providerKinds().includes("video-cut-plan")) throw new Error(`lines: ${kinds.join(", ")}; plan events: ${events.join(", ")}`);
+    const expected = firstPlanBought ? 2 : 1;
+    if (bought !== expected || plans(kinds) !== expected || providerKinds().filter((k) => k === "video-cut-plan").length !== expected || !events.at(-1)?.startsWith("plan.bought")) throw new Error(`lines: ${kinds.join(", ")}; plan events: ${events.join(", ")}`);
     return { value: kinds, readback: `gate: ${events.join(", ")}; ledger ${m.machine.state.ledgerTopic}: ${kinds.join(", ")}` };
   });
-  await checkSplit(flow, ctx, m, 35_000n, firstSplit ? [firstSplit] : []);
+  const secondSplit = await checkSplit(flow, ctx, m, 35_000n, firstSplit ? [firstSplit] : []);
   const after = await import("./skill.ts").then((s) => s.usdcBalances([ctx.accounts.client.accountId, m.machine.state.account!]));
   record({ flow, step: "balances (client, skill machine) around the second call", ok: true, readback: `client ${after[ctx.accounts.client.accountId]! - before[ctx.accounts.client.accountId]!}, machine ${after[m.machine.state.account!]! - before[m.machine.state.account!]!} (0.05 in, 0.015 to the gateway for the plan, 0.035 split: its balance is unchanged, ready for the next plan)` });
+  await brokenDownloadRun(flow, ctx, m, { deps, run, seenSplits: [firstSplit, secondSplit].filter((x): x is string => x !== null) });
   return m;
+}
+
+/**
+ * HP4 (PR 70): a third call whose charged answer breaks off during its download. skill_run sends the
+ * very same sealed bytes once more; the machine serves the answer it kept for them, with no new work
+ * and no second payment: one credit bought, one split, one revenue line, the client debited 0.05 once.
+ */
+async function brokenDownloadRun(
+  flow: string,
+  ctx: SkillMachineContext,
+  m: LocalSkillMachine,
+  input: { deps: Parameters<(typeof import("../../../packages/cli/src/mcp/skills.ts"))["skillRun"]>[0]; run: (label: string, outDir: string, deps: never) => Promise<Record<string, unknown> | null>; seenSplits: string[] },
+): Promise<void> {
+  const counts = { sealedPosts: 0, broken: 0 };
+  const origin = m.url.replace(/\/+$/, "");
+  const realFetch = input.deps.fetch;
+  const breaking = (async (resource: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    const url = typeof resource === "string" ? resource : resource instanceof URL ? resource.href : resource.url;
+    const response = await realFetch(resource, init);
+    if (!url.startsWith(`${origin}/sealed/v1`)) return response;
+    counts.sealedPosts++;
+    if (counts.broken > 0 || response.status !== 200) return response;
+    counts.broken++;
+    // the whole answer arrives, then the client sees only its first half and a broken line
+    const all = new Uint8Array(await response.arrayBuffer());
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(all.slice(0, Math.floor(all.length / 2)));
+        controller.error(new TypeError("terminated (the rehearsal broke the line)"));
+      },
+    });
+    return new Response(body, { status: 200, headers: response.headers });
+  }) as typeof fetch;
+  const sold = () => m.logs.filter((l) => l.includes('"skill.credit.sold"')).length;
+  const revenueOf = (kinds: string[]) => kinds.filter((k) => k.startsWith("revenue:")).length;
+  // the ledger is read on the mirror node (seconds behind): wait until it shows at least `min` revenue lines
+  const revenue = async (min = 0) => revenueOf(await ledgerKinds(m, (k) => revenueOf(k) >= min));
+  const soldBefore = sold();
+  const revenueBefore = await revenue();
+  const balances = (await import("./skill.ts")).usdcBalances;
+  const before = await balances([ctx.accounts.client.accountId]);
+  const out = await input.run("skill_run video-cut a third time, its answer broken off during the download: sent again with the same sealed bytes, served from the machine's kept answer (HP4)", join(OUT_DIR, "skill-outputs", "video-cut-3"), { ...input.deps, fetch: breaking } as never);
+  if (!out) return;
+  await probePromo(flow, out);
+  const split = await checkSplit(flow, ctx, m, 35_000n, input.seenSplits);
+  await step(flow, "the broken download cost nothing more: one credit sold, the sealed request sent twice (the same bytes), one revenue line, one split, the client debited 0.05 once", async () => {
+    await sleep(6000);
+    const after = await balances([ctx.accounts.client.accountId]);
+    const debited = before[ctx.accounts.client.accountId]! - after[ctx.accounts.client.accountId]!;
+    const lines = (await revenue(revenueBefore + 1)) - revenueBefore;
+    const credits = sold() - soldBefore;
+    const problems = [
+      counts.broken === 1 ? null : `the line was broken ${counts.broken} times`,
+      counts.sealedPosts === 2 ? null : `${counts.sealedPosts} sealed posts (2 expected: the call and its replay)`,
+      credits === 1 ? null : `${credits} credits sold`,
+      lines === 1 ? null : `${lines} revenue lines`,
+      debited === 50_000n ? null : `client debited ${debited}`,
+      split !== null ? null : "no split",
+    ].filter((p) => p !== null);
+    if (problems.length > 0) throw new Error(problems.join("; "));
+    return { value: counts, readback: `sealed posts ${counts.sealedPosts} (1 broken), credits sold 1, revenue lines +1, client -${debited}, split ${split}` };
+  });
 }
 
 /** The rendered promo of a `skill_run`, read back with ffprobe. */

@@ -58,7 +58,7 @@ export async function gatewayFlow(ctx: GatewayContext, ports: { machine: number;
     operator: ctx.accounts.operator,
     facilitators: [ctx.facilitator as never],
     serve: false,
-    config: { ...gw.GATEWAY_MACHINE_LIMITS, maxInFlightPerPayer: 20, requestTimeoutMs: 120_000, name: "rehearsal private inference gateway", services: [{ name: "x402", endpoint: `${url}/v1/credits` }, { name: "x402-sealed", endpoint: `${url}/sealed/v1` }] },
+    config: { ...gw.GATEWAY_MACHINE_LIMITS, maxInFlightPerPayer: 20, requestTimeoutMs: gw.GATEWAY_REQUEST_TIMEOUT_MS, name: "rehearsal private inference gateway", services: [{ name: "x402", endpoint: `${url}/v1/credits` }, { name: "x402-sealed", endpoint: `${url}/sealed/v1` }] },
   });
   const guard = new gw.ProviderGuard({ verifier: createRehearsalAciVerifier(gw, { baseURL: provider.baseURL, signer: provider.signer }), ...GATEWAY_GUARD, log: m.log });
   const credits = new gw.CreditBook({ machine: m.machine.keys.address, signer: m.machine.keys.account, requireProof: true });

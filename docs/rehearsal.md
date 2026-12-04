@@ -17,6 +17,12 @@ needed in the bridge or `init`; the MCP command `init` wrote named an npm packag
 **Run again with the bridge's local token required** (§ 6.5, lane `hardlocal`): the three clients (Claude Code 2.1.336 this
 time) still work, OpenCode reading the token from its 0600 file through `{file:…}`; a call without the token gets 401.
 
+**The last regression before testnet** (§ 8, lane `rehearsal4`, `main` at PR 75): the full run on a fresh network, **169
+steps, none failed**, with the price floor and the signed launches, the prepaid skill credits (`via: "credit"`, and a broken
+download served again with nothing more paid), the settlement audit (every revenue line verified); the real clients with the
+bridge's token, 44 steps, none failed; the site under the Caddyfile's policy, 0 violation on 112 views; runbook steps 0 and 1
+as written. No product fix needed; B15 is now a matter of the mirror node's lag (the runbook's margin covers it).
+
 **Second run** (§ 5, lane `rehearsal2`): the gateway, the bridge, the AI decisions, the data seller and the real
 skill workers, 162 steps, none failed; ten more bugs and findings (B11 to B20), two fixed in the product (B12, B20).
 
@@ -705,3 +711,144 @@ registry's, the services image, the verifier's worker images) and the registry c
   port for anything of yours.
 - The consensus node was killed for memory (exit 137) once, after about 25 minutes of literal steps and `linux/amd64`
   image builds under emulation, with the machine's 29 other containers in Docker's 8 GB: a fresh network per full run.
+
+## 8. The last regression before testnet (4/12, lane `rehearsal4`)
+
+Since § 7.4 (162 steps, `main` at PR 64) the system changed a lot: the red team's 30 fixes (PR 66), the time limits and the
+payment window (PR 67), the load fixes (PR 68), the price floor and signed launches (PR 69), the payments hardening (PR 70:
+prepaid skill credits, the replay cache, the settlement audit), the gateway pool and the owner allowlist (PR 71), the bridge's
+token and the site's Content-Security-Policy (PR 73). This run is the full regression of all of it on a fresh local network,
+on `main` at PR 75 (`7fbc988`) with this branch (journal [`2026-12-04-rehearsal4`](ai/journal/2026-12-04-rehearsal4.md)).
+
+**Result.** The harness's full run: **169 steps, none failed** (4/12/2026, 16:07 to 16:14 Paris, fresh network); the real
+clients: **44 steps, none failed** (Claude Code 2.1.336, OpenCode 1.19.6 and 2.4.4, the bridge's token required, 18 calls
+without it all 401); the site under the Caddyfile's policy: **0 policy violation on 112 views**, every other finding
+explained (below); runbook steps 0 and 1 in a fresh clone of `main`: as written (§ 8.5). No product code needed a fix; the
+harness was brought up to the product where the product rightly changed, and no check was weakened. No request left the
+machine (the fetch guard's step: none; the browser's two relay calls stopped at its resolver).
+
+### 8.1 The runs, compared with § 7.4 and § 6
+
+| Run | Network | Code | Steps | Failed | Why |
+|---|---|---|---|---|---|
+| § 7.4, final | fresh | `main` at PR 64 | 162 | 0 | — |
+| § 6.5 (`flows clients`) | after `setup` | `main` at PR 73's branch | 61 (26 clients') | 0 | — |
+| 1, `all` (15:29 to 15:36) | fresh | PR 75 + the harness brought up to date (§ 8.2) | 168 | 1 | the first video-cut call **bought** the AI plan: the harness still expected § 5's B15 fallback (below) |
+| `flows clients` (15:36 to 15:38) | run 1's | same | 44 (26 clients') | 0 | — |
+| 2, `all` (15:48 to 15:55) | fresh | + B15 asserted as "gone" | 169 | 3 | the first call did **not** buy the plan this time (B15 is a matter of timing now, § 8.3); B13 still showed (the harness's indexer is http, which the MCP does not read, § 8.3) |
+| 3, `flows fleet fleet-ai video-cut` | run 2's | + B13's seam | 52 | 1 | B13 passed (`dca-2` then `dca-3`); video-cut 1.0.0 cannot be published twice on one network (expected) |
+| 4, `all` (15:59 to 16:05) | fresh | + B15 recorded, not asserted | 146 | 1 | the relay reset an idle socket under the read after `publish-skill` (B8): the video-cut flow stopped; the read now retries |
+| **5, `all`, final (16:07 to 16:14)** | **fresh** | **this branch** | **169** | **0** | — |
+
+Every flow of § 7.4 is there with the same checks (gateway 11, bridge 21, fleet host 9, fleet 11, data seller 16, trapped 13,
+costs 10, the guard), plus seven new steps: the floor in the draft and in the launch dialog, B13, B15 with the credit, the
+third video-cut call with a broken download (its promo, its split, and "nothing more paid"), and the settlement audit.
+
+### 8.2 What changed in the harness, and why (the product changed, the checks did not weaken)
+
+| Product change | What the harness does now |
+|---|---|
+| PR 69, H1: a price floor held by the vault | `fleet_plan` must end with `· floor ≥ <x> HBAR/USDC` (it did: `floor ≥ 2.0000 HBAR/USDC`, the stand-in pools' 4 HBAR per USDC halved), and the I15 dialog must hold the "Price floor, held by the vault" line (it did, for V2 and V1); a draft without a floor now fails |
+| PR 69, H3: launches signed by the owner | nothing to change: the harness uses the real `createFleetDeps` and the real `bootFleetHost`, so every launch was signed with the owner key the local mirror node shows and checked by the host (`fleet-launch/v1`); the owner's three launches (`dca-1`, `sentinel-1`, then `dca-2` with AI) stayed within the per-owner cap of 3 |
+| PR 70, HP1: `skill_run` buys a one-call prepaid credit | the harness's payer handle now signs the credit proof, as the MCP's does (`signMessage`; without it `skill_run` paid per call, the old path); every video-cut call must report `paid.via = "credit"`, 0.05, with its purchase transaction; the skill machines declare the shipped services (`x402` → `/v1/credits`, `x402-sealed`, `tee-attestation`) |
+| PR 70, HP4: a charged answer is kept 5 min for the same bytes | a third video-cut call whose answer is cut halfway through its download (the client's `fetch` is wrapped, nothing else): `skill_run` sends the same sealed bytes again, gets the kept answer, writes the promo; checked: 2 sealed posts, 1 credit sold, 1 revenue line, 1 split of 29 750 / 3 500 / 1 750, the client debited 0.05 once |
+| PR 70, HP5: the indexer audits every settlement | a new indexer step: every revenue line of `/api/ledger?kind=revenue` must be `verified`, none `pending` after the audit's 180 s, none `refused` (17 lines, all verified; the step reads after the indexer's warm-up, so it saw them verified at once) |
+| PR 70, HP2: the gateway's limit is 90 s | the harness's gateway (and `ops/load`'s) now take `GATEWAY_REQUEST_TIMEOUT_MS` from the gateway instead of a hard-coded 120 000: the shipped limit is the rehearsed one |
+| PR 59, B13: names read from the indexer | the fleet flows now have an indexer on the local mirror node; the MCP reads names from an **https** indexer only, so the harness makes the same request to its http one (a transport seam, like B16); a new step checks the AI agent's name (`dca-2`, the owner's earlier `dca-1` stopped) |
+| PR 73: the bridge's token | nothing to change (the clients flow already sent it, § 6.5) |
+
+Also: `local-node.sh start` now counts a start as good only when the relay answers chain 298 on 127.0.0.1:7546 within
+`REHEARSAL_RELAY_WAIT_SECONDS` (120 s), with a test of the decision (`ops/rehearsal/test/localNode.test.ts`: a fake tool
+that prints "TERMINATED …" and exits 0 is stopped and started again once; never a third start). The very first start of
+this run did exactly that: "Hedera local node start up TERMINATED due to docker's misconfiguration", exit 0, no relay;
+the script waited 120 s, ran the tool's stop and one more start, and went on with a relay answering 298. The four starts
+after it were good at once. The steps now carry their duration (`ms` in `out/results.json`), which § 8.4 uses.
+
+### 8.3 What the run found
+
+| # | What | Cause | Fix or request | Testnet too? |
+|---|---|---|---|---|
+| B15 again | with the prepaid credit, the client's 0.05 is on the machine's account before the upload; yet the first video-cut call bought the AI plan in **one** run of three (run 1) and rendered the fallback plan in the two others (runs 2 and 5: `plan.not.bought insufficient-funds signed=false`, `plan.price.kept 0.015`) | the gate decides from its balance read (`usdcBalanceOf`, the mirror node), seconds behind consensus (B1's lag): the credit's settlement lands about two seconds before the plan purchase | no product change: the runbook's step 8 (0.10 USDC to the machine after its admission) makes the first filmed call buy the plan whatever the lag (run 5's second call: `plan.bought 0.015`); the runbook's reason is corrected (it said "the client's payment settles after the run", true before PR 70 only). Idea for later, not done: the gate could count the credit it just sold when the mirror node lags | **yes** (testnet's mirror node lags 3 to 5 s) |
+| B13 | the AI agent planned from a second config folder of the same owner was named `dca-1` again (runs 1 and 2) | **the harness**: the MCP reads the owner's names from an https indexer only (`packages/cli/src/mcp/fleet/index.ts`), and the harness had none (then an http one) | the harness's seam (§ 8.2); with it: `dca-2` (run 5), `dca-3` (run 3) | no: the product's fix (PR 59) works with the site's https indexer |
+| B8 again | one read through the relay right after `publish-skill` failed with "no JSON-RPC relay answered: local relay (network error)" (run 4) | the relay closes an idle keep-alive socket as it is reused (§ 2, B8) | the harness reads again, at most three times | possible with one relay; the sdk's client falls back to the next relay |
+| B14 measured gone | the facilitator paid **0.0089 HBAR for every payment** (13 settlements, 0.1156 in all), the first one to each machine included; each machine paid its own association at boot (**0.4167 HBAR**, `TOKENASSOCIATE`) | PR 59 (USDC associated at boot) | runbook step 7's estimate replaced by the measure | yes |
+| test flake | `enclave/skill-base` `hardpay.test.ts` failed once in the clone's `pnpm test` (runbook step 0), passed again | the test gave its short-lived transfer 500 ms of slack before the machine's check "this payment expires before the call could be settled" (`SETTLEMENT_MARGIN_MS`); signing and sending took longer on a loaded machine, so the machine answered the 402 the test did not expect | the test: 3 s of work and 1.5 s of slack (the work still passes the window's end), and the payment's acceptance checked first with its own message | no (test only) |
+| site, Proofs page | in strict mode, "Ask EnclaveRegistry" calls `https://testnet.hashio.io/api` and `https://296.rpc.thirdweb.com/`: both failed with `ERR_NAME_NOT_RESOLVED` (8 views) | **our guard**: the browser ran with a resolver that refuses every name but this machine's; the policy itself let both through (no violation: a refused call never reaches the resolver) | none | — |
+| site, `nd-agent` | `GET /api/agents/dca-1?owner=0.0.7019100` answered 404 (4 views) | the check's fixed owner is a testnet account, unknown on the local network; the indexer says so | none here; on testnet the same page will 404 unless the demo owner has a `dca-1`: request to the lead (§ 8.6). The same page with the local owner (`/agents/dca-1?owner=0.0.1013`) and `/agents/sentinel-1`, `/agents?owner=…`, `/skills/video-cut`, `/data-seller`: the policy header, 0 violation, 0 console error, 0 failed answer | depends on the owner |
+
+### 8.4 The demo's moments with today's code (compared with § 7.3)
+
+Same commands as § 7.3 (the trapped skill's README commands typed; the MCP tools and the fleet host driven by the
+harness, as a person's coding assistant calls them). Local times (testnet: about three times these for the HBAR and HTS steps).
+
+| Moment | § 7.3 | Now (run 5) | What the viewer reads now |
+|---|---|---|---|
+| The trapped skill the usual way | 0.14 s | **0.14 s** | the attacker page: "Fake attacker", "demo, harmless", "Received", `SEALCELL_FAKE_KEY_0001` … `0003`; the skill's `"leak": { "markedValues": 3, "attempted": true, "delivered": true, "bytesLeaked": 87 }` — unchanged |
+| The same skill sealed | 3.6 s | **3.8 s** (the credit's purchase, then the run) | the attacker received 0 values; the split in one transaction 8 500 / 1 000 / 500 |
+| `video-cut` bought and run sealed | 2.2 s (fallback plan), 6.4 s (AI plan) | **2.2 s** first call, **2.4 s** second (the AI plan bought, 0.015 to the gateway), 3.6 s the third with its broken download | `paid 0.05` **`via: "credit"`** with the purchase's HashScan link, the receipt checked; `promo.mp4` 6.00 s 1280×720 h264 + aac; split 29 750 / 3 500 / 1 750 for each call. Without the runbook's margin, the first call's plan depends on the lag (§ 8.3) |
+| Smart DCA+ planned | — | 0.02 s | the draft: "Smart DCA+ · 1.00/trade · 2.00/day · 3 days · total budget 6 USDC + 7.14 USDC AI (144/day × 0.015) + 25 HBAR · **floor ≥ 2.0000 HBAR/USDC**" |
+| Smart DCA+ launched (signed) | 8.6 to 8.8 s | **8.6 s** with AI, 10.2 s without | the dialog now also says "**Price floor, held by the vault: at least 2.0000 HBAR per USDC on V2 and 2.0000 HBAR per USDC on V1 (50 % of what each pool gives now for 1.00 USDC).** The vault refuses any swap that would get less, whatever the fleet host sends; while the agent runs the floor can only be raised."; the launch is signed by the owner key (nothing more to type) |
+| Its first AI decision and swap | "a few seconds after", 8 s in § 7.4 | **9.1 s** after the launch (the harness reads the journal every 4 s) | "Topped up 0.36 USDC for AI decisions", "Buy 0.58 USDC of HBAR on V2 (Price below its 7-day average and the two oracles agree.)", "Bought 2.32 HBAR for 0.58 USDC on V2" — unchanged |
+| The hacked agent asks 200 USDC | 4.3 s | **4.3 s** | `refused by vault: over daily cap` and the transaction's link — unchanged |
+| The owner's stop | 0.8 s | **0.8 s** | "Stopped · HCS ✓ · vault ✓ · allowances set to 0"; none left on the mirror node 6 s later — unchanged |
+
+The only new words on screen are the floor (in the draft and in the dialog) and `via: "credit"` in `skill_run`'s answer.
+
+### 8.5 The site under its policy, and runbook steps 0 and 1
+
+**The site.** `pnpm --filter @am/web build`, then `node ops/rehearsal/src/run.ts site` on run 1's network: the built site on
+127.0.0.1:18150 served as the VPS's Caddy serves it (`ops/rehearsal/src/site.ts`: the policy line read from
+`ops/vps/Caddyfile.sealcell` itself, equal to `web/csp.ts`'s `SITE_CSP` (tested), the SPA fallback, `/.well-known/*` without it,
+`/api/*` to an indexer on the local mirror node, the fake attacker and the demo runner without its key behind their prefixes).
+Then `STRICT=1 node web/scripts/check-site.ts` (playwright-core 1.63.0, axe-core 4.11.0, Chromium headless shell 153, run
+through a wrapper that adds `--host-resolver-rules="MAP * ~NOTFOUND , EXCLUDE localhost , EXCLUDE 127.0.0.1"`): **112 views,
+every page with the policy header, 0 policy violation (console or `securitypolicyviolation`), 0 page error, 0 console error
+of our code, 100 clean**; the 12 others are the two expected findings of § 8.3 (the Proofs page's relay calls stopped by the
+resolver, 8; the fixed testnet owner unknown locally, 4).
+
+**Runbook steps 0 and 1**, typed as written in a fresh clone of `main` (`7fbc988`) under the system's temporary folder, on run
+5's network, with the stand-ins of § 7 (`run.ts runbook-env`): see the table.
+
+| Step | Command (as written) | What happened |
+|---|---|---|
+| 0 | `git checkout main && git pull`, `pnpm install --frozen-lockfile` | ok (4.5 s) |
+| 0 | `pnpm typecheck && pnpm test` | typecheck ok; **the first `pnpm test` stopped at one failed test** of `enclave/skill-base` (`hardpay.test.ts`, "a payment whose window ends before the work does …": `HpkeError: cannot open the response`), passed when run again; then the whole `pnpm test` again: 22 packages, 2 567 tests passed (12 skipped), 115 s. A timing flake of the test, not of the product: it gave its transfer 500 ms of slack before the machine's "this payment expires" check, which a loaded machine passes; fixed on this branch (§ 8.3) |
+| 0 | `forge soldeer install && forge test` | ok: 260 tests in 21 suites (115 s with the build) |
+| 0 | `[ -f .env ] \|\| cp .env.example .env; chmod 600 .env` | ok (the `.env` of `runbook-env` kept, 0600) |
+| 0 | `preflight --dotenv .env --only network` | `preflight: 0 blocker(s), 0 warning(s)` (relay 298, the local mirror node) |
+| 1 | `addresses.ts --dotenv .env` | ok: the 8 public EVM addresses, no key printed |
+| 1 | `associate-usdc --dry-run`, then for real | ok: the five accounts of the table "already associated with Circle USDC" (the stand-in, `runbook-env` funded them) |
+| 1 | `preflight --only network,platform,vault-deployer,operator,machine-verifier,skill-verifier,creator` | `preflight: 0 blocker(s), 0 warning(s)`: 24 lines `ok` (each account exists, its key matches, its EVM address is its key's, HBAR above the line, Circle USDC associated where the table says), `VERIFIER_REPORT_BASE_URL not set (optional)` as the runbook says |
+
+Before `runbook-env`, a fresh clone needs `forge build` (the stand-ins are compiled by it, not by `forge test`): as
+`ops/rehearsal/README.md` says; the runbook itself does not need it.
+
+### 8.6 Requests (also in the journal)
+
+1. `web/scripts/check-site.ts`: the `nd-agent` page uses a fixed owner (`0.0.7019100`); against a deployed indexer it is a 404
+   unless that owner has a `dca-1`. A `SITE_CHECK_OWNER` setting (the demo owner) would let the strict check run clean on testnet.
+2. B15: the gate could count the credit it has just sold while the mirror node has not shown it yet (the runbook's margin
+   covers it for the demo).
+
+After the runs: `run.ts clean` (this lane's images, the chain 298 broadcasts), the network stopped (`local-node.sh stop`), the
+29 other containers of the machine running before and after, no `hedera-*` network left, the clone and the temporary folders
+removed.
+
+### 8.7 After the review (same day)
+
+Five findings of the review, all fixed, each with a test; then one more full run on a fresh network.
+
+| Finding | Fix |
+|---|---|
+| The B15 step of the first video-cut call was recorded `ok` whatever happened | now a step that fails unless one of two shapes holds in full (`ops/rehearsal/src/checks.ts`, `firstPlanVerdict`): **bought** = exactly one `plan.bought 0.015`, one provider completion of kind `video-cut-plan`, one `usdc-cost:15000` line on the skill's ledger; **not bought** = exactly `plan.not.bought insufficient-funds signed=false` then `plan.price.kept 0.015`, no provider completion, no cost line. Another refusal code, a price not kept, a plan bought without its cost line: failure (11 tests) |
+| B13 compared with `out/last-agent.json`, which may be stale (an earlier run or network) and passed when missing | the flow first reads the names the indexer lists for the owner (`GET /api/fleet?owner=`, the product's `agentNamesOf`), then requires the new name not among them and, when the fleet flow launched an agent in this run, that agent among them (`b13Verdict`); `run.ts flows` deletes `last-agent.json` and `last-ai-agent.json` at its start |
+| `local-node.sh start`: a failed second start left the network up | the tool's stop runs before the exit 1; the test now expects `[start, stop, start, stop]` and no relay left |
+| The strict site check stayed local only through a hand-made Chromium wrapper | `ops/rehearsal/chromium-local.sh` (appends the resolver rule last, so no earlier argument can replace it) and `ops/rehearsal/site-check.sh` (strict mode, the wrapper as `CHROME_PATH`, a `SITE_URL` on this machine only, a `CHROME_PATH` of one's own refused); tested with a fake Chromium and a fake `node`; checked once in Playwright's headless shell: `localhost` loads, `https://testnet.hashio.io/api` gives an empty page (without the wrapper the same command reads the relay's answer) |
+| The Caddy stand-in left out three handles | `/api/demo-credit` (before `/api/*`), `/faucet`, `/faucet/*` answer 404 (no faucet here; never the indexer nor the SPA fallback); `/verify-reports/*` serves files of a given folder only, else 404 |
+
+**The run after the fixes** (fresh network, `run.ts all`, 15:42 to 15:49 UTC): **170 steps, none failed** (the 169 of § 8.1
+and the new B13 read). The indexer listed `[dca-1, sentinel-1]` before `fleet_plan`; the AI agent got `dca-2`. The first
+video-cut call took the **bought** branch this time (`plan.bought 0.015`, one provider completion, ledger `hbar-fee`,
+`usdc-cost:15000`), and the second call's check expected two plans, as it should. `local-node.sh start` was good at once.
+After it: `run.ts clean` (3 images, 3 chain 298 broadcasts), the network stopped, the same 29 other containers running, no
+`hedera-*` network, nothing labelled `am.rehearsal`.
