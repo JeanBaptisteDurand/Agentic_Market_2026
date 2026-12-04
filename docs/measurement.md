@@ -135,9 +135,10 @@ sources, and our code never sends them anywhere: only the agent under measuremen
 
 ## 4. Reproduce
 
-Before the first run, the package must be in the pnpm workspace (`demo/*` in
-`pnpm-workspace.yaml`, asked of the lead on December 4, 2026); until then `pnpm install` does not
-link `@am/sdk` and `zod` for it.
+The package is in the pnpm workspace (`demo/*` in `pnpm-workspace.yaml`, since PR #33): the
+root `pnpm install` links its dependencies and the root `pnpm test` runs its tests. `plan` needs
+no key and no network; the runs need Claude Code, your own provider key and, for `after`, a
+running bridge with a verified gateway.
 
 ```sh
 pnpm install

@@ -24,9 +24,9 @@ stores a header. Tests never run an agent and never touch the network.
 
 ## Commands
 
-**First, the workspace:** the package is not yet listed in `pnpm-workspace.yaml` (`demo/*`, asked
-of the lead). Until it is, `pnpm install` does not link its dependencies (`@am/sdk`, `zod`) and the
-root `pnpm test` does not run its tests.
+The package is in the pnpm workspace (`demo/*`): the root `pnpm install` links its dependencies
+and the root `pnpm test` runs its tests. `plan` needs no key and no network (it prints the frozen
+settings, the task, the 5 repositories at their commits and the steps, and exits 0).
 
 ```sh
 cd demo/measurement

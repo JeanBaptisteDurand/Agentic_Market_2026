@@ -9,8 +9,15 @@ pnpm --filter @am/attacker start   # the fake attacker, http://127.0.0.1:8787 (p
 pnpm --filter @am/demo-runner start # the demo runner, http://127.0.0.1:8789 (proxied at /demo-runner/)
 pnpm --filter @am/web dev          # the site
 pnpm --filter @am/web build        # static files in web/dist
+pnpm --filter @am/web preview      # serves web/dist on http://localhost:4173 (same proxies as dev)
 pnpm --filter @am/web test         # offline (happy-dom)
 ```
+
+Without the three services, the pages still load: with `?demo=1` they show the example data under
+a banner, without it they say "not deployed yet". The dev server and the preview listen on
+`localhost` only (on macOS that can be `::1`, so use `localhost`, not `127.0.0.1`). Ports 8787 to
+8789 must be free for the services; each takes another one from `ATTACKER_PORT`, `API_PORT` or
+`DEMO_RUNNER_PORT`, but the site's proxies always point at 8787 to 8789.
 
 ## Pages
 

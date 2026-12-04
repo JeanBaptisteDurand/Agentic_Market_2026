@@ -12,6 +12,15 @@ order, with a check after each step, is [`docs/runbook-testnet.md`](../docs/runb
 | `node ops/scripts/publish-skill.ts <skill> --report <verifier report>` | `SkillRegistry.publish` from the manifest's exact bytes, then the HCS-2 `register` message; `--no-register`: the creator's run, which stops after the publication and prints the team's command; `--publish-tx <tx> --image-id <id>`: the team's run, which posts the `register` message without the creator's key; `--update` posts the status the verifier set | `--dry-run`, `--offline` |
 | `node ops/scripts/vps-env.ts --dotenv <server .env> --out ops/vps` | one env file per VPS service, with its own settings only (0600), and `compose.env` | `--dry-run` |
 
+Before anything is deployed, without a `.env` (measured December 4, 2026, on a fresh clone):
+`preflight.ts` reads the public relays and the mirror node, lists every missing setting as a
+blocker and exits 1; `addresses.ts` prints `not set` for each key; `associate-usdc.ts --dry-run`
+skips every account; `create-topics.ts --dry-run` and `publish-skill.ts … --dry-run` stop at
+`not deployed yet` (they need `deployments/hedera-testnet.json`); `vps-env.ts --dotenv .env.example
+--out <a temporary folder> --dry-run` lists each service's file and the settings still missing.
+None of them writes or sends anything. Their full dry runs, on a temporary deployments file, are
+in `pnpm --filter @am/ops test`.
+
 Settings come from the environment, or from a file with `--dotenv <file>` (the file wins). (Not
 `--env-file`: Node itself reads that flag, even after the script's name.)
 

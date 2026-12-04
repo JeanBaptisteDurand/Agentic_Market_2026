@@ -85,8 +85,9 @@ You need Node 22.18 or later and pnpm 10, and a clone of our repository.
    gate config, the machine compose, the Dockerfile rules, the rule analysis of your files, and
    your worker on the verifier's own test inputs. It also checks your names (§ 5). It must say
    `verified`. Keep it as it is.
-4. **(If you have Docker 23 or later)** run the verifier's dry run, which really builds your image
-   and runs it with no network:
+4. **(If you have Docker 23 or later, with buildx)** run the verifier's dry run, which really
+   builds your image and runs it with no network (a skill made from the template: about 3 s once
+   the Node base image is pulled; tested on December 4, 2026):
 
    ```sh
    node services/verifier/src/cli.ts skills/<id> --dry-run --out /tmp/verify-reports
@@ -94,7 +95,10 @@ You need Node 22.18 or later and pnpm 10, and a clone of our repository.
    ```
 
    It writes its report (`/tmp/verify-reports/<id>-<version>.json`): the status and the
-   evidence of each finding. It sends nothing anywhere.
+   evidence of each finding. It sends nothing anywhere (Docker pulls the pinned base image).
+   Without Docker it prints `rejected: the build from source failed`: that is the missing Docker,
+   not your skill. Keep `--out` outside the repository (its default, `verify-reports/`, is not
+   ignored by git).
 5. **Put your account in the manifest**: `creator.account` (`0.0.x`) and `creator.address` (its
    EVM address, `0x…`). Both are public: an account id and an address, never a key. The account
    must be an ECDSA account whose EVM address comes from its key (an "EVM alias"), because
@@ -122,7 +126,8 @@ You need Node 22.18 or later and pnpm 10, and a clone of our repository.
    ```
 
    The dry run needs no key and sends nothing: it must show the report's `packageHash` and
-   `imageId`, and every check `ok`. The real run signs `SkillRegistry.publish` on your own
+   `imageId`, and every check `ok`. (Until our contracts are on testnet, it stops at once with
+   `not deployed yet: deployments/hedera-testnet.json does not exist`.) The real run signs `SkillRegistry.publish` on your own
    machine, with your creator account, the way you run your other Hedera tools (the script reads
    `SKILL_CREATOR_ACCOUNT_ID` and `SKILL_CREATOR_PRIVATE_KEY` from its environment; see
    `ops/README.md`). Use a testnet account made for this. **We do not need your key and will never

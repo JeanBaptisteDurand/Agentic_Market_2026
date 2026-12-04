@@ -5,13 +5,22 @@ Spec S5 § 8 (and S1 § 2, ARCHITECTURE F5, invariant I13). Input: a skill packa
 verifier then uses its own template, `template/Dockerfile`, a Node worker that runs `src/cli.ts`).
 
 ```sh
-node services/verifier/src/cli.ts skills/trapped-demo --dry-run
+node services/verifier/src/cli.ts skills/trapped-demo --dry-run --out /tmp/verify-reports
 # flagged: reads a .env file, attempts network (demo, harmless)
-node services/verifier/src/cli.ts skills/video-cut --dry-run
+node services/verifier/src/cli.ts skills/video-cut --dry-run --out /tmp/verify-reports
 # verified
 # the live run measures the image of the dry run (same --out), never a rebuild:
-node services/verifier/src/cli.ts skills/video-cut --worker-image <repository>@sha256:<digest>
+node services/verifier/src/cli.ts skills/video-cut --out /tmp/verify-reports --worker-image <repository>@sha256:<digest>
 ```
+
+The dry run needs no key and writes nothing on chain (it pushes the image only when
+`VERIFIER_PUSH_REPOSITORY` is set), but it really builds and runs the worker: it needs
+**Docker 23 or later with buildx** (BuildKit), and **ffmpeg** on the `PATH` for video-cut's test
+clips; gitleaks is used when it is on the `PATH`. Without Docker it prints
+`rejected: the build from source failed (the build failed)`: that is the missing Docker, not the
+skill. Measured on December 4, 2026 (Docker 29.1.3): about 3 s for trapped-demo and 47 s for
+video-cut with the base images already pulled. `--out` defaults to `verify-reports/` in the
+current folder, which git does not ignore: give it a folder outside the repository.
 
 ## What it does, in order
 

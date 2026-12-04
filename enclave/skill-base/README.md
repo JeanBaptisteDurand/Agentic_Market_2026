@@ -25,6 +25,11 @@ SKILL_BASE_DOCKER_TESTS=1 pnpm --filter @am/skill-base test         # plus I3 an
 node enclave/skill-base/src/cli/compose.ts --skill video-cut --config skills/video-cut/machine/compose.json --out out/video-cut
 ```
 
+The last command reads `skills/video-cut/machine/compose.json`, which is not committed: copy
+`compose.example.json` next to it and fill its `TODO`s first (the worker image digest from the
+verifier, `EnclaveRegistry` from `deployments/hedera-testnet.json`). With a `TODO` left it stops
+and names the first one.
+
 The gate image: `docker buildx build -f enclave/deploy/docker/machine.Dockerfile --build-arg PACKAGE=@am/skill-base --build-arg ENTRY=enclave/skill-base/src/main.ts …`
 The drivers load on demand (`loadDriver`): a gate whose driver is `single` (trapped-demo) starts
 without `skills/`; only video-cut's gate image needs `skills/video-cut` kept by that Dockerfile
