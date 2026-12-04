@@ -137,6 +137,8 @@ In the clear, `x-receipt` = base64url of the signed receipt's JSON (`{ receipt, 
 - `usdc-cost`: one per AI summary bought, by the gateway's receipt hash, `counterparty` = the
   gateway's account (also when its text was refused);
 - `offchain-cost`: the VM at Phala, declared each day (`VM_COST_MICRO_USD_PER_DAY`).
+- `service-change`: one per change of its price, stop or resume (no money moves; below, "The
+  adaptive price").
 
 A sale (0.02 USDC from `0.0.8001`):
 
@@ -185,10 +187,35 @@ born with no USDC):
 - at or above the floor: back down by one step per check, to 0.02 USDC;
 - with `STOP_BELOW` set: at the cap and under it, the sales stop (503 with the reason) until the
   balance is back at the floor.
-A caller can never lower the price. The price history is shown only through the revenue amounts on
-the ledger (one revenue line per sale, at the price paid) and the list of changes (raise, drop,
-stop, restart, with the balance read) in `GET /v1/snapshot/status`: the sdk ledger line has no kind
-for a price change, so no such line is written on `ledger-<agent>` (open with the lead).
+A caller can never lower the price. Each change is written on `ledger-<agent>` as a
+`service-change` line (since 4/12; [`hcs-messages.md`](hcs-messages.md)): the new price, the old one,
+the route and a reason code (`balance-under-floor` for a raise, `balance-under-stop` for a stop,
+`balance-at-floor` for a drop or a resume); no money moves, so a reader never adds it to the revenue or
+the costs. The list of changes, with the balance read, is also in `GET /v1/snapshot/status`, and the
+price actually paid is on each revenue line.
+
+A raise from 0.02 to 0.025 USDC:
+
+<!-- schema: LedgerLineMessageSchema -->
+```json
+{
+  "v": 1,
+  "type": "ledger-line",
+  "line": {
+    "kind": "service-change",
+    "amount": "25000",
+    "asset": "USDC",
+    "counterparty": null,
+    "txId": null,
+    "receiptHash": null,
+    "at": 1796378700,
+    "event": "price-raised",
+    "service": "/v1/snapshot",
+    "previousAmount": "20000",
+    "reason": "balance-under-floor"
+  }
+}
+```
 
 ## Settings (all measured in the compose)
 

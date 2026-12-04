@@ -18,6 +18,7 @@ import { execFile, spawn } from "node:child_process";
 import { access, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join, parse as parsePath, resolve } from "node:path";
 import { BridgeStatusSchema, type BridgeStatus } from "@am/sdk";
+import { CLAUDE_ENV_CONNECTION_VARIABLES, claudeEnv } from "@am/cli/claude-env";
 import { analyzeRecording, type SessionAnalysis } from "./analyze.ts";
 import { readRecording } from "./decode.ts";
 import { writeFixture, writeFixtureIgnoredFiles } from "./fixture.ts";
@@ -299,19 +300,20 @@ export async function prepare(options: RunnerOptions, deps: RunnerDeps, only?: s
 // ---------------------------------------------------------------- sessions
 
 /**
- * The model variables the product's own launcher sets (`<name> claude`, packages/cli
- * `claudeEnv`): every model slot points at the sealed model, so no background or small-model
- * request goes out for a model the bridge does not sell. A test checks this list against the
- * launcher's.
+ * The variables the product's own launcher sets (`<name> claude`, `claudeEnv` of `@am/cli`), but
+ * the address and the credentials: every model slot points at the sealed model, so no background
+ * or small-model request goes out for a model the bridge does not sell. Imported, not copied.
  */
-export const BRIDGE_MODEL_SLOTS = [
-  "ANTHROPIC_MODEL",
-  "ANTHROPIC_DEFAULT_OPUS_MODEL",
-  "ANTHROPIC_DEFAULT_SONNET_MODEL",
-  "ANTHROPIC_DEFAULT_HAIKU_MODEL",
-  "ANTHROPIC_SMALL_FAST_MODEL",
-  "CLAUDE_CODE_SUBAGENT_MODEL",
-] as const;
+export function launcherModelEnv(model: string, disableBetas: boolean): Record<string, string> {
+  const launcher = claudeEnv({}, { port: 0, token: "", model, disableBetas });
+  const connection: readonly string[] = CLAUDE_ENV_CONNECTION_VARIABLES;
+  const out: Record<string, string> = {};
+  for (const [name, value] of Object.entries(launcher)) if (!connection.includes(name) && value !== undefined) out[name] = value;
+  return out;
+}
+
+/** The model slots of the launcher (the variables that name a model). */
+export const BRIDGE_MODEL_SLOTS: readonly string[] = Object.keys(launcherModelEnv("m", false)).filter((name) => name.endsWith("_MODEL"));
 
 /** The agent's environment: minimal, built here (never the user's ANTHROPIC_* or CLAUDE_* settings). */
 export function agentEnv(input: {
@@ -319,7 +321,7 @@ export function agentEnv(input: {
   baseUrl: string;
   configDir: string;
   key: string;
-  /** After run: the agent set up as the product's launcher does (every model slot = this model). */
+  /** After run: the agent set up as the product's launcher does (`launcherModelEnv`: every model slot = this model). */
   bridge?: { model: string; disableBetas?: boolean };
 }): Record<string, string> {
   const env: Record<string, string> = {};
@@ -333,11 +335,7 @@ export function agentEnv(input: {
   env.DISABLE_TELEMETRY = "1";
   env.DISABLE_ERROR_REPORTING = "1";
   env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1";
-  if (input.bridge !== undefined) {
-    for (const slot of BRIDGE_MODEL_SLOTS) env[slot] = input.bridge.model;
-    env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY = "1";
-    if (input.bridge.disableBetas === true) env.CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS = "1";
-  }
+  if (input.bridge !== undefined) Object.assign(env, launcherModelEnv(input.bridge.model, input.bridge.disableBetas === true));
   return env;
 }
 

@@ -6,7 +6,7 @@ import { CostMeter, sealInnerRequest, type Machine } from "@am/enclave-kit";
 import { createTestMachine, type TestMachine } from "@am/enclave-kit/testing";
 import { keccak256, toBytes, type Hex } from "viem";
 import { CreditBook } from "../src/credits.ts";
-import { installGateway } from "../src/gateway.ts";
+import { GATEWAY_MACHINE_LIMITS, installGateway, type GatewayFrontDoor } from "../src/gateway.ts";
 import { ProviderGuard, type ProviderSession, type ProviderVerifier } from "../src/provider.ts";
 
 export type UpstreamCall = { url: string; headers: Record<string, string>; body: Record<string, unknown> };
@@ -76,13 +76,19 @@ export type TestGateway = TestMachine & {
   guard: ProviderGuard;
   credits: CreditBook;
   costs: CostMeter;
-  /** POSTs a sealed inner request; returns the outer response and the opened inner one (when 200). */
+  /** The front door `main.ts` serves (the large calls' pool, then the machine's app). */
+  front: GatewayFrontDoor;
+  /** POSTs a sealed inner request through the front door; returns the outer response and the opened inner one (when 200). */
   sealed(path: string, body: unknown, options?: { headers?: Record<string, string>; payment?: string }): Promise<{ outer: Response; inner: Awaited<ReturnType<Awaited<ReturnType<typeof sealInnerRequest>>["openResponse"]>> | null; plaintext: Uint8Array }>;
 };
 
-export async function createTestGateway(options: { requireProof?: boolean; receiptAudit?: "sync" | "async"; admitted?: boolean; logSink?: (line: string) => void } = {}): Promise<TestGateway> {
+export async function createTestGateway(
+  options: { requireProof?: boolean; receiptAudit?: "sync" | "async"; admitted?: boolean; logSink?: (line: string) => void; largeCalls?: { maxConcurrent: number; maxPerPayer: number } } = {},
+): Promise<TestGateway> {
+  // the production limits (main.ts)
   const t = await createTestMachine({
     role: "inference",
+    config: { ...GATEWAY_MACHINE_LIMITS },
     ...(options.admitted === undefined ? {} : { admitted: options.admitted }),
     ...(options.logSink ? { logSink: options.logSink } : {}),
   });
@@ -90,20 +96,23 @@ export async function createTestGateway(options: { requireProof?: boolean; recei
   const guard = new ProviderGuard({ verifier: provider, retryMs: 0 });
   const credits = new CreditBook({ machine: t.machine.keys.address, signer: t.machine.keys.account, requireProof: options.requireProof ?? false }); // tests opt in to bare tokens; the default is required
   const costs = new CostMeter();
-  installGateway({ machine: t.machine, guard, credits, costs, log: { info() {}, warn() {}, error() {}, addSecret() {} }, upstream: { baseURL: "https://api.redpill.ai/v1", apiKey: "rp-test-key-not-real" }, receiptAudit: options.receiptAudit ?? "sync" });
+  const front = installGateway({ machine: t.machine, guard, credits, costs, log: { info() {}, warn() {}, error() {}, addSecret() {} }, upstream: { baseURL: "https://api.redpill.ai/v1", apiKey: "rp-test-key-not-real" }, receiptAudit: options.receiptAudit ?? "sync", ...(options.largeCalls ? { largeCalls: options.largeCalls } : {}) });
   return {
     ...t,
     provider,
     guard,
     credits,
     costs,
+    front,
     async sealed(path, body, opts = {}) {
       const sealed = await sealInnerRequest(t.machine.keys.hpke.publicKey, { path, body, headers: opts.headers ?? {} });
-      const outer = await t.machine.app.request("/sealed/v1", {
-        method: "POST",
-        body: sealed.message,
-        headers: { "content-type": "application/octet-stream", ...(opts.payment ? { "payment-signature": opts.payment } : {}) },
-      });
+      const outer = await front.fetch(
+        new Request("http://gateway.test/sealed/v1", {
+          method: "POST",
+          body: sealed.message,
+          headers: { "content-type": "application/octet-stream", "content-length": String(sealed.message.length), ...(opts.payment ? { "payment-signature": opts.payment } : {}) },
+        }),
+      );
       const inner = outer.status === 200 ? await sealed.openResponse(new Uint8Array(await outer.clone().arrayBuffer())) : null;
       return { outer, inner, plaintext: sealed.plaintext };
     },

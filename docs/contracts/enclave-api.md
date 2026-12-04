@@ -107,10 +107,11 @@ own key once admitted, so the identity's `agentWallet` is the machine's address,
 - Request: `Content-Type: application/octet-stream`, body = `sealRequest(admittedHpkeKey,
   plaintext, { info: DEFAULT_HPKE_INFO, aad: utf8("POST /sealed/v1") }).message` of `@am/sdk`
   (`enc ‖ ciphertext`, RFC 9458 style), read as a stream under **the machine's limit**:
-  1 MB (+ 16 KB of wrapping) by default (`MAX_SEALED_BYTES`: the gateway, the fleet host); a skill
-  machine whose manifest takes large files declares more (`MachineConfig.maxSealedBytes`, from
-  `permissions.maxInputBytes` in base64 plus the envelope, 64 MiB at most: video-cut ≈ 42 MB; see
-  [`skill-machine.md`](skill-machine.md) § 3).
+  1 MB (+ 16 KB of wrapping) by default (`MAX_SEALED_BYTES`: the fleet host); the gateway takes a
+  coding agent's history, 12 MB of AI body plus 64 KiB (`AI_SEALED_MAX_BYTES` of `@am/sdk`, below
+  "Request size"); a skill machine whose manifest takes large files declares more
+  (`MachineConfig.maxSealedBytes`, from `permissions.maxInputBytes` in base64 plus the envelope,
+  64 MiB at most: video-cut ≈ 42 MB; see [`skill-machine.md`](skill-machine.md) § 3).
 - Inner request (the plaintext, UTF-8 JSON); header names lowercase:
 
 ```json
@@ -147,7 +148,10 @@ skill's split); the hook never changes the answer.
   - `503`: the machine refuses to serve: not admitted yet, the gateway's model provider not
     verified now (I2), payments unavailable, or busy (`MachineConfig.maxConcurrentSealed`: more
     sealed requests held at once than it allows, refused before the body is read, `Retry-After: 5`;
-    a skill machine with a limit above 1 MB allows its worker's queue plus 3; a 1 MB one, no bound).
+    a skill machine with a limit above 1 MB allows its worker's queue plus 3; a 1 MB one, no bound;
+    the gateway has no bound on calls of 1 MB or less and holds 12 larger ones at once, in its own
+    pool, see "Request size"). A client tells "busy" from I2 by the `Retry-After` header and the
+    body (`"this machine is busy: try again shortly"`).
 - No streaming through the seal in v1: the bridge asks for a complete answer and re-emits SSE.
 
 ### Receipts (I9)
@@ -266,6 +270,72 @@ before the payment (I2: `503`, nothing charged). Answer, once the payment settle
 - RedPill's receipt (`x-receipt-id`) is verified before answering (`RECEIPT_AUDIT=sync`); a
   receipt missing or not verified gives `502`, nothing charged, and the provider is verified again
   before the next call.
-- 20 paid calls in flight per payer (`429` beyond), 120 s per call (`504`).
+- 20 paid calls in flight per payer (`429` beyond), of which 4 at most over 1 MB (`429` with
+  `Retry-After: 5`, not charged); 12 calls over 1 MB held by the gateway at once, all payers
+  together (outer `503` with `Retry-After: 5` beyond, before the body is read); 120 s per call (`504`).
+- The body is 12 MB at most (below, "Request size"), **at the same price per call** whatever its size.
 - The model's cost (RedPill's token prices) is counted and declared once a day on the ledger as
   an `offchain-cost` line, as the VM's daily cost is.
+
+### Request size (long coding sessions, since 4/12)
+
+A coding agent (Claude Code, OpenCode) resends its whole history on every turn: on a large
+repository, a long session passes 1 MB within a few dozen turns. The AI routes therefore take
+**12 MB of JSON body** (`AI_REQUEST_MAX_BYTES` of `@am/sdk`, 12 000 000 bytes), on both sides:
+
+- **the bridge** reads `POST /v1/chat/completions`, `/v1/messages` and `/v1/messages/count_tokens`
+  as a stream under 12 MB (every other route of the bridge: 1 MB) and answers `413` above it, before
+  it reads the chain, opens the wallet, buys a credit or seals anything; it checks the body it will
+  seal (12 MB) and the Anthropic headers it forwards (4 KB each) the same way;
+- **the gateway machine** reads the sealed body as a stream under `AI_SEALED_MAX_BYTES` = 12 MB +
+  64 KiB (the inner wrapping: method, path, the credit token of 8 KiB at most, its proof, two
+  headers of 4 KiB at most, and the HPKE envelope), through the kit's per-machine setting
+  (`GATEWAY_MACHINE_LIMITS` in `enclave/gateway/src/gateway.ts`, set by `main.ts`); above it, outer
+  `413` before the envelope is opened, so before any credit or x402 payment is looked at.
+
+**Why 12 MB** (COMPUTED on 4/12 unless marked):
+
+| Part | Size |
+|---|---|
+| JSON escaping of source code (this repository's 687 `.ts`, `.tsx`, `.md`, `.sol` files, 5.29 MB) | + 3.1 % |
+| the line numbers the agent's file reads add (`     12→`, 6 digits and an arrow per line, 53.9 bytes per line on average) | + 16.8 % more (1.20 × the raw text in all) |
+| one full context window of 1 M tokens (GLM-5.3, VERIFIED in spec S2), at 3.5 to 4 bytes per token for code (ESTIMATED, usual tokenizers) | ≈ 4.2 to 4.8 MB on the wire |
+| a few screenshots kept in the history (base64, ≈ 1.3 to 2.7 MB each once the agent resizes them, ESTIMATED) | ≈ 4 to 7 MB |
+| total, rounded up | **12 MB** |
+
+It stays under the request limit Anthropic documents for its Messages API (32 MB), and
+the gateway's memory holds it: a 12 MB call keeps about 60 MB of the gateway while it waits for the
+model (a test with 8 such calls held at once, client, gateway and fake provider in one process: + 1 056
+MB of RSS, 378 MB of buffers, 279 MB of heap; about half of it is the client's and the fake
+provider's copies).
+
+**Large calls wait in their own pool** (`GATEWAY_LARGE_CALLS` in `enclave/gateway/src/gateway.ts`,
+the front door `main.ts` serves before the kit's app). A sealed body declared over 1 MB + 16 KiB
+(`MAX_SEALED_BYTES`, the limit every call had before 4/12), or sent without a declared size
+(chunked), takes one of **12** slots for its whole call (read, opened, served); the 13th gets an
+outer `503` with `Retry-After: 5` before its body is read. 12 such calls stay near 720 MB of a
+tdx.small's 2 GB. A body declared at 1 MB or less never waits there: as before 4/12, those calls
+are bounded per payer only. A body declared past 12 MB gets its `413` at once, pool full or not.
+One payer has **4** large calls served at once at most (an inner `429`, not charged, beyond), so a
+single payer holds a third of the pool at most while the model answers.
+The body's least pace stays the kit's default (10 s of grace, then 256 KiB/s): a 12 MB body may
+take 56 s to arrive. **What is left:** anyone may hold the 12 large slots without paying, by
+sending large bodies at that least pace (about 1 to 3 MiB/s in all, COMPUTED) and garbage at the end (`400` at
+the open): long coding sessions then wait (`503`, retry), the usual calls do not.
+
+**The price stays per call.** A credit pack is 10 calls (0.15 USDC with DeepSeek V4.1 Flash, 0.50
+with GLM-5.3), and one x402 call costs 0.015 or 0.05 USDC, whatever the request's size. What the
+gateway pays RedPill grows with the tokens (0.30 $ per million input tokens with Flash, 1.40 $ with
+GLM-5.3), so a call at a full 1 M-token context costs the gateway about 0.30 $ (Flash) or 1.40 $
+(GLM-5.3) for 0.015 or 0.05 USDC earned (COMPUTED): the per-call price assumes the usual sizes of
+spec S2 § 2 (0.006 to 0.039 $ a request). Its daily `offchain-cost` line shows the real cost. **Open
+(the team's decision):** nothing ties the input size to the price, so a buyer can make the gateway
+spend about 20 to 28 times what it paid at RedPill, and once the budget is spent every caller gets
+`503`; the choices are a price by size (one credit per started N MB), an input cap per credit, or
+an alert when one payer's daily cost passes what it paid.
+
+**`POST /v1/messages/count_tokens`** (the coding assistant sizes its context with it) is never sent
+to any machine: the bridge answers it with a local **estimate**, `{ "input_tokens": n }`, on the
+high side on purpose (the UTF-8 bytes of the JSON of `system`, `messages`, `tools`, `tool_choice`,
+`thinking`, divided by 3; 1 600 tokens per image; a base64 file counts its decoded bytes divided by
+3). Nothing is verified, paid, sealed or counted as sent.

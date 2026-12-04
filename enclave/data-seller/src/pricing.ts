@@ -10,11 +10,13 @@
  *
  * It is armed by the first sale: a machine is born with no USDC, which says nothing about its
  * business yet. The price is the machine's alone: a caller can never lower it (the 402 names it,
- * and a payment for another amount does not match). Every change is logged and listed in
- * `GET /v1/snapshot/status`; the amounts actually paid are on `ledger-<agent>` (one revenue line per
- * sale, at the price of that sale).
+ * and a payment for another amount does not match). Every change is logged, listed in
+ * `GET /v1/snapshot/status`, and given to the `onChange` listeners: the seller writes it on
+ * `ledger-<agent>` as a `service-change` line (`priceChangeLine`: the new price, the old one, the
+ * reason; no money moves). The amounts actually paid are the revenue lines (one per sale, at the
+ * price of that sale).
  */
-import { formatUsdc } from "@am/sdk";
+import { formatUsdc, serviceChangeLine, type LedgerLine, type ServiceChangeEvent } from "@am/sdk";
 import type { Logger } from "@am/enclave-kit";
 
 export type PricePolicy = {
@@ -33,6 +35,30 @@ export type PricePolicy = {
 export const DEFAULT_PRICE_POLICY: PricePolicy = { base: 20_000n, step: 5_000n, cap: 50_000n, floor: 15_000n, stopBelow: null };
 
 export type PriceEvent = { at: string; event: "raised" | "lowered" | "stopped" | "resumed"; price: string; balance: string };
+
+/** A change, for the listeners: prices and balance in base units, `at` in unix milliseconds. */
+export type PriceChange = { event: PriceEvent["event"]; price: bigint; previousPrice: bigint; balance: bigint; at: number };
+
+const LINE_EVENT: Record<PriceChange["event"], ServiceChangeEvent> = { raised: "price-raised", lowered: "price-lowered", stopped: "stopped", resumed: "resumed" };
+/** The reason codes of the data seller's `service-change` lines (docs/contracts/hcs-messages.md). */
+export const PRICE_CHANGE_REASONS: Record<PriceChange["event"], string> = {
+  raised: "balance-under-floor",
+  stopped: "balance-under-stop",
+  lowered: "balance-at-floor",
+  resumed: "balance-at-floor",
+};
+
+/** The `service-change` ledger line of a change of the paid route `service` (no money moves). */
+export function priceChangeLine(change: PriceChange, service: string): LedgerLine {
+  return serviceChangeLine({
+    event: LINE_EVENT[change.event],
+    service,
+    amount: change.price,
+    previousAmount: change.previousPrice,
+    reason: PRICE_CHANGE_REASONS[change.event],
+    at: Math.floor(change.at / 1000),
+  });
+}
 
 export class PolicyError extends Error {
   override name = "PolicyError";
@@ -55,6 +81,7 @@ export class AdaptivePrice {
   #balanceAt: number | null = null;
   #armed = false;
   #timer: ReturnType<typeof setInterval> | null = null;
+  readonly #listeners: Array<(change: PriceChange) => void> = [];
   readonly events: PriceEvent[] = [];
 
   constructor(options: { policy?: PricePolicy; balanceOf: () => Promise<bigint>; log: Logger; now?: () => number }) {
@@ -94,10 +121,23 @@ export class AdaptivePrice {
     return this.#armed;
   }
 
-  #record(event: PriceEvent["event"], balance: bigint): void {
-    this.events.push({ at: new Date(this.#now()).toISOString(), event, price: formatUsdc(this.#price, { minFractionDigits: 2 }), balance: formatUsdc(balance, { minFractionDigits: 2 }) });
+  /** Calls `listener` on every change (the seller writes it on its ledger). A listener that throws changes nothing. */
+  onChange(listener: (change: PriceChange) => void): void {
+    this.#listeners.push(listener);
+  }
+
+  #record(event: PriceEvent["event"], balance: bigint, previousPrice: bigint): void {
+    const at = this.#now();
+    this.events.push({ at: new Date(at).toISOString(), event, price: formatUsdc(this.#price, { minFractionDigits: 2 }), balance: formatUsdc(balance, { minFractionDigits: 2 }) });
     if (this.events.length > 50) this.events.shift();
     this.#log.info(`price.${event}`, { price: formatUsdc(this.#price), balance: formatUsdc(balance) });
+    for (const listener of this.#listeners) {
+      try {
+        listener({ event, price: this.#price, previousPrice, balance, at });
+      } catch {
+        this.#log.error("price.listener.failed", { event });
+      }
+    }
   }
 
   /** Reads the balance and applies the policy once. A failed read changes nothing. */
@@ -114,24 +154,25 @@ export class AdaptivePrice {
     this.#balanceAt = this.#now();
     if (!this.#armed) return;
     const p = this.policy;
+    const previous = this.#price;
     if (balance < p.floor) {
       if (this.#price < p.cap) {
         this.#price = this.#price + p.step > p.cap ? p.cap : this.#price + p.step;
-        this.#record("raised", balance);
+        this.#record("raised", balance, previous);
       } else if (p.stopBelow !== null && balance < p.stopBelow && this.#stopped === null) {
         this.#stopped = `stopped selling: its USDC balance (${formatUsdc(balance)} USDC) is under ${formatUsdc(p.stopBelow)} USDC at its highest price (${formatUsdc(p.cap)} USDC); it sells again once its balance is back at ${formatUsdc(p.floor)} USDC`;
-        this.#record("stopped", balance);
+        this.#record("stopped", balance, previous);
       }
       return;
     }
     if (this.#stopped !== null) {
       this.#stopped = null;
-      this.#record("resumed", balance);
+      this.#record("resumed", balance, previous);
       return;
     }
     if (this.#price > p.base) {
       this.#price = this.#price - p.step < p.base ? p.base : this.#price - p.step;
-      this.#record("lowered", balance);
+      this.#record("lowered", balance, previous);
     }
   }
 

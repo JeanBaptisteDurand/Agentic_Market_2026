@@ -227,7 +227,7 @@ describe("/v1/messages (Anthropic format)", () => {
     expect(call.headers["anthropic-version"]).toBe("2023-06-01");
   });
 
-  it("caps requests in flight at 20 per payer, and bodies at 1 MB", async () => {
+  it("caps requests in flight at 20 per payer", async () => {
     const g = await bootedGateway();
     const pack = await buyPack(g);
     const second = await buyPack(g);
@@ -241,9 +241,8 @@ describe("/v1/messages (Anthropic format)", () => {
     g.provider.release();
     const done = await Promise.all(inFlight);
     expect(done.every((r) => r.inner?.status === 200)).toBe(true);
-    const huge = await g.sealed("/v1/chat/completions", chat("x".repeat(1_100_000)), { headers: { "x-credit-token": third.token } });
-    expect(huge.outer.status).toBe(413);
   });
+
 
   it("stops reading a chunked POST /v1/credits without content-length at 4 KB", async () => {
     const g = await bootedGateway();
@@ -296,4 +295,119 @@ describe("in the clear", () => {
     // 20 000 input tokens at 0.30 $/M and 1 000 output tokens at 1.20 $/M = 0.0072 $
     expect(g.costs.pending("redpill")).toBe(7_200n);
   });
+});
+
+describe("long coding sessions: AI bodies up to 12 MB", () => {
+  /** A coding agent's history: many turns of code, `megabytes` of JSON in all. */
+  const history = (megabytes: number) => {
+    const turn = `${"export const value = computeSomething(input, options); // line of code\n".repeat(1000)}`;
+    const messages: Array<{ role: string; content: string }> = [];
+    let size = 0;
+    while (size < megabytes * 1_000_000) {
+      messages.push({ role: messages.length % 2 === 0 ? "user" : "assistant", content: turn });
+      size += turn.length + 40;
+    }
+    return { model: FLASH, max_tokens: 1024, messages };
+  };
+
+  it("the machine is built with GATEWAY_MACHINE_LIMITS: 12 MB of body plus 64 KiB, no global bound in the kit; large calls 12 at once, 4 per payer", async () => {
+    const { AI_SEALED_MAX_BYTES } = await import("@am/sdk");
+    const { GATEWAY_LARGE_CALLS, GATEWAY_MACHINE_LIMITS } = await import("../src/gateway.ts");
+    expect(GATEWAY_MACHINE_LIMITS).toEqual({ maxSealedBytes: AI_SEALED_MAX_BYTES });
+    expect(GATEWAY_LARGE_CALLS).toEqual({ maxConcurrent: 12, maxPerPayer: 4 });
+    expect(GATEWAY_LARGE_CALLS.maxPerPayer).toBeLessThan(GATEWAY_LARGE_CALLS.maxConcurrent);
+    const g = await bootedGateway();
+    expect(g.machine.maxSealedBytes).toBe(12_000_000 + 65_536);
+  });
+
+  it("senders who trickle large bodies fill the large pool only: the next large one gets 503 before its body is read; calls of 1 MB or less and a 13 MB 413 still go through", async () => {
+    const g = await bootedGateway();
+    const pack = await buyPack(g);
+    // 12 chunked uploads (no declared size) that never send their body: the reviewer's attack, unpaid
+    const streams: Array<ReadableStreamDefaultController<Uint8Array>> = [];
+    const trickling = Array.from({ length: 12 }, () => {
+      const body = new ReadableStream<Uint8Array>({ start: (controller) => void streams.push(controller) });
+      return g.front.fetch(new Request("http://gateway.test/sealed/v1", { method: "POST", body, duplex: "half", headers: { "content-type": "application/octet-stream" } } as RequestInit));
+    });
+    while (g.front.largeHeld() < 12) await new Promise((r) => setTimeout(r, 5));
+    // a 13th large one (declared over 1 MB): 503, Retry-After, its body never read
+    let pulled = 0;
+    const big = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 65_536;
+        controller.enqueue(new Uint8Array(65_536));
+      },
+    });
+    const refused = await g.front.fetch(new Request("http://gateway.test/sealed/v1", { method: "POST", body: big, duplex: "half", headers: { "content-length": "2000000" } } as RequestInit));
+    expect(refused.status).toBe(503);
+    expect(refused.headers.get("retry-after")).toBe("5");
+    expect(pulled).toBeLessThanOrEqual(65_536 * 2); // what the stream's own buffer pulled, nothing read by the machine
+    // a usual call (1 MB or less) is served at once, paid by its credit
+    const usual = await g.sealed("/v1/messages", { model: FLASH, max_tokens: 10, messages: [{ role: "user", content: "still served" }] }, { headers: { "x-credit-token": pack.token } });
+    expect(usual.inner?.status).toBe(200);
+    // a body declared past the limit is refused at once (413), pool full or not
+    const huge = await g.sealed("/v1/messages", history(13), { headers: { "x-credit-token": pack.token } });
+    expect(huge.outer.status).toBe(413);
+    // the trickling senders end with garbage: 400 at the open, nothing paid, the pool is free again
+    for (const controller of streams) {
+      controller.enqueue(new Uint8Array(1_500_000).fill(7));
+      controller.close();
+    }
+    expect((await Promise.all(trickling)).map((r) => r.status)).toEqual(Array(12).fill(400));
+    expect(g.front.largeHeld()).toBe(0);
+    expect(g.credits.remaining(decodeCreditToken(pack.token)!.id)).toBe(9);
+    expect(g.provider.calls).toHaveLength(1);
+  }, 60_000);
+
+  it("one payer serves at most 4 large calls at once (inner 429, not charged); its usual calls and another payer's large ones still go through", async () => {
+    const g = await bootedGateway();
+    // a second payer in the kit's mock directory (it knows 0.0.8001 only)
+    const known = { evmAddressOf: g.payers.evmAddressOf, accountIdOf: g.payers.accountIdOf };
+    const second = { id: "0.0.8002", evm: "0xab8483f64d9c6d1ecf9b849ae677dd3315835cb2" };
+    Object.assign(g.payers, {
+      evmAddressOf: async (id: string) => (id === second.id ? second.evm : known.evmAddressOf(id)),
+      accountIdOf: async (evm: string) => (evm.toLowerCase() === second.evm ? second.id : known.accountIdOf(evm)),
+    });
+    const mine = await buyPack(g);
+    const other = await buyPack(g, FLASH, second.id);
+    g.provider.hold = true;
+    const held = Array.from({ length: 4 }, () => g.sealed("/v1/messages", history(1.2), { headers: { "x-credit-token": mine.token } }));
+    while (g.provider.calls.length < 4) await new Promise((r) => setTimeout(r, 5));
+    const fifth = await g.sealed("/v1/messages", history(1.2), { headers: { "x-credit-token": mine.token } });
+    expect(fifth.outer.status).toBe(200);
+    expect(fifth.inner).toMatchObject({ status: 429, receipt: null });
+    expect(g.credits.remaining(decodeCreditToken(mine.token)!.id)).toBe(6); // 4 held, the 429 given back
+    const usual = g.sealed("/v1/messages", { model: FLASH, max_tokens: 10, messages: [{ role: "user", content: "small" }] }, { headers: { "x-credit-token": mine.token } });
+    const theirs = g.sealed("/v1/messages", history(1.2), { headers: { "x-credit-token": other.token } });
+    while (g.provider.calls.length < 6) await new Promise((r) => setTimeout(r, 5));
+    g.provider.release();
+    expect((await Promise.all([...held, usual, theirs])).every((r) => r.inner?.status === 200)).toBe(true);
+    expect(g.front.largeHeld()).toBe(0);
+  }, 60_000);
+
+  it("an 8 MB /v1/messages request is served on a credit; a 13 MB one gets 413 before anything is paid or forwarded", async () => {
+    const g = await bootedGateway();
+    const pack = await buyPack(g);
+    const verifiedBefore = g.facilitator.verified.length;
+    const eight = await g.sealed("/v1/messages", history(8), { headers: { "x-credit-token": pack.token } });
+    expect(eight.plaintext.length).toBeGreaterThan(8_000_000);
+    expect(eight.outer.status).toBe(200);
+    expect(eight.inner).toMatchObject({ status: 200 });
+    expect(eight.inner?.receipt).not.toBeNull();
+    expect(g.provider.calls).toHaveLength(1);
+    expect((g.provider.calls[0]!.body.messages as unknown[]).length).toBe(history(8).messages.length);
+    expect(g.credits.remaining(decodeCreditToken(pack.token)!.id)).toBe(9);
+
+    const thirteen = await g.sealed("/v1/messages", history(13), { headers: { "x-credit-token": pack.token } });
+    expect(thirteen.outer.status).toBe(413);
+    expect(await thirteen.outer.json()).toEqual({ error: `request too large (${12_000_000 + 65_536} bytes at most)` });
+    // nothing paid: no credit used, no x402 verified, nothing forwarded
+    expect(g.credits.remaining(decodeCreditToken(pack.token)!.id)).toBe(9);
+    expect(g.facilitator.verified.length).toBe(verifiedBefore);
+    expect(g.provider.calls).toHaveLength(1);
+    // and without a credit: 413, not 402
+    const unpaid = await g.sealed("/v1/messages", history(13));
+    expect(unpaid.outer.status).toBe(413);
+    expect(unpaid.outer.headers.get("payment-required")).toBeNull();
+  }, 60_000);
 });

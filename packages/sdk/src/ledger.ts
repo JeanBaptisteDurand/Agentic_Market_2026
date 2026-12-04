@@ -4,7 +4,7 @@
  * `encodeHcsMessage` (src/hcs.ts).
  */
 import { isDashTransactionId } from "./ids.ts";
-import { LedgerLineSchema, type LedgerLine } from "./contracts/ledgerLine.ts";
+import { LedgerLineSchema, type LedgerLine, type ServiceChangeEvent } from "./contracts/ledgerLine.ts";
 import { SignedReceiptSchema, type SignedReceipt } from "./contracts/receipt.ts";
 import { receiptHash } from "./receipts.ts";
 
@@ -75,5 +75,26 @@ export function hbarFeeLine(input: { tinybars: bigint; at: number; txId?: string
     receiptHash: null,
     at: input.at,
     period: input.period,
+  });
+}
+
+/**
+ * A paid service changed (a new price, a stop, a resume): no money moves. `amount` is the price
+ * after the change (for a stop or a resume, the price it keeps), `previousAmount` the price before,
+ * both in Circle USDC base units; `reason` a short code (`balance-under-floor`).
+ */
+export function serviceChangeLine(input: { event: ServiceChangeEvent; service: string; amount: bigint; previousAmount: bigint; reason: string; at: number }): LedgerLine {
+  return LedgerLineSchema.parse({
+    kind: "service-change",
+    amount: input.amount.toString(),
+    asset: "USDC",
+    counterparty: null,
+    txId: null,
+    receiptHash: null,
+    at: input.at,
+    event: input.event,
+    service: input.service,
+    previousAmount: input.previousAmount.toString(),
+    reason: input.reason,
   });
 }

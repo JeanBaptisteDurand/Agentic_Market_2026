@@ -136,13 +136,14 @@ One message per verification report (spec S5 § 8): `skill`, `version`, `status`
 
 ## `ledger-<agent>`
 
-One line per revenue and per cost of a sealed agent (ARCHITECTURE § 5.5). Each receipt is one
-line, by its hash (I9); there is no `receipts` topic. Only the agent key can write here, so a
-line carries no second signature.
+One line per revenue and per cost of a sealed agent (ARCHITECTURE § 5.5), and one per change of
+one of its paid services (a new price, a stop, a resume: `service-change`, no money moves). Each
+receipt is one line, by its hash (I9); there is no `receipts` topic. Only the agent key can write
+here, so a line carries no second signature.
 
 | Field | Meaning |
 |---|---|
-| `kind` | `revenue`, `usdc-cost`, `hbar-fee`, `offchain-cost` |
+| `kind` | `revenue`, `usdc-cost`, `hbar-fee`, `offchain-cost` (the money kinds, `LEDGER_MONEY_KINDS`), `service-change` (no money) |
 | `amount` | base units of `asset` |
 | `asset` | `USDC` (Circle `0.0.429274`, 6 decimals), `HBAR` (tinybars), `USD` (declared off-chain cost, micro-dollars) |
 | `counterparty` | the payer of a revenue, the payee of a USDC cost (`0.0.x`); null for fees and off-chain costs |
@@ -151,10 +152,11 @@ line carries no second signature.
 | `receiptHash` | the receipt's EIP-712 hash (receipts.md), or null |
 | `at` | unix seconds (the receipt's timestamp for a receipt line) |
 | `period` | optional `{ from, to }` (unix seconds) for aggregates and daily off-chain costs |
+| `event`, `service`, `previousAmount`, `reason` | `service-change` only (below) |
 
 The schema checks coherence: a revenue or a USDC cost is in USDC, names its transaction and its
 counterparty; an `hbar-fee` is in HBAR; an `offchain-cost` is in USD, with `txId: "offchain"` and
-a vendor. Helpers: `ledgerLineFromReceipt`, `offchainCostLine`, `hbarFeeLine`.
+a vendor. Helpers: `ledgerLineFromReceipt`, `offchainCostLine`, `hbarFeeLine`, `serviceChangeLine`.
 
 <!-- schema: LedgerLineMessageSchema -->
 ```json
@@ -188,6 +190,70 @@ a vendor. Helpers: `ledgerLineFromReceipt`, `offchainCostLine`, `hbarFeeLine`.
     "receiptHash": null,
     "at": 1796947199,
     "period": { "from": 1796860800, "to": 1796947199 }
+  }
+}
+```
+
+### `service-change` (added 4/12, backward compatible)
+
+A paid service of the machine changed: its price went up or down, it stopped selling, or it sells
+again (the data seller's adaptive price, [`data-seller.md`](data-seller.md)). **No money moves**:
+
+- `amount` is the price of one call **after** the change, in Circle USDC base units (`asset:
+  "USDC"`); for `stopped` and `resumed` the price it keeps (`amount` = `previousAmount`);
+- `previousAmount` is the price before; `price-raised` needs `amount > previousAmount`,
+  `price-lowered` `amount < previousAmount`;
+- `event`: `price-raised`, `price-lowered`, `stopped`, `resumed`;
+- `service`: the paid route, as a path (`/v1/snapshot`);
+- `reason`: a short code, never prose: `balance-under-floor` (its USDC balance is under one AI
+  summary: price raised), `balance-under-stop` (at its highest price, its balance is under its stop
+  level: stopped), `balance-at-floor` (back at the floor: price lowered, or resumed), `operator`
+  (set by its operator);
+- `txId`, `counterparty` and `receiptHash` are null; no `vendor`, no `period`.
+
+A reader that sums revenue or costs reads the money kinds only (`LEDGER_MONEY_KINDS`): a
+`service-change` amount is a price, never a sum. Old lines parse as before (the four new fields
+are optional, and refused on the money kinds); a reader built before this kind counts such a line
+as invalid until it updates its sdk.
+
+<!-- schema: LedgerLineMessageSchema -->
+```json
+{
+  "v": 1,
+  "type": "ledger-line",
+  "line": {
+    "kind": "service-change",
+    "amount": "25000",
+    "asset": "USDC",
+    "counterparty": null,
+    "txId": null,
+    "receiptHash": null,
+    "at": 1796900300,
+    "event": "price-raised",
+    "service": "/v1/snapshot",
+    "previousAmount": "20000",
+    "reason": "balance-under-floor"
+  }
+}
+```
+
+<!-- schema: LedgerLineMessageSchema -->
+```json
+{
+  "v": 1,
+  "type": "ledger-line",
+  "line": {
+    "kind": "service-change",
+    "amount": "50000",
+    "asset": "USDC",
+    "counterparty": null,
+    "txId": null,
+    "receiptHash": null,
+    "at": 1796903900,
+    "event": "stopped",
+    "service": "/v1/snapshot",
+    "previousAmount": "50000",
+    "reason": "balance-under-stop"
   }
 }
 ```

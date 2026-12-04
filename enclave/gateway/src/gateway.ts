@@ -11,9 +11,16 @@
  * request goes to RedPill on the pinned channel; RedPill's receipt is verified; the machine signs
  * its receipt (with `gpuCheckHash` = the hash of its model attestation) and writes one ledger line
  * (hash only). The model's cost is counted and declared off chain each day.
+ *
+ * Size: the sealed AI routes take a coding agent's whole history (`GATEWAY_MACHINE_LIMITS`: 12 MB
+ * of body, read as a stream, outer 413 above it before anything is paid). A body over 1 MB is a
+ * "large call": it waits in its own small pool (`GATEWAY_LARGE_CALLS`, the gateway's front door),
+ * so slow large uploads never lock out the calls of 1 MB or less. The price stays **per call**,
+ * whatever the size (docs/contracts/enclave-api.md, "Request size").
  */
-import { formatUsdc, HEDERA_TESTNET_EXTERNAL } from "@am/sdk";
-import { readBodyLimited, signDocument, type CostMeter, type InnerRequest, type InnerResult, type Logger, type Machine, type Price, type SealedRoute } from "@am/enclave-kit";
+import { Hono } from "hono";
+import { AI_SEALED_MAX_BYTES, formatUsdc, HEDERA_TESTNET_EXTERNAL } from "@am/sdk";
+import { MAX_INNER_BODY_BYTES, MAX_SEALED_BYTES, readBodyLimited, SEALED_PATH, signDocument, type CostMeter, type InnerRequest, type InnerResult, type Logger, type Machine, type Price, type SealedRoute } from "@am/enclave-kit";
 import { CREDIT_PROOF_HEADER, CREDIT_TOKEN_HEADER, type CreditBook } from "./credits.ts";
 import { gpuCheckHash, modelAttestationFields, signedModelAttestation } from "./modelAttestation.ts";
 import { DEFAULT_MODEL_ID, findModel, GATEWAY_MODELS, upstreamCostMicroUsd, type GatewayModel } from "./models.ts";
@@ -22,6 +29,66 @@ import { callUpstream, type UpstreamKind } from "./upstream.ts";
 
 /** `POST /v1/credits` carries `{ "model": "…" }`: 4 KB is plenty. */
 export const CREDITS_MAX_BYTES = 4096;
+
+/**
+ * The gateway machine's settings of the kit (`MachineConfig`), set by `main.ts`:
+ * - `maxSealedBytes`: `AI_SEALED_MAX_BYTES` (12 MB of AI body + 64 KiB of wrapping), the only
+ *   sealed routes being the AI ones; the clear routes keep their own small limits (`/v1/credits` 4 KB);
+ * - no global `maxConcurrentSealed` in the kit: calls of 1 MB or less are bounded as before 4/12
+ *   (per payer only); the large ones by `GATEWAY_LARGE_CALLS` below;
+ * - the body's least pace stays the kit's default (10 s, then 256 KiB/s: a 12 MB body may take 56 s).
+ */
+export const GATEWAY_MACHINE_LIMITS = { maxSealedBytes: AI_SEALED_MAX_BYTES } as const;
+
+/**
+ * Large calls: a sealed body over `MAX_SEALED_BYTES` (1 MB plus 16 KiB, the limit every call had
+ * before 4/12), or of no declared size (chunked).
+ * - `maxConcurrent`: large calls held at once (read, opened, served) by the front door; the next
+ *   gets an outer 503 (`Retry-After: 5`) before its body is read. A 12 MB call holds about 60 MB of
+ *   the gateway while it waits for the model (COMPUTED, docs/contracts/enclave-api.md "Request
+ *   size"): 12 of them stay near 720 MB of the tdx.small's 2 GB. Senders who trickle large bodies
+ *   (at the least pace) can fill this pool, never the calls of 1 MB or less.
+ * - `maxPerPayer`: large calls one payer has served at once (inner 429 beyond, not charged), so one
+ *   payer holds a third of the pool at most while the model answers (up to 120 s).
+ */
+export const GATEWAY_LARGE_CALLS = { maxConcurrent: 12, maxPerPayer: 4 } as const;
+
+/** What the gateway serves: its machine's app behind the large calls' pool (`main.ts` serves `fetch`). */
+export type GatewayFrontDoor = {
+  fetch: (request: Request, env?: unknown) => Response | Promise<Response>;
+  /** Large sealed calls held now. */
+  largeHeld(): number;
+};
+
+/** A sealed body that is not declared at 1 MB or less (and not declared past the limit: the kit answers 413 at once). */
+function isLargeSealed(request: Request, maxSealedBytes: number): boolean {
+  const declared = request.headers.get("content-length");
+  if (declared === null || !/^[0-9]{1,16}$/.test(declared)) return true;
+  const size = Number(declared);
+  return size > MAX_SEALED_BYTES && size <= maxSealedBytes;
+}
+
+function createFrontDoor(machine: Machine, log: Logger, limits: { maxConcurrent: number }): GatewayFrontDoor {
+  let held = 0;
+  // Hono routes the front door as it routes the machine's app (same paths, same decoding).
+  const front = new Hono();
+  front.post(SEALED_PATH, async (c) => {
+    const request = c.req.raw;
+    if (!isLargeSealed(request, machine.maxSealedBytes)) return machine.app.fetch(request, c.env);
+    if (held >= limits.maxConcurrent) {
+      log.info("sealed.refused", { status: 503, reason: "busy (large calls)" });
+      return json(503, { error: "this machine is busy: try again shortly" }, { "retry-after": "5" });
+    }
+    held++;
+    try {
+      return await machine.app.fetch(request, c.env);
+    } finally {
+      held--;
+    }
+  });
+  front.all("*", (c) => machine.app.fetch(c.req.raw, c.env));
+  return { fetch: (request, env) => front.fetch(request, env as object | undefined), largeHeld: () => held };
+}
 
 export type GatewayOptions = {
   machine: Machine;
@@ -77,9 +144,15 @@ function aiDiscovery(kind: UpstreamKind, model: GatewayModel) {
   };
 }
 
-export function installGateway(options: GatewayOptions): void {
+/** Installs the gateway's routes on its machine; returns the front door to serve. */
+export function installGateway(options: GatewayOptions & { largeCalls?: { maxConcurrent: number; maxPerPayer: number } }): GatewayFrontDoor {
   const { machine, guard, credits, log } = options;
+  const largeCalls = options.largeCalls ?? GATEWAY_LARGE_CALLS;
   const audit = options.receiptAudit ?? "sync";
+  if (machine.maxSealedBytes < GATEWAY_MACHINE_LIMITS.maxSealedBytes) {
+    // A machine built without GATEWAY_MACHINE_LIMITS refuses long coding sessions (413 over its limit).
+    log.warn("gateway.sealed.limit.small", { maxSealedBytes: machine.maxSealedBytes, expected: GATEWAY_MACHINE_LIMITS.maxSealedBytes });
+  }
 
   machine.app.get("/v1/models", (c) => c.json(modelsList()));
 
@@ -130,8 +203,11 @@ export function installGateway(options: GatewayOptions): void {
     });
   });
 
-  machine.sealedRoute("/v1/chat/completions", aiRoute("openai", options, audit));
-  machine.sealedRoute("/v1/messages", aiRoute("anthropic", options, audit));
+  // Large calls being served, per payer (both AI routes).
+  const largeByPayer = new Map<string, number>();
+  machine.sealedRoute("/v1/chat/completions", aiRoute("openai", options, audit, largeByPayer, largeCalls.maxPerPayer));
+  machine.sealedRoute("/v1/messages", aiRoute("anthropic", options, audit, largeByPayer, largeCalls.maxPerPayer));
+  return createFrontDoor(machine, log, largeCalls);
 }
 
 function bodyOf(request: InnerRequest): Record<string, unknown> | null {
@@ -139,7 +215,7 @@ function bodyOf(request: InnerRequest): Record<string, unknown> | null {
   return typeof body === "object" && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
 }
 
-function aiRoute(kind: UpstreamKind, options: GatewayOptions, audit: "sync" | "async"): SealedRoute {
+function aiRoute(kind: UpstreamKind, options: GatewayOptions, audit: "sync" | "async", largeByPayer: Map<string, number>, maxLargePerPayer: number): SealedRoute {
   const { machine, guard, credits, costs, log, upstream } = options;
   return {
     price(request): Price | InnerResult {
@@ -169,38 +245,57 @@ function aiRoute(kind: UpstreamKind, options: GatewayOptions, audit: "sync" | "a
     },
     async handle(request, context) {
       const body = bodyOf(request)!;
-      const model = findModel(body["model"])!;
-      // I2: verified now, or nothing is forwarded.
-      const ensured = await guard.ensure();
-      if (!ensured.ok) return { status: 503, body: errorBody(kind, 503, ensured.reason) };
-      const session = ensured.session;
-      const fields = modelAttestationFields(session.check, model.id);
-      const result = await callUpstream({ session, baseURL: upstream.baseURL, apiKey: upstream.apiKey, kind, body, model, forwardHeaders: request.headers, signal: context.signal });
-      if (!result.ok) {
-        log.info("upstream.refused", { status: result.status });
-        return { status: result.status, body: errorBody(kind, result.status, result.message) };
+      // A large call (JSON body over 1 MB): at most `maxLargePerPayer` of one payer served at once.
+      const payer = context.payer?.evmAddress ?? null;
+      if (payer === null || JSON.stringify(body).length <= MAX_INNER_BODY_BYTES) return serve(request, body, context.signal);
+      const current = largeByPayer.get(payer) ?? 0;
+      if (current >= maxLargePerPayer) {
+        log.info("sealed.refused", { status: 429, reason: "large calls per payer" });
+        return { status: 429, headers: { "retry-after": "5" }, body: errorBody(kind, 429, `at most ${maxLargePerPayer} requests over 1 MB at once per payer; nothing was charged`) };
       }
-      costs.add("redpill", upstreamCostMicroUsd(model, result.usage));
-      if (result.receiptId === null) {
-        guard.invalidate("the provider answered without a receipt");
-        return { status: 502, body: errorBody(kind, 502, "the model provider gave no receipt; nothing was charged") };
+      largeByPayer.set(payer, current + 1);
+      try {
+        return await serve(request, body, context.signal);
+      } finally {
+        const left = (largeByPayer.get(payer) ?? 1) - 1;
+        if (left <= 0) largeByPayer.delete(payer);
+        else largeByPayer.set(payer, left);
       }
-      if (audit === "sync") {
-        const checked = await session.verifyReceipt(result.receiptId).catch(() => ({ ok: false, detail: "the provider's receipt could not be fetched" }));
-        if (!checked.ok) {
-          guard.invalidate("a provider receipt did not verify");
-          return { status: 502, body: errorBody(kind, 502, "the model provider's receipt did not verify; nothing was charged") };
-        }
-      } else {
-        const receiptId = result.receiptId;
-        void session
-          .verifyReceipt(receiptId)
-          .then((checked) => {
-            if (!checked.ok) guard.invalidate("a provider receipt did not verify");
-          })
-          .catch(() => guard.invalidate("the provider's receipt could not be fetched"));
-      }
-      return { status: 200, body: result.body, gpuCheckHash: gpuCheckHash(fields) };
     },
   };
+
+  async function serve(request: InnerRequest, body: Record<string, unknown>, signal: AbortSignal): Promise<InnerResult> {
+    const model = findModel(body["model"])!;
+    // I2: verified now, or nothing is forwarded.
+    const ensured = await guard.ensure();
+    if (!ensured.ok) return { status: 503, body: errorBody(kind, 503, ensured.reason) };
+    const session = ensured.session;
+    const fields = modelAttestationFields(session.check, model.id);
+    const result = await callUpstream({ session, baseURL: upstream.baseURL, apiKey: upstream.apiKey, kind, body, model, forwardHeaders: request.headers, signal });
+    if (!result.ok) {
+      log.info("upstream.refused", { status: result.status });
+      return { status: result.status, body: errorBody(kind, result.status, result.message) };
+    }
+    costs.add("redpill", upstreamCostMicroUsd(model, result.usage));
+    if (result.receiptId === null) {
+      guard.invalidate("the provider answered without a receipt");
+      return { status: 502, body: errorBody(kind, 502, "the model provider gave no receipt; nothing was charged") };
+    }
+    if (audit === "sync") {
+      const checked = await session.verifyReceipt(result.receiptId).catch(() => ({ ok: false, detail: "the provider's receipt could not be fetched" }));
+      if (!checked.ok) {
+        guard.invalidate("a provider receipt did not verify");
+        return { status: 502, body: errorBody(kind, 502, "the model provider's receipt did not verify; nothing was charged") };
+      }
+    } else {
+      const receiptId = result.receiptId;
+      void session
+        .verifyReceipt(receiptId)
+        .then((checked) => {
+          if (!checked.ok) guard.invalidate("a provider receipt did not verify");
+        })
+        .catch(() => guard.invalidate("the provider's receipt could not be fetched"));
+    }
+    return { status: 200, body: result.body, gpuCheckHash: gpuCheckHash(fields) };
+  }
 }

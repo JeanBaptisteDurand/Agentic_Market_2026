@@ -85,3 +85,22 @@ export function aiModelLabel(modelId: string): string {
 export function templateLabel(templateId: string): string {
   return AGENT_TEMPLATES.find((t) => t.id === templateId)?.name ?? templateId;
 }
+
+/**
+ * The largest AI request (`/v1/chat/completions`, `/v1/messages`, `/v1/messages/count_tokens`)
+ * the local bridge accepts from its client, and the largest JSON `body` it puts in the sealed
+ * inner request to the gateway: 12 MB (decimal). A coding agent resends its whole history every
+ * turn, so a long session on a large repository grows past 1 MB; 12 MB holds a full 1M-token
+ * context window of code (≈ 4.2 to 4.8 MB on the wire) plus a few screenshots kept in the
+ * history, and stays under Anthropic's own 32 MB request limit (the figures and how they were
+ * measured: docs/contracts/enclave-api.md, "Request size"). Every other route of the bridge
+ * stays at 1 MB.
+ */
+export const AI_REQUEST_MAX_BYTES = 12_000_000;
+
+/**
+ * The gateway's sealed body limit (`MachineConfig.maxSealedBytes`): an AI request's body plus
+ * 64 KiB for the inner request's wrapping (method, path, the credit token of 8 KiB at most, its
+ * proof, the Anthropic version and beta headers of 4 KiB at most each) and the HPKE envelope.
+ */
+export const AI_SEALED_MAX_BYTES = AI_REQUEST_MAX_BYTES + 64 * 1024;

@@ -3,7 +3,9 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BridgeStatusSchema, signedReceiptFromJson } from "@am/sdk";
 import { describe, expect, it } from "vitest";
+import { AI_REQUEST_MAX_BYTES } from "@am/sdk";
 import { MAX_REQUEST_BYTES } from "../src/bridge/app.ts";
+import { IMAGE_TOKENS, estimateInputTokens } from "../src/bridge/countTokens.ts";
 import { createBridgeRuntime, startBridge } from "../src/bridge/up.ts";
 import { configPath, envName, resolveConfig } from "../src/config.ts";
 import { createX402Payer } from "../src/payments.ts";
@@ -297,11 +299,13 @@ describe("local guards", () => {
     expect(t.machine.log.requests).toEqual([]);
   });
 
-  it("refuses a request above 1 MB before contacting the gateway", async () => {
+  it("keeps 1 MB on every route but the AI ones, before contacting the gateway", async () => {
     const t = await setup();
-    const big = chatBody({ messages: [{ role: "user", content: "x".repeat(MAX_REQUEST_BYTES) }] });
-    const response = await t.post("/v1/chat/completions", big);
-    expect(response.status).toBe(413);
+    const big = JSON.stringify({ padding: "x".repeat(MAX_REQUEST_BYTES) });
+    for (const path of ["/v1/models", "/local/status", "/v1/messages/batches", "/v1/other"]) {
+      const response = await t.runtime.app.request(path, { method: "POST", headers: { host: t.host, "content-type": "application/json" }, body: big });
+      expect(response.status, path).toBe(413);
+    }
     expect(t.machine.log.requests).toEqual([]);
   });
 
@@ -346,5 +350,148 @@ describe("the real server", () => {
     } finally {
       await running.close();
     }
+  });
+});
+
+/** A coding agent's history of about `megabytes` MB of JSON (many turns of code). */
+function longHistory(megabytes: number, extra: Record<string, unknown> = {}) {
+  const turn = "export const value = computeSomething(input, options); // a line of code\n".repeat(1000);
+  const messages: Array<{ role: string; content: string }> = [];
+  let size = 0;
+  while (size < megabytes * 1_000_000) {
+    messages.push({ role: messages.length % 2 === 0 ? "user" : "assistant", content: turn });
+    size += JSON.stringify(turn).length + 32;
+  }
+  return { model: "deepseek/deepseek-v4.1-flash-1017", max_tokens: 1024, messages, ...extra };
+}
+
+/** A body that arrives in chunks without content-length (chunked transfer). */
+function streamed(text: string): ReadableStream<Uint8Array> {
+  const bytes = new TextEncoder().encode(text);
+  let at = 0;
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (at >= bytes.length) return controller.close();
+      controller.enqueue(bytes.subarray(at, at + 256 * 1024));
+      at += 256 * 1024;
+    },
+  });
+}
+
+describe("long coding sessions: AI routes up to 12 MB", () => {
+  it("relays an 8 MB /v1/messages request through the seal", async () => {
+    const t = await setup();
+    const body = longHistory(8);
+    const text = JSON.stringify(body);
+    expect(text.length).toBeGreaterThan(8_000_000);
+    const response = await t.post("/v1/messages", body, { "anthropic-version": "2023-06-01" });
+    expect(response.status).toBe(200);
+    expect((await json(response)).type).toBe("message");
+    expect(t.machine.log.sealedCalls).toHaveLength(1);
+    expect((t.machine.log.sealedCalls[0]!.body as { messages: unknown[] }).messages).toHaveLength(body.messages.length);
+    expect(t.sign).toHaveBeenCalledTimes(1); // one pack, as for any call: the price is per call
+  }, 60_000);
+
+  it("refuses a 13 MB request with 413 before anything is verified, paid or sealed (declared or streamed)", async () => {
+    const t = await setup();
+    const text = JSON.stringify(longHistory(13));
+    expect(text.length).toBeGreaterThan(AI_REQUEST_MAX_BYTES);
+    const declared = await t.runtime.app.request("/v1/messages", { method: "POST", headers: { host: t.host, "content-type": "application/json", "content-length": String(Buffer.byteLength(text)) }, body: text });
+    expect(declared.status).toBe(413);
+    expect(await json(declared)).toMatchObject({ type: "error", error: { type: "request_too_large" } });
+    let pulled = 0;
+    const counting = streamed(text).pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          pulled += chunk.length;
+          controller.enqueue(chunk);
+        },
+      }),
+    );
+    const chunked = await t.runtime.app.request("/v1/chat/completions", { method: "POST", headers: { host: t.host, "content-type": "application/json" }, body: counting, duplex: "half" } as RequestInit);
+    expect(chunked.status).toBe(413);
+    expect(pulled).toBeLessThan(AI_REQUEST_MAX_BYTES + 2 * 256 * 1024); // read as a stream, stopped at the limit
+    expect(t.machine.log.requests).toEqual([]); // not even the attestation
+    expect(t.sign).not.toHaveBeenCalled();
+    const status = BridgeStatusSchema.parse(await (await t.runtime.app.request("/local/status", { headers: { host: t.host } })).json());
+    expect(status.spend.spentToday).toBe("0.00");
+    expect(status.leaks.requests).toBe(0);
+  }, 60_000);
+
+  it("refuses an Anthropic header over 4 KB without paying", async () => {
+    const t = await setup();
+    const response = await t.post("/v1/messages", { ...chatBody(), max_tokens: 10 }, { "anthropic-version": "2023-06-01", "anthropic-beta": "b".repeat(5000) });
+    expect(response.status).toBe(400);
+    expect(t.sign).not.toHaveBeenCalled();
+    expect(t.machine.log.sealedCalls).toEqual([]);
+  });
+
+  it("says the gateway is busy (503 with Retry-After) without blaming its provider, and keeps the pack", async () => {
+    const t = await setup();
+    let busy = true;
+    const fetchBusy = (async (input: string | URL | Request, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      if (busy && new URL(request.url).pathname === "/sealed/v1") return new Response(JSON.stringify({ error: "this machine is busy: try again shortly" }), { status: 503, headers: { "retry-after": "5" } });
+      return t.machine.fetchFn(request);
+    }) as typeof globalThis.fetch;
+    const runtime = createBridgeRuntime(t.config, {
+      fetch: fetchBusy,
+      reads: fakeChain(t.world),
+      accountOf: async () => GATEWAY_ACCOUNT,
+      getPayer: async () => ({
+        payer: createX402Payer({ signer: fakeSigner().signer, guard: createFileSpendGuard({ path: configPath(t.config.configDir, "spend"), caps: t.config.caps }), payToReads: fakeChain(t.world), fetch: fetchBusy }),
+        address: t.payerAddress,
+        accountId: PAYER_ACCOUNT,
+      }),
+    });
+    const ask = () => runtime.app.request("/v1/messages", { method: "POST", headers: { host: t.host, "content-type": "application/json" }, body: JSON.stringify({ ...chatBody(), max_tokens: 10 }) });
+    const refused = await ask();
+    expect(refused.status).toBe(503);
+    expect(JSON.stringify(await refused.json())).toMatch(/busy/);
+    busy = false;
+    expect((await ask()).status).toBe(200);
+    const credits = JSON.parse(await readFile(configPath(t.config.configDir, "credits"), "utf8"));
+    expect(credits.credits[0].remaining).toBe(9);
+  });
+});
+
+describe("POST /v1/messages/count_tokens: a local estimate, never sent", () => {
+  it("answers in the Anthropic shape without one request to any machine, nor paying", async () => {
+    const t = await setup();
+    const body = { model: "deepseek/deepseek-v4.1-flash-1017", system: "You are a coding assistant.", messages: [{ role: "user", content: "Read src/index.ts and explain it." }], tools: [{ name: "Read", input_schema: { type: "object" } }] };
+    const response = await t.post("/v1/messages/count_tokens?beta=true", body, { "anthropic-version": "2023-06-01" });
+    expect(response.status).toBe(200);
+    const answer = await json(response);
+    expect(Object.keys(answer)).toEqual(["input_tokens"]);
+    expect(answer.input_tokens).toBe(estimateInputTokens(body));
+    expect(answer.input_tokens).toBeGreaterThan(20);
+    expect(t.machine.log.requests).toEqual([]); // no attestation read, no seal, nothing
+    expect(t.sign).not.toHaveBeenCalled();
+    const status = BridgeStatusSchema.parse(await (await t.runtime.app.request("/local/status", { headers: { host: t.host } })).json());
+    expect(status.leaks).toEqual({ sentInClearToUnverifiedBytes: 0, sentEncryptedToVerifiedBytes: 0, requests: 0 });
+  });
+
+  it("takes a long session's history (8 MB), and refuses a bad body in the Anthropic error shape", async () => {
+    const t = await setup();
+    const long = await t.post("/v1/messages/count_tokens", longHistory(8));
+    expect(long.status).toBe(200);
+    expect((await json(long)).input_tokens).toBeGreaterThan(8_000_000 / 3);
+    const bad = await t.post("/v1/messages/count_tokens", { model: "m" });
+    expect(bad.status).toBe(400);
+    expect(await json(bad)).toMatchObject({ type: "error", error: { type: "invalid_request_error" } });
+    expect(t.machine.log.requests).toEqual([]);
+  }, 60_000);
+
+  it("estimates on the high side: bytes / 3, a fixed count per image, decoded bytes for other files", () => {
+    const text = { model: "m", messages: [{ role: "user", content: "a".repeat(3000) }] };
+    expect(estimateInputTokens(text)).toBe(Math.ceil(Buffer.byteLength(JSON.stringify({ messages: text.messages })) / 3));
+    const image = { type: "image", source: { type: "base64", media_type: "image/png", data: "A".repeat(4_000_000) } };
+    const withImage = estimateInputTokens({ model: "m", messages: [{ role: "user", content: [image, { type: "text", text: "what is this?" }] }] });
+    expect(withImage).toBeGreaterThan(IMAGE_TOKENS);
+    expect(withImage).toBeLessThan(IMAGE_TOKENS + 100);
+    const pdf = { type: "document", source: { type: "base64", media_type: "application/pdf", data: "A".repeat(4000) } };
+    expect(estimateInputTokens({ model: "m", messages: [{ role: "user", content: [pdf] }] })).toBeGreaterThanOrEqual(1000);
+    // the model and other settings are not counted
+    expect(estimateInputTokens({ model: "x".repeat(1000), max_tokens: 5, messages: [] })).toBe(Math.ceil(Buffer.byteLength('{"messages":[]}') / 3));
   });
 });

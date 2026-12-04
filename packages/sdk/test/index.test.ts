@@ -94,6 +94,7 @@ describe("@am/sdk exports", () => {
       "verifyReceipt",
       "receiptHash",
       "ledgerLineFromReceipt",
+      "serviceChangeLine",
       "decideSpend",
       "createSpendGuard",
       "checkPayTo",
@@ -115,7 +116,7 @@ describe("@am/sdk exports", () => {
     expectTypeOf<Deployments["chainId"]>().toEqualTypeOf<296>();
     expectTypeOf<Receipt["amount"]>().toEqualTypeOf<string>();
     expectTypeOf<SkillManifest["runtime"]>().toEqualTypeOf<"sealed" | "local">();
-    expectTypeOf<LedgerLine["kind"]>().toEqualTypeOf<"revenue" | "usdc-cost" | "hbar-fee" | "offchain-cost">();
+    expectTypeOf<LedgerLine["kind"]>().toEqualTypeOf<"revenue" | "usdc-cost" | "hbar-fee" | "offchain-cost" | "service-change">();
     expectTypeOf<BirthCertificate["bornAt"]>().toEqualTypeOf<number>();
     expectTypeOf<VaultRules["version"]>().toEqualTypeOf<1>();
     expectTypeOf<FleetResponse["source"]>().toEqualTypeOf<"indexer" | "mirror node">();

@@ -10,7 +10,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./mcp/fleet": "./src/mcp/fleet/index.ts",
-    "./gateway-client": "./src/gatewayClient.ts"
+    "./gateway-client": "./src/gatewayClient.ts",
+    "./claude-env": "./src/commands/claudeEnv.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
@@ -27,5 +28,9 @@
     "hono": "4.13.23",
     "viem": "2.58.8",
     "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@am/enclave-kit": "workspace:*",
+    "@am/gateway": "workspace:*"
   }
 }

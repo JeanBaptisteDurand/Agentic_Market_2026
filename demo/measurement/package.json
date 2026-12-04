@@ -16,6 +16,7 @@
     "measure": "node src/cli.ts"
   },
   "dependencies": {
+    "@am/cli": "workspace:*",
     "@am/sdk": "workspace:*",
     "zod": "4.6.7"
   }

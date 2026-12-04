@@ -1,31 +1,23 @@
 /**
- * The published results: exactly the site's `MeasurementSchema` (version 1,
- * `web/src/pages/Measurement.tsx`), plus a few extra fields the site ignores today (zod drops
+ * The published results: the sdk's `MeasurementSchema` (version 1, docs/contracts/measurement.md,
+ * also read by the site), extended with a few extra fields the site ignores today (zod drops
  * unknown keys): the distinct lines, the secret classes, the request counts, the scanners.
- * The schema below mirrors the site's; a test parses our output with the site's own schema.
+ * Built from the sdk's schema, so the two cannot drift apart.
  */
+import { MeasurementSchema, type Measurement } from "@am/sdk";
 import { z } from "zod";
 import type { SessionAnalysis } from "./analyze.ts";
 import { LIMITS, SETTINGS, type RepoSpec } from "./protocol.ts";
 
 const Count = z.number().int().min(0);
 
-export const ResultsSchema = z.object({
-  version: z.literal(1),
-  publishedAt: z.string(),
-  task: z.string().max(400),
-  agent: z.string().max(80),
-  model: z.string().max(80),
+const RepoV1 = MeasurementSchema.shape.repos.element;
+
+export const ResultsSchema = MeasurementSchema.extend({
   repos: z
     .array(
-      z.object({
-        name: z.string().max(80),
-        url: z.string().url().nullable(),
-        commit: z.string().max(64).nullable(),
-        before: z.object({
-          bytesToProvider: Count,
-          filesSent: Count,
-          secretsFound: Count,
+      RepoV1.extend({
+        before: RepoV1.shape.before.extend({
           // extras (ignored by the site's version 1)
           requests: Count,
           distinctRepoLines: Count,
@@ -39,9 +31,7 @@ export const ResultsSchema = z.object({
           /** The run was redone once after a crash (the protocol says it). */
           retry: z.boolean(),
         }),
-        after: z.object({
-          bytesInClearToUnverified: Count,
-          bytesSealed: Count,
+        after: RepoV1.shape.after.extend({
           // extras
           requests: Count,
           bytesFromAgent: Count,
@@ -52,13 +42,15 @@ export const ResultsSchema = z.object({
       }),
     )
     .max(20),
-  limits: z.array(z.string().max(300)).max(20),
-  scriptsUrl: z.string().url().nullable(),
   // extras
   scanners: z.array(z.string().max(80)).max(5),
   protocol: z.string().max(300),
 });
 export type Results = z.infer<typeof ResultsSchema>;
+/** A results file is a version 1 measurement (checked when type checking). */
+export type ResultsAreAMeasurement = Results extends Measurement ? true : never;
+const _resultsAreAMeasurement: ResultsAreAMeasurement = true;
+void _resultsAreAMeasurement;
 
 /** What the "after" run records: the bridge's own leak counter, read before and after the session. */
 export const AfterSchema = z.object({
