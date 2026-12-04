@@ -126,8 +126,13 @@ is the kit's (`role: "skill:<id>"`, `skillVersion`). Errors: `{ "error": { "code
 codes `invalid-input`, `unavailable`, `busy`, `worker-timeout`, `worker-failed`, `refused` (or the
 worker's own code, `[A-Z_]`), `bad-output`, `bad-analysis`.
 
-**Size:** the kit reads a sealed request of 1 MB at most (`MAX_SEALED_BYTES`): video-cut's 30 MB of
-clips need that limit raised for this role (see the journal, request to the lead).
+**Size:** one sealed body carries the whole call. The machine's limit is computed from the
+manifest (`sealedBodyLimit`, `@am/skill-base`): `permissions.maxInputBytes` in base64 (each file
+padded to 4 characters), 4 KB per file entry, 12 bytes per character of each text input, 16 KB for
+the inner request's fields and 16 KB for the HPKE envelope; never under the kit's default 1 MB, never
+over its 64 MiB ceiling (`MachineConfig.maxSealedBytes`, read as a stream; outer `413` above it).
+video-cut: ≈ 42 MB (its 30 MB of clips); trapped-demo: 1 MB. A client sends the same body twice
+when it pays after a 402 (the x402 retry). The base64 of each file is checked in one linear pass.
 
 ## 4. Purchases for the worker: two-phase runs (video-cut)
 
@@ -162,7 +167,8 @@ under the same checks, a phase.
 
 ## 5. The split and the ledger
 
-After each **settled** payment (the kit's settlement, then a hook), the machine's own key makes
+After each **settled** payment (the kit's settlement, its receipt and revenue line, then the `/run`
+route's `settled` hook of the kit, once per payment), the machine's own key makes
 **one** Hedera `TransferTransaction` of Circle USDC from its account to the creator, the operator and
 the platform, atomic:
 
