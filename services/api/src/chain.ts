@@ -260,27 +260,39 @@ export type TokenTransfer = {
 
 /**
  * The transfers of one token sent by an account (its successful transactions where its balance
- * of the token went down, and another account's went up), read incrementally.
+ * of the token went down, and another account's went up), read incrementally. With `until`, only
+ * the transactions before that consensus timestamp are read, and the stream is `done` once it has
+ * read them all (a gap read again under a stream that keeps its transfers: red team 2 review).
  */
 export class OutgoingTransfers {
   readonly account: string;
   readonly tokenId: string;
+  readonly until: string | null;
   transfers: TokenTransfer[] = [];
   private readonly seen = new Set<string>();
   private nextPath: string | null = null;
   private started = false;
+  private finished = false;
 
-  constructor(account: string, tokenId: string) {
+  constructor(account: string, tokenId: string, until: string | null = null) {
     if (!isEntityId(account) || !isEntityId(tokenId)) throw new Error("bad id");
+    if (until !== null && !isConsensusTimestamp(until)) throw new Error("bad timestamp");
     this.account = account;
     this.tokenId = tokenId;
+    this.until = until;
+  }
+
+  /** A bounded stream (`until`) that has read every transaction before its bound. */
+  get done(): boolean {
+    return this.finished;
   }
 
   async poll(mirror: Mirror, from: string | null, maxPages = 10): Promise<number> {
     if (!this.started) {
       this.nextPath =
         `/api/v1/transactions?account.id=${this.account}&order=asc&limit=100` +
-        (from && isConsensusTimestamp(from) ? `&timestamp=gte:${from}` : "");
+        (from && isConsensusTimestamp(from) ? `&timestamp=gte:${from}` : "") +
+        (this.until !== null ? `&timestamp=lt:${this.until}` : "");
       this.started = true;
     }
     let added = 0;
@@ -291,15 +303,23 @@ export class OutgoingTransfers {
       const page: Transactions | null = await transactionsPage(mirror, path);
       pages++;
       if (page === null) break;
+      let pastBound = false;
       for (const t of page.transactions) {
+        // a bounded stream stops at its bound, whatever the next link keeps of the filter
+        if (this.until !== null && isConsensusTimestamp(t.consensus_timestamp) && compareTimestamps(t.consensus_timestamp, this.until) >= 0) {
+          pastBound = true;
+          break;
+        }
         if (isConsensusTimestamp(t.consensus_timestamp) && (newest === null || compareTimestamps(t.consensus_timestamp, newest) > 0)) {
           newest = t.consensus_timestamp;
         }
-        if (t.result !== "SUCCESS" || !t.token_transfers || this.seen.has(t.transaction_id)) continue;
+        // one record per consensus timestamp: a contract's child records and a scheduled
+        // transaction share their parent's transaction id (red team 2, T4)
+        if (t.result !== "SUCCESS" || !t.token_transfers || this.seen.has(t.consensus_timestamp)) continue;
         const moves = t.token_transfers.filter((m) => m.token_id === this.tokenId);
         const sent = moves.some((m) => m.account === this.account && m.amount < 0n);
         if (!sent) continue;
-        this.seen.add(t.transaction_id);
+        this.seen.add(t.consensus_timestamp);
         for (const m of moves) {
           if (m.account !== this.account && m.amount > 0n && isEntityId(m.account)) {
             this.transfers.push({ consensusTimestamp: t.consensus_timestamp, transactionId: t.transaction_id, to: m.account, amount: m.amount });
@@ -308,6 +328,12 @@ export class OutgoingTransfers {
         }
       }
       const next = page.links?.next ?? null;
+      if ((next === null || pastBound) && this.until !== null) {
+        // Every transaction before the bound is read: nothing more to read.
+        this.nextPath = null;
+        this.finished = true;
+        break;
+      }
       if (next === null) {
         // Caught up: next time, start after the newest transaction seen.
         this.nextPath = newest

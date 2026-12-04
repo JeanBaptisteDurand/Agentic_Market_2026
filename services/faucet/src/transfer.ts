@@ -25,15 +25,19 @@ export type GrantResult = {
 };
 
 /**
- * `sent: "no"` means nothing left the faucet (the limits are given back); `"unknown"` keeps them,
- * and the grant is written to the served list as `pending` under `txId` (known before sending).
+ * `sent: "no"` means nothing left the faucet (the limits are given back); `"failed"` means the
+ * transaction reached consensus and failed for the recipient's reason (its account refuses the
+ * token, or needs its own signature): nothing was given, but the faucet paid the fee, so the day's
+ * count comes back and the asker's place in the window is kept (red team 2, goal 6, G2);
+ * `"unknown"` keeps them, and the grant is written to the served list as `pending` under `txId`
+ * (known before sending).
  */
 export class TransferError extends Error {
   override name = "TransferError";
-  readonly sent: "no" | "unknown";
+  readonly sent: "no" | "failed" | "unknown";
   /** The transaction id (dash form) when one was chosen before sending, else null. */
   readonly txId: string | null;
-  constructor(message: string, sent: "no" | "unknown", txId: string | null = null) {
+  constructor(message: string, sent: "no" | "failed" | "unknown", txId: string | null = null) {
     super(message);
     this.sent = sent;
     this.txId = txId;
@@ -47,6 +51,18 @@ export class TransferError extends Error {
  */
 export function sentOfExecuteError(error: unknown, isPrecheck: (e: unknown) => boolean, isDuplicate: (e: unknown) => boolean): "no" | "unknown" {
   return isPrecheck(error) && !isDuplicate(error) ? "no" : "unknown";
+}
+
+/** Receipt statuses that come from the faucet's own account (its balances): no fault of the asker's. */
+const FAUCET_SIDE_STATUSES: ReadonlySet<string> = new Set(["INSUFFICIENT_PAYER_BALANCE", "INSUFFICIENT_ACCOUNT_BALANCE", "INSUFFICIENT_TOKEN_BALANCE"]);
+
+/**
+ * The error for a transfer whose receipt names `status` (it reached consensus and failed: its fee
+ * was paid). The faucet's own lack of funds is "no" (everything given back, as for a precheck
+ * refusal); any other status, the recipient's account refusing the grant, is "failed".
+ */
+export function transferErrorOfReceipt(status: string, txId: string): TransferError {
+  return FAUCET_SIDE_STATUSES.has(status) ? new TransferError("the transfer failed", "no", txId) : new TransferError("the transfer failed on Hedera for the receiving account", "failed", txId);
 }
 
 export interface FaucetTransfer {
@@ -97,10 +113,10 @@ export async function hederaTransfer(options: { accountId: string; privateKeyHex
         status = (await response.getReceipt(client)).status;
       } catch (error) {
         const failed = (error as { status?: unknown } | null)?.status;
-        if (failed !== undefined) throw new TransferError("the transfer failed", "no", txId);
+        if (failed !== undefined) throw transferErrorOfReceipt(String(failed), txId);
         throw new TransferError("the transfer's outcome is unknown", "unknown", txId);
       }
-      if (status !== Status.Success) throw new TransferError("the transfer failed", "no", txId);
+      if (status !== Status.Success) throw transferErrorOfReceipt(String(status), txId);
       const account = options.accountOf ? await options.accountOf(grant.to).catch(() => null) : null;
       return { txId, account };
     },

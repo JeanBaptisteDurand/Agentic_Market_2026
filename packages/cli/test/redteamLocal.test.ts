@@ -250,7 +250,7 @@ describe("goal 1: the bridge requires its local token (closes 'What remains' 1)"
       const answer = await send(port, "GET", "/local/status", { host: `127.0.0.1:${port}`, [BRIDGE_NONCE_HEADER]: nonce });
       expect(answer.status).toBe(401);
       expect(answer.body).not.toMatch(/leaks|spend|gateway/);
-      expect(checkBridgeProof(TEST_LOCAL_TOKEN, nonce, String(answer.headers[BRIDGE_PROOF_HEADER]))).toBe(true);
+      expect(checkBridgeProof(TEST_LOCAL_TOKEN, port, nonce, String(answer.headers[BRIDGE_PROOF_HEADER]))).toBe(true);
       // the launcher's check gives the headers only after the proof
       const contact = await contactBridge(globalThis.fetch, port, TEST_LOCAL_TOKEN);
       expect(contact.ok).toBe(true);

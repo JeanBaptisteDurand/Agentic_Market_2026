@@ -110,7 +110,7 @@ describe("a prepaid credit pays a skill call longer than one transfer's window",
     ]);
   });
 
-  it("a payment whose window ends before the work does is cut (504, not charged) when paid per call, served in full when paid by a credit bought with it", async () => {
+  it("a payment whose window ends before the work could is refused before the work (402, not charged) when paid per call, served in full when paid by a credit bought with it", async () => {
     // a transfer with a short window: the work of SLOW_MS passes its end less the settlement margin.
     // Half of SLOW_MS of slack: the signing and the request must reach the machine's check before the
     // window less the margin has passed (with a third, 500 ms, a loaded machine got the 402 "this
@@ -123,7 +123,8 @@ describe("a prepaid credit pays a skill call longer than one transfer's window",
     const paid = await post({ "payment-signature": payFor(required, { transaction: await transferValidUntil(validUntil()) }).header });
     expect(paid.status, "the payment was accepted (its window had not passed yet)").toBe(200);
     const cut = await sealed.openResponse(new Uint8Array(await paid.arrayBuffer()));
-    expect(cut.status).toBe(504);
+    // before red team 2's G1: 504, cut by the kit while the worker ran on (test/redteam2Window.test.ts)
+    expect(cut.status).toBe(402);
     expect(perCall.facilitator.settled).toHaveLength(0);
 
     const prepaid = await echoMachine();

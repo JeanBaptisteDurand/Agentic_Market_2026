@@ -12,6 +12,10 @@
  *   nothing, and it seals a new request.
  * - Bounded: `ttlMs` (default 5 minutes), `maxBytes` in all (default 64 MiB, one video-cut answer
  *   fits); the oldest entries go first, an answer larger than the whole budget is not kept.
+ * - Served again `maxReplays` times at most (default 2), then forgotten (the bytes are then refused
+ *   as a replay): a client resends once (the bridge, skill_run), so one payment never buys an
+ *   unbounded number of downloads of its answer, each a full copy held while it is sent (red team
+ *   2, goal 2, R1).
  * - In memory: a restarted machine has new keys, and its old sealed messages cannot be opened.
  */
 import { createHash } from "node:crypto";
@@ -20,6 +24,11 @@ import { createHash } from "node:crypto";
 export const ANSWER_CACHE_TTL_MS = 5 * 60_000;
 /** The sealed bytes kept at most, all answers together, by default. */
 export const ANSWER_CACHE_MAX_BYTES = 64 * 1024 * 1024;
+/**
+ * How many times a kept answer is served again, by default: the client's one resend, and one more
+ * if that download breaks too (red team 2, goal 2, R1).
+ */
+export const ANSWER_CACHE_MAX_REPLAYS = 2;
 
 export type CachedAnswer = {
   /** The sealed answer, exactly as it was sent the first time. */
@@ -28,7 +37,7 @@ export type CachedAnswer = {
   headers: Record<string, string>;
 };
 
-type Entry = CachedAnswer & { at: number };
+type Entry = CachedAnswer & { at: number; replays: number };
 
 /** The cache key of a sealed message: sha256 of all its bytes, in hex. */
 export function sealedMessageKey(message: Uint8Array): string {
@@ -39,14 +48,17 @@ export class AnswerCache {
   readonly #entries = new Map<string, Entry>();
   readonly #ttlMs: number;
   readonly #maxBytes: number;
+  readonly #maxReplays: number;
   readonly #now: () => number;
   #bytes = 0;
 
-  constructor(options: { ttlMs?: number; maxBytes?: number; now?: () => number } = {}) {
+  constructor(options: { ttlMs?: number; maxBytes?: number; maxReplays?: number; now?: () => number } = {}) {
     this.#ttlMs = options.ttlMs ?? ANSWER_CACHE_TTL_MS;
     this.#maxBytes = options.maxBytes ?? ANSWER_CACHE_MAX_BYTES;
+    this.#maxReplays = options.maxReplays ?? ANSWER_CACHE_MAX_REPLAYS;
     if (!(Number.isSafeInteger(this.#ttlMs) && this.#ttlMs > 0)) throw new RangeError("answer cache ttlMs must be a positive integer");
     if (!(Number.isSafeInteger(this.#maxBytes) && this.#maxBytes >= 0)) throw new RangeError("answer cache maxBytes must be an integer of at least 0");
+    if (!(Number.isSafeInteger(this.#maxReplays) && this.#maxReplays > 0)) throw new RangeError("answer cache maxReplays must be a positive integer");
     this.#now = options.now ?? Date.now;
   }
 
@@ -61,16 +73,22 @@ export class AnswerCache {
       if (this.#bytes + size <= this.#maxBytes) break;
       this.#delete(oldKey);
     }
-    this.#entries.set(key, { sealed: answer.sealed, headers: { ...answer.headers }, at: this.#now() });
+    this.#entries.set(key, { sealed: answer.sealed, headers: { ...answer.headers }, at: this.#now(), replays: 0 });
     this.#bytes += size;
     return true;
   }
 
-  /** The answer kept for exactly these sealed bytes' key, if it is still fresh. */
+  /**
+   * The answer kept for exactly these sealed bytes' key, if it is still fresh, served once more: it
+   * is forgotten once it has been served `maxReplays` times.
+   */
   get(key: string): CachedAnswer | null {
     this.#prune();
     const entry = this.#entries.get(key);
-    return entry ? { sealed: entry.sealed, headers: { ...entry.headers } } : null;
+    if (!entry) return null;
+    entry.replays += 1;
+    if (entry.replays >= this.#maxReplays) this.#delete(key);
+    return { sealed: entry.sealed, headers: { ...entry.headers } };
   }
 
   /** Answers kept now. */

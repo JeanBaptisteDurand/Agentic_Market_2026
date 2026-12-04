@@ -110,7 +110,8 @@ describe("R1: one signed transfer, re-wrapped, pays once and serves once", () =>
     const required = (await call(t.machine)).outer;
     expect(required.status).toBe(402);
     const signed = decodePaymentSignatureHeader(payFor(required).header);
-    const transaction = transferBase64(t.machine.payTo!, 1_796_960_000);
+    // a valid start just past (red team 2, G3: one in the future is now refused before the check below)
+    const transaction = transferBase64(t.machine.payTo!, Math.floor(Date.now() / 1000) - 5);
     const wrap = (payload: Record<string, unknown>) => encodePaymentSignatureHeader({ ...signed, payload });
 
     const first = await call(t.machine, wrap({ transaction }));

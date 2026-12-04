@@ -75,6 +75,8 @@ type RunContext = {
   unpaidPlans: number;
   /** The plan was not bought because the machine held less USDC than one plan (B15). */
   short: boolean;
+  /** Paid by a prepaid credit (the skill's whole request limit), not by an x402 transfer and its window. */
+  viaCredit: boolean;
 };
 
 export type ChainCheck = { ok: true; record: SkillRecord; checkedAt: number } | { ok: false; reason: string; checkedAt: number };
@@ -189,8 +191,11 @@ export class SkillGate {
     };
     return machine.paidClear(c, price, {
       available: () => this.#available(),
-      // refused before the settlement (nothing charged) when the machine holds its most credits
-      run: async () => (this.credits.full ? { ok: false, response: Response.json({ error: "this machine holds too many unspent credits: try again later; nothing was charged" }, { status: 503, headers: { "retry-after": "60" } }) } : { ok: true, value: amount }),
+      // refused before the settlement (nothing charged) when the machine, or this payer, holds its most unspent credits
+      run: async (payer) => {
+        const refused = this.credits.refusal(payer.evmAddress);
+        return refused === null ? { ok: true, value: amount } : { ok: false, response: Response.json({ error: refused }, { status: 503, headers: { "retry-after": "60" } }) };
+      },
       finish: async (paid, { payer, txId }) => {
         const credit = await this.credits.issue({ payer, price: paid, purchaseTx: txId });
         log.info("skill.credit.sold", { amount: formatUsdc(paid) });
@@ -203,7 +208,10 @@ export class SkillGate {
   async #prepaid(request: InnerRequest) {
     const token = request.headers[CREDIT_TOKEN_HEADER];
     if (token === undefined) return null;
-    return this.credits.use(token, { body: request.body, proof: request.headers[CREDIT_PROOF_HEADER] });
+    const used = await this.credits.use(token, { body: request.body, proof: request.headers[CREDIT_PROOF_HEADER] });
+    const context = this.#byRequest.get(request);
+    if ("use" in used && context) context.viaCredit = true;
+    return used;
   }
 
   /** Calls waiting for the worker behind the one it runs. */
@@ -271,7 +279,7 @@ export class SkillGate {
         output: { v: 1, status: 200, body: { outputs: {} }, receipt: { signer: "0x…" } },
       },
     };
-    const context: RunContext = { inputs, record: check.record, costs: 0n, purchases: [], payer: null, unpaidPlans: 0, short: false };
+    const context: RunContext = { inputs, record: check.record, costs: 0n, purchases: [], payer: null, unpaidPlans: 0, short: false, viaCredit: false };
     this.#byRequest.set(request, context);
     return price;
   }
@@ -283,15 +291,33 @@ export class SkillGate {
     context.payer = route.payer?.evmAddress ?? null;
     const { skill, worker, log } = this.#o;
     const started = this.#now();
+    // A call paid per call in x402 starts only while its payment's window covers the skill's worst
+    // case (red team 2, goal 6, G1): the kit stops the call at the window, but not the worker, which
+    // would run on for nothing (inner 504, nothing charged, nothing counted) and hold the machine's
+    // worker; a payer picks its transfer's valid start, so it could do that call after call. Never
+    // charged; a prepaid credit has the skill's whole request limit (video-cut's worst case passes
+    // every window). A credit's call, and a free one, are checked only after a wait, below.
+    if (context.payer !== null && !context.viaCredit && route.timeLeftMs() < this.#budgetMs) {
+      log.info("skill.run.window", { leftMs: route.timeLeftMs(), budgetMs: this.#budgetMs });
+      return {
+        status: 402,
+        body: {
+          error: {
+            code: "payment-window",
+            message: `this payment leaves ${Math.floor(route.timeLeftMs() / 1000)} s of work and this skill may take ${Math.ceil(this.#budgetMs / 1000)} s: buy a prepaid credit (POST ${SKILL_CREDIT_PATH} on this machine) and send its token with the call, or sign a new payment; nothing was charged`,
+          },
+        },
+      };
+    }
     const queued = this.#slot.busy;
     const work = this.#slot.use(async () => {
       if (signal.aborted) throw new Error("aborted while waiting");
       // A call that waited for the worker starts only while the time the kit still gives it (the
       // request limit, or the payment's window when it ends sooner) covers its worst case
       // (src/budget.ts): otherwise the kit could stop the work and the payer would get the
-      // machine's time-out instead of the worker's own report. Never charged. A call that did not
-      // wait starts with all it was given (a payment's window shorter than the worst case is the
-      // known gap of docs/contracts/skill-machine.md § 2.1: the kit then stops it, not charged).
+      // machine's time-out instead of the worker's own report. Never charged. A call paid per call
+      // was checked before any wait (above); a credit's call that did not wait starts with all it
+      // was given (the skill's whole request limit, at least its worst case for a shipped skill).
       if (queued && route.timeLeftMs() < this.#budgetMs) {
         log.info("skill.run.late", { waitedMs: this.#now() - started, leftMs: route.timeLeftMs() });
         return { status: 503, body: { error: { code: "busy", message: "the skill's worker was busy for too long: nothing was charged, try again in a minute" } } };

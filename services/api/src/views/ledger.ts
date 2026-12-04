@@ -8,17 +8,18 @@
  */
 import { LEDGER_MONEY_KINDS, LedgerLineMessageSchema, hashscanTopicUrl, hashscanTransactionUrl, isDashTransactionId, type LedgerLine } from "@am/sdk";
 import type { TopicMessage } from "../chain.ts";
+import { compareTimestamps } from "../events.ts";
 import { classifyRevenue, totals, type ClassifiedRevenue, type PayerRules } from "../classify.ts";
 import { HBAR_DECIMALS, USDC_DECIMALS, fmtAmount, fmtSignedAmount, unixToIso } from "../format.ts";
 import type { Classification, LedgerAgent, LedgerRow, Machine, PayerClass, RevenueResponse, ServiceState } from "../schemas.ts";
 import type { AuditedLine, SettlementVerdict } from "../settlementAudit.ts";
 
 /**
- * The settlement audit's verdicts for the revenue lines of one machine that name one transaction,
- * in their order on its topic, one per line (`services/api/src/settlementAudit.ts`): only
- * `verified` lines count as revenue.
+ * The settlement audit's verdicts for the revenue lines that name one transaction, on every
+ * ledger, in consensus order, one per line, each with the account of the machine that wrote it
+ * (`services/api/src/settlementAudit.ts`): only `verified` lines count as revenue.
  */
-export type SettlementCheck = (input: { account: string | null; txId: string | null; lines: readonly AuditedLine[] }) => SettlementVerdict[];
+export type SettlementCheck = (input: { txId: string | null; lines: readonly AuditedLine[] }) => SettlementVerdict[];
 
 export type SealedAgentInput = {
   machine: Machine;
@@ -83,26 +84,24 @@ export function buildLedgers(sealed: readonly SealedAgentInput[], rules: PayerRu
     invalid.set(s.ledgerTopic, bad);
   }
 
-  // The settlement audit: the revenue lines of one ledger that name one transaction are checked
-  // together, in their order on the topic, against what that transaction credited the machine and
-  // debited each line's payer (one pack, many calls).
+  // The settlement audit: the revenue lines that name one transaction are checked together, on
+  // every ledger, in consensus order, against what that transaction credited each machine and
+  // debited each line's payer (one pack, many calls; one transfer paying two machines: red team 2, A1).
   const accountOf = new Map(sealed.map((s) => [s.ledgerTopic, s.machine.account]));
   const groups = new Map<string, ParsedLine[]>();
-  const groupKey = (p: ParsedLine) => `${p.ledgerTopic}|${p.line.txId ?? ""}`;
   for (const p of parsed) {
     if (p.line.kind !== "revenue") continue;
-    groups.set(groupKey(p), [...(groups.get(groupKey(p)) ?? []), p]);
+    const key = p.line.txId ?? `${p.ledgerTopic}|`;
+    groups.set(key, [...(groups.get(key) ?? []), p]);
   }
   const verdicts = new Map<string, SettlementVerdict>();
   const lineKey = (p: ParsedLine) => `${p.ledgerTopic}/${p.sequence}`;
   if (settlement !== undefined) {
     for (const lines of groups.values()) {
-      lines.sort((a, b) => a.sequence - b.sequence);
-      const first = lines[0]!;
+      lines.sort((a, b) => compareTimestamps(a.consensusTimestamp, b.consensusTimestamp) || (a.ledgerTopic < b.ledgerTopic ? -1 : a.ledgerTopic > b.ledgerTopic ? 1 : 0) || a.sequence - b.sequence);
       const got = settlement({
-        account: accountOf.get(first.ledgerTopic) ?? null,
-        txId: first.line.txId,
-        lines: lines.map((p) => ({ counterparty: p.line.counterparty, amount: BigInt(p.line.amount), at: p.line.at })),
+        txId: lines[0]!.line.txId,
+        lines: lines.map((p) => ({ account: accountOf.get(p.ledgerTopic) ?? null, counterparty: p.line.counterparty, amount: BigInt(p.line.amount), at: p.line.at })),
       });
       lines.forEach((p, i) => verdicts.set(lineKey(p), got[i]!));
     }

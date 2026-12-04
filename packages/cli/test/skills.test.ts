@@ -80,6 +80,8 @@ type Options = {
   behaviour?: Partial<MachineBehaviour>;
   /** More listings served by `GET /api/skills`. */
   listed?: unknown[];
+  /** The whole body of `GET /api/skills` (replaces the default listings), e.g. the API-shaped fixture. */
+  store?: unknown;
 };
 
 async function setup(options: Options = {}) {
@@ -108,6 +110,7 @@ async function setup(options: Options = {}) {
     const url = new URL(input instanceof Request ? input.url : String(input));
     storeCalls.push(url.pathname);
     if (url.pathname === "/api/skills") {
+      if (options.store !== undefined) return Response.json(options.store);
       return Response.json({
         skills: [
           { id: "video-cut", version: "1.0.0", status: options.status ?? "verified", price: "0.05", summary: "Cuts a short promo from video clips.", machineUrl: SKILL_URL, rating: 4.5 },
@@ -363,6 +366,39 @@ describe("skill_add (I5, I4)", () => {
     expect(dialog).toContain("videocut looks like the verified skill video-cut");
     expect(dialog).toContain("videocut is by account 0.0.6666666");
     expect(dialog).toContain("install videocut, not video-cut");
+    await s3.close();
+  });
+
+  it("L1 (round 2): asks before installing a look-alike when the store answers in the indexer's real shape (summary null, machine null, votes an object)", async () => {
+    // packages/cli/test/fixtures/api-skills.json is checked against the API's SkillsResponseSchema
+    // (services/api/test/redteam2StoreShape.test.ts). Before the fix the CLI's listing schema wanted
+    // `votes` as a number and `summary` and `machine` never null: every real listing was dropped, so
+    // the look-alike check compared with nothing and skill_search listed nothing.
+    const store = JSON.parse(await readFile(resolve(import.meta.dirname, "fixtures/api-skills.json"), "utf8")) as unknown;
+    const squat = { ...videoCut, name: "videocut" };
+    const noDialog = await setup({ manifest: squat, store });
+    const s1 = await connect(noDialog.deps, null);
+    const refused = await call(s1.client, "skill_add", { id: "videocut" });
+    expect(refused.structured.error?.code).toBe("confirmation-unsupported");
+    expect(refused.structured.error?.message).toMatch(/videocut looks like the verified skill video-cut/);
+    await expect(readFile(noDialog.skillMdPath, "utf8")).rejects.toThrow();
+    await s1.close();
+    const accepted = await setup({ manifest: squat, store });
+    const s2 = await connect(accepted.deps, ACCEPT);
+    const ok = await call(s2.client, "skill_add", { id: "videocut" });
+    expect(ok.structured.lookAlike).toEqual(["video-cut"]);
+    const dialog = JSON.stringify(s2.shown.mock.calls[0]?.[0]);
+    expect(dialog).toContain("video-cut (by account 0.0.7019300)");
+    expect(dialog).toContain("videocut is by account 0.0.6666666");
+    await s2.close();
+    // skill_search lists the real shape too (fixed fields only: the rating and the vote count from the votes object)
+    const search = await setup({ store });
+    const s3 = await connect(search.deps, null);
+    const found = await call(s3.client, "skill_search", {});
+    const skills = found.structured.skills as Array<{ id: string; rating: number | null; votes: number | null; summary: string }>;
+    expect(skills.map((s) => s.id)).toEqual(["video-cut", "videocut"]);
+    expect(skills[0]).toMatchObject({ rating: 4.5, votes: 2, summary: "Cuts a short promo from video clips." });
+    expect(skills[1]).toMatchObject({ rating: null, votes: 0 });
     await s3.close();
   });
 

@@ -7,7 +7,7 @@ fees; the first transfer creates their hollow account) and **0.50 test USDC** (C
 
 | Route | Answer |
 |---|---|
-| `POST /` `{"address": "0x…"}` (optional `"device"` or header `x-device-id`, 8 to 64 of `[A-Za-z0-9_-]`) | `200 {account?, funder, hbar, usdc, transaction, note}`; `429` already served to this client, address or device in the last 24 h (`Retry-After`); `503` today's global cap reached, or the faucet not configured; `400` bad input; `502` the transfer did not go through |
+| `POST /` `{"address": "0x…"}` (optional `"device"` or header `x-device-id`, 8 to 64 of `[A-Za-z0-9_-]`) | `200 {account?, funder, hbar, usdc, transaction, note}`; `429` already served to this client, address or device in the last 24 h (`Retry-After`); `503` today's global cap reached, or the faucet not configured; `400` bad input; `502` the transfer did not go through (refused before consensus: ask again; failed at consensus for the receiving account, e.g. no free token association slot: the faucet paid the fee, so that client, address and device keep their place for 24 h) |
 | `GET /served` | the served list: `{funder, count, served: [{address, account, hbar, usdc, usdcBaseUnits, txId, at}]}` |
 | `GET /health` | `{ok, configured, funder, grant}` |
 

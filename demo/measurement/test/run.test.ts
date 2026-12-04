@@ -47,7 +47,7 @@ function fakeBridgeStatus(port: number, statusOf: () => BridgeStatus): typeof fe
     const headers = new Headers(init?.headers);
     if (headers.get("authorization") !== `Bearer ${BRIDGE_TOKEN}`) {
       const nonce = headers.get(BRIDGE_NONCE_HEADER);
-      const proof = nonce === null ? null : bridgeProof(BRIDGE_TOKEN, nonce);
+      const proof = nonce === null ? null : bridgeProof(BRIDGE_TOKEN, port, nonce);
       return new Response("{}", { status: 401, headers: { "content-type": "application/json", ...(proof !== null ? { [BRIDGE_PROOF_HEADER]: proof } : {}) } });
     }
     return new Response(JSON.stringify(statusOf()), { status: 200, headers: { "content-type": "application/json" } });

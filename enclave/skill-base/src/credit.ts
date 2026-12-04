@@ -23,8 +23,11 @@
  *   purchase pays exactly one call: the receipt's `payment` is the purchase's transaction, the
  *   revenue line names it, the split is done once per purchase (I12's sums are those of x402).
  * - Kept in memory, `SKILL_CREDIT_TTL_SECONDS` (one day): a restarted machine has new keys, so its
- *   old tokens are refused anyway. At most `SKILL_CREDITS_HELD` unexpired credits (a purchase past
- *   it gets `503` before any payment).
+ *   old tokens are refused anyway. At most `SKILL_CREDITS_HELD` unspent credits, and
+ *   `SKILL_CREDITS_PER_PAYER` of them per payer (a purchase past either gets `503` before any
+ *   payment). A spent credit is remembered until its expiry (so it is refused as spent) but takes
+ *   no room: otherwise one payer buying and spending, or buying the whole room, would stop the
+ *   machine selling to anyone for a day (red team 2, goal 1, C1).
  */
 import { BRAND, canonicalJsonBytes, EntityIdSchema, hashBody, recoverDigestSigner } from "@am/sdk";
 import { signDocumentFields, type JsonSigner, type PayerIdentity, type PrepaidUse } from "@am/enclave-kit";
@@ -36,8 +39,10 @@ export const CREDIT_TOKEN_HEADER = "x-credit-token";
 export const CREDIT_PROOF_HEADER = "x-credit-proof";
 /** How long an unspent credit stays usable (a failed call gives it back for a retry). */
 export const SKILL_CREDIT_TTL_SECONDS = 86_400;
-/** Unexpired credits a machine holds at most. */
+/** Unspent credits a machine holds at most. */
 export const SKILL_CREDITS_HELD = 10_000;
+/** Unspent credits one payer holds at most on one machine (a credit is one call; a client keeps one or two). */
+export const SKILL_CREDITS_PER_PAYER = 20;
 /** The body of `POST /v1/credits`: `{}` or `{ "skill": "…", "version": "…" }`. */
 export const SKILL_CREDIT_BODY_MAX_BYTES = 1024;
 
@@ -77,21 +82,39 @@ export class SkillCreditBook {
   readonly #version: string;
   readonly #now: () => number;
   readonly #maxHeld: number;
+  readonly #maxPerPayer: number;
   readonly #credits = new Map<string, Credit>();
 
-  constructor(options: { machine: `0x${string}`; signer: JsonSigner; skill: string; version: string; now?: () => number; maxHeld?: number }) {
+  constructor(options: { machine: `0x${string}`; signer: JsonSigner; skill: string; version: string; now?: () => number; maxHeld?: number; maxPerPayer?: number }) {
     this.#machine = options.machine.toLowerCase() as `0x${string}`;
     this.#signer = options.signer;
     this.#skill = options.skill;
     this.#version = options.version;
     this.#now = options.now ?? Date.now;
     this.#maxHeld = options.maxHeld ?? SKILL_CREDITS_HELD;
+    this.#maxPerPayer = options.maxPerPayer ?? SKILL_CREDITS_PER_PAYER;
   }
 
-  /** True when no new credit can be sold now (the machine holds its most). */
-  get full(): boolean {
+  /** Unspent credits (unused or held by a call) the machine holds now. */
+  get held(): number {
     this.#prune();
-    return this.#credits.size >= this.#maxHeld;
+    let n = 0;
+    for (const credit of this.#credits.values()) if (credit.state !== "used") n++;
+    return n;
+  }
+
+  /** True when no new credit can be sold now (the machine holds its most unspent credits). */
+  get full(): boolean {
+    return this.held >= this.#maxHeld;
+  }
+
+  /** Why no new credit can be sold to this payer now (null: it can), checked before any payment. */
+  refusal(payer: string): string | null {
+    if (this.full) return "this machine holds too many unspent credits: try again later; nothing was charged";
+    const key = payer.toLowerCase();
+    let mine = 0;
+    for (const credit of this.#credits.values()) if (credit.state !== "used" && credit.fields.payer === key) mine++;
+    return mine >= this.#maxPerPayer ? `this payer holds ${this.#maxPerPayer} unspent credits on this machine: spend one first; nothing was charged` : null;
   }
 
   /** The state of a credit (tests, logs): null when unknown or expired. */

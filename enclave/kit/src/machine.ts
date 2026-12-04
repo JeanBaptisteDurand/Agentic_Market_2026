@@ -170,9 +170,10 @@ export type MachineConfig = {
   billedErrorCoolDownMs?: number;
   /**
    * Charged sealed answers kept for a retry with the same sealed bytes (`AnswerCache`: default 5
-   * minutes, 64 MiB in all); `false`: none kept (a retry of the same bytes gets 400, as before).
+   * minutes, 64 MiB in all, each served again twice at most); `false`: none kept (a retry of the
+   * same bytes gets 400, as before).
    */
-  answerCache?: { ttlMs?: number; maxBytes?: number } | false;
+  answerCache?: { ttlMs?: number; maxBytes?: number; maxReplays?: number } | false;
   /** Time limit of a sealed call (ms); default 120 s. */
   requestTimeoutMs?: number;
   /**
@@ -261,6 +262,13 @@ export const SETTLEMENT_MARGIN_MS = 15_000;
  * SDK backdates by 3 to 8 s (checked against the SDK in `test/hardpay.test.ts`).
  */
 export const X402_MIN_PAYMENT_WINDOW_MS = 112_000;
+
+/**
+ * The longest a Hedera transaction stays valid (its valid duration, 180 s at most), plus 5 s of
+ * clock difference. A payment still valid further from now than this starts in the future: no
+ * Hedera node accepts it now, and its window is not one the work may use (red team 2, goal 6, G3).
+ */
+export const X402_MAX_PAYMENT_WINDOW_MS = 185_000;
 
 /**
  * What a machine paid per call in x402 leaves, inside that window, for the paid request itself to
@@ -784,13 +792,32 @@ export class Machine {
         log.info("sealed.refused", { status: 409, reason: "being served" });
         return json(409, { error: "this sealed request is being served: retry shortly" }, { "retry-after": "5" });
       }
+      // A waiter that hangs up stops waiting at once: the call it waited for then has no caller
+      // again, so it is not settled for an answer nobody receives (red team 2, goal 2, W1).
+      const signal = c.req.raw.signal;
+      if (signal.aborted) return json(503, { error: "the caller has gone" });
       this.#waiting.add(key);
       slot.release();
-      let answer: SealedAnswer | null;
+      let left = false;
+      let leave: () => void = () => {};
+      const gone = new Promise<"gone">((resolve) => {
+        leave = () => {
+          left = true;
+          this.#waiting.delete(key);
+          resolve("gone");
+        };
+      });
+      signal.addEventListener("abort", leave, { once: true });
+      let answer: SealedAnswer | null | "gone";
       try {
-        answer = await pending;
+        answer = await Promise.race([pending, gone]);
       } finally {
-        this.#waiting.delete(key);
+        signal.removeEventListener("abort", leave);
+        if (!left) this.#waiting.delete(key);
+      }
+      if (answer === "gone") {
+        log.info("sealed.refused", { status: 503, reason: "the retry has gone" });
+        return json(503, { error: "the caller has gone" });
       }
       if (answer !== null) {
         log.info("sealed.replayed", { bytesOut: answer.sealed.length, waited: true });
@@ -911,6 +938,13 @@ export class Machine {
         return pre && "refused" in pre ? withPaymentError(decision.response, pre.refused) : decision.response;
       }
       verified = decision.payment;
+      // A valid start in the future (the payer picks it): the window would look longer than any
+      // Hedera transfer's, giving the work the whole request limit for a transfer Hedera then refuses.
+      if (verified.validUntil !== null && verified.validUntil - this.#now() > X402_MAX_PAYMENT_WINDOW_MS) {
+        this.#deps.payments.release(verified);
+        log.info("sealed.refused", { path: request.path, status: 402, reason: "payment starts later" });
+        return this.#deps.payments.paymentRequired(price, "this payment's valid start is in the future (or it lasts longer than Hedera allows): sign a new one");
+      }
       if (verified.validUntil !== null && verified.validUntil - SETTLEMENT_MARGIN_MS <= this.#now()) {
         this.#deps.payments.release(verified);
         log.info("sealed.refused", { path: request.path, status: 402, reason: "payment expires" });
@@ -1104,7 +1138,8 @@ export class Machine {
 
   /**
    * A paid route in the clear (the gateway's `POST /v1/credits`): x402 on the request itself,
-   * `run` before the settlement (it may refuse without charging), `finish` after it.
+   * `run` before the settlement (it may refuse without charging), `finish` after it. A caller gone
+   * before the settlement is not charged.
    */
   async paidClear<T>(
     c: Context,
@@ -1141,7 +1176,7 @@ export class Machine {
       return json(429, { error: refusal.message }, { "retry-after": refusal.retryAfter });
     }
     try {
-      return await this.#paidClearWork(price, work, decision.payment, payer);
+      return await this.#paidClearWork(price, work, decision.payment, payer, c.req.raw.signal);
     } finally {
       this.#releaseX402(payer);
     }
@@ -1155,12 +1190,22 @@ export class Machine {
     },
     payment: VerifiedPayment,
     payer: PayerIdentity,
+    caller: AbortSignal,
   ): Promise<Response> {
     const { log } = this.#deps;
     const ran = await work.run(payer).catch(() => null);
     if (ran === null || !ran.ok) {
       this.#deps.payments.release(payment);
       return ran?.response ?? json(500, { error: "the machine could not serve this request" });
+    }
+    // The caller has gone (during the verification or the work): nobody would receive what it
+    // paid for (a credit token, a pack, a snapshot), so nothing is settled, as for a sealed call
+    // (red team 2, goal 1, C2: a skill credit's purchase was settled and its token went nowhere).
+    if (caller.aborted) {
+      this.#deps.payments.release(payment);
+      this.#unpaid.add(payer.evmAddress);
+      log.info("paid.unsettled", { reason: "the caller has gone" });
+      return json(503, { error: "the caller has gone: nothing was settled" });
     }
     const settled = await this.#deps.payments.settle(payment, price);
     if (!settled.ok) {

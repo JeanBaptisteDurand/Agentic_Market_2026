@@ -112,16 +112,18 @@ if (mode === "analyze") {
 }
 `;
 
-describe("a call that did not wait starts with all the kit gives it", () => {
-  it("is served even when its time left is under the worst case (the payment's window gap: the kit, not the gate, stops it)", async () => {
-    // a request limit under the worst case (32 s): a call that never waited is still started
+describe("a call that did not wait, paid per call, starts only while its time covers the worst case", () => {
+  it("is refused before any work when its time left is under the worst case (402, not charged: red team 2, G1, closed the window's gap)", async () => {
+    // a request limit under the worst case (32 s): before G1 a call that never waited was still
+    // started, and the kit, not the gate, stopped it while its worker ran on
     const skill = echoSkill({ requestTimeoutMs: 20_000 });
     expect(workBudgetMs(skill.config, TEST_GRACE_MS)).toBeGreaterThan(skill.config.requestTimeoutMs);
     const script = await workerScript(HOLD);
     const t = await createSkillTestMachine({ skill, commands: ({ inDir, outDir }) => ({ run: [node, script, inDir, outDir] }), reads: fakeReads({ manifestHash: skill.manifestHash }) });
     const { inner } = await callRun(t.machine, run("quick"));
-    expect(inner!.status).toBe(200);
-    expect(t.facilitator.settled).toHaveLength(1);
+    expect(inner!.status).toBe(402);
+    expect(inner!.receipt).toBeNull();
+    expect(t.facilitator.settled).toHaveLength(0);
   });
 });
 

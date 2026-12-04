@@ -92,7 +92,7 @@ export function createBridgeApp(deps: BridgeAppDeps): Hono {
     // gets the bridge's proof (HMAC of the nonce), so a launcher can check the port before sending the token.
     if (!isLocalToken(presentedTokens({ authorization: c.req.header("authorization"), "x-api-key": c.req.header("x-api-key") }))) {
       const nonce = c.req.header(BRIDGE_NONCE_HEADER);
-      const proof = c.req.method === "GET" && c.req.path === "/local/status" && nonce !== undefined ? bridgeProof(deps.localToken, nonce) : null;
+      const proof = c.req.method === "GET" && c.req.path === "/local/status" && nonce !== undefined ? bridgeProof(deps.localToken, deps.port, nonce) : null;
       const response = fail(c, 401, "local-token-required", `send the local token (authorization: Bearer, or x-api-key): "${BRAND.name} claude" sends it, and "${BRAND.name} init" writes it into OpenCode's config`);
       response.headers.set("www-authenticate", `Bearer realm="${BRAND.name}-bridge"`);
       response.headers.set("cache-control", "no-store");
@@ -169,7 +169,7 @@ export function createBridgeApp(deps: BridgeAppDeps): Hono {
 
   app.get("/local/status", async (c) => {
     const nonce = c.req.header(BRIDGE_NONCE_HEADER);
-    const proof = nonce !== undefined ? bridgeProof(deps.localToken, nonce) : null;
+    const proof = nonce !== undefined ? bridgeProof(deps.localToken, deps.port, nonce) : null;
     return c.json((await deps.status()) as Record<string, unknown>, 200, { "cache-control": "no-store", ...(proof !== null ? { [BRIDGE_PROOF_HEADER]: proof } : {}) });
   });
   app.get("/local/leaks", async (c) => c.html(await deps.leaksPage(), 200, { "cache-control": "no-store" }));

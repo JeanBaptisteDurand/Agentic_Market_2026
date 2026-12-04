@@ -164,13 +164,16 @@ all, oldest first; an answer larger than that is not kept), keyed by the sha256 
 sealed request**. When exactly those bytes come back (the client lost the answer while the payment
 settled, and retries once with the bytes it sent), the machine answers the same sealed bytes and the
 same outer headers (`PAYMENT-RESPONSE` included), and **nothing is run, settled or consumed again**,
-whatever payment the retry carries. Other bytes never get it (the same request sealed again is a
+whatever payment the retry carries. A kept answer is served again **twice at most** (the client's
+one resend, and one more if that download breaks too), then forgotten: one payment never buys an
+unbounded number of downloads. Other bytes never get it (the same request sealed again is a
 new call), and only the sender can open it. **One** retry that arrives while the first call is
 still being served waits for it, without holding a `maxConcurrentSealed` slot, then gets its answer
 if it was charged; a further copy meanwhile gets an outer `409` at once (`Retry-After: 5`), so copies
 of one call's bytes cannot hold the machine's slots. A waiting retry is the caller: when the first
 connection dropped during the work (the client's network error), the call still settles, and the
-retry gets the answer, with no hang-up counted. If the first call ends with no sealed answer at all
+retry gets the answer, with no hang-up counted; a waiting retry that hangs up too stops waiting at
+once, so a call whose every copy has gone is not settled. If the first call ends with no sealed answer at all
 (its caller had gone before the retry came, a refusal in the clear), the retry is served as a new
 call. An answer that was not charged (an error, a free route) is not kept: its bytes get the `400`
 replay as before (the client seals a new request). `skill_run` and the bridge send the same bytes once
@@ -263,8 +266,9 @@ sealed call that spends it then has the skill's whole request limit (`enclave/sk
   one call** (I11's per-call cap is unchanged). `200`:
   `{ "token": "<base64url of canonical JSON>.<signature>", "requests": 1, "skill": "…", "version": "…", "payer": "0x…", "expiresAt": ISO-8601 }`.
   The token's JSON: `{ v: 1, kind: "skill-credit", id, machine, payer, payerAccount, skill, version, price, purchaseTx, issuedAt, expiresAt }`,
-  signed EIP-191 by the machine key. Valid one day; a machine holds 10 000 unspent credits at most
-  (`503` before any payment beyond).
+  signed EIP-191 by the machine key. Valid one day; a machine holds 10 000 unspent credits at most,
+  20 per payer (`503` before any payment beyond; a spent credit takes no room). A caller gone before
+  the settlement is not charged (the kit's `paidClear`).
 - The sealed `/run` carries the inner headers `x-credit-token` and `x-credit-proof` (the payer's
   EIP-191 signature over `<name> credit v1\n<credit id>\n<sha256 of JSON.stringify(body)>`, the
   gateway's format). A token without the proof, with another key's proof, of another machine,
