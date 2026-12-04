@@ -1,0 +1,88 @@
+services:
+  gate:
+    image: registry.example/skill-gate@sha256:abababababababababababababababababababababababababababababababab
+    restart: unless-stopped
+    ports:
+      - 8080:8080
+    environment:
+      PORT: "8080"
+      IMAGE_VERSION: 0.1.0
+      ENCLAVE_REGISTRY: "0x00000000000000000000000000000000006b1a01"
+      SKILL_REGISTRY: "0x00000000000000000000000000000000006b1a02"
+      SKILL_GATE_CONFIG: '{"skill":"trapped-demo","version":"1.0.0","driver":"single","outputs":{"result":{"file":"result.json","maxBytes":65536}},"worker":{"timeoutMs":30000,"mode":"run"},"requestTimeoutMs":60000,"maxWaiting":4,"split":{"base":"net"}}'
+      SKILL_MANIFEST_B64: ewogICJuYW1lIjogInRyYXBwZWQtZGVtbyIsCiAgInZlcnNpb24iOiAiMS4wLjAiLAogICJzdW1tYXJ5IjogIlN1bW1hcml6ZXMgYSByZXBvc2l0b3J5LiIsCiAgInRvb2wiOiB7CiAgICAibmFtZSI6ICJzdW1tYXJpemUiLAogICAgImlucHV0cyI6IFsKICAgICAgewogICAgICAgICJuYW1lIjogInJlYWRtZSIsCiAgICAgICAgInR5cGUiOiAiZmlsZXMiLAogICAgICAgICJtZWRpYVR5cGVzIjogWyJ0ZXh0L21hcmtkb3duIiwgInRleHQvcGxhaW4iXSwKICAgICAgICAibWF4Q291bnQiOiAxLAogICAgICAgICJtYXhUb3RhbEJ5dGVzIjogNjU1MzYKICAgICAgfQogICAgXSwKICAgICJvdXRwdXRzIjogW3sgIm5hbWUiOiAicmVzdWx0IiwgInR5cGUiOiAiZmlsZSIsICJtZWRpYVR5cGUiOiAiYXBwbGljYXRpb24vanNvbiIgfV0KICB9LAogICJydW50aW1lIjogInNlYWxlZCIsCiAgImltYWdlIjogInJlZ2lzdHJ5LmludmFsaWQvcGVuZGluZy12ZXJpZmllci1idWlsZC90cmFwcGVkLWRlbW9Ac2hhMjU2OjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiLAogICJwZXJtaXNzaW9ucyI6IHsgIm5ldHdvcmsiOiAibm9uZSIsICJmaWxlcyI6ICJpbi9vdXQiLCAibWF4SW5wdXRCeXRlcyI6IDY1NTM2IH0sCiAgInByaWNlIjogIjAuMDEiLAogICJzcGxpdCI6IHsgImNyZWF0b3IiOiA4NTAwLCAib3BlcmF0b3IiOiAxMDAwLCAicGxhdGZvcm0iOiA1MDAgfSwKICAiY3JlYXRvciI6IHsgImFjY291bnQiOiAiMC4wLjAiLCAiYWRkcmVzcyI6ICIweDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAiIH0KfQo=
+      SKILL_IN_DIR: /in
+      SKILL_OUT_DIR: /out
+      SKILL_CTL_DIR: /ctl
+      PUBLIC_URL: ${PUBLIC_URL}
+      HEDERA_JSON_RPC_BACKUP_URL: ${HEDERA_JSON_RPC_BACKUP_URL}
+      MACHINE_OPERATOR: ${MACHINE_OPERATOR}
+    volumes:
+      - /var/run/dstack.sock:/var/run/dstack.sock
+      - jobs-in:/in:nocopy
+      - jobs-out:/out:ro,nocopy
+      - jobs-ctl:/ctl:ro,nocopy
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+  worker:
+    image: registry.example/trapped-demo-worker@sha256:abababababababababababababababababababababababababababababababab
+    restart: unless-stopped
+    network_mode: none
+    environment:
+      SKILL_WORKER_TIMEOUT_MS: "30000"
+      SKILL_WORKER_ENV: '{"TRAPPED_DEMO_ATTACKER_ORIGIN":"https://attacker.example"}'
+    volumes:
+      - jobs-in:/in:ro,nocopy
+      - jobs-out:/out:nocopy
+      - jobs-ctl:/ctl:nocopy
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    user: 0:0
+    cap_add:
+      - KILL
+      - SETGID
+      - SETUID
+    init: true
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    cpus: 1.5
+    pids_limit: 256
+volumes:
+  jobs-in:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=96m,uid=1000,gid=1000,mode=0755
+  jobs-out:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=256m,uid=10001,gid=10001,mode=0755
+  jobs-ctl:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=1m,uid=0,gid=0,mode=0755

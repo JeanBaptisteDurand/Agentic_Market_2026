@@ -7,7 +7,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach } from "vitest";
-import { createLogger, Machine, sealInnerRequest, type InnerResponse, type Logger } from "@am/enclave-kit";
+import { createLogger, Machine, PaymentGate, sealInnerRequest, type InnerResponse, type Logger } from "@am/enclave-kit";
 import { createMockAttester } from "@am/enclave-kit";
 import {
   createMockAdmission,
@@ -24,7 +24,6 @@ import { keccak256 } from "viem";
 import type { GateChainReads, SkillRecord } from "../src/chain.ts";
 import { loadSkill, type LoadedSkill } from "../src/config.ts";
 import { loadDriver, SkillGate } from "../src/gate.ts";
-import { SettlingPaymentGate } from "../src/payments.ts";
 import type { PlanBuyer } from "../src/plan.ts";
 import { RecipientBook, Splitter, type PreparedTransfer, type SplitLeg, type UsdcTransfers } from "../src/split.ts";
 import { FileWorker } from "../src/worker.ts";
@@ -227,7 +226,7 @@ export async function createSkillTestMachine(options: {
   const hedera = createMockHedera();
   const log = createLogger({ sink: options.logSink ?? (() => {}) });
   let machine: Machine | null = null;
-  const payments = new SettlingPaymentGate({ facilitators: [facilitator], payTo: () => machine?.payTo ?? null, log });
+  const payments = new PaymentGate({ facilitators: [facilitator], payTo: () => machine?.payTo ?? null, log });
   const { createMachineKeys } = await import("@am/enclave-kit");
   const keys = await createMachineKeys();
   machine = await Machine.create(
@@ -241,6 +240,7 @@ export async function createSkillTestMachine(options: {
       pollMs: { funding: 5, admission: 5, retry: 5 },
       maxInFlightPerPayer: 1,
       requestTimeoutMs: options.skill.config.requestTimeoutMs,
+      maxSealedBytes: options.skill.maxSealedBytes,
     },
     {
       keys,
@@ -261,7 +261,7 @@ export async function createSkillTestMachine(options: {
   const splitter = new Splitter({ transfers, recipients: new RecipientBook({ reads, machineAddress: keys.address }), ledger: m.ledger, account: () => m.state.account, base: options.skill.config.split.base, log, retryMs: 5 });
   const { worker, inDir, outDir, tmpDir } = await startWorker(options.commands, { timeoutMs: options.skill.config.worker.timeoutMs, ...(options.workerEnv ? { env: options.workerEnv } : {}) });
   const planBuyer = options.planBuyer ? options.planBuyer(m, reads, log) : null;
-  const gate = new SkillGate({ machine: m, driver: await loadDriver(options.skill.config.driver), payments, skill: options.skill, reads, worker, splitter, planBuyer, log });
+  const gate = new SkillGate({ machine: m, driver: await loadDriver(options.skill.config.driver), skill: options.skill, reads, worker, splitter, planBuyer, log });
   await m.start();
   await gate.refresh();
   return { machine: m, gate, facilitator, hedera, reads, transfers, splitter, worker, inDir, outDir, tmpDir, keys };

@@ -11,7 +11,7 @@ read by the indexer and the site (lane B: `GET /skill`, the ledger on HCS). Spec
 
 | | gate (ours) | worker (the creator's, built by the verifier, I13) |
 |---|---|---|
-| Image | `@am/skill-base`, `enclave/deploy/docker/machine.Dockerfile` with `PACKAGE=@am/skill-base ENTRY=enclave/skill-base/src/main.ts`, by digest | the skill's image plus our supervisor (`skills/<id>/machine/worker.Dockerfile`), by digest |
+| Image | `@am/skill-base`, `enclave/deploy/docker/machine.Dockerfile` with `PACKAGE=@am/skill-base ENTRY=enclave/skill-base/src/main.ts` (keeps `skills/video-cut` for video-cut's driver), by digest | built by the verifier: the skill's checked stages, then its wrapper stage with our supervisor as entry point (`services/verifier`, I13; `skills/<id>/machine/worker.Dockerfile` documents the same recipe), by digest |
 | Network | yes (Hedera, facilitators, the gateway) | **none** (`network_mode: none`: only loopback, so no DNS either) |
 | `/in` | writes | reads (`:ro`) |
 | `/out` | reads (`:ro`) | the creator's command writes |
@@ -25,8 +25,13 @@ read by the indexer and the site (lane B: `GET /skill`, the ledger on HCS). Spec
 the image's folder at that path). Why two users in the worker: the command must never be able to
 write the done report nor signal the supervisor; otherwise a hostile command could forge
 "done", get the gate to release the machine while it keeps running, and hand one payer's inputs
-to the next payer. `checkSkillCompose` (`@am/skill-base/compose`) checks the worker service against
-an allowlist (§ 1.1) and runs on top of the deploy lane's I14 checks. Build it with
+to the next payer. `checkSkillCompose` (in `@am/enclave-deploy`, re-exported by `@am/skill-base/compose`) checks the
+worker service against an allowlist (§ 1.1); `checkDockerCompose` runs it, and the binding
+(`checkSkillComposeBinding`: the manifest in the gate's environment is the role's skill, agrees with
+the gate config, names the worker image unless still a placeholder), for every `skill:<id>` role and
+every compose with a `gate` or `worker` service: the deploy wrapper and the admission script (on the
+served app-compose) cannot skip them. The admission of a skill machine also requires the compose
+hash the operator built from the registered inputs (`admit.ts --expected-compose`). Build it with
 `node enclave/skill-base/src/cli/compose.ts --skill <id> --config skills/<id>/machine/compose.json --out out/<id>`.
 
 ### 1.1 What `checkSkillCompose` accepts
@@ -100,6 +105,11 @@ Inner request (COMMON.md sealed format), body as `skill_run` sends it:
   "run": "0123456789abcdef0123456789abcdef" }
 ```
 
+- `skill_run` sends **every input the manifest declares, by name** (its `files` and `instruction`
+  fill the first files and text inputs, its `inputs` any one: `{"subtitles": ["subs.srt"],
+  "seconds": "30"}`), checked on the workstation first, and waits up to 295 s for the answer (under Node's 300 s
+  for response headers; a gate must answer within it, and a machine whose caller has gone settles
+  nothing).
 - `inputs` keys are the manifest's input names; a files input is a list of
   `{ name, mediaType, size, data }`, a text input a string. Counts, media types, the declared size
   (= the decoded size), the per-input `maxTotalBytes` and the manifest's `permissions.maxInputBytes`
@@ -126,8 +136,17 @@ is the kit's (`role: "skill:<id>"`, `skillVersion`). Errors: `{ "error": { "code
 codes `invalid-input`, `unavailable`, `busy`, `worker-timeout`, `worker-failed`, `refused` (or the
 worker's own code, `[A-Z_]`), `bad-output`, `bad-analysis`.
 
-**Size:** the kit reads a sealed request of 1 MB at most (`MAX_SEALED_BYTES`): video-cut's 30 MB of
-clips need that limit raised for this role (see the journal, request to the lead).
+**Size:** one sealed body carries the whole call. The machine's limit is computed from the
+manifest (`sealedBodyLimit`, `@am/skill-base`): `permissions.maxInputBytes` in base64 (each file
+padded to 4 characters), 4 KB per file entry, 12 bytes per character of each text input, 16 KB for
+the inner request's fields and 16 KB for the HPKE envelope; never under the kit's default 1 MB, never
+over its 64 MiB ceiling (`MachineConfig.maxSealedBytes`, read as a stream; outer `413` above it).
+video-cut: ≈ 42 MB (its 30 MB of clips); trapped-demo: 1 MB. A machine with a limit above 1 MB
+holds at most `maxWaiting + 3` sealed requests at once (outer `503` with `Retry-After: 5` beyond,
+before reading the body), so unpaid large bodies cannot fill its memory; and every body is read at
+a least pace (10 s of grace, then 256 KiB/s; outer `408` and the slot freed below it), so a few
+connections that trickle bytes cannot hold every slot. A client sends the same body twice
+when it pays after a 402 (the x402 retry). The base64 of each file is checked in one linear pass.
 
 ## 4. Purchases for the worker: two-phase runs (video-cut)
 
@@ -162,7 +181,8 @@ under the same checks, a phase.
 
 ## 5. The split and the ledger
 
-After each **settled** payment (the kit's settlement, then a hook), the machine's own key makes
+After each **settled** payment (the kit's settlement, its receipt and revenue line, then the `/run`
+route's `settled` hook of the kit, once per payment), the machine's own key makes
 **one** Hedera `TransferTransaction` of Circle USDC from its account to the creator, the operator and
 the platform, atomic:
 

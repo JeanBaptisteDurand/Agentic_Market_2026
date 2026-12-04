@@ -11,7 +11,6 @@ export * from "./chain.ts";
 export * from "./split.ts";
 export * from "./hederaTransfers.ts";
 export * from "./plan.ts";
-export * from "./payments.ts";
 export * from "./gate.ts";
 export * from "./runtime.ts";
 export * from "./drivers/types.ts";

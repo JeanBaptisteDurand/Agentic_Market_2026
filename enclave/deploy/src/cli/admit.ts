@@ -4,6 +4,8 @@
  *   node enclave/deploy/src/cli/admit.ts --machine https://<machine> --role inference \
  *     --vm-size tdx.small --route A [--machines-topic 0.0.x] [--renew] [--dry-run] [--offline] [--wait-identity]
  *     [--allow-pre-launch-script <sha256>]…  (a pre-launch script in the measured app-compose is refused unless pinned)
+ *     [--expected-compose <app-compose.json>]  (required for a skill:<id> role: the app-compose built by
+ *       `node enclave/skill-base/src/cli/compose.ts` from the registered inputs; its hash must be the served one)
  *
  * A quote admits once (either route): when the machine's quote was already used (a renewal, or
  * a retry after a failed run), the script asks the machine for a new one (`POST /attestation/renew`)
@@ -21,6 +23,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { DeploymentsSchema, HEDERA_TESTNET } from "@am/sdk";
+import { getComposeHash } from "@phala/dstack-sdk/get-compose-hash";
 import type { Hex } from "viem";
 import { createAdmissionReads, createAdmissionSigner, createAdmissionWrites, createDcapQvlVerifier } from "../adapters.ts";
 import { checkIdentity, fetchAttestation, planAdmission, renewQuote, runAdmission, type AdmissionReads, type Route } from "../admission.ts";
@@ -39,6 +42,7 @@ const { values } = parseArgs({
     "wait-identity": { type: "boolean", default: false },
     renew: { type: "boolean", default: false },
     "allow-pre-launch-script": { type: "string", multiple: true },
+    "expected-compose": { type: "string" },
   },
 });
 if (!values.machine || !values.role) fail("usage: admit.ts --machine <url> --role <role> [--vm-size tdx.small] [--route A|C] [--machines-topic 0.0.x] [--renew] [--dry-run] [--offline] [--wait-identity]");
@@ -65,7 +69,16 @@ if (!values.offline) {
 }
 const allowedPreLaunchScripts = values["allow-pre-launch-script"] ?? [];
 if (!allowedPreLaunchScripts.every((h) => /^(0x)?[0-9a-fA-F]{64}$/.test(h))) fail("--allow-pre-launch-script takes the sha256 (64 hex digits) of a script you read");
-const planOptions = { machineUrl: values.machine!, role: values.role!, route, vmSize: values["vm-size"]!, renew: values.renew!, allowedPreLaunchScripts, ...(reads ? { reads } : {}) };
+let expectedComposeHash: Hex | undefined;
+if (values["expected-compose"]) {
+  try {
+    expectedComposeHash = `0x${getComposeHash(JSON.parse(readFileSync(values["expected-compose"], "utf8")) as Parameters<typeof getComposeHash>[0])}`;
+  } catch {
+    fail("--expected-compose must be the app-compose.json written by the compose builder");
+  }
+}
+if (values.role!.startsWith("skill:") && expectedComposeHash === undefined) fail("a skill machine needs --expected-compose <app-compose.json> (node enclave/skill-base/src/cli/compose.ts --skill <id> …)");
+const planOptions = { machineUrl: values.machine!, role: values.role!, route, vmSize: values["vm-size"]!, renew: values.renew!, allowedPreLaunchScripts, ...(reads ? { reads } : {}), ...(expectedComposeHash ? { expectedComposeHash } : {}) };
 let plan = await planAdmission(doc, planOptions);
 if (!plan.ok && plan.checks.every((c) => c.ok || c.name === "quote-unused")) {
   // the quote was used already: a new one over the same keys, then plan again

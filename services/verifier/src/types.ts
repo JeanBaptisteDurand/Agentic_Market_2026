@@ -70,7 +70,8 @@ export type VerifyReport = {
   checks: {
     manifest: CheckResult;
     /** `network`: the build's network ("default" only for an allowed apt step), `aptPackages` installed by it. */
-    template: CheckResult & { dockerfile: "package" | "verifier-template" | "none"; network: "none" | "default"; aptPackages: string[] };
+    /** `modes`: the commands the supervisor runs per mode in the worker image (the wrapper stage). */
+    template: CheckResult & { dockerfile: "package" | "verifier-template" | "none"; network: "none" | "default"; aptPackages: string[]; modes: Record<string, string[]> };
     context: CheckResult & { files: number; bytes: number };
     build: { ok: boolean; problems: string[] };
     run: { ok: boolean; skipped: boolean; exitCode: number | null; timedOut: boolean; networkAttempts: number; outputs: RunOutput[]; problems: string[] };
@@ -85,12 +86,18 @@ export type VerifyReport = {
     };
   };
   measured: {
-    /** The worker image built from source (the one that runs, I13). */
+    /**
+     * The worker image built from source (the one that runs, I13): the creator's stages, then our
+     * wrapper stage (the skill base's supervisor as entry point). The manifest's `image` and the
+     * skill compose's `workerImage` must name this one.
+     */
     workerImage: string | null;
     workerDigest: string | null;
     composeHash: `0x${string}` | null;
     imageId: `0x${string}` | null;
     packageHash: `0x${string}`;
+    /** sha256 of the supervisor file put in the worker image. */
+    supervisorSha256: string;
   };
   published: Published | null;
   evidence: Finding[];

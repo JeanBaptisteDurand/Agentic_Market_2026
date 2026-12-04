@@ -32,6 +32,8 @@ export type BuildRequest = {
   tag: string;
   /** Push to this registry repository (`ghcr.io/org/skills`) after the build; null = local only. */
   pushRepository: string | null;
+  /** Named build contexts of ours (`--build-context name=dir`): the supervisor for the wrapper stage. */
+  contexts?: Record<string, string>;
 };
 
 export type BuiltImage = { imageRef: string; digest: string; pushed: boolean };
@@ -45,8 +47,11 @@ export type SandboxRequest = {
   imageRef: string;
   inDir: string;
   outDir: string;
-  /** Arguments after the image (the worker's command); empty = the image's default. */
-  args: string[];
+  /**
+   * The command to run (argv; `--entrypoint` is its first word): the same command the supervisor
+   * runs for that mode in the skill machine, run directly as 10001 for the test.
+   */
+  command: string[];
   timeoutMs: number;
 };
 
@@ -97,7 +102,7 @@ export const execCapped: Exec = (file, args, options) =>
   });
 
 /** The Docker CLI. `docker` must be on PATH (or given), with a daemon the verifier owns. */
-export function dockerCli(options: { binary?: string; exec?: Exec; buildTimeoutMs?: number; watchMs?: number } = {}): ImageBuilder & SandboxRunner {
+export function dockerCli(options: { binary?: string; exec?: Exec; buildTimeoutMs?: number; watchMs?: number; /** `--pull` (default true; tests with a local base set false). */ pull?: boolean } = {}): ImageBuilder & SandboxRunner {
   const docker = options.binary ?? "docker";
   const exec = options.exec ?? execCapped;
   return {
@@ -106,12 +111,16 @@ export function dockerCli(options: { binary?: string; exec?: Exec; buildTimeoutM
       if (request.pushRepository !== null && !REPOSITORY.test(request.pushRepository)) throw new DockerError("refused: bad registry repository");
       if (request.network !== "none" && request.network !== "default") throw new DockerError("refused: bad build network");
       if (request.dockerfile.startsWith(`${request.contextDir}/`)) throw new DockerError("refused: the Dockerfile must be outside the build context");
+      const contexts = Object.entries(request.contexts ?? {});
+      for (const [name, dir] of contexts) {
+        if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(name) || !/^\/[A-Za-z0-9_./-]+$/.test(dir) || dir.startsWith(`${request.contextDir}/`)) throw new DockerError("refused: bad build context");
+      }
       const work = await mkdtemp(join(tmpdir(), "verifier-build-"));
       try {
         const iidFile = join(work, "iid");
         const args = [
           "build",
-          "--pull",
+          ...(options.pull === false ? [] : ["--pull"]),
           "--no-cache",
           "--network",
           request.network,
@@ -119,6 +128,7 @@ export function dockerCli(options: { binary?: string; exec?: Exec; buildTimeoutM
           iidFile,
           "--label",
           "org.opencontainers.image.source=skill-package",
+          ...contexts.flatMap(([name, dir]) => ["--build-context", `${name}=${dir}`]),
           "-t",
           request.tag,
           "-f",
@@ -146,7 +156,7 @@ export function dockerCli(options: { binary?: string; exec?: Exec; buildTimeoutM
 
     async run(request) {
       if (!IMAGE_REF.test(request.imageRef)) throw new DockerError("refused: the image must be pinned by digest");
-      if (!request.args.every((a) => ARG.test(a))) throw new DockerError("refused: unexpected worker argument");
+      if (request.command.length === 0 || !request.command.every((a) => ARG.test(a)) || (request.command[0] as string).startsWith("-")) throw new DockerError("refused: unexpected worker command");
       // `--mount` takes comma-separated fields: a folder name with a comma could add a field.
       if ([request.inDir, request.outDir].some((d) => !/^\/[A-Za-z0-9_./-]+$/.test(d))) throw new DockerError("refused: unexpected mount folder");
       const name = `verifier-run-${Math.random().toString(16).slice(2, 14)}`;
@@ -180,8 +190,10 @@ export function dockerCli(options: { binary?: string; exec?: Exec; buildTimeoutM
         `type=bind,source=${request.inDir},target=/in,readonly`,
         "--mount",
         `type=bind,source=${request.outDir},target=/out`,
+        "--entrypoint",
+        request.command[0] as string,
         request.imageRef,
-        ...request.args,
+        ...request.command.slice(1),
       ];
       // /out is a folder of ours on the host: watch it, and kill the worker past the cap.
       let outputExceeded = false;

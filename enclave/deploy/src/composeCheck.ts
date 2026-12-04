@@ -12,10 +12,13 @@
  * - a `bash_script`, or a `pre_launch_script` (it runs as root in the VM before the containers,
  *   and could open a remote shell with any words) unless its sha256 is in
  *   `allowedPreLaunchScripts` (pinned by the operator after reading it; none by default).
- * For a skill (`skill:<id>`), the `worker` service has no network (`network_mode: none`, I3).
+ * For a skill (`skill:<id>`), or any compose with a `gate` or `worker` service, the skill machine's
+ * own checks run too (`checkSkillCompose`, `checkSkillComposeBinding`): the worker without network
+ * (I3) behind the supervisor, an allowlist of its settings, the manifest bound to the role.
  */
 import { createHash } from "node:crypto";
 import { parse } from "yaml";
+import { checkSkillCompose, checkSkillComposeBinding } from "./skillComposeCheck.ts";
 
 export type ComposeCheck = { ok: boolean; errors: string[]; warnings: string[] };
 
@@ -74,10 +77,16 @@ export function checkDockerCompose(text: string, options: { role?: string } = {}
     if (typeof image !== "string" || !DIGEST_PINNED.test(image)) errors.push(`service ${name}: image not pinned by its sha256 digest`);
     if (Array.isArray(s["volumes"]) && s["volumes"].some((v) => typeof v === "string" && v.startsWith("/var/run/dstack.sock:"))) socket = true;
   }
-  if (options.role?.startsWith("skill:")) {
+  // a skill machine: by its role, or by its services (a compose cannot pass as another role to skip these)
+  if (options.role?.startsWith("skill:") || "worker" in services || "gate" in services) {
     const worker = services["worker"];
     if (!isObject(worker)) errors.push("a skill machine needs a worker service");
     else if (worker["network_mode"] !== "none") errors.push("service worker: network_mode must be none (I3)");
+    if (options.role !== undefined && !options.role.startsWith("skill:")) errors.push(`a compose with a gate or worker service is a skill machine, not ${options.role}`);
+    errors.push(...checkSkillCompose(text).errors);
+    const binding = checkSkillComposeBinding(text, options.role);
+    errors.push(...binding.errors);
+    warnings.push(...binding.warnings);
   }
   if (!socket) warnings.push("no service mounts /var/run/dstack.sock: the machine cannot ask dstack for its proof");
   return { ok: errors.length === 0, errors, warnings };
