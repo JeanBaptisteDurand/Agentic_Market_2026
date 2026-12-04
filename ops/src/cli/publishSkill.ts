@@ -1,0 +1,333 @@
+/**
+ * `node ops/scripts/publish-skill.ts <skill dir | manifest.json> (--report <verifier report> | --image-id 0x…) [--dry-run] [--offline]`
+ * `node ops/scripts/publish-skill.ts <skill dir | manifest.json> --update [--uid <n>] [--status-tx <id>] [--t-id 0.0.x]`
+ *
+ * Publishes one sealed skill on `SkillRegistry` (the creator's key) from its manifest's exact bytes,
+ * then posts the HCS-2 `register` message on the `skills` topic (the platform's key). After the
+ * verifier set the status, `--update` posts the HCS-2 `update` with the status read on chain.
+ * Every check runs before any fee; `--dry-run` sends nothing (and needs no key); `--offline` also
+ * skips the chain reads.
+ *
+ * Settings: `SKILL_CREATOR_ACCOUNT_ID`, `SKILL_CREATOR_PRIVATE_KEY` (publish), `PLATFORM_ACCOUNT_ID`,
+ * `PLATFORM_PRIVATE_KEY` (the `skills` topic), `HEDERA_JSON_RPC_URL`, `HEDERA_JSON_RPC_BACKUP_URL`,
+ * `MIRROR_NODE_URL`. Exit: 0 done, 1 refused or failed, 2 bad usage.
+ */
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+import { HEDERA_TESTNET, SkillsTopicMessageSchema, VerifyReportMessageSchema, createJsonRpcClient, createMirrorNodeClient, decodeHcsMessage, hashscanTopicUrl, hashscanTransactionUrl, toDashTransactionId, type RelayEndpoint } from "@am/sdk";
+import { decodeFunctionResult, encodeFunctionData, type Hex } from "viem";
+import { DEFAULT_DEPLOYMENTS_FILE, readDeployments } from "../deploymentsFile.ts";
+import { Redactor, assertTestnet, assertTestnetChainId, loadEnv, mirrorNodeUrl, redactingPrinter, setting, type Env, type Printer } from "../env.ts";
+import { executeContract, submitTopicMessage, testnetClient } from "../hiero.ts";
+import { readAccountId, readPrivateKey, requireAccountId, requirePrivateKey } from "../keys.ts";
+import {
+  SKILL_REGISTRY_ABI,
+  checkPublished,
+  decodeGet,
+  getCallData,
+  planPublication,
+  publicationFromChain,
+  publishTargets,
+  registerMessage,
+  updateMessage,
+  type OnChainSkill,
+} from "../skills.ts";
+import type { CliIo } from "./createTopics.ts";
+
+/** Chain reads (JSON-RPC `eth_call` on SkillRegistry). */
+export interface SkillReads {
+  chainId(): Promise<number>;
+  get(id: string, version: string): Promise<OnChainSkill>;
+  creatorOf(id: string): Promise<string>;
+  verifier(): Promise<string>;
+}
+
+export interface SkillWriter {
+  publish(data: Hex): Promise<{ txId: string }>;
+  submit(topicId: string, bytes: Uint8Array): Promise<{ txId: string; sequenceNumber: number }>;
+  close(): void;
+}
+
+/** Whole messages of a topic, oldest first (the mirror node). */
+export type TopicMessages = (topicId: string) => Promise<Array<{ sequenceNumber: number; bytes: Uint8Array }>>;
+
+export type PublishSkillDeps = {
+  reads?: (env: Env, skillRegistry: string) => SkillReads;
+  writer?: (env: Env) => SkillWriter;
+  topicMessages?: (env: Env) => TopicMessages;
+};
+
+const USAGE = "usage: publish-skill <skill dir | manifest.json> (--report <file> | --image-id 0x...) [--dry-run] [--offline] [--publish-tx <id>] [--deployments <file>] [--env-file <file>]\n       publish-skill <skill dir | manifest.json> --update [--uid <n>] [--status-tx <id>] [--t-id 0.0.x]";
+
+function relaysOf(env: Env): RelayEndpoint[] {
+  const relays: RelayEndpoint[] = [{ url: setting(env, "HEDERA_JSON_RPC_URL") ?? HEDERA_TESTNET.hashioUrl, label: "primary relay" }];
+  const backup = setting(env, "HEDERA_JSON_RPC_BACKUP_URL");
+  if (backup) relays.push({ url: backup, label: "backup relay" });
+  relays.push({ url: setting(env, "HEDERA_JSON_RPC_LAST_RESORT_URL") ?? HEDERA_TESTNET.thirdwebUrl, label: "last-resort relay" });
+  return relays;
+}
+
+export function jsonRpcSkillReads(env: Env, skillRegistry: string): SkillReads {
+  const rpc = createJsonRpcClient({ relays: relaysOf(env) });
+  const call = async (functionName: string, args: readonly unknown[]): Promise<unknown> => {
+    const data = encodeFunctionData({ abi: SKILL_REGISTRY_ABI, functionName, args } as Parameters<typeof encodeFunctionData>[0]);
+    const result = await rpc.ethCall({ to: skillRegistry, data });
+    return decodeFunctionResult({ abi: SKILL_REGISTRY_ABI, functionName, data: result } as Parameters<typeof decodeFunctionResult>[0]);
+  };
+  return {
+    chainId: () => rpc.chainId(),
+    get: async (id, version) => decodeGet(await rpc.ethCall({ to: skillRegistry, data: getCallData(id, version) })),
+    creatorOf: async (id) => String(await call("creatorOf", [await call("keyOf", [id])])).toLowerCase(),
+    verifier: async () => String(await call("verifier", [])).toLowerCase(),
+  };
+}
+
+function hieroSkillWriter(env: Env, contractId: string, gas: number): SkillWriter {
+  let creator: ReturnType<typeof testnetClient> | null = null;
+  let platform: ReturnType<typeof testnetClient> | null = null;
+  return {
+    publish: (data) => {
+      creator ??= testnetClient(requireAccountId(env, "SKILL_CREATOR_ACCOUNT_ID"), requirePrivateKey(env, "SKILL_CREATOR_PRIVATE_KEY"));
+      return executeContract(creator, contractId, data, gas);
+    },
+    submit: (topicId, bytes) => {
+      platform ??= testnetClient(requireAccountId(env, "PLATFORM_ACCOUNT_ID"), requirePrivateKey(env, "PLATFORM_PRIVATE_KEY"));
+      return submitTopicMessage(platform, topicId, bytes);
+    },
+    close: () => {
+      creator?.close();
+      platform?.close();
+    },
+  };
+}
+
+function mirrorTopicMessages(env: Env): TopicMessages {
+  const mirror = createMirrorNodeClient({ baseUrl: mirrorNodeUrl(env) });
+  return async (topicId) => {
+    const out: Array<{ sequenceNumber: number; bytes: Uint8Array }> = [];
+    let after: string | undefined;
+    for (let page = 0; page < 20; page++) {
+      const r = await mirror.readTopic(topicId, { ...(after ? { afterTimestamp: after } : {}), limit: 100 });
+      for (const m of r.messages) if (!out.some((o) => o.sequenceNumber === m.sequenceNumber)) out.push({ sequenceNumber: m.sequenceNumber, bytes: m.bytes });
+      if (!r.resumeAfter || r.resumeAfter === after || r.messages.length === 0) break;
+      after = r.resumeAfter;
+    }
+    return out.sort((a, b) => a.sequenceNumber - b.sequenceNumber);
+  };
+}
+
+function readManifest(target: string): { path: string; bytes: Uint8Array } {
+  const path = existsSync(target) && statSync(target).isDirectory() ? join(target, "manifest.json") : target;
+  if (!existsSync(path)) throw new Error(`no manifest at ${path}`);
+  // the exact bytes: never re-serialized (their keccak256 is the on-chain manifest hash, I5)
+  return { path, bytes: new Uint8Array(readFileSync(path)) };
+}
+
+export async function publishSkillCli(argv: string[], io: CliIo = {}, deps: PublishSkillDeps = {}): Promise<number> {
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args: argv,
+      strict: true,
+      allowPositionals: true,
+      options: {
+        report: { type: "string" },
+        "image-id": { type: "string" },
+        "dry-run": { type: "boolean", default: false },
+        offline: { type: "boolean", default: false },
+        update: { type: "boolean", default: false },
+        uid: { type: "string" },
+        "status-tx": { type: "string" },
+        "publish-tx": { type: "string" },
+        "t-id": { type: "string" },
+        gas: { type: "string", default: "800000" },
+        deployments: { type: "string", default: DEFAULT_DEPLOYMENTS_FILE },
+        "env-file": { type: "string" },
+      },
+    });
+  } catch {
+    (io.err ?? ((t) => process.stderr.write(t)))(`${USAGE}\n`);
+    return 2;
+  }
+  const { values, positionals } = parsed;
+  if (positionals.length !== 1) {
+    (io.err ?? ((t) => process.stderr.write(t)))(`${USAGE}\n`);
+    return 2;
+  }
+  const { env } = loadEnv({ envFile: values["env-file"], ...(io.env ? { shell: io.env } : {}) });
+  const print = redactingPrinter(new Redactor(env), io.out, io.err);
+  try {
+    assertTestnet(env);
+    const { deployments } = readDeployments(values.deployments);
+    assertTestnet(env, deployments);
+    const targets = publishTargets(deployments);
+    const manifest = readManifest(positionals[0] as string);
+    print.line(`Hedera testnet, manifest ${manifest.path}, deployments file ${values.deployments}`);
+    const reads = targets.skillRegistry && !values.offline ? (deps.reads ?? jsonRpcSkillReads)(env, targets.skillRegistry.address) : null;
+    if (reads) assertTestnetChainId(await reads.chainId());
+    if (values.update) return await runUpdate({ values, env, print, deps, targets, manifestBytes: manifest.bytes, reads });
+    return await runPublish({ values, env, print, deps, targets, manifestBytes: manifest.bytes, reads });
+  } catch (error) {
+    print.error(`publish-skill: ${error instanceof Error ? error.message : "failed"}`);
+    return 1;
+  }
+}
+
+type RunContext = {
+  values: { report?: string | undefined; "image-id"?: string | undefined; "dry-run"?: boolean | undefined; offline?: boolean | undefined; uid?: string | undefined; "status-tx"?: string | undefined; "publish-tx"?: string | undefined; "t-id"?: string | undefined; gas?: string | undefined };
+  env: Env;
+  print: Printer;
+  deps: PublishSkillDeps;
+  targets: ReturnType<typeof publishTargets>;
+  manifestBytes: Uint8Array;
+  reads: SkillReads | null;
+};
+
+function printChecks(print: Printer, checks: Array<{ name: string; ok: boolean; detail: string }>): void {
+  for (const c of checks) print.line(`  ${c.ok ? "ok  " : "FAIL"} ${c.name}: ${c.detail}`);
+}
+
+async function runPublish(ctx: RunContext): Promise<number> {
+  const { values, env, print, targets } = ctx;
+  let report: unknown;
+  if (values.report) {
+    try {
+      report = JSON.parse(readFileSync(values.report, "utf8"));
+    } catch {
+      print.error(`publish-skill: cannot read the report ${values.report}`);
+      return 1;
+    }
+  }
+  const key = readPrivateKey(env, "SKILL_CREATOR_PRIVATE_KEY");
+  const signer = key ? { evmAddress: key.evmAddress, accountId: readAccountId(env, "SKILL_CREATOR_ACCOUNT_ID") } : null;
+  const plan = planPublication({ manifestBytes: ctx.manifestBytes, imageId: values["image-id"], report, signer });
+  const checks = [...plan.checks];
+  for (const m of targets.missing) checks.push({ name: "deployments", ok: false, detail: `missing ${m}` });
+  if (!signer && !values["dry-run"]) checks.push({ name: "creator key", ok: false, detail: "SKILL_CREATOR_PRIVATE_KEY is not set" });
+
+  let alreadyPublished = false;
+  const p = plan.publication;
+  if (ctx.reads && p) {
+    const onChain = await ctx.reads.get(p.id, p.version);
+    if (onChain.status === "none") checks.push({ name: "not published yet", ok: true, detail: `${p.id} ${p.version} is not on SkillRegistry` });
+    else {
+      const same = checkPublished({ ...onChain, status: "pending" }, p, onChain.creator).ok;
+      alreadyPublished = true;
+      const resume = same && values["publish-tx"] !== undefined;
+      checks.push({ name: "not published yet", ok: resume, detail: resume ? "already published with the same fields: only the register message is posted" : `already on SkillRegistry (${onChain.status}); a new version needs a new version number${same ? " (or give --publish-tx to post its register message)" : ""}` });
+    }
+    const owner = await ctx.reads.creatorOf(p.id);
+    const expectedCreator = signer?.evmAddress ?? plan.manifest?.creator.address.toLowerCase() ?? null;
+    const ownerOk = owner === `0x${"0".repeat(40)}` || owner === expectedCreator;
+    checks.push({ name: "skill id", ok: ownerOk, detail: ownerOk ? "free, or already this creator's" : "the id belongs to another creator on SkillRegistry (the platform can give it back: setCreator)" });
+    const verifier = await ctx.reads.verifier();
+    print.line(`  info SkillRegistry.verifier: ${verifier === `0x${"0".repeat(40)}` ? "not set yet (setVerifier, platform): the status cannot be set" : "set"}`);
+  } else if (values.offline) print.line("  info offline: the chain was not read");
+
+  print.line(`${p ? `${p.id} ${p.version}: ` : ""}publish plan`);
+  if (p) {
+    print.line(`  manifestHash ${p.manifestHash}`);
+    print.line(`  packageHash  ${p.packageHash}`);
+    print.line(`  imageId      ${p.imageId}`);
+    print.line(`  price        ${p.price} micro-USDC; split creator ${p.creatorBps} / operator ${p.operatorBps} / platform ${p.platformBps} bp`);
+  }
+  printChecks(print, checks);
+  const ok = checks.every((c) => c.ok);
+  if (values["dry-run"]) {
+    print.line(ok ? "dry run: nothing sent; ready to publish" : "dry run: nothing sent; REFUSED (see FAIL)");
+    return ok ? 0 : 1;
+  }
+  if (!ok || !p || !plan.data || !signer || !targets.skillRegistry || !targets.skillsTopic || !targets.verifyTopic) {
+    print.error("refused: see FAIL above (nothing was sent)");
+    return 1;
+  }
+  if (!ctx.reads) {
+    print.error("refused: the chain must be read before publishing (drop --offline)");
+    return 1;
+  }
+  const writer = (ctx.deps.writer ?? ((e: Env) => hieroSkillWriter(e, targets.skillRegistry!.contractId, Number(values.gas))))(env);
+  try {
+    let txId: string;
+    if (alreadyPublished) txId = toDashTransactionId(values["publish-tx"] as string);
+    else {
+      ({ txId } = await writer.publish(plan.data));
+      print.line(`published: ${hashscanTransactionUrl(txId)}`);
+    }
+    const after = checkPublished(await ctx.reads.get(p.id, p.version), p, signer.evmAddress);
+    printChecks(print, [after]);
+    if (!after.ok) return 1;
+    const tId = values["t-id"] ?? targets.verifyTopic;
+    const posted = await writer.submit(targets.skillsTopic, registerMessage(p, signer.evmAddress, txId, tId));
+    print.line(`register message: sequence ${posted.sequenceNumber} on ${hashscanTopicUrl(targets.skillsTopic)} (${hashscanTransactionUrl(posted.txId)})`);
+    print.line(`next: the verifier sets the status (node services/verifier/src/cli.ts <skill dir> --machine-template <file> --out <dir>), then publish-skill ${"<skill dir>"} --update --uid ${posted.sequenceNumber}`);
+    return 0;
+  } finally {
+    writer.close();
+  }
+}
+
+async function runUpdate(ctx: RunContext): Promise<number> {
+  const { values, env, print, targets } = ctx;
+  let manifestName: string;
+  let manifestVersion: string;
+  try {
+    const m = JSON.parse(new TextDecoder().decode(ctx.manifestBytes)) as { name?: unknown; version?: unknown };
+    if (typeof m.name !== "string" || typeof m.version !== "string") throw new Error();
+    manifestName = m.name;
+    manifestVersion = m.version;
+  } catch {
+    print.error("publish-skill: the manifest has no readable name and version");
+    return 1;
+  }
+  if (!targets.skillsTopic || !targets.verifyTopic || !ctx.reads) {
+    print.error(`publish-skill: --update needs the chain and the topics (${[...targets.missing, ...(ctx.reads ? [] : ["chain reads (drop --offline)"])].join(", ")})`);
+    return 1;
+  }
+  const onChain = await ctx.reads.get(manifestName, manifestVersion);
+  if (onChain.status === "none") {
+    print.error(`publish-skill: ${manifestName} ${manifestVersion} is not on SkillRegistry`);
+    return 1;
+  }
+  if (onChain.status === "pending") {
+    print.line(`${manifestName} ${manifestVersion} is still pending: nothing to update (the verifier sets the status first)`);
+    return values["dry-run"] ? 0 : 1;
+  }
+  const messages = values.uid && values["status-tx"] ? null : await (ctx.deps.topicMessages ?? mirrorTopicMessages)(env)(targets.skillsTopic);
+  let uid = values.uid ? Number(values.uid) : null;
+  if (uid === null) {
+    for (const m of messages ?? []) {
+      const d = decodeHcsMessage(SkillsTopicMessageSchema, m.bytes);
+      if (d.ok && d.message.op === "register" && d.message.skill.id === manifestName && d.message.skill.version === manifestVersion) uid = m.sequenceNumber;
+    }
+  }
+  let statusTx = values["status-tx"] ?? null;
+  if (statusTx === null) {
+    const verifyMessages = await (ctx.deps.topicMessages ?? mirrorTopicMessages)(env)(targets.verifyTopic);
+    for (const m of verifyMessages) {
+      const d = decodeHcsMessage(VerifyReportMessageSchema, m.bytes);
+      if (d.ok && d.message.skill === manifestName && d.message.version === manifestVersion && d.message.reportHash.toLowerCase() === onChain.reportHash) statusTx = d.message.setStatusTxId;
+    }
+  }
+  const missing = [...(uid === null || !Number.isInteger(uid) || uid < 1 ? ["the register message (--uid)"] : []), ...(statusTx === null ? ["the setStatus transaction (--status-tx)"] : [])];
+  if (missing.length) {
+    print.error(`publish-skill: not found: ${missing.join(", ")}`);
+    return 1;
+  }
+  const p = publicationFromChain(manifestName, manifestVersion, onChain);
+  const tId = values["t-id"] ?? targets.verifyTopic;
+  const bytes = updateMessage(uid as number, onChain, p, toDashTransactionId(statusTx as string), tId);
+  print.line(`${manifestName} ${manifestVersion}: ${onChain.status} on SkillRegistry; update of register message ${uid}, status transaction ${hashscanTransactionUrl(statusTx as string)}`);
+  if (values["dry-run"]) {
+    print.line("dry run: nothing sent");
+    return 0;
+  }
+  const writer = (ctx.deps.writer ?? ((e: Env) => hieroSkillWriter(e, targets.skillRegistry!.contractId, Number(values.gas))))(env);
+  try {
+    const posted = await writer.submit(targets.skillsTopic, bytes);
+    print.line(`update message: sequence ${posted.sequenceNumber} on ${hashscanTopicUrl(targets.skillsTopic)} (${hashscanTransactionUrl(posted.txId)})`);
+    return 0;
+  } finally {
+    writer.close();
+  }
+}

@@ -1,0 +1,211 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { SkillsTopicMessageSchema, decodeHcsMessage, encodeHcsMessage, VerifyReportMessageSchema } from "@am/sdk";
+import { manifestHashOf, packageHashOf } from "@am/verifier";
+import { decodeFunctionData, keccak256, type Hex } from "viem";
+import { describe, expect, it } from "vitest";
+import { publishSkillCli, type SkillReads, type SkillWriter } from "../src/cli/publishSkill.ts";
+import { readPrivateKey } from "../src/keys.ts";
+import { SKILL_REGISTRY_ABI, type OnChainSkill } from "../src/skills.ts";
+import { FAKE_CREATOR_KEY, FAKE_PLATFORM_KEY, REPO_ROOT, capture, keyForms, tempDeployments } from "./helpers.ts";
+
+const CREATOR = readPrivateKey({ K: FAKE_CREATOR_KEY }, "K")!.evmAddress;
+const IMAGE_ID = `0x${"ab".repeat(32)}`;
+const ENV = {
+  SKILL_CREATOR_ACCOUNT_ID: "0.0.7002",
+  SKILL_CREATOR_PRIVATE_KEY: FAKE_CREATOR_KEY,
+  PLATFORM_ACCOUNT_ID: "0.0.7001",
+  PLATFORM_PRIVATE_KEY: FAKE_PLATFORM_KEY,
+};
+const withTopics = () => tempDeployments((doc) => (doc.topics = { machines: "0.0.7019020", skills: "0.0.7019021", verify: "0.0.7019022" }));
+
+/** trapped-demo's manifest, with a real creator and a pinned image, written as the creator would. */
+function preparedSkill(edit?: (m: Record<string, any>) => void): { dir: string; bytes: Uint8Array; reportPath: string } {
+  const dir = mkdtempSync(join(tmpdir(), "ops-skill-"));
+  const m = JSON.parse(readFileSync(join(REPO_ROOT, "skills/trapped-demo/manifest.json"), "utf8"));
+  m.image = `ghcr.io/example/trapped-demo-worker@sha256:${"cd".repeat(32)}`;
+  m.creator = { account: "0.0.7002", address: CREATOR };
+  edit?.(m);
+  const text = `${JSON.stringify(m, null, 2)}\n`;
+  writeFileSync(join(dir, "manifest.json"), text);
+  const bytes = new TextEncoder().encode(text);
+  const report = { v: 1, type: "skill-verification", skill: m.name, version: m.version, manifestHash: manifestHashOf(bytes), status: "flagged", measured: { imageId: IMAGE_ID, packageHash: packageHashOf(bytes) } };
+  const reportPath = join(dir, "report.json");
+  writeFileSync(reportPath, JSON.stringify(report));
+  return { dir, bytes, reportPath };
+}
+
+const NONE: OnChainSkill = { status: "none", creator: `0x${"0".repeat(40)}`, price: 0n, creatorBps: 0, operatorBps: 0, platformBps: 0, manifestHash: `0x${"0".repeat(64)}`, packageHash: `0x${"0".repeat(64)}`, imageId: `0x${"0".repeat(64)}`, measuredImageId: `0x${"0".repeat(64)}`, reportHash: `0x${"0".repeat(64)}` };
+
+/** A fake SkillRegistry and HCS: `publish` stores what the call says, `submit` keeps the messages. */
+function fakeChain(options: { chainId?: number; initial?: OnChainSkill; owner?: string } = {}) {
+  let skill: OnChainSkill = options.initial ?? NONE;
+  const submitted: Array<{ topicId: string; bytes: Uint8Array }> = [];
+  const published: Hex[] = [];
+  const reads: SkillReads = {
+    chainId: async () => options.chainId ?? 296,
+    get: async () => skill,
+    creatorOf: async () => options.owner ?? (skill.status === "none" ? `0x${"0".repeat(40)}` : skill.creator),
+    verifier: async () => `0x${"11".repeat(20)}`,
+  };
+  const writer: SkillWriter = {
+    async publish(data) {
+      published.push(data);
+      const { args } = decodeFunctionData({ abi: SKILL_REGISTRY_ABI, data });
+      const p = (args as unknown as [Record<string, any>])[0];
+      skill = { ...NONE, status: "pending", creator: CREATOR, price: p.price, creatorBps: p.creatorBps, operatorBps: p.operatorBps, platformBps: p.platformBps, manifestHash: p.manifestHash, packageHash: p.packageHash, imageId: p.imageId };
+      return { txId: "0.0.7002-1796380000-000000001" };
+    },
+    async submit(topicId, bytes) {
+      submitted.push({ topicId, bytes });
+      return { txId: "0.0.7001-1796380001-000000002", sequenceNumber: 3 };
+    },
+    close() {},
+  };
+  return { reads, writer, submitted, published, setSkill: (s: OnChainSkill) => (skill = s) };
+}
+
+describe("publish-skill", () => {
+  it("dry run on the repository's manifest: refused, because it still names the placeholder image and creator", async () => {
+    const d = withTopics();
+    const io = capture();
+    const code = await publishSkillCli([join(REPO_ROOT, "skills/trapped-demo"), "--image-id", IMAGE_ID, "--dry-run", "--offline", "--deployments", d.path], { env: ENV, ...io });
+    expect(code).toBe(1);
+    expect(io.text()).toContain("FAIL image: the manifest still names the placeholder image");
+    expect(io.text()).toContain("FAIL creator: the manifest's creator is the placeholder");
+    expect(io.text()).toContain("REFUSED");
+  });
+
+  it("dry run on a prepared manifest with the verifier's report: the exact fingerprints, nothing sent, no key printed", async () => {
+    const d = withTopics();
+    const skill = preparedSkill();
+    const chain = fakeChain();
+    const io = capture();
+    const code = await publishSkillCli([skill.dir, "--report", skill.reportPath, "--dry-run", "--deployments", d.path], { env: ENV, ...io }, { reads: () => chain.reads, writer: () => chain.writer });
+    expect(code).toBe(0);
+    const text = io.text();
+    expect(text).toContain(`manifestHash ${keccak256(skill.bytes)}`);
+    expect(text).toContain(`packageHash  ${packageHashOf(skill.bytes)}`);
+    expect(text).toContain(`imageId      ${IMAGE_ID}`);
+    expect(text).toContain("price        10000 micro-USDC; split creator 8500 / operator 1000 / platform 500 bp");
+    expect(text).toContain("dry run: nothing sent; ready to publish");
+    expect(chain.published).toHaveLength(0);
+    expect(chain.submitted).toHaveLength(0);
+    for (const form of [...keyForms(FAKE_CREATOR_KEY), ...keyForms(FAKE_PLATFORM_KEY)]) expect(text).not.toContain(form);
+  });
+
+  it("publishes from the exact bytes, checks the chain, then posts the HCS-2 register message", async () => {
+    const d = withTopics();
+    const skill = preparedSkill();
+    const chain = fakeChain();
+    const io = capture();
+    const code = await publishSkillCli([skill.dir, "--report", skill.reportPath, "--deployments", d.path], { env: ENV, ...io }, { reads: () => chain.reads, writer: () => chain.writer });
+    expect(code).toBe(0);
+    const { functionName, args } = decodeFunctionData({ abi: SKILL_REGISTRY_ABI, data: chain.published[0]! });
+    expect(functionName).toBe("publish");
+    expect((args as unknown as [Record<string, unknown>])[0]).toEqual({
+      id: "trapped-demo",
+      version: "1.0.0",
+      manifestHash: keccak256(skill.bytes),
+      packageHash: packageHashOf(skill.bytes),
+      imageId: IMAGE_ID,
+      price: 10000n,
+      creatorBps: 8500,
+      operatorBps: 1000,
+      platformBps: 500,
+    });
+    expect(chain.submitted).toHaveLength(1);
+    expect(chain.submitted[0]!.topicId).toBe("0.0.7019021");
+    const message = decodeHcsMessage(SkillsTopicMessageSchema, chain.submitted[0]!.bytes);
+    expect(message.ok).toBe(true);
+    if (message.ok && message.message.op === "register") {
+      expect(message.message.t_id).toBe("0.0.7019022");
+      expect(message.message.skill).toMatchObject({ id: "trapped-demo", status: "pending", price: "10000", creator: CREATOR, txId: "0.0.7002-1796380000-000000001", reportHash: null, imageId: IMAGE_ID });
+    } else throw new Error("not a register message");
+    const text = io.text();
+    expect(text).toContain("ok   on chain: SkillRegistry.get: pending");
+    expect(text).toContain("https://hashscan.io/testnet/transaction/0.0.7002-1796380000-000000001");
+    expect(text).not.toMatch(/hashscan\S*@/);
+  });
+
+  it("refuses when the publishing key is not the manifest's creator", async () => {
+    const d = withTopics();
+    const skill = preparedSkill((m) => (m.creator.address = `0x${"22".repeat(20)}`));
+    const chain = fakeChain();
+    const io = capture();
+    expect(await publishSkillCli([skill.dir, "--image-id", IMAGE_ID, "--deployments", d.path], { env: ENV, ...io }, { reads: () => chain.reads, writer: () => chain.writer })).toBe(1);
+    expect(io.text()).toContain("FAIL creator");
+    expect(chain.published).toHaveLength(0);
+  });
+
+  it("refuses a report made for another manifest, and a rejected package", async () => {
+    const d = withTopics();
+    const skill = preparedSkill();
+    const report = JSON.parse(readFileSync(skill.reportPath, "utf8"));
+    writeFileSync(skill.reportPath, JSON.stringify({ ...report, manifestHash: `0x${"99".repeat(32)}`, status: "rejected" }));
+    const io = capture();
+    expect(await publishSkillCli([skill.dir, "--report", skill.reportPath, "--dry-run", "--offline", "--deployments", d.path], { env: ENV, ...io })).toBe(1);
+    expect(io.text()).toContain("another manifest (manifestHash), the verifier rejected this package");
+  });
+
+  it("refuses a version already on SkillRegistry, and an id that belongs to another creator", async () => {
+    const d = withTopics();
+    const skill = preparedSkill();
+    const chain = fakeChain({ initial: { ...NONE, status: "verified", creator: CREATOR } });
+    const io = capture();
+    expect(await publishSkillCli([skill.dir, "--image-id", IMAGE_ID, "--deployments", d.path], { env: ENV, ...io }, { reads: () => chain.reads, writer: () => chain.writer })).toBe(1);
+    expect(io.text()).toContain("already on SkillRegistry (verified)");
+    const other = fakeChain({ owner: `0x${"33".repeat(20)}` });
+    const io2 = capture();
+    expect(await publishSkillCli([skill.dir, "--image-id", IMAGE_ID, "--deployments", d.path], { env: ENV, ...io2 }, { reads: () => other.reads, writer: () => other.writer })).toBe(1);
+    expect(io2.text()).toContain("the id belongs to another creator");
+    expect(chain.published.length + other.published.length).toBe(0);
+  });
+
+  it("refuses a relay that is not Hedera testnet, and a deployments file without topics", async () => {
+    const skill = preparedSkill();
+    const chain = fakeChain({ chainId: 295 });
+    const io = capture();
+    expect(await publishSkillCli([skill.dir, "--image-id", IMAGE_ID, "--deployments", withTopics().path], { env: ENV, ...io }, { reads: () => chain.reads, writer: () => chain.writer })).toBe(1);
+    expect(io.text()).toContain("not Hedera testnet");
+    const io2 = capture();
+    expect(await publishSkillCli([skill.dir, "--image-id", IMAGE_ID, "--dry-run", "--offline", "--deployments", tempDeployments().path], { env: ENV, ...io2 })).toBe(1);
+    expect(io2.text()).toContain("missing topics.skills (run create-topics first)");
+  });
+
+  it("--update: finds the register message and the verifier's transaction, posts the status read on chain", async () => {
+    const d = withTopics();
+    const skill = preparedSkill();
+    const chain = fakeChain();
+    // published, then flagged by the verifier
+    await publishSkillCli([skill.dir, "--image-id", IMAGE_ID, "--deployments", d.path], { env: ENV, ...capture() }, { reads: () => chain.reads, writer: () => chain.writer });
+    const reportHash = `0x${"77".repeat(32)}`;
+    const published = await chain.reads.get("trapped-demo", "1.0.0");
+    chain.setSkill({ ...published, status: "flagged", reportHash, measuredImageId: IMAGE_ID });
+    const register = chain.submitted[0]!.bytes;
+    const verifyReport = encodeHcsMessage(VerifyReportMessageSchema, { v: 1, type: "verify-report", skill: "trapped-demo", version: "1.0.0", status: "flagged", reportHash, reportUrl: "https://example.org/verify-reports/trapped-demo-1.0.0.json", measuredImageId: IMAGE_ID, measuredPackageHash: packageHashOf(skill.bytes), findings: ["network"], setStatusTxId: "0.0.7003-1796380100-000000000" });
+    const topicMessages = () => async (topicId: string) => (topicId === "0.0.7019021" ? [{ sequenceNumber: 3, bytes: register }] : [{ sequenceNumber: 1, bytes: verifyReport }]);
+    const io = capture();
+    const code = await publishSkillCli([skill.dir, "--update", "--deployments", d.path], { env: ENV, ...io }, { reads: () => chain.reads, writer: () => chain.writer, topicMessages });
+    expect(code).toBe(0);
+    const update = decodeHcsMessage(SkillsTopicMessageSchema, chain.submitted[1]!.bytes);
+    expect(update.ok).toBe(true);
+    if (update.ok && update.message.op === "update") {
+      expect(update.message.uid).toBe("3");
+      expect(update.message.skill).toMatchObject({ status: "flagged", reportHash, txId: "0.0.7003-1796380100-000000000" });
+    } else throw new Error("not an update message");
+  });
+
+  it("the script itself runs an offline dry run", () => {
+    const d = withTopics();
+    const skill = preparedSkill();
+    const out = execFileSync(process.execPath, [join(REPO_ROOT, "ops/scripts/publish-skill.ts"), skill.dir, "--report", skill.reportPath, "--dry-run", "--offline", "--deployments", d.path], {
+      env: { PATH: process.env.PATH ?? "", ...ENV },
+      encoding: "utf8",
+    });
+    expect(out).toContain("ready to publish");
+    for (const form of keyForms(FAKE_CREATOR_KEY)) expect(out).not.toContain(form);
+  });
+});
