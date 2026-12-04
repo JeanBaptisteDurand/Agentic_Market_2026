@@ -48,7 +48,7 @@ export function parseDotEnv(text: string): { values: Map<string, string>; badLin
   return { values, badLines };
 }
 
-/** The environment of a script: `--env-file` if given (the file wins over the shell), else the shell. */
+/** The environment of a script: `--dotenv` if given (the file wins over the shell), else the shell. */
 export function loadEnv(options: { envFile?: string | undefined; shell?: Env } = {}): { env: Env; source: string; badLines: number[] } {
   const shell = options.shell ?? process.env;
   if (!options.envFile) return { env: shell, source: "the shell environment", badLines: [] };

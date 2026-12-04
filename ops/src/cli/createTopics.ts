@@ -1,5 +1,5 @@
 /**
- * `node ops/scripts/create-topics.ts [--dry-run] [--only machines,skills,verify] [--deployments <file>] [--env-file .env]`
+ * `node ops/scripts/create-topics.ts [--dry-run] [--only machines,skills,verify] [--deployments <file>] [--dotenv .env]`
  *
  * Creates the platform's HCS topics and writes their ids in `topics` of the deployments file
  * (nothing else in it changes); a topic already there is kept. Then checks each one on the mirror
@@ -32,14 +32,14 @@ export async function createTopicsCli(argv: string[], io: CliIo = {}, deps: Crea
         "dry-run": { type: "boolean", default: false },
         only: { type: "string" },
         deployments: { type: "string", default: DEFAULT_DEPLOYMENTS_FILE },
-        "env-file": { type: "string" },
+        "dotenv": { type: "string" },
       },
     }));
   } catch {
-    (io.err ?? ((t) => process.stderr.write(t)))("usage: create-topics [--dry-run] [--only machines,skills,verify] [--deployments <file>] [--env-file <file>]\n");
+    (io.err ?? ((t) => process.stderr.write(t)))("usage: create-topics [--dry-run] [--only machines,skills,verify] [--deployments <file>] [--dotenv <file>]\n");
     return 2;
   }
-  const { env } = loadEnv({ envFile: values["env-file"], ...(io.env ? { shell: io.env } : {}) });
+  const { env } = loadEnv({ envFile: values["dotenv"], ...(io.env ? { shell: io.env } : {}) });
   const print = redactingPrinter(new Redactor(env), io.out, io.err);
   try {
     const only = values.only ? values.only.split(",").map((s) => s.trim()) : [];

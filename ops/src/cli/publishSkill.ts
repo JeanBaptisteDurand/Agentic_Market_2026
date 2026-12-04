@@ -58,7 +58,7 @@ export type PublishSkillDeps = {
   topicMessages?: (env: Env) => TopicMessages;
 };
 
-const USAGE = "usage: publish-skill <skill dir | manifest.json> (--report <file> | --image-id 0x...) [--dry-run] [--offline] [--publish-tx <id>] [--deployments <file>] [--env-file <file>]\n       publish-skill <skill dir | manifest.json> --update [--uid <n>] [--status-tx <id>] [--t-id 0.0.x]";
+const USAGE = "usage: publish-skill <skill dir | manifest.json> (--report <file> | --image-id 0x...) [--dry-run] [--offline] [--publish-tx <id>] [--deployments <file>] [--dotenv <file>]\n       publish-skill <skill dir | manifest.json> --update [--uid <n>] [--status-tx <id>] [--t-id 0.0.x]";
 
 function relaysOf(env: Env): RelayEndpoint[] {
   const relays: RelayEndpoint[] = [{ url: setting(env, "HEDERA_JSON_RPC_URL") ?? HEDERA_TESTNET.hashioUrl, label: "primary relay" }];
@@ -143,7 +143,7 @@ export async function publishSkillCli(argv: string[], io: CliIo = {}, deps: Publ
         "t-id": { type: "string" },
         gas: { type: "string", default: "800000" },
         deployments: { type: "string", default: DEFAULT_DEPLOYMENTS_FILE },
-        "env-file": { type: "string" },
+        "dotenv": { type: "string" },
       },
     });
   } catch {
@@ -155,7 +155,7 @@ export async function publishSkillCli(argv: string[], io: CliIo = {}, deps: Publ
     (io.err ?? ((t) => process.stderr.write(t)))(`${USAGE}\n`);
     return 2;
   }
-  const { env } = loadEnv({ envFile: values["env-file"], ...(io.env ? { shell: io.env } : {}) });
+  const { env } = loadEnv({ envFile: values["dotenv"], ...(io.env ? { shell: io.env } : {}) });
   const print = redactingPrinter(new Redactor(env), io.out, io.err);
   try {
     assertTestnet(env);
