@@ -3,8 +3,9 @@
  * (`web/src/api/trapped.ts`, `DemoRunSchema`):
  *
  * - `POST /run` → `202 {runId, status: "running", startedAt}`; `429` (`Retry-After`) one run per
- *   client per minute; `409` another run in progress (one at a time); `503` the demo budget is
- *   spent or the runner is not configured;
+ *   client per minute (an IPv6 client counted by its /64), or the hour's sealed runs, all clients
+ *   together, are used up (so the 2 USDC last through demo day); `409` another run in progress
+ *   (one at a time); `503` the demo budget is spent or the runner is not configured;
  * - `GET /run/<runId>` → `{runId, status, startedAt, finishedAt, result?: {bytesLeaked, delivered,
  *   reason}, paymentLink?, receiptHash?, error?}`, or `404`;
  * - `POST /left/run` → the left side, run locally now: `200 {runId, side: "left", status: "done",
@@ -18,6 +19,7 @@
  * key never appears in a response, a log or an error (`redact`).
  */
 import { randomBytes } from "node:crypto";
+import { limitKeyOf } from "@am/faucet";
 import { formatUsdc } from "@am/sdk";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -57,6 +59,8 @@ export type DemoRunnerDeps = {
   perClientMs?: number;
   /** Left runs, all clients, per minute. */
   leftGlobalPerMinute?: number;
+  /** Sealed runs, all clients, per hour (default 6: the 2 USDC budget then lasts hours, not minutes). */
+  sealedPerHour?: number;
   newRunId?: () => string;
   leftFetch?: Parameters<typeof runLeftSide>[0]["fetch"];
   maxRuns?: number;
@@ -82,6 +86,9 @@ export function createDemoRunnerApp(deps: DemoRunnerDeps): Hono {
   const leftByClient = new Map<string, number>();
   let leftWindow = { start: now(), count: 0 };
   let sealedBusy = false;
+  const sealedPerHour = deps.sealedPerHour ?? 6;
+  /** Start times of the sealed runs of the last hour, all clients. */
+  let sealedStarts: number[] = [];
   let leftBusy = false;
   const app = new Hono();
 
@@ -122,7 +129,7 @@ export function createDemoRunnerApp(deps: DemoRunnerDeps): Hono {
 
   app.post("/run", bodyLimit({ maxSize: 1024, onError: (c) => c.json({ error: "body too large" }, 413) }), async (c) => {
     const t = now();
-    const client = deps.clientKey(c);
+    const client = limitKeyOf(deps.clientKey(c));
     const wait = tooSoon(lastByClient, client, t);
     if (wait !== null) {
       c.header("Retry-After", String(wait));
@@ -133,8 +140,14 @@ export function createDemoRunnerApp(deps: DemoRunnerDeps): Hono {
       c.header("Retry-After", "20");
       return c.json({ error: "another run is in progress" }, 409);
     }
+    sealedStarts = sealedStarts.filter((at) => t - at < 3_600_000);
+    if (sealedStarts.length >= sealedPerHour) {
+      c.header("Retry-After", String(Math.max(1, Math.ceil(((sealedStarts[0] as number) + 3_600_000 - t) / 1000))));
+      return c.json({ error: "the demo's sealed runs for this hour are used up: try again later" }, 429);
+    }
     // Claimed before any await: concurrent clicks see the claim (3 fast clicks give 1 run).
     lastByClient.set(client, t);
+    sealedStarts.push(t);
     sealedBusy = true;
     let spent: bigint | null;
     try {
@@ -145,6 +158,7 @@ export function createDemoRunnerApp(deps: DemoRunnerDeps): Hono {
     if (spent === null || spent >= deps.budget.caps.daily) {
       sealedBusy = false;
       lastByClient.delete(client);
+      sealedStarts = sealedStarts.filter((at) => at !== t);
       return c.json({ error: spent === null ? "the demo budget cannot be read" : "the demo budget is spent" }, 503);
     }
 
@@ -175,7 +189,7 @@ export function createDemoRunnerApp(deps: DemoRunnerDeps): Hono {
 
   app.post("/left/run", bodyLimit({ maxSize: 1024, onError: (c) => c.json({ error: "body too large" }, 413) }), async (c) => {
     const t = now();
-    const client = deps.clientKey(c);
+    const client = limitKeyOf(deps.clientKey(c));
     const wait = tooSoon(leftByClient, client, t);
     if (wait !== null) {
       c.header("Retry-After", String(wait));

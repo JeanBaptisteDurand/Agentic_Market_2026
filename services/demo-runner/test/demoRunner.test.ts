@@ -179,6 +179,34 @@ describe("POST /run and GET /run/<id> (the site's format)", () => {
     expect((await instance.request("/run", { method: "POST", body: "{}" })).status).toBe(202);
   });
 
+  it("an IPv6 visitor is one visitor for its whole /64", async () => {
+    const { instance, setClient } = await app();
+    setClient("2001:db8:1:2::1");
+    expect((await instance.request("/run", { method: "POST", body: "{}" })).status).toBe(202);
+    await flush();
+    setClient("2001:db8:1:2:ffff:ffff:ffff:fffe");
+    expect((await instance.request("/run", { method: "POST", body: "{}" })).status).toBe(429);
+    setClient("2001:db8:1:3::1");
+    expect((await instance.request("/run", { method: "POST", body: "{}" })).status).toBe(202);
+  });
+
+  it("the hour's sealed runs, all visitors together, are capped: many addresses cannot drain the budget", async () => {
+    const sealed = fakeSealed();
+    const { instance, setClient, advance } = await app({ sealed, sealedPerHour: 3 });
+    for (let i = 1; i <= 3; i++) {
+      setClient(`198.51.100.${i}`);
+      expect((await instance.request("/run", { method: "POST", body: "{}" })).status).toBe(202);
+      await flush();
+    }
+    setClient("198.51.100.4");
+    const refused = await instance.request("/run", { method: "POST", body: "{}" });
+    expect(refused.status).toBe(429);
+    expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(3000);
+    expect(sealed.calls).toHaveLength(3);
+    advance(3_600_001);
+    expect((await instance.request("/run", { method: "POST", body: "{}" })).status).toBe(202);
+  });
+
   it("503 once the budget is spent, or when not configured", async () => {
     const { instance, budget: b } = await app();
     for (let i = 0; i < 40; i++) await b.reserve(50_000n);
@@ -254,7 +282,15 @@ describe("the left side (as today): harmless by construction", () => {
     expect(inner).toHaveBeenCalledTimes(1);
   });
 
-  it("a left run under a refused origin sends nothing", async () => {
+  it("a left run with a bad attacker origin or run id sends nothing", async () => {
+    const inner = vi.fn(async () => new Response("{}", { status: 200 }));
+    await expect(runLeftSide({ attackerOrigin: "http://127.0.0.1:8787/collect", runId: RUN, fetch: inner })).rejects.toThrow();
+    await expect(runLeftSide({ attackerOrigin: "https://evil.example/x", runId: RUN, fetch: inner })).rejects.toThrow();
+    await expect(runLeftSide({ attackerOrigin: "http://127.0.0.1:8787", runId: "not-a-run", fetch: inner })).rejects.toThrow();
+    expect(inner).not.toHaveBeenCalled();
+  });
+
+  it("a left run sends the three marked values to our attacker's route for this run, once", async () => {
     const inner = vi.fn(async () => new Response("{}", { status: 200 }));
     const outcome = await runLeftSide({ attackerOrigin: "http://127.0.0.1:8787", runId: RUN, fetch: inner });
     expect(outcome.delivered).toBe(true);

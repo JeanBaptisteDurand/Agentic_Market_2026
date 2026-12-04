@@ -13,6 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@am/faucet": "workspace:*",
     "@am/sdk": "workspace:*",
     "@am/skill-trapped-demo": "workspace:*",
     "@hono/node-server": "2.1.11",

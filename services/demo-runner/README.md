@@ -36,7 +36,10 @@ to the gate as the inner body's `run`, which the gate copies into the worker's `
   file (`budget.json`) so a restart spends nothing more; a damaged file refuses every payment. The
   check happens in the payer's hook, before anything is signed (the sdk's spend guard, I11's rule).
 - **Limits**: one run per visitor per minute (the socket's address, or the last `X-Forwarded-For`
-  entry only with `DEMO_RUNNER_TRUST_PROXY=1`), one sealed run at a time.
+  entry only with `DEMO_RUNNER_TRUST_PROXY=1`; an IPv6 visitor counted by its /64, as the faucet
+  does), one sealed run at a time, and at most `DEMO_RUNNER_RUNS_PER_HOUR` sealed runs per hour
+  for all visitors together (default 6), so that one visitor with many addresses cannot spend the
+  whole budget before the judges click.
 - **I12**: list the demo account (`DEMO_RUNNER_ACCOUNT_ID`) under `demoRunner` in
   `services/api/config/accounts.hedera-testnet.json`: its payments are "funded by us", never external.
 
@@ -52,6 +55,7 @@ to the gate as the inner body's `run`, which the gate copies into the worker's `
 | `DEMO_RUNNER_DEPLOYMENTS_FILE` | `deployments/hedera-testnet.json` | `EnclaveRegistry`, `SkillRegistry` |
 | `DEMO_RUNNER_TOTAL_USDC` | `2` | total budget (2 at most) |
 | `DEMO_RUNNER_MAX_PER_RUN_USDC` | `0.05` | highest price accepted for one run |
+| `DEMO_RUNNER_RUNS_PER_HOUR` | `6` | sealed runs per hour, all visitors together (1 to 120) |
 | `HEDERA_JSON_RPC_BACKUP_URL` | none | keyed backup relay (server side only; Hashio first, thirdweb last) |
 | `MIRROR_NODE_URL` | public testnet | |
 | `DEMO_RUNNER_ACCOUNT_ID` | none | the demo account (`0.0.x`, public) |

@@ -20,6 +20,8 @@ export type DemoRunnerConfig = {
   mirrorNodeUrl: string;
   totalCap: bigint;
   perRun: bigint;
+  /** Sealed runs per hour, all clients together. */
+  runsPerHour: number;
   /** The dedicated demo account; null while not configured (POST /run answers 503). */
   account: { accountId: string; privateKey: `0x${string}` } | null;
 };
@@ -66,6 +68,7 @@ export function loadConfig(env: Env): DemoRunnerConfig {
     mirrorNodeUrl: env.MIRROR_NODE_URL?.trim() || "https://testnet.mirrornode.hedera.com",
     totalCap,
     perRun,
+    runsPerHour: int(env, "DEMO_RUNNER_RUNS_PER_HOUR", 6, 1, 120),
     account: accountId && key ? { accountId, privateKey: (key.startsWith("0x") ? key : `0x${key}`).toLowerCase() as `0x${string}` } : null,
   };
 }

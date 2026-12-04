@@ -203,6 +203,9 @@ importers:
 
   services/demo-runner:
     dependencies:
+      '@am/faucet':
+        specifier: workspace:*
+        version: link:../faucet
       '@am/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk

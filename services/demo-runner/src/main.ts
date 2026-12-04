@@ -14,6 +14,7 @@ const running = await startDemoRunner({
   budget,
   account: config.account?.accountId ?? null,
   attackerOrigin: config.attackerOrigin,
+  sealedPerHour: config.runsPerHour,
   secrets: config.account ? [config.account.privateKey] : [],
   host: config.host,
   port: config.port,
