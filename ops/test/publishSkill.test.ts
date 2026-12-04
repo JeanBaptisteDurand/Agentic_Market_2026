@@ -97,6 +97,21 @@ describe("publish-skill", () => {
     for (const form of [...keyForms(FAKE_CREATOR_KEY), ...keyForms(FAKE_PLATFORM_KEY)]) expect(text).not.toContain(form);
   });
 
+  it("waits for the relay to see the publication (it lags consensus) before checking it, then posts the register message", async () => {
+    const d = withTopics();
+    const skill = preparedSkill();
+    const chain = fakeChain();
+    // the relay answers "none" twice after the publish, as Hedera's relay does for a few seconds
+    let lagging = 0;
+    const get = chain.reads.get;
+    const reads: SkillReads = { ...chain.reads, get: async (id, version) => (chain.published.length > 0 && lagging++ < 2 ? NONE : get(id, version)) };
+    const io = capture();
+    const code = await publishSkillCli([skill.dir, "--report", skill.reportPath, "--deployments", d.path], { env: ENV, ...io }, { reads: () => reads, writer: () => chain.writer, readBack: { attempts: 5, delayMs: 1 } });
+    expect(code, io.text()).toBe(0);
+    expect(lagging).toBe(3);
+    expect(chain.submitted).toHaveLength(1);
+  });
+
   it("publishes from the exact bytes, checks the chain, then posts the HCS-2 register message", async () => {
     const d = withTopics();
     const skill = preparedSkill();

@@ -5,7 +5,9 @@
 import { AccountId, Client, ContractExecuteTransaction, ContractId, KeyList, PublicKey, Status, TopicCreateTransaction, TopicId, TopicMessageSubmitTransaction } from "@hiero-ledger/sdk";
 import { createMirrorNodeClient, toDashTransactionId } from "@am/sdk";
 import { z } from "zod";
+import type { Env } from "./env.ts";
 import type { LoadedKey } from "./keys.ts";
+import { localRehearsal } from "./localRehearsal.ts";
 import type { MirrorTopic, TopicCreator, TopicReader } from "./topics.ts";
 
 export class HederaStepError extends Error {
@@ -15,6 +17,19 @@ export class HederaStepError extends Error {
 /** A Hedera testnet client paid by `accountId` with `key`. */
 export function testnetClient(accountId: string, key: LoadedKey): Client {
   const client = Client.forTestnet();
+  client.setOperator(AccountId.fromString(accountId), key.privateKey);
+  return client;
+}
+
+/**
+ * The client of the environment: Hedera testnet, or, only in the guarded local mode
+ * (`localRehearsal`: `HEDERA_LOCAL_REHEARSAL=1` and every address on 127.0.0.1), the local
+ * consensus node. Never any other network.
+ */
+export function networkClient(env: Env, accountId: string, key: LoadedKey): Client {
+  const local = localRehearsal(env);
+  if (local === null) return testnetClient(accountId, key);
+  const client = Client.forNetwork({ [local.consensusNode]: AccountId.fromString(local.nodeAccountId) }).setMirrorNetwork([local.mirrorGrpc]);
   client.setOperator(AccountId.fromString(accountId), key.privateKey);
   return client;
 }

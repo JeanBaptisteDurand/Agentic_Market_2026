@@ -4,7 +4,7 @@
  * Keys come from the environment only, are never printed, and are used here only.
  */
 import { createMirrorNodeClient, HEDERA_TESTNET, HEDERA_TESTNET_EXTERNAL } from "@am/sdk";
-import { ENCLAVE_REGISTRY_VALIDATION_ABI, ERC8004_IDENTITY_ABI, normalizeTransactionId } from "@am/enclave-kit";
+import { ENCLAVE_REGISTRY_VALIDATION_ABI, ERC8004_IDENTITY_ABI, estimateGasLimit, normalizeTransactionId } from "@am/enclave-kit";
 import { getCollateralAndVerify } from "@phala/dcap-qvl";
 import { AccountId, Client, Hbar, HbarUnit, PrivateKey, TopicMessageSubmitTransaction, TransferTransaction } from "@hiero-ledger/sdk";
 import { bytesToHex, createPublicClient, createWalletClient, fallback, http, keccak256, parseAbi, stringToBytes, type Hex } from "viem";
@@ -106,7 +106,8 @@ export function createAdmissionWrites(options: {
       return send(hash);
     },
     async admitRouteC(input) {
-      const hash = await evm.writeContract({ address: options.enclaveRegistry, abi: ENCLAVE_REGISTRY_ABI, functionName: "admitAttested", args: [input.attested, input.signature] });
+      const call = { address: options.enclaveRegistry, abi: ENCLAVE_REGISTRY_ABI, functionName: "admitAttested", args: [input.attested, input.signature] } as const;
+      const hash = await evm.writeContract({ ...call, gas: await estimateGasLimit(reader, { ...call, account: evm.account }) });
       return send(hash);
     },
   };
@@ -116,14 +117,18 @@ export function createAdmissionWrites(options: {
 export async function answerValidation(options: { rpcUrls: readonly string[]; enclaveRegistry: Hex; operatorKey: string; requestHash: Hex; role: string }): Promise<Hex> {
   const key = PrivateKey.fromStringECDSA(options.operatorKey);
   const evm = createWalletClient({ account: privateKeyToAccount(`0x${key.toStringRaw()}`), chain: hederaTestnet, transport: transport(options.rpcUrls) });
-  return evm.writeContract({ address: options.enclaveRegistry, abi: ENCLAVE_REGISTRY_VALIDATION_ABI, functionName: "answerValidation", args: [options.requestHash, options.role] });
+  const reader = createPublicClient({ chain: hederaTestnet, transport: transport(options.rpcUrls) });
+  const call = { address: options.enclaveRegistry, abi: ENCLAVE_REGISTRY_VALIDATION_ABI, functionName: "answerValidation", args: [options.requestHash, options.role] } as const;
+  return evm.writeContract({ ...call, gas: await estimateGasLimit(reader, { ...call, account: evm.account }) });
 }
 
 /** `withdrawValidation(requestHash)` (anyone): writes response 0 once the verdict's key is no longer admitted. */
 export async function withdrawValidation(options: { rpcUrls: readonly string[]; enclaveRegistry: Hex; operatorKey: string; requestHash: Hex }): Promise<Hex> {
   const key = PrivateKey.fromStringECDSA(options.operatorKey);
   const evm = createWalletClient({ account: privateKeyToAccount(`0x${key.toStringRaw()}`), chain: hederaTestnet, transport: transport(options.rpcUrls) });
-  return evm.writeContract({ address: options.enclaveRegistry, abi: ENCLAVE_REGISTRY_ABI, functionName: "withdrawValidation", args: [options.requestHash] });
+  const reader = createPublicClient({ chain: hederaTestnet, transport: transport(options.rpcUrls) });
+  const call = { address: options.enclaveRegistry, abi: ENCLAVE_REGISTRY_ABI, functionName: "withdrawValidation", args: [options.requestHash] } as const;
+  return evm.writeContract({ ...call, gas: await estimateGasLimit(reader, { ...call, account: evm.account }) });
 }
 
 /** Route C: the quote verified to Intel's root with `@phala/dcap-qvl` (Phala's PCCS by default). */

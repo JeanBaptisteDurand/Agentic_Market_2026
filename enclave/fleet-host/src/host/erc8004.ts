@@ -90,5 +90,11 @@ export function agentIdFromLogs(logs: readonly EvmLog[], registry: Address, agen
   return null;
 }
 
-/** Gas for `register` with a data URI of a few KB. */
-export const REGISTER_GAS = 1_200_000n;
+/**
+ * Gas for `register` with the card as a data URI: the registry stores the URI, about 20 000 gas per
+ * 32 bytes. The local rehearsal measured 994 410 gas for an agent's card against a registry that
+ * stores it the same way (docs/rehearsal.md): 1.2 M left 17 % of margin, and a longer card or the
+ * real registry's extra writes would fail with INSUFFICIENT_GAS (the agent then has no identity).
+ * Hedera charges the gas used, not the limit: 3 M costs nothing more.
+ */
+export const REGISTER_GAS = 3_000_000n;

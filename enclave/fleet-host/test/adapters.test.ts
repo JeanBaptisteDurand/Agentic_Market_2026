@@ -54,6 +54,14 @@ describe("Hedera adapters", () => {
     expect((await recoverTransactionAddress({ serializedTransaction: sent[0] as TransactionSerialized })).toLowerCase()).toBe(agent.address);
   });
 
+  it("sign for another chain only when told (the local rehearsal's 298); 296 stays the default", async () => {
+    const { rpc, sent } = fakeRpc({ status: "0x1", gasUsed: "0x100", logs: [] });
+    await createRelayEvm({ rpc, mirror: fakeMirror, sleep: async () => undefined, chainId: 298 }).send(agent, { to: VAULT, data: "0x", gas: 21_000n });
+    await createRelayEvm({ rpc, mirror: fakeMirror, sleep: async () => undefined }).send(agent, { to: VAULT, data: "0x", gas: 21_000n });
+    expect(parseTransaction(sent[0] as TransactionSerialized).chainId).toBe(298);
+    expect(parseTransaction(sent[1] as TransactionSerialized).chainId).toBe(296);
+  });
+
   it("report a success with its logs", async () => {
     const { rpc } = fakeRpc({ status: "0x1", gasUsed: "0x100", logs: [{ address: VAULT.toUpperCase().replace("0X", "0x"), topics: [`0x${"11".repeat(32)}`], data: "0x" }] });
     const evm = createRelayEvm({ rpc, mirror: fakeMirror, sleep: async () => undefined });

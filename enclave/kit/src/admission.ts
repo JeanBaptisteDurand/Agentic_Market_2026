@@ -7,6 +7,7 @@
 import { ENCLAVE_REGISTRY_READ_ABI, type JsonRpcClient } from "@am/sdk";
 import { createPublicClient, createWalletClient, decodeFunctionResult, encodeFunctionData, fallback, http, parseAbi, type Hex } from "viem";
 import { hederaTestnet } from "viem/chains";
+import { estimateGasLimit } from "./gas.ts";
 import type { MachineKeys } from "./keys.ts";
 import type { Logger } from "./log.ts";
 import { silentLogger } from "./log.ts";
@@ -57,7 +58,8 @@ export function createRegistryOperatorOps(options: { keys: MachineKeys; rpcUrls:
       return /^0x0{40}$/i.test(operator) ? null : operator.toLowerCase();
     },
     async setOperator(operator) {
-      const txHash = await walletClient.writeContract({ address: registry, abi: ENCLAVE_REGISTRY_OPERATOR_ABI, functionName: "setOperator", args: [options.keys.address, operator as Hex] });
+      const call = { address: registry, abi: ENCLAVE_REGISTRY_OPERATOR_ABI, functionName: "setOperator", args: [options.keys.address, operator as Hex] } as const;
+      const txHash = await walletClient.writeContract({ ...call, gas: await estimateGasLimit(publicClient, { ...call, account: options.keys.account }) });
       const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash, timeout: 120_000 });
       if (receipt.status !== "success") throw new Error("setOperator reverted");
       return { txHash };

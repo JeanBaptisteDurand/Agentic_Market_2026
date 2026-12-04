@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Local Hedera network for the rehearsal: the official @hashgraph/hedera-local 2.40.2, installed in a
+# throwaway folder (never globally), with two changes so it never collides with other projects of the
+# machine: the mirror node's Postgres is published on REHEARSAL_DB_PORT (default 5434) instead of
+# 5433, and the consensus node's bridge network uses REHEARSAL_SUBNET (default 10.227, i.e.
+# 10.227.0.0/16) instead of 172.27.0.0/16. Nothing else is changed. The tool's own `stop` only runs `docker compose down -v` in its own
+# compose project ("hedera-local") and removes networks named "hedera-*": it never touches other
+# containers, volumes or images. This script lists the running containers before and after and fails
+# if one of them disappeared.
+#
+#   ops/rehearsal/local-node.sh start | stop | status
+#
+# Settings: REHEARSAL_HOME (default: ops/rehearsal/.local, git-ignored: Docker Desktop shares /Users with
+# its VM, not always the temporary folders), REHEARSAL_DB_PORT (default 5434), REHEARSAL_SUBNET.
+set -euo pipefail
+
+VERSION="2.40.2"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+HOME_DIR="${REHEARSAL_HOME:-$HERE/.local}"
+DB_PORT="${REHEARSAL_DB_PORT:-5434}"
+SUBNET="${REHEARSAL_SUBNET:-10.227}"
+PKG="$HOME_DIR/tool/node_modules/@hashgraph/hedera-local"
+WORKDIR="$HOME_DIR/work"
+cmd="${1:-status}"
+
+case "$DB_PORT" in (*[!0-9]*|'') echo "REHEARSAL_DB_PORT must be a port number" >&2; exit 2;; esac
+if ! [[ "$SUBNET" =~ ^[0-9]{1,3}\.[0-9]{1,3}$ ]]; then echo "REHEARSAL_SUBNET must be two octets, like 10.227" >&2; exit 2; fi
+
+install_tool() {
+  if [ ! -f "$PKG/package.json" ] || ! grep -q "\"version\": \"$VERSION\"" "$PKG/package.json"; then
+    mkdir -p "$HOME_DIR/tool"
+    (cd "$HOME_DIR/tool" && npm init -y >/dev/null && npm install --no-audit --no-fund "@hashgraph/hedera-local@$VERSION" >/dev/null)
+  fi
+  # The one change: the mirror node's database port (docker-compose.yml and the tool's port check).
+  sed -i.orig -E "s/\"5433:5432\"/\"$DB_PORT:5432\"/" "$PKG/docker-compose.yml"
+  sed -i.orig -E "s/(NECESSARY_PORTS = \[[0-9, ]*)5433/\1$DB_PORT/" "$PKG/build/constants.js"
+  grep -q "\"$DB_PORT:5432\"" "$PKG/docker-compose.yml"
+  for f in docker-compose.yml compose-network/grafana/datasources/grafana_ds.yml compose-network/prometheus/prometheus.yml; do
+    sed -i.orig -E "s/172\.27\./$SUBNET./g" "$PKG/$f"
+  done
+  if docker network ls --format '{{.Name}}' | grep -qv '^hedera-'; then
+    for id in $(docker network ls -q); do
+      if docker network inspect "$id" --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}' | grep -q "^$SUBNET\.\| $SUBNET\."; then
+        name="$(docker network inspect "$id" --format '{{.Name}}')"
+        case "$name" in hedera-*) ;; *) echo "REHEARSAL_SUBNET $SUBNET.0.0/16 is used by the network $name: choose another" >&2; exit 2;; esac
+      fi
+    done
+  fi
+}
+
+# The tool's compose project: the containers it creates carry this label (docker compose runs in its
+# package folder, named hedera-local). Only these are left out of the before/after comparison.
+TOOL_PROJECT="hedera-local"
+
+running() { docker ps --format '{{.Names}}' | sort; }
+
+# The running containers that are NOT the tool's (by compose project label, never by name: a container
+# of the user named "grafana" or "minio" is still checked).
+running_others() {
+  docker ps --format '{{.Names}}	{{.Label "com.docker.compose.project"}}' | awk -F '\t' -v p="$TOOL_PROJECT" '$2 != p { print $1 }' | sort
+}
+
+check_others_kept() {
+  local before="$1" after
+  after="$(running)"
+  local missing
+  missing="$(comm -23 <(echo "$before" | grep -v '^$' || true) <(echo "$after"))"
+  if [ -n "$missing" ]; then
+    echo "ERROR: containers that were running before are gone: $missing" >&2
+    return 1
+  fi
+}
+
+case "$cmd" in
+  start)
+    before="$(running_others)"
+    install_tool
+    mkdir -p "$WORKDIR"
+    (cd "$PKG" && node build/index.js start --workdir "$WORKDIR" --verbose "${REHEARSAL_VERBOSE:-info}") | tee "$HOME_DIR/start.log"
+    check_others_kept "$before"
+    ;;
+  stop)
+    before="$(running_others)"
+    if [ -f "$PKG/package.json" ]; then
+      (cd "$PKG" && node build/index.js stop --workdir "$WORKDIR")
+    fi
+    check_others_kept "$before"
+    ;;
+  status)
+    curl -s -X POST -H 'content-type: application/json' --data '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' http://127.0.0.1:7546 || echo "relay: down"
+    echo
+    curl -s "http://127.0.0.1:5551/api/v1/network/nodes?limit=1" | head -c 300 || echo "mirror: down"
+    echo
+    ;;
+  *) echo "usage: $0 start|stop|status" >&2; exit 2;;
+esac

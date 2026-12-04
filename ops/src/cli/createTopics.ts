@@ -13,14 +13,22 @@
  */
 import { parseArgs } from "node:util";
 import { hashscanTransactionUrl } from "@am/sdk";
-import { DEFAULT_DEPLOYMENTS_FILE, TOPIC_NAMES, readDeployments, writeTopicIds, type TopicName } from "../deploymentsFile.ts";
-import { Redactor, assertTestnet, loadEnv, mirrorNodeUrl, redactingPrinter, type Env } from "../env.ts";
-import { hieroTopicCreator, mirrorTopicReader, testnetClient } from "../hiero.ts";
+import { TOPIC_NAMES, defaultDeploymentsFile, readDeployments, writeTopicIds, type TopicName } from "../deploymentsFile.ts";
+import { Redactor, assertNetwork, loadEnv, mirrorNodeUrl, redactingPrinter, type Env } from "../env.ts";
+import { hieroTopicCreator, mirrorTopicReader, networkClient } from "../hiero.ts";
+import { assertLocalNetworkLive, type LocalLiveDeps } from "../localLive.ts";
+import { localRehearsal } from "../localRehearsal.ts";
 import { readPrivateKey, readPublicKey, requireAccountId, requirePrivateKey } from "../keys.ts";
 import { describeTopicPlan, planTopics, runTopics, type TopicCreator, type TopicReader } from "../topics.ts";
 
 export type CliIo = { env?: Env; out?: (text: string) => void; err?: (text: string) => void };
-export type CreateTopicsDeps = { creator?: (env: Env) => { creator: TopicCreator; close(): void }; reader?: TopicReader; checkOptions?: { attempts?: number; delayMs?: number } };
+export type CreateTopicsDeps = {
+  creator?: (env: Env) => { creator: TopicCreator; close(): void };
+  reader?: TopicReader;
+  checkOptions?: { attempts?: number; delayMs?: number };
+  /** The live check of the local mode (relay chain id 298, mirror node): its network edges. */
+  local?: LocalLiveDeps;
+};
 
 export async function createTopicsCli(argv: string[], io: CliIo = {}, deps: CreateTopicsDeps = {}): Promise<number> {
   let values;
@@ -31,7 +39,7 @@ export async function createTopicsCli(argv: string[], io: CliIo = {}, deps: Crea
       options: {
         "dry-run": { type: "boolean", default: false },
         only: { type: "string" },
-        deployments: { type: "string", default: DEFAULT_DEPLOYMENTS_FILE },
+        deployments: { type: "string" },
         "dotenv": { type: "string" },
       },
     }));
@@ -48,9 +56,10 @@ export async function createTopicsCli(argv: string[], io: CliIo = {}, deps: Crea
       print.error(`unknown topic: ${unknown.join(", ")} (machines, skills, verify)`);
       return 2;
     }
-    const path = values.deployments;
-    const { deployments } = readDeployments(path);
-    assertTestnet(env, deployments);
+    const local = localRehearsal(env) !== null;
+    const path = values.deployments ?? defaultDeploymentsFile(env);
+    const { raw, deployments } = readDeployments(path, env);
+    assertNetwork(env, raw);
     const keys = {
       platform: (() => {
         const k = readPrivateKey(env, "PLATFORM_PRIVATE_KEY");
@@ -60,7 +69,7 @@ export async function createTopicsCli(argv: string[], io: CliIo = {}, deps: Crea
       skillVerifier: readPublicKey(env, "skill verifier", "SKILL_VERIFIER_PUBLIC_KEY", "VERIFIER_PRIVATE_KEY"),
     };
     const plan = planTopics(deployments, keys, { only: only as TopicName[] });
-    print.line(`Hedera testnet, deployments file ${path}`);
+    print.line(`${local ? "LOCAL Hedera network (rehearsal)" : "Hedera testnet"}, deployments file ${path}`);
     for (const line of describeTopicPlan(plan)) print.line(line);
     if (plan.items.find((i) => i.name === "machines" && i.action === "create") && !keys.machineVerifier) {
       print.line("  note: no machine verifier key: only the platform key can write machine proofs (route C needs MACHINES_TOPIC_KEY = the platform key)");
@@ -73,17 +82,23 @@ export async function createTopicsCli(argv: string[], io: CliIo = {}, deps: Crea
       print.error("refused: the plan is incomplete (run with --dry-run)");
       return 1;
     }
+    if (local) {
+      // localhost addresses are not enough (a port forward): the relay must answer 298 and the
+      // mirror node must list the local node, before any key signs anything
+      await assertLocalNetworkLive(env, deps.local);
+      print.line("  local network checked: the relay answers chain id 298, the mirror node lists the local node");
+    }
     const made = deps.creator
       ? deps.creator(env)
       : (() => {
-          const client = testnetClient(requireAccountId(env, "PLATFORM_ACCOUNT_ID"), requirePrivateKey(env, "PLATFORM_PRIVATE_KEY"));
+          const client = networkClient(env, requireAccountId(env, "PLATFORM_ACCOUNT_ID"), requirePrivateKey(env, "PLATFORM_PRIVATE_KEY"));
           return { creator: hieroTopicCreator(client), close: () => client.close() };
         })();
     try {
       const result = await runTopics(plan, {
         creator: made.creator,
         reader: deps.reader ?? mirrorTopicReader(mirrorNodeUrl(env)),
-        record: (name, id) => writeTopicIds(path, { [name]: id }),
+        record: (name, id) => writeTopicIds(path, { [name]: id }, env),
         onStep: (text) => print.line(text),
         ...(deps.checkOptions ? { checkOptions: deps.checkOptions } : {}),
       });

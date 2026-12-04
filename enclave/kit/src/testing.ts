@@ -3,6 +3,8 @@
  * a payer that answers a 402, the Hedera account and HCS calls, the chain reads. Nothing here
  * talks to a network. Used by the kit's, the gateway's and the deploy package's tests.
  */
+import { createServer } from "node:http";
+import { keccak256, parseTransaction, toHex, type Hex } from "viem";
 import { decodePaymentRequiredHeader, encodePaymentSignatureHeader } from "@x402/core/http";
 import type { FacilitatorClient } from "@x402/core/server";
 import type { PaymentPayload, PaymentRequirements, SettleResponse, SupportedResponse, VerifyResponse } from "@x402/core/types";
@@ -280,4 +282,107 @@ export function readPaymentRequired(response: Response) {
   const encoded = response.headers.get("payment-required");
   if (!encoded) throw new Error("not a 402 with a PAYMENT-REQUIRED header");
   return decodePaymentRequiredHeader(encoded);
+}
+
+// ---------------------------------------------------------------- a fake JSON-RPC relay
+
+export type FakeRelay = {
+  /** `http://127.0.0.1:<port>`: give it as the only relay URL. */
+  url: string;
+  /** Every raw transaction sent (`eth_sendRawTransaction`), in order. */
+  sent: Hex[];
+  /** The JSON-RPC methods asked, in order. */
+  methods: string[];
+  close(): Promise<void>;
+};
+
+/**
+ * A JSON-RPC relay on 127.0.0.1 (no other network) that answers what viem needs to send a contract
+ * call: chain id 296, `eth_estimateGas` with `estimate` (default 38 287, the low estimate the local
+ * rehearsal measured), fees, nonce, and a successful receipt (with `logs`) for every raw transaction
+ * it is sent. Tests decode `sent` to check the gas limit each write really carries.
+ */
+export async function startFakeRelay(options: { estimate?: bigint; logs?: (to: Hex | null) => unknown[] } = {}): Promise<FakeRelay> {
+  const sent: Hex[] = [];
+  const methods: string[] = [];
+  const answer = (method: string, params: unknown[]): unknown => {
+    switch (method) {
+      case "eth_chainId":
+        return "0x128";
+      case "net_version":
+        return "296";
+      case "eth_blockNumber":
+        return "0x10";
+      case "eth_estimateGas":
+        return toHex(options.estimate ?? 38_287n);
+      case "eth_gasPrice":
+      case "eth_maxPriorityFeePerGas":
+        return "0x0";
+      case "eth_getTransactionCount":
+        return toHex(sent.length);
+      case "eth_getBlockByNumber":
+        return { number: "0x10", hash: `0x${"11".repeat(32)}`, parentHash: `0x${"10".repeat(32)}`, timestamp: "0x6553f100", baseFeePerGas: "0x174876e800", gasLimit: "0xe4e1c0", gasUsed: "0x0", transactions: [] };
+      case "eth_sendRawTransaction": {
+        const raw = params[0] as Hex;
+        sent.push(raw);
+        return keccak256(raw);
+      }
+      case "eth_getTransactionReceipt": {
+        const hash = params[0] as Hex;
+        const raw = sent.find((r) => keccak256(r) === hash);
+        if (!raw) return null;
+        const tx = parseTransaction(raw);
+        return {
+          transactionHash: hash,
+          transactionIndex: "0x0",
+          blockHash: `0x${"11".repeat(32)}`,
+          blockNumber: "0x10",
+          from: `0x${"00".repeat(20)}`,
+          to: tx.to ?? null,
+          cumulativeGasUsed: "0x5208",
+          gasUsed: "0x5208",
+          effectiveGasPrice: "0x0",
+          contractAddress: null,
+          logs: options.logs?.(tx.to ?? null) ?? [],
+          logsBloom: `0x${"00".repeat(256)}`,
+          status: "0x1",
+          type: "0x2",
+        };
+      }
+      default:
+        throw new Error(`fake relay: ${method} is not served`);
+    }
+  };
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk: Buffer) => (body += chunk.toString("utf8")));
+    req.on("end", () => {
+      const one = (call: { id: unknown; method: string; params?: unknown[] }) => {
+        methods.push(call.method);
+        try {
+          return { jsonrpc: "2.0", id: call.id, result: answer(call.method, call.params ?? []) };
+        } catch (error) {
+          return { jsonrpc: "2.0", id: call.id, error: { code: -32601, message: error instanceof Error ? error.message : "error" } };
+        }
+      };
+      const parsed = JSON.parse(body) as unknown;
+      const out = Array.isArray(parsed) ? parsed.map((c) => one(c as never)) : one(parsed as never);
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(out));
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  const port = typeof address === "object" && address ? address.port : 0;
+  return {
+    url: `http://127.0.0.1:${port}`,
+    sent,
+    methods,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+/** The gas limit a raw transaction carries. */
+export function gasOfRawTransaction(raw: Hex): bigint | undefined {
+  return parseTransaction(raw).gas;
 }

@@ -4,12 +4,14 @@
  *
  * Rules (COMMON.md, security focus of the testnet lane):
  * - keys come from the environment only; they are never printed, logged or put in an error;
- * - every script refuses any network but Hedera testnet (chain id 296, `testnet`);
+ * - every script refuses any network but Hedera testnet (chain id 296, `testnet`); only
+ *   create-topics and publish-skill also know the guarded local mode (`assertNetwork`);
  * - what a script prints is safe to paste in a chat: `Redactor` replaces any value of the
  *   environment that could identify or unlock something before a line is written.
  */
 import { readFileSync } from "node:fs";
 import { HEDERA_TESTNET, HEDERA_TESTNET_CHAIN_ID } from "@am/sdk";
+import { HEDERA_LOCAL_CHAIN_ID, HEDERA_LOCAL_NETWORK, localRehearsal } from "./localRehearsal.ts";
 
 export type Env = Readonly<Record<string, string | undefined>>;
 
@@ -133,8 +135,13 @@ export function redactingPrinter(redactor: Redactor, out: (text: string) => void
   };
 }
 
-/** The mirror node URL of the environment, refused when it is not a testnet one. */
+/**
+ * The mirror node URL of the environment, refused when it is not a testnet one. In the guarded
+ * local mode (`localRehearsal`), the local mirror node (http on 127.0.0.1) and nothing else.
+ */
 export function mirrorNodeUrl(env: Env): string {
+  const local = localRehearsal(env);
+  if (local !== null) return local.mirrorNodeUrl;
   const url = setting(env, "MIRROR_NODE_URL") ?? setting(env, "HEDERA_MIRROR_NODE_URL") ?? HEDERA_TESTNET.mirrorNodeUrl;
   let parsed: URL;
   try {
@@ -148,10 +155,14 @@ export function mirrorNodeUrl(env: Env): string {
 }
 
 /**
- * The testnet guard every script runs first: `HEDERA_NETWORK` is `testnet` (or unset), the mirror
- * node is not a mainnet one, and the deployments file (when read) is for chain 296.
+ * The testnet guard of the scripts that have NO local mode (associate-usdc, preflight…):
+ * `HEDERA_NETWORK` is `testnet` (or unset), the mirror node is not a mainnet one, and the
+ * deployments file (when read) is for chain 296. The guarded local mode is refused outright: such
+ * a script signs with a testnet client, so turning the local mode on must never let it read local
+ * state and then send to testnet (review of the rehearsal, 4/12).
  */
 export function assertTestnet(env: Env, deployments?: { network?: unknown; chainId?: unknown }): void {
+  if (localRehearsal(env) !== null) throw new NetworkRefused(`this script has no local mode: unset HEDERA_LOCAL_REHEARSAL (it runs on Hedera testnet only)`);
   const network = setting(env, "HEDERA_NETWORK");
   if (network !== undefined && network !== "testnet") throw new NetworkRefused(`HEDERA_NETWORK is "${network === "mainnet" || network === "previewnet" ? network : "something else"}": these scripts run on Hedera testnet only`);
   mirrorNodeUrl(env);
@@ -162,7 +173,26 @@ export function assertTestnet(env: Env, deployments?: { network?: unknown; chain
   }
 }
 
+/**
+ * The guard of the scripts that know the guarded local mode (create-topics, publish-skill): Hedera
+ * testnet as `assertTestnet`, or, only when `localRehearsal(env)` is on, a local deployments file
+ * (chain 298, `hedera-local`), never the testnet one. The relay's chain id is checked separately
+ * (`assertNetworkChainId`, `assertLocalNetworkLive`) before anything is sent.
+ */
+export function assertNetwork(env: Env, deployments?: { network?: unknown; chainId?: unknown }): void {
+  if (localRehearsal(env) === null) return assertTestnet(env, deployments);
+  if (deployments !== undefined && (deployments.chainId !== HEDERA_LOCAL_CHAIN_ID || deployments.network !== HEDERA_LOCAL_NETWORK)) {
+    throw new NetworkRefused(`local rehearsal: the deployments file is not for the local network (${HEDERA_LOCAL_NETWORK}, chain id ${HEDERA_LOCAL_CHAIN_ID})`);
+  }
+}
+
 /** Refuses a JSON-RPC relay that does not answer chain id 296. */
 export function assertTestnetChainId(chainId: number): void {
   if (chainId !== HEDERA_TESTNET_CHAIN_ID) throw new NetworkRefused(`the relay answers chain id ${chainId}, not Hedera testnet (${HEDERA_TESTNET_CHAIN_ID})`);
+}
+
+/** The chain id check of the environment: 296 (testnet), or 298 only in the guarded local mode. */
+export function assertNetworkChainId(env: Env, chainId: number): void {
+  if (localRehearsal(env) === null) return assertTestnetChainId(chainId);
+  if (chainId !== HEDERA_LOCAL_CHAIN_ID) throw new NetworkRefused(`local rehearsal: the relay answers chain id ${chainId}, not the local network (${HEDERA_LOCAL_CHAIN_ID})`);
 }

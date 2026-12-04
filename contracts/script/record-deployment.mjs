@@ -13,15 +13,23 @@
 // RECORD_SINCE (unix seconds, set by deploy.sh just before forge runs): refuse a broadcast file older than that,
 // so a stale testnet run is never recorded as fresh (for example after a broadcast to another chain).
 // Prints the recorded addresses; for `vault`, the last line is the vault address.
+//
+// Guarded local rehearsal (docs/rehearsal.md): with HEDERA_LOCAL_REHEARSAL=1 AND MIRROR_NODE_URL on 127.0.0.1,
+// it reads the chain 298 broadcast and writes `hedera-local.json` (network "hedera-local", chain 298) into
+// ops/rehearsal/out (DEPLOYMENTS_DIR may move it, never into deployments/), with the `external` block of the local
+// stand-ins from REHEARSAL_EXTERNAL_FILE (required there). Without the setting nothing changes.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const CHAIN_ID = 296;
+const LOCAL = process.env.HEDERA_LOCAL_REHEARSAL === "1";
+const CHAIN_ID = LOCAL ? 298 : 296;
+const NETWORK = LOCAL ? "hedera-local" : "hedera-testnet";
 const contractsDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const deploymentsDir = resolve(process.env.DEPLOYMENTS_DIR ?? join(contractsDir, "..", "deployments"));
-const mirror = (process.env.MIRROR_NODE_URL || process.env.HEDERA_MIRROR_NODE_URL || "https://testnet.mirrornode.hedera.com").replace(/\/$/, "");
+const repoDeployments = resolve(contractsDir, "..", "deployments");
+const deploymentsDir = resolve(process.env.DEPLOYMENTS_DIR ?? (LOCAL ? join(contractsDir, "..", "ops", "rehearsal", "out") : repoDeployments));
+const mirror = (process.env.MIRROR_NODE_URL || process.env.HEDERA_MIRROR_NODE_URL || (LOCAL ? "" : "https://testnet.mirrornode.hedera.com")).replace(/\/$/, "");
 function mirrorHost(url) {
   // never let `new URL` throw: its TypeError would print the whole URL (key included) as `input`
   try {
@@ -31,7 +39,17 @@ function mirrorHost(url) {
   }
 }
 const mirrorHostname = mirrorHost(mirror);
-if (mirrorHostname === null || /mainnet/i.test(mirrorHostname)) {
+const isLocalHost = (host) => host === "127.0.0.1" || host === "localhost" || host === "[::1]";
+if (LOCAL) {
+  if (mirrorHostname === null || !isLocalHost(mirrorHostname) || mirror.includes("@")) {
+    console.error("record-deployment: the local rehearsal needs MIRROR_NODE_URL on 127.0.0.1");
+    process.exit(1);
+  }
+  if (deploymentsDir === repoDeployments) {
+    console.error("record-deployment: the local rehearsal never writes into deployments/ (set DEPLOYMENTS_DIR elsewhere)");
+    process.exit(1);
+  }
+} else if (mirrorHostname === null || /mainnet/i.test(mirrorHostname)) {
   // never echo the URL: a keyed mirror node URL would carry its key
   console.error("record-deployment: MIRROR_NODE_URL (or HEDERA_MIRROR_NODE_URL) is not a Hedera testnet mirror node");
   process.exit(1);
@@ -62,6 +80,14 @@ const EXTERNAL = {
   daimoP256Verifier: "0xc2b78104907F722DABAc4C69f826a522B2754De4",
 };
 
+/** The `external` block of the deployments file: testnet's, or the local stand-ins (REHEARSAL_EXTERNAL_FILE). */
+function externalBlock() {
+  if (!LOCAL) return EXTERNAL;
+  const file = process.env.REHEARSAL_EXTERNAL_FILE;
+  if (!file || !existsSync(file)) throw new Error("the local rehearsal needs REHEARSAL_EXTERNAL_FILE (the external block of the local stand-ins)");
+  return JSON.parse(readFileSync(file, "utf8"));
+}
+
 const JOBS = {
   platform: { script: "DeployPlatform.s.sol", contracts: ["EnclaveRegistry", "SkillRegistry", "ReceiptVotes"] },
   factory: { script: "DeployVaultFactory.s.sol", contracts: ["AgentVaultFactory"] },
@@ -73,7 +99,7 @@ function readRun(script) {
   if (!existsSync(file)) throw new Error(`no broadcast file: ${file} (run forge script with --broadcast first)`);
   const run = JSON.parse(readFileSync(file, "utf8"));
   if (run.chain !== undefined && Number(run.chain) !== CHAIN_ID) {
-    throw new Error(`${file} is for chain ${run.chain}, not Hedera testnet (${CHAIN_ID})`);
+    throw new Error(`${file} is for chain ${run.chain}, not ${LOCAL ? "the local network" : "Hedera testnet"} (${CHAIN_ID})`);
   }
   const since = process.env.RECORD_SINCE;
   if (since) {
@@ -119,17 +145,19 @@ function writeJson(file, value) {
 
 async function recordContracts(job) {
   const run = readRun(job.script);
-  const file = join(deploymentsDir, "hedera-testnet.json");
+  const file = join(deploymentsDir, `${NETWORK}.json`);
+  const external = externalBlock();
   const doc = readJson(file, {
-    network: "hedera-testnet",
+    network: NETWORK,
     chainId: CHAIN_ID,
     updatedAt: "",
     contracts: {},
-    external: EXTERNAL,
+    external,
     topics: { machines: "", skills: "", verify: "" },
   });
+  if (doc.network !== NETWORK || doc.chainId !== CHAIN_ID) throw new Error(`${file} is not for ${NETWORK} (chain ${CHAIN_ID})`);
   doc.contracts ??= {};
-  doc.external ??= EXTERNAL;
+  doc.external ??= external;
   doc.topics ??= { machines: "", skills: "", verify: "" };
   for (const name of job.contracts) {
     const tx = run.transactions.find((t) => t.transactionType === "CREATE" && t.contractName === name);

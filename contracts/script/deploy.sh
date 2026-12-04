@@ -21,7 +21,22 @@ if [ -z "${CAST:-}" ]; then
   if [ -x "$HOME/.foundry/bin/cast" ]; then CAST="$HOME/.foundry/bin/cast"; else CAST=cast; fi
 fi
 CHAIN_ID="$("$CAST" chain-id --rpc-url "$HEDERA_JSON_RPC_URL")"
-if [ "$CHAIN_ID" != "296" ]; then
+# The guarded local rehearsal (docs/rehearsal.md): chain 298 only with HEDERA_LOCAL_REHEARSAL=1 AND the relay
+# and the mirror node on this machine; the records then go to ops/rehearsal/out, never to deployments/.
+is_local_url() {
+  case "$1" in *@*) return 1;; esac   # never userinfo: http://127.0.0.1:1@remote.example is remote
+  case "$1" in
+    http://127.0.0.1:*|http://127.0.0.1/*|http://localhost:*|http://localhost/*|http://\[::1\]:*) return 0;;
+    *) return 1;;
+  esac
+}
+if [ "${HEDERA_LOCAL_REHEARSAL:-}" = "1" ]; then
+  if [ "$CHAIN_ID" != "298" ] || ! is_local_url "$HEDERA_JSON_RPC_URL" || ! is_local_url "${MIRROR_NODE_URL:-}"; then
+    echo "refused: the local rehearsal needs chain id 298 and HEDERA_JSON_RPC_URL and MIRROR_NODE_URL on 127.0.0.1" >&2
+    exit 1
+  fi
+  echo "LOCAL REHEARSAL: chain 298 on this machine, records in ops/rehearsal/out" >&2
+elif [ "$CHAIN_ID" != "296" ]; then
   echo "refused: HEDERA_JSON_RPC_URL answers chain id $CHAIN_ID, not Hedera testnet (296)" >&2
   exit 1
 fi
