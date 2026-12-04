@@ -3,13 +3,14 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "description": "The site: proofs, the store, the agents' books and the agent page for judges (spec S4 § 1).",
+  "description": "The site: proofs, the store, the agents' books and the agent page for judges (spec S4 \u00a7 1).",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "well-known": "node scripts/well-known.ts"
   },
   "dependencies": {
     "@am/api": "workspace:*",
