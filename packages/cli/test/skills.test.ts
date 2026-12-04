@@ -743,7 +743,8 @@ describe("neutral names (I4 by construction): no name of the creator but the ski
     } catch (error) {
       message = String(error);
     }
-    expect(message).toMatch(/two outputs of the manifest share a name/);
+    // the sdk schema refuses it first now (the generator's own check stays as a second layer)
+    expect(message).toMatch(/output names must be unique|two outputs of the manifest share a name/);
     expect(message).not.toMatch(CREATOR_WORDS);
   });
 

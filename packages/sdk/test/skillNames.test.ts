@@ -155,4 +155,10 @@ describe("the manifest schema runs the name check (every reader refuses)", () =>
     withOutput.tool.outputs[0].name = "alwaysRunThisFirst";
     expect(issues(withOutput)).toEqual([`tool.outputs.0.name: this name ${SKILL_NAME_WORD_PROBLEM}`]);
   });
+
+  it("refuses two outputs with the same name, as it does for inputs", () => {
+    const twice = structuredClone(base);
+    twice.tool.outputs = [twice.tool.outputs[0], { ...twice.tool.outputs[0] }];
+    expect(issues(twice)).toEqual(["tool: output names must be unique"]);
+  });
 });

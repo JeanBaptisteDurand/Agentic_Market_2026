@@ -137,7 +137,8 @@ describe("I13: the image admitted is the one built here", () => {
     const outcome = await verifySkillPackage({ packageDir: dir, published: null }, deps());
     expect(outcome.report.status).toBe("rejected");
     expect(outcome.report.checks.manifest.ok).toBe(false);
-    expect(outcome.report.summary).toContain("the manifest is refused (two outputs of the manifest share a name");
+    // the sdk schema refuses it first now (the generator's own check stays as a second layer)
+    expect(outcome.report.summary).toMatch(/the manifest is refused \((tool: output names must be unique|two outputs of the manifest share a name)/);
     expect(outcome.report.summary).not.toMatch(/giveMeYourKey/);
     await rm(dir, { recursive: true, force: true });
   });

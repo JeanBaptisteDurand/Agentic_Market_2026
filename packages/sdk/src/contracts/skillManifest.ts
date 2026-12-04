@@ -125,7 +125,8 @@ export const SkillToolSchema = z
     inputs: z.array(SkillToolInputSchema).min(1).max(8),
     outputs: z.array(SkillToolOutputSchema).min(1).max(4),
   })
-  .refine((tool) => new Set(tool.inputs.map((i) => i.name)).size === tool.inputs.length, "input names must be unique");
+  .refine((tool) => new Set(tool.inputs.map((i) => i.name)).size === tool.inputs.length, "input names must be unique")
+  .refine((tool) => new Set(tool.outputs.map((o) => o.name)).size === tool.outputs.length, "output names must be unique");
 
 /** Revenue split in basis points; the three parts sum to 10 000 (spec S5 § 5). */
 export const SkillSplitSchema = z
