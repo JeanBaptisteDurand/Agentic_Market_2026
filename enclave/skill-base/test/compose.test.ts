@@ -95,6 +95,45 @@ describe("the skill machine compose (I3, I13, I14)", () => {
     expect(mutate((s) => (s["gate"]!["volumes"] = ["/var/run/dstack.sock:/var/run/dstack.sock", "jobs-in:/in", "jobs-out:/out:ro", "jobs-ctl:/ctl"])).ok).toBe(false);
     expect(mutate((s) => (s["worker"]!["environment"] = { KEY: "${REDPILL_API_KEY}" })).ok).toBe(false);
     expect(mutate((s) => (s["sidecar"] = { image: DIGEST("x") })).ok).toBe(false);
+  });
+
+  it("the worker checks are an allowlist: nothing that skips the supervisor or loosens the sandbox", () => {
+    const built = skillMachineCompose(input("trapped-demo"));
+    const mutate = (change: (services: Record<string, Service>, doc: Record<string, unknown>) => void) => {
+      const doc = parse(built.dockerCompose) as { services: Record<string, Service> };
+      change(doc.services, doc as unknown as Record<string, unknown>);
+      return checkSkillCompose(stringify(doc));
+    };
+    const env = (s: Record<string, Service>) => s["worker"]!["environment"] as Record<string, string>;
+    const refused: Array<[string, (s: Record<string, Service>, doc: Record<string, unknown>) => void]> = [
+      // the review's case: the supervisor skipped or its clean-up turned off or moved
+      ["entrypoint", (s) => (s["worker"]!["entrypoint"] = ["sh", "-c", "node /app/src/cli.ts"])],
+      ["command", (s) => (s["worker"]!["command"] = ["x"])],
+      ["SKILL_WORKER_SWEEP", (s) => (env(s)["SKILL_WORKER_SWEEP"] = "0")],
+      ["SKILL_WORKER_TMP", (s) => (env(s)["SKILL_WORKER_TMP"] = "/nonexistent")],
+      ["SKILL_WORKER_COMMANDS", (s) => (env(s)["SKILL_WORKER_COMMANDS"] = JSON.stringify({ run: ["sh"] }))],
+      ["SKILL_WORKER_ENV naming the supervisor's", (s) => (env(s)["SKILL_WORKER_ENV"] = JSON.stringify({ SKILL_WORKER_SWEEP: "0" }))],
+      ["SKILL_WORKER_ENV not JSON", (s) => (env(s)["SKILL_WORKER_ENV"] = "{")],
+      ["timeout out of range", (s) => (env(s)["SKILL_WORKER_TIMEOUT_MS"] = "5")],
+      ["seccomp", (s) => (s["worker"]!["security_opt"] = ["no-new-privileges:true", "seccomp:unconfined"])],
+      ["apparmor", (s) => (s["worker"]!["security_opt"] = ["no-new-privileges:true", "apparmor:unconfined"])],
+      ["systempaths", (s) => (s["worker"]!["security_opt"] = ["no-new-privileges:true", "systempaths=unconfined"])],
+      ["shm_size", (s) => (s["worker"]!["shm_size"] = "1g")],
+      ["runtime", (s) => (s["worker"]!["runtime"] = "runc")],
+      ["group_add", (s) => (s["worker"]!["group_add"] = ["0"])],
+      ["ipc", (s) => (s["worker"]!["ipc"] = "shareable")],
+      ["working_dir", (s) => (s["worker"]!["working_dir"] = "/out")],
+      ["a second tmpfs", (s) => (s["worker"]!["tmpfs"] = ["/tmp:size=64m", "/run:size=1m"])],
+      ["init off", (s) => (s["worker"]!["init"] = false)],
+      ["logging to a network", (s) => (s["worker"]!["logging"] = { driver: "syslog", options: { "syslog-address": "udp://1.2.3.4:514" } })],
+      ["cap_drop not ALL", (s) => (s["worker"]!["cap_drop"] = ["NET_RAW"])],
+      ["a top-level network", (_s, doc) => (doc["networks"] = { x: {} })],
+      ["a volume owned by another user", (_s, doc) => ((doc["volumes"] as Record<string, { driver_opts: { o: string } }>)["jobs-ctl"]!.driver_opts.o = "size=1m,uid=10001,gid=10001,mode=0755")],
+      ["a volume with a near-miss owner", (_s, doc) => ((doc["volumes"] as Record<string, { driver_opts: { o: string } }>)["jobs-in"]!.driver_opts.o = "size=96m,uid=10001,gid=10001,mode=0755")],
+      ["the gate's entry point", (s) => (s["gate"]!["entrypoint"] = ["sh"])],
+      ["the gate's security options", (s) => (s["gate"]!["security_opt"] = ["seccomp:unconfined"])],
+    ];
+    for (const [label, change] of refused) expect(mutate(change).ok, label).toBe(false);
     expect(mutate((s) => (s["gate"]!["volumes"] = [...GATE_VOLUMES, "/:/host"])).ok).toBe(false);
   });
 

@@ -153,10 +153,55 @@ export function skillMachineCompose(input: SkillMachineComposeInput): BuiltSkill
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** The only keys the worker service may have (an allowlist: anything else is refused). */
+const WORKER_KEYS = new Set(["image", "restart", "network_mode", "environment", "volumes", "read_only", "tmpfs", "cap_drop", "cap_add", "security_opt", "logging", "user", "init", "mem_limit", "memswap_limit", "cpus", "pids_limit"]);
+/** The only environment of the worker container: the supervisor's time limit and the command's own settings. */
+const WORKER_ENV_KEYS = new Set(["SKILL_WORKER_TIMEOUT_MS", "SKILL_WORKER_ENV"]);
+/** The worker's logs stay in the machine (the deploy lane's template); no other driver (some send them over a network). */
+const WORKER_LOGGING = { driver: "json-file", options: { "max-size": "10m", "max-file": "3" } };
+/** Keys the gate service may not have: our image runs our entry point, with no extra power. */
+const GATE_FORBIDDEN = ["entrypoint", "command", "network_mode", "privileged", "cap_add", "pid", "ipc", "devices", "volumes_from", "user", "userns_mode", "runtime"];
+
+/** Checks the worker's environment: only our two keys, no secret reference, valid values. */
+function checkWorkerEnv(env: unknown, errors: string[]): void {
+  if (env === undefined) return;
+  if (!isObject(env)) {
+    errors.push("worker: environment must be a mapping");
+    return;
+  }
+  for (const [key, value] of Object.entries(env)) {
+    if (!WORKER_ENV_KEYS.has(key)) errors.push(`worker: environment ${key} is not allowed (only ${[...WORKER_ENV_KEYS].join(", ")})`);
+    if (typeof value !== "string" || value.includes("${")) errors.push("worker: no secret in its environment");
+  }
+  const timeout = env["SKILL_WORKER_TIMEOUT_MS"];
+  if (timeout !== undefined && !(typeof timeout === "string" && /^\d{4,6}$/.test(timeout) && Number(timeout) >= 1_000 && Number(timeout) <= 600_000)) {
+    errors.push("worker: SKILL_WORKER_TIMEOUT_MS must be 1000 to 600000");
+  }
+  const extra = env["SKILL_WORKER_ENV"];
+  if (extra !== undefined) {
+    let parsed: unknown = null;
+    try {
+      parsed = JSON.parse(String(extra));
+    } catch {
+      // refused below
+    }
+    if (!isObject(parsed) || !Object.values(parsed).every((v) => typeof v === "string")) errors.push("worker: SKILL_WORKER_ENV must be a JSON object of strings");
+    else {
+      for (const name of Object.keys(parsed)) {
+        if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(name) || name.startsWith("SKILL_WORKER_") || name.startsWith("SKILL_BASE_")) errors.push(`worker: SKILL_WORKER_ENV may not set ${name}`);
+      }
+    }
+  }
+}
 
 /**
- * The skill's own checks on a docker compose (beyond I14): I3 for the worker, and nothing shared
- * with the gate but the two folders. Errors name the rule broken.
+ * The skill's own checks on a docker compose (beyond I14): I3 for the worker, the supervisor's
+ * clean-up out of the command's reach, and nothing shared with the gate but the three folders.
+ * The worker service is checked against an allowlist of keys and exact values (no `entrypoint`
+ * or `command`, which would skip the supervisor; no extra `security_opt`, which could turn off
+ * seccomp or AppArmor; no `shm_size`, `ipc`, `runtime`, `group_add`…). Errors name the rule broken.
  */
 export function checkSkillCompose(text: string): { ok: boolean; errors: string[] } {
   const errors: string[] = [];
@@ -167,53 +212,55 @@ export function checkSkillCompose(text: string): { ok: boolean; errors: string[]
     return { ok: false, errors: ["not valid YAML"] };
   }
   if (!isObject(doc) || !isObject(doc["services"])) return { ok: false, errors: ["no services"] };
+  for (const key of Object.keys(doc)) if (key !== "services" && key !== "volumes") errors.push(`top level: ${key} is not allowed`);
   const services = doc["services"];
   const names = Object.keys(services).sort();
   if (names.join(",") !== "gate,worker") errors.push(`a skill machine has exactly two services, gate and worker (found ${names.join(", ")})`);
   const worker = services["worker"];
   const gate = services["gate"];
   if (isObject(worker)) {
+    for (const key of Object.keys(worker)) if (!WORKER_KEYS.has(key)) errors.push(`worker: ${key} is not allowed`);
     if (worker["network_mode"] !== "none") errors.push("worker: network_mode must be none (I3)");
-    for (const key of ["ports", "expose", "networks", "dns", "dns_search", "extra_hosts", "links", "external_links", "devices", "volumes_from", "secrets", "configs", "env_file", "privileged", "pid", "ipc", "userns_mode", "cgroup_parent", "sysctls"]) {
-      if (worker[key] !== undefined) errors.push(`worker: ${key} is not allowed`);
-    }
-    const volumes = worker["volumes"];
-    if (!Array.isArray(volumes) || volumes.length !== WORKER_VOLUMES.length || !WORKER_VOLUMES.every((v, i) => volumes[i] === v)) {
-      errors.push(`worker: its volumes must be exactly ${WORKER_VOLUMES.join(", ")} (no socket, no other folder)`);
-    }
+    if (!sameJson(worker["volumes"], [...WORKER_VOLUMES])) errors.push(`worker: its volumes must be exactly ${WORKER_VOLUMES.join(", ")} (no socket, no other folder)`);
     if (worker["read_only"] !== true) errors.push("worker: read_only must be true");
-    const caps = worker["cap_drop"];
-    if (!Array.isArray(caps) || !caps.includes("ALL")) errors.push("worker: cap_drop must include ALL");
-    const sec = worker["security_opt"];
-    if (!Array.isArray(sec) || !sec.includes("no-new-privileges:true")) errors.push("worker: no-new-privileges must be set");
+    if (worker["init"] !== true) errors.push("worker: init must be true (Docker's init as PID 1)");
+    if (worker["restart"] !== undefined && worker["restart"] !== "unless-stopped") errors.push("worker: restart must be unless-stopped");
+    const tmpfs = worker["tmpfs"];
+    if (tmpfs !== undefined && !(Array.isArray(tmpfs) && tmpfs.length === 1 && typeof tmpfs[0] === "string" && /^\/tmp:size=\d{1,5}[km]$/.test(tmpfs[0]))) errors.push("worker: tmpfs may only be /tmp with a size");
+    if (!sameJson(worker["cap_drop"], ["ALL"])) errors.push("worker: cap_drop must be exactly ALL");
     const added = worker["cap_add"];
     if (!Array.isArray(added) || [...added].sort().join(",") !== WORKER_CAPS.join(",")) errors.push(`worker: cap_add must be exactly ${WORKER_CAPS.join(", ")} (the supervisor's)`);
+    if (!sameJson(worker["security_opt"], ["no-new-privileges:true"])) errors.push("worker: security_opt must be exactly no-new-privileges:true (no seccomp, AppArmor or systempaths change)");
+    if (worker["logging"] !== undefined && !sameJson(worker["logging"], WORKER_LOGGING)) errors.push("worker: logging must stay json-file in the machine");
     if (worker["user"] !== `${SUPERVISOR_UID}:${SUPERVISOR_UID}`) errors.push(`worker: user must be ${SUPERVISOR_UID}:${SUPERVISOR_UID} (the supervisor runs the command as ${WORKER_UID})`);
     for (const key of ["mem_limit", "cpus", "pids_limit"]) if (worker[key] === undefined) errors.push(`worker: ${key} must be set`);
-    const env = worker["environment"];
-    if (env !== undefined && (!isObject(env) || Object.values(env).some((v) => String(v).includes("${")))) errors.push("worker: no secret in its environment");
+    for (const key of ["mem_limit", "memswap_limit"]) if (worker[key] !== undefined && !(typeof worker[key] === "string" && SIZE.test(worker[key]))) errors.push(`worker: ${key} must be a size`);
+    if (worker["cpus"] !== undefined && !(typeof worker["cpus"] === "number" && worker["cpus"] > 0 && worker["cpus"] <= 16)) errors.push("worker: cpus must be a number from 0 to 16");
+    if (worker["pids_limit"] !== undefined && !(Number.isInteger(worker["pids_limit"]) && (worker["pids_limit"] as number) > 0 && (worker["pids_limit"] as number) <= 4096)) errors.push("worker: pids_limit must be 1 to 4096");
+    checkWorkerEnv(worker["environment"], errors);
     if (typeof worker["image"] !== "string" || !/@sha256:[0-9a-f]{64}$/.test(worker["image"])) errors.push("worker: image must be pinned by its sha256 digest (I13)");
   } else {
     errors.push("no worker service");
   }
   if (isObject(gate)) {
-    const volumes = gate["volumes"];
-    if (!Array.isArray(volumes) || volumes.length !== GATE_VOLUMES.length || !GATE_VOLUMES.every((v, i) => volumes[i] === v)) {
-      errors.push(`gate: its volumes must be exactly ${GATE_VOLUMES.join(", ")}`);
-    }
-    if (gate["network_mode"] !== undefined) errors.push("gate: network_mode is not allowed");
+    if (!sameJson(gate["volumes"], [...GATE_VOLUMES])) errors.push(`gate: its volumes must be exactly ${GATE_VOLUMES.join(", ")}`);
+    for (const key of GATE_FORBIDDEN) if (gate[key] !== undefined) errors.push(`gate: ${key} is not allowed`);
+    if (!sameJson(gate["security_opt"], ["no-new-privileges:true"])) errors.push("gate: security_opt must be exactly no-new-privileges:true");
   } else {
     errors.push("no gate service");
   }
   const volumes = doc["volumes"];
-  const tmpfs = (name: string, uid: number) => {
+  const tmpfsVolume = (name: string, uid: number) => {
     const v = isObject(volumes) ? volumes[name] : undefined;
     const opts = isObject(v) && isObject(v["driver_opts"]) ? v["driver_opts"] : null;
-    if (!opts || opts["type"] !== "tmpfs" || typeof opts["o"] !== "string" || !opts["o"].includes(`uid=${uid}`)) errors.push(`volume ${name}: a tmpfs owned by ${uid}`);
+    const exact = new RegExp(`^size=\\d{1,5}[km],uid=${uid},gid=${uid},mode=0755$`);
+    const ok = isObject(v) && Object.keys(v).sort().join(",") === "driver,driver_opts" && v["driver"] === "local" && opts !== null
+      && Object.keys(opts).sort().join(",") === "device,o,type" && opts["type"] === "tmpfs" && opts["device"] === "tmpfs" && typeof opts["o"] === "string" && exact.test(opts["o"]);
+    if (!ok) errors.push(`volume ${name}: a local tmpfs owned by ${uid}, mode 0755, nothing else`);
   };
-  tmpfs("jobs-in", GATE_UID);
-  tmpfs("jobs-out", WORKER_UID);
-  tmpfs("jobs-ctl", SUPERVISOR_UID);
-  if (isObject(volumes) && Object.keys(volumes).sort().join(",") !== "jobs-ctl,jobs-in,jobs-out") errors.push("only the volumes jobs-in, jobs-out and jobs-ctl");
+  tmpfsVolume("jobs-in", GATE_UID);
+  tmpfsVolume("jobs-out", WORKER_UID);
+  tmpfsVolume("jobs-ctl", SUPERVISOR_UID);
+  if (!isObject(volumes) || Object.keys(volumes).sort().join(",") !== "jobs-ctl,jobs-in,jobs-out") errors.push("only the volumes jobs-in, jobs-out and jobs-ctl");
   return { ok: errors.length === 0, errors };
 }

@@ -29,6 +29,25 @@ to the next payer. `checkSkillCompose` (`@am/skill-base/compose`) checks the wor
 an allowlist (§ 1.1) and runs on top of the deploy lane's I14 checks. Build it with
 `node enclave/skill-base/src/cli/compose.ts --skill <id> --config skills/<id>/machine/compose.json --out out/<id>`.
 
+### 1.1 What `checkSkillCompose` accepts
+
+- Top level: `services` (exactly `gate` and `worker`) and `volumes` (exactly `jobs-in`, `jobs-out`,
+  `jobs-ctl`, each `driver: local`, `driver_opts` = `type: tmpfs`, `device: tmpfs`,
+  `o: size=<n>[k|m],uid=<owner>,gid=<owner>,mode=0755` and nothing else).
+- The worker, **an allowlist of keys**: `image` (by digest), `restart` (`unless-stopped`),
+  `network_mode: none`, `environment`, `volumes` (exactly the three above), `read_only: true`,
+  `tmpfs` (only `/tmp:size=<n>`), `cap_drop: [ALL]`, `cap_add` = exactly `KILL`, `SETGID`, `SETUID`,
+  `security_opt` = exactly `[no-new-privileges:true]`, `logging` (the template's `json-file`),
+  `user: "0:0"`, `init: true`, `mem_limit`, `memswap_limit`, `cpus`, `pids_limit`. Anything else is
+  refused: `entrypoint` or `command` (they would skip the supervisor), another `security_opt`
+  (`seccomp`, `apparmor`, `systempaths`), `shm_size`, `ipc`, `runtime`, `group_add`, devices…
+- The worker's environment: only `SKILL_WORKER_TIMEOUT_MS` (1000 to 600000) and `SKILL_WORKER_ENV`
+  (a JSON object of strings whose names do not start with `SKILL_WORKER_` or `SKILL_BASE_`), no
+  `${…}` reference. (In a container the supervisor also ignores any other setting.)
+- The gate: exactly its four volumes, `security_opt` exactly `[no-new-privileges:true]`, and no
+  `entrypoint`, `command`, `network_mode`, `privileged`, `cap_add`, `pid`, `ipc`, `devices`,
+  `volumes_from`, `user`, `userns_mode`, `runtime`.
+
 The gate's environment (measured): the kit's (`readMachineEnv`) plus `SKILL_GATE_CONFIG` (the JSON
 of `skills/<id>/machine/gate.json`), `SKILL_MANIFEST_B64` (the manifest's exact bytes, base64),
 `SKILL_REGISTRY`, `GATEWAY_URL` (video-cut), `SKILL_IN_DIR=/in`, `SKILL_OUT_DIR=/out`, `SKILL_CTL_DIR=/ctl`.
