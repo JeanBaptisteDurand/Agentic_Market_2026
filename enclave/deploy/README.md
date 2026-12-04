@@ -36,7 +36,9 @@ A skill machine (`skill:<id>`) is built by the skill base's builder, which this 
 `node enclave/deploy/src/cli/compose.ts --role skill --skill video-cut --config
 skills/video-cut/machine/compose.json --out out/video-cut` (the same as
 `node enclave/skill-base/src/cli/compose.ts --skill video-cut …`): the gate, and the worker behind its
-supervisor, with its limits, users and tmpfs volumes.
+supervisor, with its limits, users and tmpfs volumes. As for the inference config, copy the
+skill's `machine/compose.example.json` to `compose.json` and fill its `TODO`s first: both commands
+refuse a config with a `TODO` left.
 
 It writes `out/inference/docker-compose.yml` and `out/inference/app-compose.json`, prints the
 compose hash (`sha256` of `app-compose.json`) and the checks, and exits 1 if one fails:

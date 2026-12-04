@@ -10,7 +10,7 @@ Built from scratch at **ETHGlobal Agentic Markets** (Classic track), from Thursd
 
 ## Status at a glance
 
-- **Built and tested offline:** every piece below has code and automated tests that run without a key or a network (numbers in [What runs today](#what-runs-today)).
+- **Built and tested offline:** every piece below has code and automated tests that run without a key or a network (numbers in [What runs today](#what-runs-today)). To check it on your own machine in about two minutes: [Quick check](#quick-check).
 - **Not on Hedera testnet yet.** No contract is deployed, no machine is admitted, no agent has run. The team's accounts and keys are not set up. The way there is [`docs/runbook-testnet.md`](docs/runbook-testnet.md). Live proofs will be listed in [Live on Hedera testnet](#live-on-hedera-testnet) once they exist.
 - Lane by lane: [`docs/status.md`](docs/status.md). What we do not promise: [`docs/limits.md`](docs/limits.md).
 
@@ -71,34 +71,35 @@ A Claude Code module (mod, MCP server declaration, skills) shows your agents nex
 
 ## What runs today
 
-**Built and tested offline.** Measured on December 4, 2026, around 04:00 Paris, on `main` at `1748872` (after PR #33), with `pnpm -r test` (Vitest) and the last recorded `forge test`:
+**Built and tested offline.** Measured on December 4, 2026, around 07:45 Paris, on `main` at `3b7f772` (after PR #48), in a fresh clone from GitHub with an empty home folder and no `.env` (Node 24.23.0, pnpm 10.26.2, Foundry 1.5.1, ffmpeg on the `PATH`, Docker not on the `PATH`), with `pnpm test` (Vitest) and `forge test`:
 
-| Package | Tests passed | Skipped (need a network or Docker) |
+| Package | Tests passed | Skipped (opt-in: a network or Docker) |
 |---|---|---|
-| `contracts/` (Foundry) | 214 | 0 |
-| `packages/sdk` | 308 | 6 |
-| `packages/cli` | 171 | 0 |
-| `packages/claude-plugin` | 52 | 0 |
+| `contracts/` (Foundry) | 220 | 0 |
+| `packages/sdk` | 345 | 6 |
+| `packages/cli` | 249 | 0 |
+| `packages/claude-plugin` | 60 | 0 |
 | `enclave/kit` | 58 | 0 |
-| `enclave/gateway` | 20 | 0 |
-| `enclave/deploy` | 48 | 0 |
-| `enclave/fleet-host` | 147 | 0 |
-| `enclave/skill-base` | 81 | 4 |
-| `enclave/data-seller` | 45 | 0 |
-| `services/api` | 131 | 0 |
-| `services/verifier` | 77 | 2 |
+| `enclave/gateway` | 49 | 0 |
+| `enclave/deploy` | 142 | 0 |
+| `enclave/fleet-host` | 148 | 0 |
+| `enclave/skill-base` | 82 | 4 |
+| `enclave/data-seller` | 65 | 0 |
+| `services/api` | 160 | 0 |
+| `services/verifier` | 80 | 2 |
 | `services/attacker` | 82 | 0 |
-| `services/demo-runner` | 20 | 0 |
+| `services/demo-runner` | 21 | 0 |
 | `services/faucet` | 11 | 0 |
-| `services/well-known` | 6 | 0 |
+| `services/well-known` | 9 | 0 |
 | `skills/video-cut` | 106 | 0 |
 | `skills/trapped-demo` | 130 | 0 |
-| `web` | 44 | 0 |
-| `ops` | 57 | 0 |
+| `skills/_template` | 51 | 0 |
+| `web` | 52 | 0 |
+| `ops` | 60 | 2 |
 | `demo/measurement` | 37 | 0 |
-| **Total** | **1,845** | **12** |
+| **Total** | **2,217** | **14** |
 
-In total: 1,631 Vitest tests passed (12 skipped), all in one root run, and 214 Foundry tests. On a heavily loaded machine, a few tests that start a Node process or send a large body can hit Vitest's 5 s timeout; they pass when run alone. The Foundry count is from the last `forge test` run recorded in [`docs/ai/journal/2026-12-04-contracts-integrate.md`](docs/ai/journal/2026-12-04-contracts-integrate.md); the contracts have not changed since, and `contracts/test/` holds 214 test functions. The pane's engine checks (`claude plugin validate`, and `claude plugin test`: 36 passed in [its journal](docs/ai/journal/2026-12-03-panel.md)) need a Claude Code binary, so they run outside CI.
+In total: 1,997 Vitest tests passed (14 skipped) in one root run, and 220 Foundry tests. The skipped ones are opt-in: the sdk's read-only checks against Hedera testnet (6, `SDK_LIVE_TESTS=1`), and the container tests of the skill base (4, `SKILL_BASE_DOCKER_TESTS=1`), the verifier (2, `VERIFIER_DOCKER_TESTS=1`) and the VPS files (2: `docker compose config` and `caddy validate`, when Docker and the pinned Caddy image are there); with Docker, the skill base's and the verifier's pass too (86 and 82, measured the same day). **Without ffmpeg**, 24 of `video-cut`'s tests (the ones that render real clips) and one of the skill base's are skipped instead of run: 1,972 passed, 39 skipped. On a heavily loaded machine, a few tests that start a Node process or send a large body can hit Vitest's 5 s timeout; they pass when run alone. The pane's engine checks (`claude plugin validate`, and `claude plugin test`: 36 passed in [its journal](docs/ai/journal/2026-12-03-panel.md)) need a Claude Code binary, so they run outside CI.
 
 What these tests use instead of the real thing: fake chains, fake relays, a fake facilitator, a mock Intel quote and a mock model provider. They prove the logic and the invariants, not that Hedera, Phala or the provider behave as we assume.
 
@@ -117,11 +118,45 @@ What these tests use instead of the real thing: fake chains, fake relays, a fake
 | A swap the vault refused (`CONTRACT_REVERT_EXECUTED`) | to be added |
 | The data seller admitted and a paid snapshot | to be added |
 
+## Quick check
+
+**What you need:** macOS or Linux, Git, network access for the installs, and:
+
+- **Node 24** (`.nvmrc`; 22.18 is the minimum; the whole test run passed on both 24.23.0 and 22.18.0). Node runs the TypeScript sources directly: there is no build step.
+- **pnpm 10.26.2** (the `packageManager` field). With Node 24: `corepack enable`. Node 25 no longer ships Corepack: `npm install -g pnpm@10.26.2`.
+- **Foundry 1.5.1** for the contracts: `foundryup --install v1.5.1`, then check that `forge --version` says `1.5.1` (another `forge` may come first in your `PATH`; `~/.foundry/bin/forge` is the one `foundryup` installs).
+- Optional: **ffmpeg** (without it, the 24 tests that render real video clips are skipped, not failed) and **Docker 23 or later with buildx** (the opt-in container tests and the verifier's real build).
+
+No key, no account and no `.env`: nothing below signs or sends a transaction.
+
+```sh
+git clone https://github.com/JeanBaptisteDurand/Agentic_Market_2026 && cd Agentic_Market_2026
+pnpm install --frozen-lockfile                      # ~10 s   "Done in …"
+pnpm typecheck                                      # ~10 s   every package "Done", exit code 0
+pnpm test                                           # ~45 s   21 packages; every "Tests" line passed, none failed
+(cd contracts && forge soldeer install && forge test)   # ~30 s   "220 tests passed, 0 failed, 0 skipped"
+HOME="$(mktemp -d)" node packages/cli/src/cli.ts init --dry-run   # < 1 s   "Dry run: nothing is written, nothing is sent."
+```
+
+Times are from a fresh clone on an Apple M5 laptop, with an empty package store (December 4, 2026, `main` at `3b7f772`). `pnpm test` then printed 1,997 passed and 14 skipped in total (the counts per package are in [What runs today](#what-runs-today)). The first `forge test` compiles the contracts with via-IR: most of its 30 s. The temporary `HOME` on the last line keeps your own home folder out of it: `init` itself writes nothing in a dry run, but it asks OpenCode and Claude Code for their version if they are installed, and OpenCode creates its own empty folders when asked.
+
 ## How to try it
 
-- **Without any key (now):** `pnpm install`, then `pnpm typecheck` and `pnpm test` (Node 22.18 or newer runs the TypeScript sources directly). Contracts: `cd contracts && forge soldeer install && forge test` (Foundry 1.5.1).
-- **The site with example data:** see [`web/README.md`](web/README.md); add `?demo=1` to the URL. Example data always shows under a banner; without it, every page says "not deployed yet".
-- **The command line:** `node packages/cli/src/cli.ts init --dry-run` shows what `init` would write and sends nothing. The npm package is not published, so `npx sealcell init` does not work yet.
+- **Without any key (now):** the [Quick check](#quick-check) above.
+- **The site with example data:** `pnpm --filter @am/web build && pnpm --filter @am/web preview`, then open `http://localhost:4173/?demo=1` (the preview listens on `localhost`, which may not be `127.0.0.1`). Example data always shows under a banner; without `?demo=1`, every page says "not deployed yet". The indexer, the fake attacker and the demo runner behind it: [`web/README.md`](web/README.md).
+- **The trapped skill, installed the usual way (left side):** `pnpm --filter @am/attacker start` in one terminal, then `node skills/trapped-demo/src/cli.ts < README.md` in another. Its JSON says `"delivered": true` and `"bytesLeaked": 87`, and `http://127.0.0.1:8787` shows the three fake `SEALCELL_FAKE_KEY_` values (the only file it can read is its own fake `.env`: [`skills/trapped-demo/README.md`](skills/trapped-demo/README.md)). The sealed side needs an admitted machine; with Docker, `SKILL_BASE_DOCKER_TESTS=1 pnpm --filter @am/skill-base test` runs it in a container without network.
+- **The command line:** `node packages/cli/src/cli.ts help` lists the commands. Try the others in a subshell with a temporary home, so that nothing touches your own home folder or `~/.config/sealcell` (`init --dry-run` asks OpenCode for its version, and OpenCode creates its own folders in `HOME`):
+
+  ```sh
+  (export HOME="$(mktemp -d)"
+   node packages/cli/src/cli.ts init --dry-run                        # "Dry run: nothing is written, nothing is sent."
+   node packages/cli/src/cli.ts wallet caps --per-call 0.1 --daily 1  # "Caps of the init wallet: 0.1 USDC per call, 1 USDC per day."
+   node packages/cli/src/cli.ts leaks                                 # "Sent in clear to unverified machines: 0 B"
+   node packages/cli/src/cli.ts wallet)                               # "No wallet yet: run "sealcell init"." (exit code 1)
+  ```
+
+  The settings go to `.config/sealcell` inside that temporary home. To put them elsewhere, `export SEALCELL_CONFIG_DIR=<folder>` in the same subshell: a variable set without `export` does not reach `node`. The npm package is not published, so `npx sealcell init` does not work yet.
+- **A skill of your own:** [`docs/creators.md`](docs/creators.md) (the template, its offline tests, and the verifier's dry run, which needs Docker).
 - **The pane:** do not install the module yet. Its MCP server line runs `npx --yes sealcell mcp`, and the npm name is not ours yet; it will be pinned to our published package at the freeze ([`packages/claude-plugin/README.md`](packages/claude-plugin/README.md)).
 - **On Hedera testnet:** the team follows [`docs/runbook-testnet.md`](docs/runbook-testnet.md) (accounts, contracts, topics, machines, skills, site, demo agent), with a check after each step.
 
@@ -161,11 +196,16 @@ docs/           specs, ai, contracts, runbook, status, limits, decisions, spikes
 
 ## Contributing
 
+After the [Quick check](#quick-check):
+
 ```
-brew install gitleaks
-git config core.hooksPath .githooks
-cp .env.example .env   # fill locally; never commit it, never paste keys anywhere
+brew install gitleaks                # or the release binary on Linux (8.30.1, as in CI)
+git config core.hooksPath .githooks  # pre-commit: gitleaks on the staged changes; commit-msg: no tool attribution
 ```
+
+The hooks run on every commit; without gitleaks, the pre-commit hook falls back to a pattern check and says so. The hooks check secrets and attribution only. CI runs four jobs on each pull request: typecheck and tests (Node 24); the sealed worker isolation in Docker (the skill machine's container tests with `SKILL_BASE_DOCKER_TESTS=1` and the verifier's image build with `VERIFIER_DOCKER_TESTS=1`, the tests skipped locally without Docker: invariants I3 and I13); the contracts (build with sizes, test, lint, ABIs up to date); and the secret scan.
+
+Only the team needs a `.env`, to go live on testnet ([`docs/runbook-testnet.md`](docs/runbook-testnet.md)): `cp .env.example .env && chmod 600 .env`, filled locally. Never commit it, and never paste a key in a chat, an issue or a log.
 
 ## License
 

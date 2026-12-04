@@ -25,7 +25,7 @@ Every package below was written by coding agents from our specs, reviewed by a s
 
 ## Tests on `main`
 
-`pnpm typecheck` passes for every package. `pnpm -r test` (Vitest, offline, no key): the counts per package are in the [README](../README.md#what-runs-today); Foundry: 214 tests. On a heavily loaded machine (other agents running), the `ops` tests that start a Node process for a dry run can hit their 5 s timeout; they pass when run alone (57 of 57 on December 4, 03:44). On December 4 around 04:00, at `1748872`, the whole root run was green: 1,631 passed, 12 skipped.
+`pnpm typecheck` passes for every package. `pnpm test` (Vitest, offline, no key): the counts per package are in the [README](../README.md#what-runs-today). On December 4 around 07:45 Paris, at `3b7f772` (after PR #48), a fresh clone from GitHub with an empty home folder and no `.env` passed every step of the README's [Quick check](../README.md#quick-check): 1,997 Vitest tests passed and 14 skipped (opt-in: live reads, Docker), and 220 Foundry tests passed (journal [`2026-12-04-fresh`](ai/journal/2026-12-04-fresh.md)). On a heavily loaded machine (other agents running), the tests that start a Node process for a dry run can hit their 5 s timeout; they pass when run alone.
 
 ## In progress
 
