@@ -58,8 +58,10 @@ export function testnetState(nowMs: number): ChainState {
 
 const hang = () => new Promise<never>(() => {});
 
-export function fakeChain(state: ChainState): EthCall & { calls: string[] } {
+/** `hold()`: every read made from now waits (counted at once) until the returned release is called. */
+export function fakeChain(state: ChainState): EthCall & { calls: string[]; hold(): () => void } {
   const calls: string[] = [];
+  let held: Promise<void> | null = null;
   const contracts: Record<string, { abi: Abi; fn: (name: string, args: readonly unknown[]) => unknown }> = {
     [TESTNET_SOURCES.chainlinkHbarUsd.toLowerCase()]: {
       abi: CHAINLINK_AGGREGATOR_ABI,
@@ -103,10 +105,21 @@ export function fakeChain(state: ChainState): EthCall & { calls: string[] } {
     if (!contract) throw new Error(`no contract at ${to}`);
     const { functionName, args } = decodeFunctionData({ abi: contract.abi, data });
     calls.push(functionName);
+    if (held !== null) await held;
     const result = await contract.fn(functionName, (args ?? []) as readonly unknown[]);
     return encodeFunctionResult({ abi: contract.abi, functionName, result } as never) as Hex;
   };
-  return Object.assign(call, { calls });
+  const hold = (): (() => void) => {
+    let release = () => {};
+    held = new Promise<void>((resolve) => {
+      release = () => {
+        held = null;
+        resolve();
+      };
+    });
+    return release;
+  };
+  return Object.assign(call, { calls, hold });
 }
 
 // ---------------------------------------------------------------- the gateway
@@ -204,6 +217,8 @@ export async function sellerMachine(options: {
   balance?: { value: bigint | "fail" };
   now?: ReturnType<typeof clock>;
   windowMs?: number;
+  /** One relay read at most (ms); 200 by default here. */
+  readTimeoutMs?: number;
 } = {}) {
   const c = options.now ?? clock();
   const t = await createTestMachine({ role: "data-seller", now: c.now });
@@ -228,7 +243,7 @@ export async function sellerMachine(options: {
     log: silentLogger,
     now: c.now,
   });
-  const seller = installDataSeller({ machine: t.machine, ethCall: chain, summary, pricing, log: silentLogger, now: c.now, limits: { readTimeoutMs: 200 } });
+  const seller = installDataSeller({ machine: t.machine, ethCall: chain, summary, pricing, log: silentLogger, now: c.now, limits: { readTimeoutMs: options.readTimeoutMs ?? 200 } });
   await t.boot();
   return { ...t, seller, pricing, summary, chain, state, balance, clock: c };
 }

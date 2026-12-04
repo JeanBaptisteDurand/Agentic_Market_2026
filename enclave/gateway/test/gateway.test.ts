@@ -310,27 +310,27 @@ describe("long coding sessions: AI bodies up to 12 MB", () => {
     return { model: FLASH, max_tokens: 1024, messages };
   };
 
-  it("the machine is built with GATEWAY_MACHINE_LIMITS: 12 MB of body plus 64 KiB, no global bound in the kit; large calls 12 at once, 4 per payer", async () => {
+  it("the machine is built with GATEWAY_MACHINE_LIMITS: 12 MB of body plus 64 KiB, no global bound in the kit; large calls 8 at once, 3 per payer (less than half the pool)", async () => {
     const { AI_SEALED_MAX_BYTES } = await import("@am/sdk");
     const { GATEWAY_LARGE_CALLS, GATEWAY_MACHINE_LIMITS } = await import("../src/gateway.ts");
     expect(GATEWAY_MACHINE_LIMITS).toEqual({ maxSealedBytes: AI_SEALED_MAX_BYTES });
-    expect(GATEWAY_LARGE_CALLS).toEqual({ maxConcurrent: 12, maxPerPayer: 4 });
-    expect(GATEWAY_LARGE_CALLS.maxPerPayer).toBeLessThan(GATEWAY_LARGE_CALLS.maxConcurrent);
+    expect(GATEWAY_LARGE_CALLS).toEqual({ maxConcurrent: 8, maxPerPayer: 3 });
+    expect(GATEWAY_LARGE_CALLS.maxPerPayer * 2).toBeLessThan(GATEWAY_LARGE_CALLS.maxConcurrent);
     const g = await bootedGateway();
     expect(g.machine.maxSealedBytes).toBe(12_000_000 + 65_536);
   });
 
-  it("senders who trickle large bodies fill the large pool only: the next large one gets 503 before its body is read; calls of 1 MB or less and a 13 MB 413 still go through", async () => {
+  it("senders who trickle large bodies fill the large pool only: the next large one gets 503 before its body is read; calls of 1 MB or less and a 13 MB 413 still go through (8 large at once)", async () => {
     const g = await bootedGateway();
     const pack = await buyPack(g);
-    // 12 chunked uploads (no declared size) that never send their body: the reviewer's attack, unpaid
+    // 8 chunked uploads (no declared size) that never send their body: the reviewer's attack, unpaid
     const streams: Array<ReadableStreamDefaultController<Uint8Array>> = [];
-    const trickling = Array.from({ length: 12 }, () => {
+    const trickling = Array.from({ length: 8 }, () => {
       const body = new ReadableStream<Uint8Array>({ start: (controller) => void streams.push(controller) });
       return g.front.fetch(new Request("http://gateway.test/sealed/v1", { method: "POST", body, duplex: "half", headers: { "content-type": "application/octet-stream" } } as RequestInit));
     });
-    while (g.front.largeHeld() < 12) await new Promise((r) => setTimeout(r, 5));
-    // a 13th large one (declared over 1 MB): 503, Retry-After, its body never read
+    while (g.front.largeHeld() < 8) await new Promise((r) => setTimeout(r, 5));
+    // a 9th large one (declared over 1 MB): 503, Retry-After, its body never read
     let pulled = 0;
     const big = new ReadableStream<Uint8Array>({
       pull(controller) {
@@ -353,13 +353,13 @@ describe("long coding sessions: AI bodies up to 12 MB", () => {
       controller.enqueue(new Uint8Array(1_500_000).fill(7));
       controller.close();
     }
-    expect((await Promise.all(trickling)).map((r) => r.status)).toEqual(Array(12).fill(400));
+    expect((await Promise.all(trickling)).map((r) => r.status)).toEqual(Array(8).fill(400));
     expect(g.front.largeHeld()).toBe(0);
     expect(g.credits.remaining(decodeCreditToken(pack.token)!.id)).toBe(9);
     expect(g.provider.calls).toHaveLength(1);
   }, 60_000);
 
-  it("one payer serves at most 4 large calls at once (inner 429, not charged); its usual calls and another payer's large ones still go through", async () => {
+  it("one payer serves at most 3 large calls at once (inner 429, not charged); its usual calls and another payer's large ones still go through", async () => {
     const g = await bootedGateway();
     // a second payer in the kit's mock directory (it knows 0.0.8001 only)
     const known = { evmAddressOf: g.payers.evmAddressOf, accountIdOf: g.payers.accountIdOf };
@@ -371,15 +371,15 @@ describe("long coding sessions: AI bodies up to 12 MB", () => {
     const mine = await buyPack(g);
     const other = await buyPack(g, FLASH, second.id);
     g.provider.hold = true;
-    const held = Array.from({ length: 4 }, () => g.sealed("/v1/messages", history(1.2), { headers: { "x-credit-token": mine.token } }));
-    while (g.provider.calls.length < 4) await new Promise((r) => setTimeout(r, 5));
-    const fifth = await g.sealed("/v1/messages", history(1.2), { headers: { "x-credit-token": mine.token } });
-    expect(fifth.outer.status).toBe(200);
-    expect(fifth.inner).toMatchObject({ status: 429, receipt: null });
-    expect(g.credits.remaining(decodeCreditToken(mine.token)!.id)).toBe(2); // 4 held of 2 units each (1.2 MB), the 429 given back
+    const held = Array.from({ length: 3 }, () => g.sealed("/v1/messages", history(1.2), { headers: { "x-credit-token": mine.token } }));
+    while (g.provider.calls.length < 3) await new Promise((r) => setTimeout(r, 5));
+    const fourth = await g.sealed("/v1/messages", history(1.2), { headers: { "x-credit-token": mine.token } });
+    expect(fourth.outer.status).toBe(200);
+    expect(fourth.inner).toMatchObject({ status: 429, receipt: null });
+    expect(g.credits.remaining(decodeCreditToken(mine.token)!.id)).toBe(4); // 3 held of 2 units each (1.2 MB), the 429 given back
     const usual = g.sealed("/v1/messages", { model: FLASH, max_tokens: 10, messages: [{ role: "user", content: "small" }] }, { headers: { "x-credit-token": mine.token } });
     const theirs = g.sealed("/v1/messages", history(1.2), { headers: { "x-credit-token": other.token } });
-    while (g.provider.calls.length < 6) await new Promise((r) => setTimeout(r, 5));
+    while (g.provider.calls.length < 5) await new Promise((r) => setTimeout(r, 5));
     g.provider.release();
     expect((await Promise.all([...held, usual, theirs])).every((r) => r.inner?.status === 200)).toBe(true);
     expect(g.front.largeHeld()).toBe(0);

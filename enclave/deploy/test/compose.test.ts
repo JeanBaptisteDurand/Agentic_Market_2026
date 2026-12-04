@@ -143,6 +143,39 @@ describe("I14: a compose that is never allowed", () => {
   });
 });
 
+describe("the fleet host's launch limits: measured, never encrypted", () => {
+  const fleet = { ...common, name: "sealcell-fleet", image: `ghcr.io/example/sealcell-fleet-host${digest("b")}`, publicUrl: "https://fleet.example.org" };
+  const envOf = (c: BuiltCompose) => (parse(c.dockerCompose) as { services: Record<string, { environment: Record<string, string> }> }).services["fleet-host"]!.environment;
+
+  it("writes OWNER_ALLOWLIST and MAX_AGENTS_PER_OWNER in the clear, so they are in the compose hash", () => {
+    const plain = fleetHostCompose(fleet);
+    expect(envOf(plain)["OWNER_ALLOWLIST"]).toBeUndefined();
+    expect(envOf(plain)["MAX_AGENTS_PER_OWNER"]).toBeUndefined();
+    const demo = fleetHostCompose({ ...fleet, ownerAllowlist: ["0.0.7019310", "0.0.7019311"], maxAgentsPerOwner: 2 });
+    expect(demo.check).toEqual({ ok: true, errors: [], warnings: [] });
+    expect(envOf(demo)).toMatchObject({ OWNER_ALLOWLIST: "0.0.7019310,0.0.7019311", MAX_AGENTS_PER_OWNER: "2" });
+    expect(demo.appCompose["allowed_envs"]).not.toContain("OWNER_ALLOWLIST");
+    expect(demo.appCompose["allowed_envs"]).not.toContain("MAX_AGENTS_PER_OWNER");
+    // one more account, or one more agent per owner, is another compose hash (a new AllowImage)
+    const wider = fleetHostCompose({ ...fleet, ownerAllowlist: ["0.0.7019310", "0.0.7019311", "0.0.9"], maxAgentsPerOwner: 2 });
+    const more = fleetHostCompose({ ...fleet, ownerAllowlist: ["0.0.7019310", "0.0.7019311"], maxAgentsPerOwner: 3 });
+    expect(new Set([plain.composeHash, demo.composeHash, wider.composeHash, more.composeHash]).size).toBe(4);
+  });
+
+  it("refuses them encrypted or through extraEnv, and refuses a bad list or count", () => {
+    expect(() => fleetHostCompose({ ...fleet, secrets: ["OWNER_ALLOWLIST"] })).toThrow(/cannot be passed encrypted/);
+    expect(() => fleetHostCompose({ ...fleet, secrets: ["MAX_AGENTS_PER_OWNER"] })).toThrow(/cannot be passed encrypted/);
+    expect(() => fleetHostCompose({ ...fleet, extraEnv: { OWNER_ALLOWLIST: "0.0.1" } })).toThrow(/own field/);
+    expect(() => fleetHostCompose({ ...fleet, extraEnv: { MAX_AGENTS_PER_OWNER: "9" } })).toThrow(/own field/);
+    expect(() => fleetHostCompose({ ...fleet, ownerAllowlist: [] })).toThrow(ComposeError);
+    expect(() => fleetHostCompose({ ...fleet, ownerAllowlist: ["TODO: the team's accounts"] })).toThrow(/TODO/);
+    expect(() => fleetHostCompose({ ...fleet, ownerAllowlist: ["0.0.1,0.0.2"] })).toThrow(/not an account id/);
+    expect(() => fleetHostCompose({ ...fleet, ownerAllowlist: ["${OWNER}"] })).toThrow(/not an account id/);
+    expect(() => fleetHostCompose({ ...fleet, ownerAllowlist: ["0.0.1", "0.0.1"] })).toThrow(/twice/);
+    for (const bad of [0, 51, 2.5, Number.NaN]) expect(() => fleetHostCompose({ ...fleet, maxAgentsPerOwner: bad })).toThrow(/1 to 50/);
+  });
+});
+
 describe("a skill machine's compose: its own checks always run (checkSkillCompose, the binding)", () => {
   type Doc = { services: Record<string, Record<string, unknown>> };
   const mutate = (change: (doc: Doc) => void): string => {

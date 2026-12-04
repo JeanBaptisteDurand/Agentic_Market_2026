@@ -23,6 +23,17 @@ payment gate verifies, then the snapshot is read and signed, then the payment is
 is never served twice (reserved before `/verify`, burnt at the first settlement, settled ids
 remembered). A payment for another amount does not match the requirements: 402 again, nothing read.
 
+**Buyers at the same moment share one snapshot.** A paid call whose payment is verified while
+another one's snapshot is being read gets that same snapshot (the same facts, summary and
+signature, `takenAt` of when it was read): 50 buyers at once make 4 relay reads, not 200. The
+shared step is the reads and then the summary (which may wait up to 25 s for an AI summary being
+bought), so a buyer who joins late gets facts whose `takenAt` is up to about 25 s before its own
+payment (reads started up to about 35 s before: the 10 s read timeout plus that wait). Each
+still pays its own 402, settles its own payment and gets its own receipt and revenue line; an
+unpaid call or a bad payment never reaches the snapshot. Nothing is kept once served: the next
+call after it reads the chain again (`enclave/data-seller/test/seller.test.ts`, "buyers at the
+same moment share one snapshot in flight").
+
 **Refusals (nothing charged).** `503` before the admission; `503` with the reason when the adaptive
 price has stopped the sales (`"stopped selling: its USDC balance (…) is under … USDC …"`); `503`
 `{"error":{"message":"no fact could be read on Hedera right now; nothing was charged"}}` when every

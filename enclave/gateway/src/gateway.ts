@@ -61,14 +61,16 @@ export const GATEWAY_MACHINE_LIMITS = { maxSealedBytes: AI_SEALED_MAX_BYTES } as
  * Large calls: a sealed body over `MAX_SEALED_BYTES` (1 MB plus 16 KiB, the limit every call had
  * before 4/12), or of no declared size (chunked).
  * - `maxConcurrent`: large calls held at once (read, opened, served) by the front door; the next
- *   gets an outer 503 (`Retry-After: 5`) before its body is read. A 12 MB call holds about 60 MB of
- *   the gateway while it waits for the model (COMPUTED, docs/contracts/enclave-api.md "Request
- *   size"): 12 of them stay near 720 MB of the tdx.small's 2 GB. Senders who trickle large bodies
- *   (at the least pace) can fill this pool, never the calls of 1 MB or less.
+ *   gets an outer 503 (`Retry-After: 5`) before its body is read. A held 12 MB call takes about 90
+ *   to 105 MB of the gateway's process while it waits for the model (MEASURED, docs/load.md: 8 held
+ *   = 0.86 to 1.00 GB of RSS, 12 held = 1.2 to 1.5 GB), so 8 leave room for the kit and dstack on the
+ *   tdx.small's 2 GB. Senders who trickle large bodies (at the least pace) can fill this pool, never
+ *   the calls of 1 MB or less.
  * - `maxPerPayer`: large calls one payer has served at once (inner 429 beyond, not charged), so one
- *   payer holds a third of the pool at most while the model answers (up to 90 s, `GATEWAY_REQUEST_TIMEOUT_MS`).
+ *   payer holds less than half of the pool (3 of 8) while the model answers (up to 90 s,
+ *   `GATEWAY_REQUEST_TIMEOUT_MS`).
  */
-export const GATEWAY_LARGE_CALLS = { maxConcurrent: 12, maxPerPayer: 4 } as const;
+export const GATEWAY_LARGE_CALLS = { maxConcurrent: 8, maxPerPayer: 3 } as const;
 
 /** What the gateway serves: its machine's app behind the large calls' pool (`main.ts` serves `fetch`). */
 export type GatewayFrontDoor = {

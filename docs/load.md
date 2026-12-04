@@ -40,7 +40,7 @@ them. Numbers are COMPUTED from these runs (December 4, 2026).
 | AI gateway, unpaid sealed calls | 200 | 208 792 | 56 / 68 / 79 ms | 402 | nothing forwarded to the model |
 | AI gateway, paid calls from 200 payers, provider budget for 60 calls | 200 | 34 431 | 166 / 211 / 364 ms | 200 × 981, 503 | **provider budget never passed** (worst spent + held: 607 857 of 607 860 µ$); 981 payments settled = 981 answers with a receipt |
 | Data seller `GET /v1/snapshot`, unpaid | 200 | 188 911 | 20 / 26 / 33 ms | 402 | **no chain read before a payment** |
-| Data seller, 50 buyers paying at once (×4) | 50 | 200 | 53 / 75 / 75 ms | 200 | 200 sales = 200 settlements; 4 relay reads per sale |
+| Data seller, 50 buyers paying at once (×4) | 50 | 200 | 53 / 75 / 75 ms | 200 | 200 sales = 200 settlements; 4 relay reads per sale (the stand-in chain answers at once, so the sales never overlapped; since polish6, buyers served at the same moment share one snapshot in flight: 50 at once = 4 reads, `enclave/data-seller/test/seller.test.ts`) |
 | Skill gate `/run`, unpaid | 200 | 51 342 | 75 / 88 / 124 ms | 402 | nothing run |
 | Skill gate `/run`, 100 paying clients | 100 | 25 255 | 76 / 90 / 101 ms | 200 × 90, 429 | **one job at a time**; 90 settled = 90 receipts; a 429 is never charged |
 | Local bridge, 50 parallel requests of a coding agent | 50 | 170 763 | 5 / 10 / 18 ms | 200 × 60, 402 | **one pack bought at a time, 6 packs = 0.90 USDC under the 1 USDC daily cap** (I11) |
@@ -53,11 +53,11 @@ and served by Caddy: there is no process of ours to load.
 
 | Case | Result |
 |---|---|
-| Gateway: 24 senders of 11.9 MB sealed bodies for 30 s, unpaid (the gateway in its own process) | 473 × 402, 638 × 503 "busy" (the large-call pool of 12 is full: refused **before the body is read**); gateway RSS 194 MB → peak 1 380 MB; heap back to 58 MB after |
-| Gateway: 12 paid 11.9 MB calls held by the model | the 13th large call: 503 at the door; a small call is still served (200); gateway RSS **1.35 GB** while the 12 are held (heap 331 MB, buffers 643 MB); reruns after merging the red team (one payer per held call, its one-x402-at-once rule): 1.2 to 1.5 GB |
+| Gateway: 24 senders of 11.9 MB sealed bodies for 30 s, unpaid (the gateway in its own process) | pool of 12: 473 × 402, 638 × 503 "busy" (the large-call pool is full: refused **before the body is read**); gateway RSS 194 MB → peak 1 380 MB; heap back to 58 MB after. **Pool of 8 (polish6):** 349 × 402, 862 × 503; RSS 197 MB → peak **1 003 MB**; heap back to 58 MB |
+| Gateway: 12 paid 11.9 MB calls held by the model | the 13th large call: 503 at the door; a small call is still served (200); gateway RSS **1.35 GB** while the 12 are held (heap 331 MB, buffers 643 MB); reruns after merging the red team (one payer per held call, its one-x402-at-once rule): 1.2 to 1.5 GB. **Pool of 8 (polish6):** the 9th: 503 at the door, a small call still served; RSS **1.00 GB** while the 8 are held (heap 241 MB, buffers 461 MB), 825 MB after; rerun after merging PR 70: **0.86 GB** while held (heap 275 MB) |
 | Gateway: `content-length: 13000000` | **413 after 1 ms, 0 body bytes read** |
 | Gateway: a chunked body past 12 MB | the gateway stops reading at the limit (12.6 MB) and answers 413; a client still pushing gets a reset |
-| Gateway: 14 bodies of 2 MB trickled at 20 KB/s | 12 cut with **408 at 10.8 s** (the least pace: 10 s, then 256 KiB/s), 2 refused at once (pool full); meanwhile 5 640 small paid calls from 50 payers, all 200, p99 94 ms |
+| Gateway: 14 bodies of 2 MB trickled at 20 KB/s | 12 cut with **408 at 10.8 s** (the least pace: 10 s, then 256 KiB/s), 2 refused at once (pool full); meanwhile 5 640 small paid calls from 50 payers, all 200, p99 94 ms. Pool of 8 (polish6): 8 cut with 408 at 10.8 s, 6 refused at once; 4 817 small paid calls, all 200, p99 160 ms |
 | Gateway: 1 000 slowloris connections (one header byte every 5 s) | `/health` p99 3.7 ms, a paid call still served; Node closed all 1 000 at **85 s** (its `headersTimeout` of 60 s, checked every 30 s; `LOAD_SLOWLORIS_WAIT=1`) |
 | Gateway: 10 paid callers hang up while the model answers | **0 payments settled**, a credit call abandoned keeps its unit (10 → 10); the same 10 payers call again at once: all 200 (no slot or sealed session left held) |
 | Bridge: `content-length: 13000000` | **413 after 1 ms, 0 bytes read** |
@@ -144,10 +144,12 @@ read on each pass, even while its turn waits for a lane (the test fails above 15
   per payer, the relays and the mirror node are shared public services; 8 keeps 49 due turns
   under a minute with the latencies above. Orders: 16 reads at once (`ORDER_LANES`), one mirror
   node read each, so 50 agents' orders are read in well under a pass. The Sentinel takes no lane.
-- **Gateway, unchanged:** 12 large calls at once, 4 per payer. **Measured, not changed:** 12 held
-  12 MB calls take the gateway to 1.2 to 1.5 GB RSS (8 calls: 1.07 GB), about 90 to 105 MB each, not
-  the 60 MB (720 MB for 12) written in `docs/contracts/enclave-api.md`. On a 2 GB tdx.small this
-  is under the limit but with less room than written: a request to the lead (journal).
+- **Gateway: 8 large calls at once, 3 per payer** (since polish6; was 12 and 4). 12 held 12 MB
+  calls took the gateway to 1.2 to 1.5 GB RSS, about 90 to 105 MB each, not the 60 MB (720 MB for
+  12) the docs said; on a 2 GB tdx.small that also runs the kit and dstack, that left too little
+  room. With 8: **0.86 to 1.00 GB** while held (two runs), peak 1.00 GB under 24 unpaid senders
+  (rerun on 4/12, same laptop, `load/gateway.load.ts` 6/6; its bound is now 1.4 GB). One payer
+  holds 3 of the 8 (less than half the pool). Still to measure in a real tdx.small (test S3).
 - Everything else measured kept its limits: the demo runner (one at a time, 6 an hour, 2 USDC in
   all), the attacker page (20 and 120 collects a minute, 240 reads, 100 streams), the provider
   budget (held synchronously before forwarding), the bridge's caps (0.20 a call, 1 USDC a day).

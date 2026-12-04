@@ -172,3 +172,75 @@ describe("GET /v1/snapshot/status", () => {
     expect(status).toMatchObject({ v: 1, role: "data-seller", sales: 1, aiSummariesBought: 0, price: "0.02", selling: true, stoppedReason: null, armed: true });
   });
 });
+
+describe("buyers at the same moment share one snapshot in flight", () => {
+  /** `n` payers the kit's payer directory knows (0.0.9000 …), each with its own EVM address. */
+  function morePayers(t: { payers: { evmAddressOf(id: string): Promise<string | null>; accountIdOf(evm: string): Promise<string | null> } }, n: number) {
+    const ids = Array.from({ length: n }, (_, i) => ({ id: `0.0.${9000 + i}`, evm: `0x${(0x9000 + i).toString(16).padStart(40, "0")}` }));
+    const known = { evmAddressOf: t.payers.evmAddressOf.bind(t.payers), accountIdOf: t.payers.accountIdOf.bind(t.payers) };
+    Object.assign(t.payers, {
+      evmAddressOf: async (id: string) => ids.find((p) => p.id === id)?.evm ?? known.evmAddressOf(id),
+      accountIdOf: async (evm: string) => ids.find((p) => p.evm === evm.toLowerCase())?.id ?? known.accountIdOf(evm),
+    });
+    return ids;
+  }
+  /** Lets every pending mock step (all resolved in microtasks or timers of 0 ms) run. */
+  const settleTicks = async () => {
+    for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+  };
+
+  it("50 buyers paying at once make 4 relay reads, not 200; each pays, gets its own receipt and revenue line; an unpaid or bad payment meanwhile gets nothing", async () => {
+    const t = await sellerMachine({ readTimeoutMs: 5_000 });
+    const payers = morePayers(t, 50);
+    const release = t.chain.hold();
+    // 49 buyers in the clear and one sealed, each with its own 402 (which reads nothing)
+    const required = await Promise.all(payers.slice(0, 49).map(() => t.machine.app.request("/v1/snapshot")));
+    expect(required.map((r) => r.status)).toEqual(Array(49).fill(402));
+    const sealedMessage = await sealInnerRequest(t.machine.keys.hpke.publicKey, { path: "/v1/snapshot", body: {}, method: "POST" });
+    const postSealed = (headers: Record<string, string> = {}) =>
+      t.machine.app.request("/sealed/v1", { method: "POST", body: sealedMessage.message as Uint8Array<ArrayBuffer>, headers: { "content-type": "application/octet-stream", ...headers } });
+    const sealedRequired = await postSealed();
+    expect(sealedRequired.status).toBe(402);
+    expect(t.chain.calls).toHaveLength(0);
+    // then all 50 pay at once, each its own payment
+    const paidClear = Promise.all(required.map((r, i) => t.machine.app.request("/v1/snapshot", { headers: { "payment-signature": payFor(r, { payer: payers[i]!.id }).header } })));
+    const paidSealed = postSealed({ "payment-signature": payFor(sealedRequired, { payer: payers[49]!.id }).header });
+    while (t.facilitator.verified.length < 50) await new Promise((resolve) => setTimeout(resolve, 1));
+    await settleTicks();
+    // every paid call is waiting on the same snapshot: its 4 reads, once
+    expect(t.chain.calls.slice(4)).toEqual([]);
+    expect(t.chain.calls).toHaveLength(4);
+
+    // meanwhile, a call with no payment and one with a bad payment get a 402, never the snapshot
+    const unpaid = await t.machine.app.request("/v1/snapshot");
+    expect(unpaid.status).toBe(402);
+    const bad = await t.machine.app.request("/v1/snapshot", { headers: { "payment-signature": payFor(unpaid, { payer: payers[0]!.id, valid: false }).header } });
+    expect(bad.status).toBe(402);
+    expect(t.chain.calls).toHaveLength(4);
+
+    release();
+    const answers = await paidClear;
+    const sealedAnswer = await paidSealed;
+    expect(answers.map((r) => r.status)).toEqual(Array(49).fill(200));
+    expect(sealedAnswer.status).toBe(200);
+    const docs = (await Promise.all(answers.map((r) => r.json()))) as SnapshotDocument[];
+    const sealedDoc = (await sealedMessage.openResponse(new Uint8Array(await sealedAnswer.arrayBuffer()))).body as SnapshotDocument;
+    // one snapshot, signed once, served to each paying buyer
+    expect(new Set([...docs, sealedDoc].map((d) => d.signature)).size).toBe(1);
+    expect((await verifyDocument(sealedDoc, t.machine.keys.address)).ok).toBe(true);
+    // each sale its own payment, receipt and revenue line
+    const receipts = answers.map((r) => decodeReceiptHeader(r.headers.get(RECEIPT_HEADER)!).receipt);
+    expect(new Set(receipts.map((r) => r.payment)).size).toBe(49);
+    expect(new Set(receipts.map((r) => r.payer)).size).toBe(49);
+    expect(receipts.every((r) => r.responseHash === responseHashOf(docs[0]!))).toBe(true);
+    const revenue = (await ledgerLines(t)).filter((l) => l.kind === "revenue");
+    expect(revenue).toHaveLength(50);
+    expect(new Set(revenue.map((l) => l.counterparty)).size).toBe(50);
+    expect(t.facilitator.settled).toHaveLength(50);
+
+    // nothing is kept once served: the next buyer reads the chain again
+    const later = await buy(t.machine);
+    expect(later.paid.status).toBe(200);
+    expect(t.chain.calls).toHaveLength(8);
+  });
+});

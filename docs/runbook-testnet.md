@@ -265,12 +265,20 @@ and the `machine-proof` and `machine-verdict` messages on
 ## 7. The fleet host machine
 
 ```sh
-cp enclave/fleet-host/deploy/fleet-host.example.json enclave/fleet-host/deploy/fleet-host.json   # fill: image digest, enclaveRegistry, GATEWAY_URL = <gateway URL>
+cp enclave/fleet-host/deploy/fleet-host.example.json enclave/fleet-host/deploy/fleet-host.json   # fill: image digest, enclaveRegistry, ownerAllowlist, GATEWAY_URL = <gateway URL>
 node enclave/deploy/src/cli/compose.ts --role fleet-host --config enclave/fleet-host/deploy/fleet-host.json --out out/fleet-host
 node enclave/deploy/src/cli/deploy-phala.ts --name sealcell-fleet --compose out/fleet-host/docker-compose.yml \
   --instance-type tdx.small --env-file <fleet host secrets file> --role fleet-host      # MACHINE_OPERATOR inside
 node enclave/deploy/src/cli/admit.ts --machine <fleet host URL> --role fleet-host --vm-size tdx.small --route C --dry-run
 ```
+
+**Who may launch (the demo).** `ownerAllowlist` lists the team's demo owner accounts (`0.0.x`, one
+string each: the demo fleet's owner `API_DEMO_OWNER` and the accounts we launch from on camera);
+the host refuses every other owner (`403 unauthorized`) before any chain read.
+`maxAgentsPerOwner` (default 3) caps the live agents of one owner. Both are written in the clear in
+the compose, so they are in its hash: to change them, build the compose again, then `AllowImage`
+and admit the new hash. The builder refuses them in the Phala secrets file or in `extraEnv`. To open
+launches to any owner whose signature checks, remove `ownerAllowlist` (a decision for the team).
 
 Then `AllowImage` with `ROLE=fleet-host` and the values printed (as step 6), the dry run again
 (every check ok), and the admission:

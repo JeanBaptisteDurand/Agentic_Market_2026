@@ -203,13 +203,54 @@ export function gatewayCompose(input: GatewayComposeInput): BuiltCompose {
   return build("inference", input.name, yaml, secrets);
 }
 
-export type FleetHostComposeInput = CommonMachineInput & { image: string };
+export type FleetHostComposeInput = CommonMachineInput & {
+  image: string;
+  /**
+   * The owner accounts (`0.0.x`) allowed to launch an agent (`OWNER_ALLOWLIST`, measured): the
+   * team's demo owner accounts. Absent: any owner whose launch signature checks.
+   */
+  ownerAllowlist?: string[];
+  /** Live agents of one owner account at once (`MAX_AGENTS_PER_OWNER`, measured; the host's default is 3). */
+  maxAgentsPerOwner?: number;
+};
+
+/**
+ * The fleet host's launch limits: written only from their own fields, in the clear (measured in the
+ * compose hash). Never passed encrypted nor through `extraEnv`: only a new measured compose (a new
+ * `AllowImage` and admission) can widen them.
+ */
+export const FLEET_HOST_MEASURED_LIMITS = ["OWNER_ALLOWLIST", "MAX_AGENTS_PER_OWNER"] as const;
+const OWNER_ACCOUNT = /^0\.0\.[0-9]{1,12}$/;
+
+function fleetHostLimits(input: FleetHostComposeInput): Record<string, string> {
+  for (const name of FLEET_HOST_MEASURED_LIMITS) {
+    if (input.secrets?.includes(name)) throw new ComposeError(`${name} cannot be passed encrypted: it is a measured setting (ownerAllowlist, maxAgentsPerOwner)`);
+    if (input.extraEnv !== undefined && name in input.extraEnv) throw new ComposeError(`${name} is set by its own field (ownerAllowlist, maxAgentsPerOwner), not by extraEnv`);
+  }
+  const env: Record<string, string> = {};
+  const list = input.ownerAllowlist;
+  if (list !== undefined) {
+    if (!Array.isArray(list) || list.length === 0) throw new ComposeError("ownerAllowlist must list at least one owner account (0.0.x), or be left out");
+    for (const account of list) {
+      if (typeof account !== "string" || !OWNER_ACCOUNT.test(checkSetting("ownerAllowlist", account))) throw new ComposeError(`ownerAllowlist: not an account id (0.0.x): ${String(account)}`);
+    }
+    if (new Set(list).size !== list.length) throw new ComposeError("ownerAllowlist names an account twice");
+    env["OWNER_ALLOWLIST"] = list.join(",");
+  }
+  const perOwner = input.maxAgentsPerOwner;
+  if (perOwner !== undefined) {
+    if (!(Number.isInteger(perOwner) && perOwner >= 1 && perOwner <= 50)) throw new ComposeError("maxAgentsPerOwner must be a whole number from 1 to 50");
+    env["MAX_AGENTS_PER_OWNER"] = String(perOwner);
+  }
+  return env;
+}
 
 /** The fleet host (role `fleet-host`, lane C's image). */
 export function fleetHostCompose(input: FleetHostComposeInput): BuiltCompose {
   const port = input.port ?? DEFAULT_PORT;
+  const limits = fleetHostLimits(input);
   const secrets = [...OPTIONAL_SECRETS.filter((s) => !(s === "PUBLIC_URL" && input.publicUrl)), ...(input.secrets ?? [])];
-  const environment = { ...commonEnv(input, port), ...secretRefs(secrets) };
+  const environment = { ...commonEnv(input, port), ...limits, ...secretRefs(secrets) };
   const yaml = dockerComposeYaml({ "fleet-host": { image: input.image, ports: [`${port}:${port}`], environment, dstackSocket: true } });
   return build("fleet-host", input.name, yaml, secrets);
 }
