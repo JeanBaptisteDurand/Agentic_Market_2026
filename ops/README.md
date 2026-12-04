@@ -9,7 +9,7 @@ order, with a check after each step, is [`docs/runbook-testnet.md`](../docs/runb
 | `node ops/scripts/addresses.ts` | the EVM address of each key (for `MACHINE_VERIFIER_ADDRESS`, `SKILL_VERIFIER_ADDRESS`, `MACHINE_OPERATOR`, a manifest's creator) | read-only |
 | `node ops/scripts/associate-usdc.ts [--only <groups>]` | associates Circle USDC with the accounts that must hold it, each signed by its own key | `--dry-run` |
 | `node ops/scripts/create-topics.ts` | creates the `machines`, `skills`, `verify` topics (spec S1 § 5 keys) and writes their ids in `topics` of `deployments/hedera-testnet.json`, nothing else | `--dry-run` |
-| `node ops/scripts/publish-skill.ts <skill> --report <verifier report>` | `SkillRegistry.publish` from the manifest's exact bytes, then the HCS-2 `register` message; `--update` posts the status the verifier set | `--dry-run`, `--offline` |
+| `node ops/scripts/publish-skill.ts <skill> --report <verifier report>` | `SkillRegistry.publish` from the manifest's exact bytes, then the HCS-2 `register` message; `--no-register`: the creator's run, which stops after the publication and prints the team's command; `--publish-tx <tx> --image-id <id>`: the team's run, which posts the `register` message without the creator's key; `--update` posts the status the verifier set | `--dry-run`, `--offline` |
 | `node ops/scripts/vps-env.ts --dotenv <server .env> --out ops/vps` | one env file per VPS service, with its own settings only (0600), and `compose.env` | `--dry-run` |
 
 Settings come from the environment, or from a file with `--dotenv <file>` (the file wins). (Not

@@ -34,11 +34,12 @@ One line per limit. Where a limit comes from an agent's journal, the journal is 
 - **No streaming through the seal:** the bridge asks for a complete answer and re-emits it as a stream to its client.
 - **The leak counter is per workstation:** it counts what this bridge sent, per destination; it sees nothing another tool sends (local journal).
 - **The measurement has not run:** its tooling is merged (`demo/measurement/`), the repositories, task and model are proposals to confirm, and the "before" and "after" runs use different models, so their byte totals are not the same conversation (measure journal, decision 2).
-- **The bridge's 1 MB request cap may refuse a long coding session** in the "after" run; to measure at the first run (measure journal).
+- **Long coding sessions:** the bridge's AI routes and the gateway take up to 12 MB per request (1 MB on every other route); a session whose history grows past that gets 413. The price stays per call whatever the size (polish2 journal; a per-size price is a team decision).
 
 ## Skills
 
-- **One sealed body per call, with a per-role limit** (1 MB by default, about 42 MB for `video-cut`); no chunked upload (skillse2e journal, decision 1).
+- **One sealed body per call, with a per-role limit** (1 MB by default, 12 MB + 64 KiB for the gateway, about 42 MB for `video-cut`); no chunked upload (skillse2e and polish2 journals).
+- **Creator names are filtered, not replaced:** skill ids and tool, input and output names pass the same word filter as the summary (and media types come from a fixed table), but a word list cannot be complete; names that suggest without using a listed word still reach the `SKILL.md` (i4names journal).
 - **A sender slower than about 2 Mbit/s up cannot send `video-cut`'s full 42 MB:** sealed bodies must arrive at 256 KiB/s after 10 s of grace (skillse2e journal, review).
 - **"Verified" means verified by our verifier**, a single service in v1. A `flagged` skill is admitted because its worker has no network, not because detection catches everything.
 - **The verifier allows one base image (`node:24.23.0-trixie-slim`) and one apt package (`ffmpeg`)**; anything else needs a reviewed change (services journal).
