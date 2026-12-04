@@ -116,6 +116,8 @@ const MirrorAccountSchema = z.object({
   account: z.string(),
   deleted: z.boolean().optional(),
   key: z.object({ _type: z.string(), key: z.string() }).nullable().optional(),
+  /** The account's EVM alias, or its long-zero address when it has none: what contracts see as msg.sender. */
+  evm_address: z.string().nullable().optional(),
   max_automatic_token_associations: z.number().int().optional(),
   balance: z.object({ balance: z.union([z.number(), z.string()]).transform((v) => BigInt(v)) }).optional(),
 });
@@ -269,6 +271,19 @@ async function checkAccount(mirror: ReturnType<typeof createMirrorNodeClient>, e
         const matches = account.key?._type === "ECDSA_SECP256K1" && account.key.key.toLowerCase() === key.publicKey;
         parts.push(matches ? `${spec.keyName} matches its key` : `${spec.keyName} does NOT match its key`);
         if (!matches) worse("block");
+        else {
+          // contracts see msg.sender = the EVM alias, or the long-zero address when there is none; every
+          // script (publish-skill, addresses, the registries' roles) assumes the key's own address
+          const evm = account.evm_address?.toLowerCase() ?? null;
+          if (evm === null) {
+            parts.push("EVM address not read");
+            worse("warn");
+          } else if (evm === key.evmAddress) parts.push("EVM address is its key's");
+          else {
+            parts.push("EVM address is NOT its key's (no EVM alias: contracts would see its long-zero address; create the account with an EVM alias, from the key)");
+            worse("block");
+          }
+        }
       }
     } catch (error) {
       parts.push(error instanceof KeyError ? `${spec.keyName} cannot be read as an ECDSA key` : `${spec.keyName} cannot be read`);

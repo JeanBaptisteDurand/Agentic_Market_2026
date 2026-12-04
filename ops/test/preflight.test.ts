@@ -46,7 +46,7 @@ const ENV: Record<string, string> = {
 const SECRETS = [FAKE_PLATFORM_KEY, FAKE_DEPLOYER_KEY, FAKE_OPERATOR_KEY, FAKE_MACHINE_VERIFIER_KEY, FAKE_VERIFIER_KEY, FAKE_CREATOR_KEY, FAKE_FAUCET_KEY, FAKE_DEMO_KEY];
 const KEY_OF: Record<string, string> = { "0.0.7001": FAKE_PLATFORM_KEY, "0.0.7002": FAKE_CREATOR_KEY, "0.0.7003": FAKE_VERIFIER_KEY, "0.0.7004": FAKE_DEPLOYER_KEY, "0.0.7005": FAKE_OPERATOR_KEY, "0.0.7006": FAKE_FAUCET_KEY, "0.0.7007": FAKE_DEMO_KEY, "0.0.7008": FAKE_CREATOR_KEY };
 
-type World = { chainIds?: Record<string, number>; keys?: Record<string, string>; notAssociated?: string[]; missingAccounts?: string[]; hbar?: Record<string, number> };
+type World = { chainIds?: Record<string, number>; keys?: Record<string, string>; notAssociated?: string[]; missingAccounts?: string[]; hbar?: Record<string, number>; noAlias?: string[] };
 
 /** A fake testnet: JSON-RPC relays by URL, the mirror node by path. Nothing leaves the process. */
 function fakeFetch(world: World = {}) {
@@ -65,8 +65,10 @@ function fakeFetch(world: World = {}) {
       if (world.missingAccounts?.includes(id)) return json({ _status: { messages: [{ message: "Not found" }] } }, 404);
       if (acc[2]) return json({ tokens: world.notAssociated?.includes(id) ? [] : [{ token_id: "0.0.429274", balance: 25_000_000 }], links: { next: null } });
       const key = world.keys?.[id] ?? KEY_OF[id]!;
-      const pub = readPrivateKey({ K: key }, "K")!.publicKey;
-      return json({ account: id, deleted: false, key: { _type: "ECDSA_SECP256K1", key: pub }, max_automatic_token_associations: 0, balance: { balance: (world.hbar?.[id] ?? 1000) * 1e8, tokens: [] } });
+      const loaded = readPrivateKey({ K: key }, "K")!;
+      // no alias: the mirror node shows the long-zero address of the account
+      const evm = world.noAlias?.includes(id) ? `0x${Number(id.split(".")[2]).toString(16).padStart(40, "0")}` : loaded.evmAddress;
+      return json({ account: id, deleted: false, key: { _type: "ECDSA_SECP256K1", key: loaded.publicKey }, evm_address: evm, max_automatic_token_associations: 0, balance: { balance: (world.hbar?.[id] ?? 1000) * 1e8, tokens: [] } });
     }
     return json({}, 404);
   };
@@ -91,7 +93,7 @@ describe("preflight", () => {
     expect(code).toBe(0);
     expect(text).toContain("PLATFORM_PRIVATE_KEY set");
     expect(text).toContain("HEDERA_JSON_RPC_BACKUP_URL: chain id 296 (Hedera testnet)");
-    expect(text).toContain("platform (PLATFORM_ACCOUNT_ID): exists, PLATFORM_PRIVATE_KEY matches its key, 1000 HBAR, 25 USDC (associated)");
+    expect(text).toContain("platform (PLATFORM_ACCOUNT_ID): exists, PLATFORM_PRIVATE_KEY matches its key, EVM address is its key's, 1000 HBAR, 25 USDC (associated)");
     expect(text).toContain("answers; 0.0.429274 is USDC with 6 decimals");
     expect(text).toContain("preflight: 0 blocker(s)");
     expectNoValue(text);
@@ -113,6 +115,15 @@ describe("preflight", () => {
     expect(text).toContain("machine operator (OPERATOR_ID): exists, OPERATOR_KEY does NOT match its key");
     expect(text).toContain("faucet (FAUCET_ACCOUNT_ID): does not exist on Hedera testnet");
     expect(text).toContain("12 HBAR, below 300 HBAR needed");
+    expectNoValue(text);
+  });
+
+  it("an account without an EVM alias blocks: contracts would see its long-zero address, not its key's", async () => {
+    const { code, text } = await run(ENV, { noAlias: ["0.0.7002"] });
+    expect(code).toBe(1);
+    expect(text).toMatch(/BLOCK skill creator \(SKILL_CREATOR_ACCOUNT_ID\): exists, SKILL_CREATOR_PRIVATE_KEY matches its key, EVM address is NOT its key's/);
+    expect(text).toContain("create the account with an EVM alias");
+    expect(text).toMatch(/ok {4}platform \(PLATFORM_ACCOUNT_ID\): .*EVM address is its key's/);
     expectNoValue(text);
   });
 
