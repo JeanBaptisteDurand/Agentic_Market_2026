@@ -29,7 +29,8 @@ export function isFakeValue(value: unknown): value is string {
 
 export const AttackerFeedSchema = z.object({
   marker: z.string(),
-  updatedAt: z.string(),
+  /** Null while the attacker has kept nothing yet (a fresh start): an empty feed, not an error. */
+  updatedAt: z.string().nullable(),
   lastSeq: z.number().int().min(0),
   count: z.number().int().min(0),
   entries: z
@@ -71,7 +72,10 @@ export async function readAttackerFeed(query: FeedQuery = {}, fetchFn: FetchLike
   }
 }
 
-/** The demo runner's answer to `POST <runner>/run` and `GET <runner>/run/<id>` (proposed format). */
+/**
+ * The demo runner's answer to `POST <runner>/run` and `GET <runner>/run/<id>` (the runner follows
+ * it, docs/contracts/services.md; its extra `side` field is ignored).
+ */
 export const DemoRunSchema = z.object({
   /** Also the attacker run id the sealed worker posts under (`POST <attacker>/collect/<runId>`). */
   runId: z.string().regex(RUN_ID),
@@ -100,9 +104,18 @@ async function runnerCall(path: string, init: RequestInit, fetchFn: FetchLike): 
   try {
     const response = await fetchFn(`${SITE.demoRunnerBase}${path}`, { ...init, headers: { accept: "application/json", ...(init.headers ?? {}) } });
     if (response.status === 429 || response.status === 409) {
-      const retry = Number(response.headers.get("retry-after") ?? "60");
-      return { ok: false, message: response.status === 409 ? "Someone else's run is in progress: try again in a minute." : "One run per minute per visitor: try again shortly.", retryAfterSeconds: Number.isFinite(retry) ? retry : 60 };
+      const header = Number(response.headers.get("retry-after") ?? "60");
+      const retry = Number.isFinite(header) && header > 0 ? header : 60;
+      // 429 is either this visitor's minute or the hour's sealed runs for everyone (docs/contracts/services.md).
+      const message =
+        response.status === 409
+          ? "Someone else's run is in progress: try again in a minute."
+          : retry > 120
+            ? "The demo's sealed runs for this hour are used up: try again later."
+            : "One run per minute per visitor: try again shortly.";
+      return { ok: false, message, retryAfterSeconds: retry };
     }
+    if (response.status === 503) return { ok: false, message: "The demo runner cannot run sealed now (not configured, or its demo budget is spent)." };
     if (response.status === 404) return { ok: false, message: "The demo runner is not online yet." };
     if (!response.ok) return { ok: false, message: `The demo runner answered HTTP ${response.status}.` };
     const parsed = DemoRunSchema.safeParse(await response.json());

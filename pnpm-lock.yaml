@@ -378,6 +378,12 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@am/attacker':
+        specifier: workspace:*
+        version: link:../services/attacker
+      '@am/demo-runner':
+        specifier: workspace:*
+        version: link:../services/demo-runner
       '@tailwindcss/vite':
         specifier: 4.3.5
         version: 4.3.5(vite@8.4.1(@types/node@24.19.4)(jiti@2.7.0)(yaml@2.9.1))

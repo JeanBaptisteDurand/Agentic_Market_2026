@@ -141,11 +141,13 @@ export function FleetView({ fleet }: { fleet: FleetResponse }) {
                 <p className="text-sm text-muted">
                   {a.template}
                   {a.aiModel ? `, ${a.aiModel}` : ""}
+                  {a.watching ? ` · watching ${a.watching.length > 0 ? a.watching.join(", ") : "no agent now"}` : ""}
                 </p>
               </div>
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <StateBadge state={a.state} />
+                  {a.pausedBy ? <span className="text-sm text-muted">by {a.pausedBy === "sentinel" ? "the Sentinel" : "its owner"}</span> : null}
                   {toCheck && a.state !== "error" && a.state !== "offline" ? <Badge tone="refused">To check</Badge> : null}
                   {a.alerts.map((x, i) => (
                     <span key={i} className={x.isTest ? "text-sm text-muted" : "text-sm text-refused"}>
@@ -168,6 +170,8 @@ export function FleetView({ fleet }: { fleet: FleetResponse }) {
                     </span>{" "}
                     today, {first.maxPerOperation} at most per operation
                   </p>
+                ) : a.vault === null ? (
+                  <p className="text-muted">No vault: it spends nothing, it can only pause.</p>
                 ) : null}
                 {a.nextTurn ? (
                   <p className="text-muted">

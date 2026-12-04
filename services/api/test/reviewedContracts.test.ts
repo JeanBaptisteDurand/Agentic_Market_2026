@@ -104,7 +104,7 @@ describe("the green light, as AgentVault.approve decides (I18)", () => {
     request(s, 1n, 2, 3_000_000n, NOW - 600);
     journal(s, "1", NOW - 600);
     expect(await approvals(s)).toEqual([
-      { id: "1", amount: "3.00", symbol: expect.any(String), expiresAt: new Date((NOW - 600 + 3600) * 1000).toISOString(), status: "pending", tokenId: "0.0.5449" },
+      { id: "1", amount: "3.00", symbol: expect.any(String), expiresAt: new Date((NOW - 600 + 3600) * 1000).toISOString(), status: "pending", tokenId: "0.0.5449", action: "swap" },
     ]);
     s.setNow(NOW - 600 + 3601);
     expect((await approvals(s))[0]?.status).toBe("expired");

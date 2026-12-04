@@ -1,0 +1,10 @@
+{
+  "$comment": "EXAMPLE (the ids are placeholders, not ours): copy to accounts.hedera-testnet.json and put our real public account ids (0.0.x), never a key or a name. Roles (I12, spec S4 § 2): team = the accounts of the 5 team members (their payments are never external); platform = the platform's accounts (deployments, the machines and verify topics); operators = the operators of our machines; verifier = the verifier's account (VERIFIER_ACCOUNT_ID; list it even if it is the platform's); faucet = the faucet's account (FAUCET_ACCOUNT_ID; what it gives an address is funded by us); demoRunner = the demo button's account (DEMO_RUNNER_ACCOUNT_ID; its payments are funded by us); testAgents = our own test agents (may be []). Every key must be present. Our machines, the agents and Sentinels of our owners, and the addresses our faucet served are added by the indexer from public data.",
+  "team": ["0.0.1000001", "0.0.1000002", "0.0.1000003", "0.0.1000004", "0.0.1000005"],
+  "platform": ["0.0.1000010"],
+  "operators": ["0.0.1000020", "0.0.1000021"],
+  "verifier": ["0.0.1000030"],
+  "faucet": ["0.0.1000040"],
+  "demoRunner": ["0.0.1000050"],
+  "testAgents": ["0.0.1000060"]
+}

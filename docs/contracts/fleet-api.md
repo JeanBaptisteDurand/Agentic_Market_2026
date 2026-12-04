@@ -135,8 +135,37 @@ asks. The answer is the agent row above, plus:
 | `rulesHash` | 32 bytes or null | keccak256 of the published rules text; the panel compares it with `policyHash` |
 | `journal` | array, 20 at most, newest first | `at`, `decision` (the line: a decision or our summary of an action, 60 characters at most), `reason` (filtered, 200 at most, or null), `aiModel` (display name, shown as "AI decision (…)", or null), `link`, `isRefusal?`, `isTest?`, `type?` (the journal message type), `sequence?` |
 | `refusals` | array, 50 at most | `at`, `text` (`Refused by vault: 200 > daily cap`), `link`, `isTest?` (the demo's refusal), `refusedBy?` (`vault`, `allowance`, `host`) |
-| `approvals` | array (P2; empty otherwise) | the green light: `id` (what `fleet_approve` takes), `amount`, `symbol`, `expiresAt`, `status?`, `tokenId?`. Only the latest request of each action (`pendingRequestOf(action)`), from the current agent, can be approved: `expiresAt` = `requestedAt` + 1 h (`REQUEST_TTL`) while pending, then `approvedUntil` (30 min) once approved; a replaced or too old request is `expired` |
+| `approvals` | array (P2; empty otherwise) | the green light: `id` (what `fleet_approve` takes), `amount`, `symbol`, `expiresAt`, `status?`, `tokenId?`, `action?`, `swap?` (below). Only the latest request of each action (`pendingRequestOf(action)`), from the current agent, can be approved: `expiresAt` = `requestedAt` + 1 h (`REQUEST_TTL`) while pending, then `approvedUntil` (30 min) once approved; a replaced or too old request is `expired` |
 | `links` | object | `vault`, `identity`, `hostAdmission` (each a link or null), `orders` (the orders topic), `journal?` |
+
+**An approval row's optional fields** (added after the first panel; a reader that does not know
+them ignores them, and a row without them is still valid):
+
+| Field | Type | What |
+|---|---|---|
+| `action` | `"pay"` \| `"top-up"` \| `"swap"` | `AgentVault.Action` of the request (`LargeRequested.action`) |
+| `swap` | object, for a swap | the one swap the request is for, as the vault recorded it (`LargeSwapRequested`): `venue` (`"V2"`, `"V1"`), `path` (packed, lowercase hex), `tokenIn`, `tokenOut` (`0.0.x`), `symbolOut`, `minimumOut` (`amountOutMin`, in `tokenOut` units). Once approved, the agent can make exactly this swap; show it as "one swap of `amount` `symbol`: `tokenIn` → `tokenOut` on SaucerSwap `venue`, at least `minimumOut` `symbolOut` out" |
+
+<!-- schema: ApprovalRowSchema -->
+```json
+{
+  "id": "3",
+  "amount": "1.5",
+  "symbol": "USDC",
+  "expiresAt": "2026-12-05T10:00:00Z",
+  "status": "pending",
+  "tokenId": "0.0.5449",
+  "action": "swap",
+  "swap": {
+    "venue": "V2",
+    "path": "0x0000000000000000000000000000000000001549000bb80000000000000000000000000000000000003ad2",
+    "tokenIn": "0.0.5449",
+    "tokenOut": "0.0.15058",
+    "symbolOut": "WHBAR",
+    "minimumOut": "29"
+  }
+}
+```
 
 The panel shows `reason` to the person only, and cleans it again before showing it;
 `fleet_logs` returns the same filtered lines to the model.
