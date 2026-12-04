@@ -154,7 +154,7 @@ export async function buildWorld(options: { deployments?: "full" | "registry-onl
   else if (mode !== "absent") await writeFile(deploymentsFile, JSON.stringify(deployments, null, 2));
   await writeFile(
     accountsFile,
-    JSON.stringify({ team: ID.team, platform: [ID.platform], operators: [ID.operator], faucet: [ID.faucet], demoRunner: [ID.demoRunner], testAgents: [] }),
+    JSON.stringify({ team: ID.team, platform: [ID.platform], operators: [ID.operator], verifier: [ID.platform], faucet: [ID.faucet], demoRunner: [ID.demoRunner], testAgents: [] }),
   );
 
   const mirror = new FakeMirror();

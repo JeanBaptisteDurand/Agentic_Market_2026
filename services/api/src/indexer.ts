@@ -308,6 +308,7 @@ export class Indexer implements IndexerView {
     add(this.accounts.team, "team");
     add(this.accounts.platform, "platform");
     add(this.accounts.operators, "operator");
+    add(this.accounts.verifier, "verifier");
     add(this.accounts.faucet, "faucet");
     add(this.accounts.testAgents, "test agent");
     if (this.config.demoOwner) ours.set(this.config.demoOwner, "demo fleet owner");
@@ -813,7 +814,7 @@ export class Indexer implements IndexerView {
    * checked: the messages are kept, and an issue says so.
    */
   private fromPlatform<T extends { payerAccountId: string }>(messages: readonly T[], issues: string[], topic: string): T[] {
-    const writers = new Set([...this.accounts.platform, ...this.accounts.operators]);
+    const writers = new Set([...this.accounts.platform, ...this.accounts.operators, ...this.accounts.verifier]);
     if (writers.size === 0) {
       if (messages.length > 0) issues.push(`the ${topic} topic's writers are not checked: no platform account is configured`);
       return [...messages];

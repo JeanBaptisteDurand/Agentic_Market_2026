@@ -96,11 +96,12 @@ export function totals(classified: Iterable<ClassifiedRevenue>): RevenueTotals {
   return t;
 }
 
-/** What the configuration still lacks for an honest external figure (I12). */
+/** What the configuration still lacks for an honest external figure (I12), by role. */
 export function missingForClassification(config: {
   team: readonly string[];
   platform: readonly string[];
   operators: readonly string[];
+  verifier?: readonly string[];
   faucet: readonly string[];
   demoRunner: readonly string[];
 }): string[] {
@@ -108,6 +109,7 @@ export function missingForClassification(config: {
   if (config.team.length < 5) missing.push(`team accounts (${config.team.length} of 5)`);
   if (config.platform.length === 0) missing.push("platform account");
   if (config.operators.length === 0) missing.push("operator account");
+  if (config.verifier !== undefined && config.verifier.length === 0) missing.push("verifier account (list it even if it is the platform's)");
   if (config.faucet.length === 0) missing.push("faucet account");
   if (config.demoRunner.length === 0) missing.push("demo button account");
   return missing;

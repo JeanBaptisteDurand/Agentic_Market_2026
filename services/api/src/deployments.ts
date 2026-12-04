@@ -61,29 +61,57 @@ export function readyTopic(deployments: Deployments, name: "machines" | "skills"
 
 // ---------------------------------------------------------------- our public accounts (I12)
 
-const AccountListSchema = z.array(EntityIdSchema).max(200).default([]);
-
 /**
- * `services/api/config/accounts.hedera-testnet.json`: public account ids only (no key, no name).
+ * The roles of `services/api/config/accounts.hedera-testnet.json` (shape and meaning:
+ * `accounts.hedera-testnet.example.json`). Public account ids only, never a key or a name:
  * - `team`: the accounts of the 5 team members: never external;
- * - `platform`, `operators`, `faucet`, `testAgents`: ours;
- * - `demoRunner`: the demo button's account: its payments are "funded by us".
- * Our machines and the agents of our owners are added by the indexer from public data.
+ * - `platform`: the platform's accounts (deployments, the `machines` and `verify` topics);
+ * - `operators`: the operators of our machines;
+ * - `verifier`: the verifier's account (`VERIFIER_ACCOUNT_ID`), even if it is the platform's;
+ * - `faucet`: the faucet's account (`FAUCET_ACCOUNT_ID`): what it gives is "funded by us";
+ * - `demoRunner`: the demo button's account (`DEMO_RUNNER_ACCOUNT_ID`): its payments are "funded by us";
+ * - `testAgents`: our own test agents (may be empty).
+ * Every role must be present (an empty list is written `[]`). Our machines and the agents of our
+ * owners are added by the indexer from public data.
  */
-export const OurAccountsSchema = z.object({
-  $comment: z.string().optional(),
+export const ACCOUNT_ROLES = ["team", "platform", "operators", "verifier", "faucet", "demoRunner", "testAgents"] as const;
+export type AccountRole = (typeof ACCOUNT_ROLES)[number];
+
+const AccountListSchema = z.array(EntityIdSchema).max(200);
+
+export const OurAccountsSchema = z.strictObject({
+  $comment: z.string().max(4000).optional(),
   team: AccountListSchema,
   platform: AccountListSchema,
   operators: AccountListSchema,
+  verifier: AccountListSchema,
   faucet: AccountListSchema,
   demoRunner: AccountListSchema,
   testAgents: AccountListSchema,
 });
-export type OurAccounts = z.infer<typeof OurAccountsSchema>;
+export type OurAccounts = Omit<z.infer<typeof OurAccountsSchema>, "$comment">;
 
-export const NO_ACCOUNTS: OurAccounts = { team: [], platform: [], operators: [], faucet: [], demoRunner: [], testAgents: [] };
+export const NO_ACCOUNTS: OurAccounts = { team: [], platform: [], operators: [], verifier: [], faucet: [], demoRunner: [], testAgents: [] };
 
 export type AccountsState = { kind: "absent" | "present"; accounts: OurAccounts } | { kind: "invalid"; accounts: OurAccounts; error: string };
+
+/** Why a parsed JSON value is not an accounts file: the missing roles, the unknown keys, the bad entries. */
+export function accountsFileProblems(json: unknown): string[] {
+  if (json === null || typeof json !== "object" || Array.isArray(json)) return ["it is not a JSON object"];
+  const record = json as Record<string, unknown>;
+  const problems: string[] = [];
+  const missing = ACCOUNT_ROLES.filter((r) => !(r in record));
+  if (missing.length > 0) problems.push(`missing roles: ${missing.join(", ")} (write [] for an empty one)`);
+  const unknown = Object.keys(record).filter((k) => k !== "$comment" && !(ACCOUNT_ROLES as readonly string[]).includes(k));
+  if (unknown.length > 0) problems.push(`unknown keys: ${unknown.slice(0, 8).join(", ")}`);
+  for (const role of ACCOUNT_ROLES) {
+    if (!(role in record)) continue;
+    const parsed = AccountListSchema.safeParse(record[role]);
+    if (!parsed.success) problems.push(`${role} must be a list of account ids like 0.0.1234 (200 at most)`);
+  }
+  if ("$comment" in record && typeof record.$comment !== "string") problems.push("$comment must be a string");
+  return problems;
+}
 
 export async function loadOurAccounts(path: string): Promise<AccountsState> {
   let text: string;
@@ -93,11 +121,17 @@ export async function loadOurAccounts(path: string): Promise<AccountsState> {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return { kind: "absent", accounts: NO_ACCOUNTS };
     return { kind: "invalid", accounts: NO_ACCOUNTS, error: "the accounts file cannot be read" };
   }
+  let json: unknown;
   try {
-    const parsed = OurAccountsSchema.safeParse(JSON.parse(text));
-    if (!parsed.success) return { kind: "invalid", accounts: NO_ACCOUNTS, error: "the accounts file does not match its format" };
-    return { kind: "present", accounts: parsed.data };
+    json = JSON.parse(text);
   } catch {
     return { kind: "invalid", accounts: NO_ACCOUNTS, error: "the accounts file is not JSON" };
   }
+  const parsed = OurAccountsSchema.safeParse(json);
+  if (!parsed.success) {
+    const problems = accountsFileProblems(json);
+    return { kind: "invalid", accounts: NO_ACCOUNTS, error: `the accounts file does not match its format: ${(problems.length > 0 ? problems : ["see accounts.hedera-testnet.example.json"]).join("; ")}` };
+  }
+  const { $comment: _comment, ...accounts } = parsed.data;
+  return { kind: "present", accounts };
 }
