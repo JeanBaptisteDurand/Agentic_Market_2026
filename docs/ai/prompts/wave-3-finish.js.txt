@@ -1,0 +1,122 @@
+export const meta = {
+  name: 'wave-3-finish-enclave-site',
+  description: 'Finish the enclave kit and gateway and the site and API (both stopped midway by a usage limit), then one combined review and a fix pass each',
+  phases: [
+    { title: 'Finish', detail: 'continue each interrupted lane from its own commits' },
+    { title: 'Review', detail: 'one reviewer per lane: spec, shared formats and security' },
+    { title: 'Fix', detail: 'the builder fixes confirmed findings and logs them' },
+  ],
+}
+
+const SP = '<scratchpad>'
+const COMMON = SP + '/agents/COMMON.md'
+const ROOT = '<repo>'
+
+const LANES = [
+  {
+    key: 'enclave',
+    branch: 'feat/enclave-kit-gateway',
+    extra: [
+      'State of your branch: a first run of this lane wrote 9 commits (kit, dstack attestation, sealed HTTP with x402, receipts, HCS ledger, machine boot, gateway with verified provider and credit packs and model attestation, compose and I14 checks, Dockerfile and Phala wrapper pinned to dstack 0.6.6, admission script with routes A and C and a dry run, a test that no route returns or logs a key). It stopped before finishing: no journal, no docs/contracts/enclave-api.md, and parts of the brief may be missing or untested. Compare every line of the brief with what exists, finish what is missing, do not redo what works.',
+      'CONTRACTS ARE CHANGING: branch fix/contracts-review holds 17 review fixes to the contracts and will be merged into main within the hour. Code the admission script and anything that touches EnclaveRegistry against THAT branch, not main: read it with `git -C ' + ROOT + ' show fix/contracts-review:contracts/README.md` and `git -C ' + ROOT + ' show fix/contracts-review:contracts/abi/EnclaveRegistry.json` (and the Solidity source under contracts/src on that branch). In particular: a key names its operator explicitly (setOperator, not the first sender); each quote is used once and never replaces a later admission; a route C admission is bound to its registry (the EIP-712 Admission type includes the registry address); ERC-8004 verdicts are withdrawn when stale and the role is fixed per request. When main has it (check with `git -C ' + ROOT + ' log --oneline -5 main`), merge main into your branch before you finish and make the tests pass on it.',
+      'The fleet host (lane C, branch feat/fleet-host, merging soon) expects from the kit a HostKit = { identity: a digest signer of the admitted key, hpke: the admitted key pair, attestation.document() } and will call startFleetHostService(kit, { deployments, port, relays }). Read its interface with `git -C ' + ROOT + ' show feat/fleet-host:enclave/fleet-host/src/index.ts` (and the files it imports) and make sure the kit exposes those pieces under clear names. Do not edit enclave/fleet-host: the wiring is done later.',
+      'The local bridge (lane D, branch feat/local-bridge-mcp) was built against your gateway as it is now: EIP-191 signature of /model-attestation over the sdk canonical JSON, receipt requestHash over the exact inner plaintext, POST /v1/credits with {model}, an x-credit-proof header proving the token holder. Keep these, or write any change in your journal under "Requests to the lead".',
+    ].join('\n'),
+  },
+  {
+    key: 'site',
+    branch: 'feat/site-api',
+    extra: [
+      'State of your branch: a first run of this lane committed the indexer (services/api, 6 commits: settings, mirror-node readers, I12 revenue classes, machines/store/ledgers/fleet views, routes with an explicit not-deployed state, tests on recorded mirror-node shapes, route docs). It stopped while writing the website: web/ (about 49 files) and a pnpm-lock.yaml change are in the worktree, NOT committed. First look at what web/ holds, make it build and pass its tests, and commit it in small logical steps (scaffold, API client, each page group, tests). Then finish every page of the brief that is missing. Do not redo what works.',
+      'Merge main into your branch first (`git merge main`; if pnpm-lock.yaml conflicts, take main\'s version, run pnpm install, commit). Main now has the fake attacker (services/attacker/README.md: its feed format for the split screen) and the trapped demo skill (skills/trapped-demo).',
+      'Keep the site honest: a page whose data does not exist yet (nothing is deployed on testnet yet) shows an explicit empty or "not deployed yet" state, never invented numbers. Mock data only behind an explicit demo flag.',
+    ].join('\n'),
+  },
+]
+
+const BUILD_REPORT = {
+  type: 'object',
+  properties: {
+    branch: { type: 'string' },
+    commits: { type: 'array', items: { type: 'string' } },
+    works: { type: 'array', items: { type: 'string' } },
+    stubbed: { type: 'array', items: { type: 'string' } },
+    tests: { type: 'string' },
+    decisionsToCheck: { type: 'array', items: { type: 'string' } },
+    requestsToLead: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['branch', 'commits', 'works', 'tests'],
+}
+
+const REVIEW = {
+  type: 'object',
+  properties: {
+    testsPass: { type: 'boolean' },
+    testOutputSummary: { type: 'string' },
+    findings: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          severity: { type: 'string', enum: ['blocker', 'major', 'minor'] },
+          file: { type: 'string' },
+          line: { type: 'number' },
+          issue: { type: 'string' },
+          evidence: { type: 'string' },
+          fix: { type: 'string' },
+        },
+        required: ['severity', 'file', 'issue', 'fix'],
+      },
+    },
+  },
+  required: ['testsPass', 'findings'],
+}
+
+const FIX_REPORT = {
+  type: 'object',
+  properties: {
+    applied: { type: 'array', items: { type: 'string' } },
+    rejected: { type: 'array', items: { type: 'string' } },
+    commits: { type: 'array', items: { type: 'string' } },
+    testsPass: { type: 'boolean' },
+    testOutputSummary: { type: 'string' },
+    worktreeClean: { type: 'boolean' },
+    stillOpen: { type: 'array', items: { type: 'string' } },
+    requestsToLead: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['applied', 'rejected', 'testsPass', 'worktreeClean'],
+}
+
+function wt(l) { return ROOT + '/.worktrees/' + l.key }
+function brief(l) { return SP + '/agents/brief-' + l.key + '.md' }
+
+function finishPrompt(l) {
+  return 'You are the coding agent "' + l.key + '" for a hackathon project (ETHGlobal Agentic Markets, Hedera testnet). First read and follow exactly: ' + COMMON + '. Then read your brief: ' + brief(l) + ' (sections "Folders you own" and "What to build").\n\n' +
+    '- Worktree: ' + wt(l) + ' (branch ' + l.branch + '). Start every command with cd ' + wt(l) + ' &&.\n\n' +
+    l.extra + '\n\n' +
+    'Work in small commits. Definition of done: typecheck and tests green for your packages, the root pnpm typecheck and pnpm test still green, everything committed, journal docs/ai/journal/2026-12-03-' + l.key + '.md written (say a first run was cut by a usage limit and this run finished it; decisions to check; requests to the lead; what must be wired with the other lanes), worktree clean. Your final answer is the structured report.'
+}
+
+function reviewPrompt(l, build) {
+  return 'You review the work of coding agent "' + l.key + '" on branch ' + l.branch + ' in worktree ' + wt(l) + '. Read ' + COMMON + ' for the project rules and ' + brief(l) + ' for what was asked (all three sections). You are a REVIEWER: do not edit, create or commit any file in the worktree; you may run commands there (typecheck, tests, the app) and write throwaway files only under ' + SP + '/review-' + l.key + '/.\n\n' +
+    'The builder reported: ' + JSON.stringify(build) + '\n\n' +
+    'Two lenses in one pass. (1) SPEC AND SHARED FORMATS: compare the code with the spec sections named in the brief and with the shared formats (COMMON.md, docs/contracts/*.md, contracts/README.md, the @am/sdk schemas): field names, routes, wire formats, order of operations; every requirement and every listed test exists and really tests what it claims (a test that cannot fail is a finding); package wiring (exact versions, .ts imports, erasable syntax); run the typecheck and tests yourself. (2) SECURITY: the "Security focus" section of the brief. Try to break it; write throwaway tests or scripts under your scratch folder if useful.\n\n' +
+    'Read the full diff: cd ' + wt(l) + ' && git diff main...HEAD. Report only real problems, with evidence (file, line, what happens). Severity: blocker (breaks a requirement, an invariant, a shared format or safety), major (wrong behavior or a missing required test), minor (worth fixing, low risk). Do not report style.'
+}
+
+function fixPrompt(l, build, review) {
+  return 'You are the coding agent "' + l.key + '" again. First read and follow exactly: ' + COMMON + '. Your brief: ' + brief(l) + '. Worktree: ' + wt(l) + ', branch ' + l.branch + '.\n\n' +
+    'A reviewer checked your work. Findings:\n' + JSON.stringify(review, null, 1) + '\n\n' +
+    'For each finding, verify it against the code. If it is real, fix it (with a test when it is a behavior), in small commits, blockers first. If you disagree, leave the code and give a one-line reason. If main has moved (git -C ' + ROOT + ' log --oneline -5 main), merge main into your branch (lockfile conflict: take main\'s, pnpm install, commit) and keep the tests green. Then run your typecheck and tests and the root pnpm typecheck and pnpm test, add a "Review" section to your journal (applied, rejected with reasons, still open), commit, and leave the worktree clean.'
+}
+
+const results = await pipeline(
+  LANES,
+  (l) => agent(finishPrompt(l), { label: 'finish:' + l.key, phase: 'Finish', schema: BUILD_REPORT, effort: 'high' }),
+  (build, l) => agent(reviewPrompt(l, build), { label: 'review:' + l.key, phase: 'Review', schema: REVIEW, effort: 'high' })
+    .then((review) => ({ build, review })),
+  (state, l) => agent(fixPrompt(l, state.build, state.review), { label: 'fix:' + l.key, phase: 'Fix', schema: FIX_REPORT, effort: 'high' })
+    .then((fix) => ({ key: l.key, branch: l.branch, build: state.build, findings: ((state.review && state.review.findings) || []).map((f) => f.severity + ': ' + f.issue), fix }))
+)
+
+return results

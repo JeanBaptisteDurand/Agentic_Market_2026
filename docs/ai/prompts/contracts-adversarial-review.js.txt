@@ -1,0 +1,142 @@
+export const meta = {
+  name: 'contracts-adversarial-review',
+  description: 'Adversarial security review of the Hedera contracts (vault, enclave registry, skills, votes), skeptic verification of each finding, then fixes with tests',
+  phases: [
+    { title: 'Audit', detail: 'three auditors, one lens each, proof-of-concept tests in scratch copies' },
+    { title: 'Verify', detail: 'one skeptic per finding tries to refute it' },
+    { title: 'Fix', detail: 'one agent fixes confirmed findings with a failing test first' },
+    { title: 'Recheck', detail: 'an independent reviewer checks the fix diff for regressions' },
+  ],
+}
+
+const COMMON = '<scratchpad>/agents/COMMON.md'
+const WT = '<repo>/.worktrees/contracts-review'
+const SCRATCH = '<scratchpad>/audit'
+const FORGE = '~/.foundry/bin/forge'
+
+const LENSES = [
+  {
+    key: 'vault',
+    text: 'AgentVault and AgentVaultFactory: this contract guards the owner money. Hunt for any way the agent key (or anyone but the owner) can move more than the rules allow or send funds anywhere else: cap bypass (rolling 24 h window math, per-op max, per-token accounting, topUp sub-cap, decimals), recipient checks, the swap path (can the agent choose a path, a token or a router recipient that sends the output to itself or to an allowed-but-wrong address; can a router be abused through crafted calldata), reentrancy through tokens or routers, approvals left behind on the router, birth certificate checks (I6: signature replay across vaults or chains, an expired or revoked fleet host, a certificate for another vault), the guardian (I17: only pause), kill and pause and end date (I7, I8), the large-spend approval (I18: expiry, replay, approval for another request), the factory (who can create a vault for whom, front-running a vault creation, initial rules), and policyOf and isStopped correctness.',
+  },
+  {
+    key: 'registry',
+    text: 'EnclaveRegistry and its DCAP parsing library: hunt for any way to get a key admitted that should not be: route A (Automata output parsing offsets, report data binding of the key, the HPKE key and the role, MRTD and RTMR and compose-hash checks against allowOs and allowImage, debug-mode and TCB status handling, quote reuse by someone else), route C (verifier signature: domain separation, chain id, replay, expiry, role confusion), renew and revoke (griefing: the builder noted that someone who copies a public quote and admits it first becomes its operator and could revoke it; is that real and how bad), the ERC-8004 validation answer (written only while admitted, the right request, the right tag), role naming (skill:<id>), access control of allowOs and allowImage, events the indexer relies on.',
+  },
+  {
+    key: 'rest',
+    text: 'SkillRegistry, ReceiptVotes, the deploy scripts and the test suite as a whole: SkillRegistry (I13: the admitted image equals the verifier-measured image; who can set status; flagged; version and hash updates; creator spoofing), ReceiptVotes (I10: one vote per receipt, only its payer; receipt signature and signer checks; replay across skills; cost of a fake review), deploy scripts (keys only from env, nothing written outside deployments, chain id 296 guard, no accidental mainnet), and the tests: find tests that cannot fail, invariants of docs/specs/plans/ARCHITECTURE.md section 4 that carry no real test, and gaps between the code and spec S1.',
+  },
+]
+
+const FINDINGS = {
+  type: 'object',
+  properties: {
+    findings: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          severity: { type: 'string', enum: ['critical', 'high', 'medium', 'low'] },
+          contract: { type: 'string' },
+          location: { type: 'string' },
+          title: { type: 'string' },
+          scenario: { type: 'string' },
+          proof: { type: 'string' },
+          fix: { type: 'string' },
+        },
+        required: ['id', 'severity', 'contract', 'title', 'scenario', 'fix'],
+      },
+    },
+    notes: { type: 'string' },
+  },
+  required: ['findings'],
+}
+
+const VERDICT = {
+  type: 'object',
+  properties: {
+    refuted: { type: 'boolean' },
+    reason: { type: 'string' },
+    adjustedSeverity: { type: 'string', enum: ['critical', 'high', 'medium', 'low', 'none'] },
+  },
+  required: ['refuted', 'reason', 'adjustedSeverity'],
+}
+
+const FIXREPORT = {
+  type: 'object',
+  properties: {
+    fixed: { type: 'array', items: { type: 'string' } },
+    notFixed: { type: 'array', items: { type: 'string' } },
+    commits: { type: 'array', items: { type: 'string' } },
+    testsSummary: { type: 'string' },
+    abiChanged: { type: 'boolean' },
+    worktreeClean: { type: 'boolean' },
+  },
+  required: ['fixed', 'notFixed', 'testsSummary', 'worktreeClean'],
+}
+
+const RECHECK = {
+  type: 'object',
+  properties: {
+    ok: { type: 'boolean' },
+    regressions: { type: 'array', items: { type: 'string' } },
+    unresolved: { type: 'array', items: { type: 'string' } },
+    testsSummary: { type: 'string' },
+  },
+  required: ['ok', 'regressions', 'testsSummary'],
+}
+
+phase('Audit')
+const audits = await parallel(LENSES.map((l) => () => agent(
+  'You are a senior smart-contract security auditor. Project rules: ' + COMMON + ' (read it; you do NOT commit anything).\n' +
+  'Code: ' + WT + '/contracts (Foundry, Solidity, Hedera testnet). Spec: ' + WT + '/docs/specs/S1-contrats-hedera.md and ' + WT + '/docs/specs/plans/ARCHITECTURE.md section 4 (invariants I6 to I18). The builder notes are in ' + WT + '/contracts/README.md and ' + WT + '/docs/ai/journal/2026-12-03-contracts.md.\n' +
+  'The worktree is READ-ONLY for you. To run proof-of-concept tests, copy the whole contracts folder first: mkdir -p ' + SCRATCH + '/' + l.key + ' && cp -R ' + WT + '/contracts ' + SCRATCH + '/' + l.key + '/ then write PoC tests there and run ' + FORGE + ' test in that copy (the copy includes dependencies; if not, run ' + FORGE + ' soldeer install there).\n\n' +
+  'Your lens: ' + l.text + '\n\n' +
+  'Report only real, reproducible problems, each with a concrete scenario and, for critical/high/medium, a PoC test path in your scratch copy and its result. Severity: critical (funds lost or a fake machine admitted), high (invariant broken under realistic conditions), medium (griefing, wrong event or state the indexer relies on, missing check with limited impact), low (hardening). Use ids like ' + l.key.toUpperCase() + '-1.',
+  { label: 'audit:' + l.key, phase: 'Audit', schema: FINDINGS, effort: 'high' }
+)))
+
+const all = audits.filter(Boolean).flatMap((a) => a.findings || [])
+log('Findings to verify: ' + all.length)
+
+phase('Verify')
+const verified = await parallel(all.map((f) => () => agent(
+  'You are a skeptical reviewer. Try hard to REFUTE this security finding about the Foundry contracts in ' + WT + '/contracts (read-only for you; to test, copy the folder to ' + SCRATCH + '/verify-' + f.id + ' and run ' + FORGE + ' test there). Project rules: ' + COMMON + '.\n\n' +
+  'Finding: ' + JSON.stringify(f) + '\n\n' +
+  'Read the code paths yourself. If the scenario cannot happen (a check prevents it, the PoC is wrong, the precondition is impossible on Hedera, or it is already covered), set refuted=true and say why. If it is real, set refuted=false and give the severity you believe. Default to refuted=true only if you are confident; if you cannot decide, refuted=false.',
+  { label: 'verify:' + f.id, phase: 'Verify', schema: VERDICT, effort: 'high' }
+).then((v) => ({ ...f, verdict: v }))))
+
+const confirmed = verified.filter(Boolean).filter((f) => f.verdict && !f.verdict.refuted && f.verdict.adjustedSeverity !== 'none')
+const refuted = verified.filter(Boolean).filter((f) => !(f.verdict && !f.verdict.refuted && f.verdict.adjustedSeverity !== 'none'))
+log('Confirmed: ' + confirmed.length + ', refuted: ' + refuted.length)
+
+if (confirmed.length === 0) {
+  return { confirmed: [], refuted: refuted.map((f) => ({ id: f.id, title: f.title, reason: f.verdict && f.verdict.reason })), fix: null, recheck: null }
+}
+
+phase('Fix')
+const fix = await agent(
+  'You are the coding agent "contracts-fix". Read and follow exactly: ' + COMMON + '\n' +
+  'Worktree: ' + WT + ' (branch fix/contracts-review). Folders you own: contracts/ and your journal docs/ai/journal/2026-12-03-contracts-review.md. Solidity dependencies: run ' + FORGE + ' soldeer install in contracts/ if needed (they are git-ignored). Use ' + FORGE + ' only.\n\n' +
+  'These findings were confirmed by an independent skeptic:\n' + JSON.stringify(confirmed, null, 1) + '\n\n' +
+  'For each one, most severe first: write a failing test that reproduces it (named after the finding id), fix the contract, make the test pass, in small commits. Keep the public interfaces stable unless a fix requires a change; if the ABI changes, regenerate it with contracts/script/export-abi.sh and commit it, and say so. If a finding needs a product decision (for example who may revoke an admission), choose the safest option that keeps the demo working and write it under "Decisions to check". Run the full forge test at the end, update contracts/README.md if behavior changed, write your journal (findings fixed, not fixed and why), commit, leave the worktree clean.',
+  { label: 'fix:contracts', phase: 'Fix', schema: FIXREPORT, effort: 'high' }
+)
+
+phase('Recheck')
+const recheck = await agent(
+  'You are an independent reviewer. Project rules: ' + COMMON + ' (you do NOT commit). Worktree: ' + WT + ' (branch fix/contracts-review), read-only for you; to run tests, copy contracts/ to ' + SCRATCH + '/recheck and run ' + FORGE + ' test there.\n' +
+  'Read the diff: cd ' + WT + ' && git diff main...HEAD -- contracts. The fixes were meant to resolve:\n' + JSON.stringify(confirmed.map((f) => ({ id: f.id, title: f.title, fix: f.fix })), null, 1) + '\n' +
+  'Check each one is really resolved (with a test that would fail without the fix), and that the diff introduces no regression, no new privilege, and no broken invariant of docs/specs/plans/ARCHITECTURE.md section 4. Run the full test suite.',
+  { label: 'recheck:contracts', phase: 'Recheck', schema: RECHECK, effort: 'high' }
+)
+
+return {
+  confirmed: confirmed.map((f) => ({ id: f.id, severity: f.verdict.adjustedSeverity, title: f.title })),
+  refuted: refuted.map((f) => ({ id: f.id, title: f.title, reason: f.verdict && f.verdict.reason })),
+  fix,
+  recheck,
+}
