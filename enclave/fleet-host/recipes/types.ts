@@ -75,6 +75,11 @@ export type RecipeInfo<P = unknown> = {
   paramsSchema: z.ZodType<P>;
   /** Seconds between turns by default. */
   defaultTurnSeconds: number;
+  /**
+   * When set, the agent looks this often (at most) and writes a heartbeat only every announced
+   * `turnSeconds` (the panel's "2 turns" rule), plus a line whenever something changes.
+   */
+  checkSeconds?: number;
 };
 
 /** True when `fn` is one of the recipe's allowed vault functions. */
