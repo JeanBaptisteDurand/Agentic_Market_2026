@@ -11,7 +11,7 @@ read by the indexer and the site (lane B: `GET /skill`, the ledger on HCS). Spec
 
 | | gate (ours) | worker (the creator's, built by the verifier, I13) |
 |---|---|---|
-| Image | `@am/skill-base`, `enclave/deploy/docker/machine.Dockerfile` with `PACKAGE=@am/skill-base ENTRY=enclave/skill-base/src/main.ts`, by digest | the skill's image plus our supervisor (`skills/<id>/machine/worker.Dockerfile`), by digest |
+| Image | `@am/skill-base`, `enclave/deploy/docker/machine.Dockerfile` with `PACKAGE=@am/skill-base ENTRY=enclave/skill-base/src/main.ts` (keeps `skills/video-cut` for video-cut's driver), by digest | built by the verifier: the skill's checked stages, then its wrapper stage with our supervisor as entry point (`services/verifier`, I13; `skills/<id>/machine/worker.Dockerfile` documents the same recipe), by digest |
 | Network | yes (Hedera, facilitators, the gateway) | **none** (`network_mode: none`: only loopback, so no DNS either) |
 | `/in` | writes | reads (`:ro`) |
 | `/out` | reads (`:ro`) | the creator's command writes |

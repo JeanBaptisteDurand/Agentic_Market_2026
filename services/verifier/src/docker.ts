@@ -102,7 +102,7 @@ export const execCapped: Exec = (file, args, options) =>
   });
 
 /** The Docker CLI. `docker` must be on PATH (or given), with a daemon the verifier owns. */
-export function dockerCli(options: { binary?: string; exec?: Exec; buildTimeoutMs?: number; watchMs?: number } = {}): ImageBuilder & SandboxRunner {
+export function dockerCli(options: { binary?: string; exec?: Exec; buildTimeoutMs?: number; watchMs?: number; /** `--pull` (default true; tests with a local base set false). */ pull?: boolean } = {}): ImageBuilder & SandboxRunner {
   const docker = options.binary ?? "docker";
   const exec = options.exec ?? execCapped;
   return {
@@ -120,7 +120,7 @@ export function dockerCli(options: { binary?: string; exec?: Exec; buildTimeoutM
         const iidFile = join(work, "iid");
         const args = [
           "build",
-          "--pull",
+          ...(options.pull === false ? [] : ["--pull"]),
           "--no-cache",
           "--network",
           request.network,

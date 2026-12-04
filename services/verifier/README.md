@@ -114,4 +114,7 @@ built here is then exactly the one the operator's compose gives (tested).
 ## Tests
 
 `pnpm --filter @am/verifier test` (offline: Docker, gitleaks and the chain are fakes; the rules run
-on the real `skills/video-cut` and `skills/trapped-demo`).
+on the real `skills/video-cut` and `skills/trapped-demo`; `test/i13.test.ts`: the digest measured
+is the one the skill compose pins, with the same compose hash). `VERIFIER_DOCKER_TESTS=1` adds a
+real Docker build of trapped-demo's worker (the pinned Node base must be present locally; no pull):
+entry point the supervisor, `USER 0:0`, `/ctl`, the supervisor file root-owned `0444`, the run passes.
