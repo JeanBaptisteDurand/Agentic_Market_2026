@@ -463,6 +463,46 @@ Checks:
 - `curl -s https://<site domain>/api/fleet?owner=<owner 0.0.x>` shows the agent with its host
   verified; the site's "Try it" on `/trapped` gives a run whose attacker feed stays empty.
 
+## 12 bis. The HOL directory (P2: once `video-cut`, the data seller and the demo agent are live)
+
+Lists `video-cut` first, then the data seller and the gateway, then the night agent, in Hashgraph
+Online's HCS-10 registry (an HCS-11 profile and an HCS-14 id each). What is listed, which account
+signs and why: [`ops/src/hol/README.md`](../ops/src/hol/README.md). It needs an account and a key of its
+own in `.env`, `HOL_ACCOUNT_ID` and `HOL_PRIVATE_KEY` (a new ECDSA portal account with ≈ 20 HBAR,
+ESTIMATED ≈ 3.5 HBAR per listing): never the platform key and never a machine key (the script
+refuses the same key as any other key of `.env`, in any written form; a machine key never leaves
+its enclave). It reads `MIRROR_NODE_URL` (the registry topic's custom fees) and `HEDERA_JSON_RPC_URL`
+(each machine's ERC-8004 `agentWallet`, which must be the machine's address).
+
+```sh
+# read the plan first: the exact profiles, topic memos and messages; nothing is sent, no key needed
+node ops/scripts/register-hol.ts --dotenv .env --dry-run --site https://<site domain> --skill video-cut \
+  --data-seller --gateway --machine gateway=<gateway URL> --agent-id gateway=<gateway's ERC-8004 id> \
+  --agent <owner 0.0.x>/<agent name>
+# then the real runs, in the spec's order (each run resumes where the last one stopped)
+node ops/scripts/register-hol.ts --dotenv .env --site https://<site domain> --skill video-cut
+node ops/scripts/register-hol.ts --dotenv .env --site https://<site domain> --data-seller --gateway \
+  --machine gateway=<gateway URL> --agent-id gateway=<gateway's ERC-8004 id>
+node ops/scripts/register-hol.ts --dotenv .env --site https://<site domain> --agent <owner 0.0.x>/<agent name>
+git add deployments/hol-hedera-testnet.json    # the HOL ids, public; commit it
+```
+
+`--machine <key>=<URL>` and `--agent-id <key>=<n>` are needed only while our indexer does not show a
+machine's public URL or its ERC-8004 id (its `GET /attestation` gives the id). If a run stops at
+"HOL's reader does not see the profile yet", wait a minute and run the same command again. A run
+that stopped after sending the registration only confirms it next time. "identity mismatch" means
+the ERC-8004 id does not name that machine: fix `--agent-id` (or the indexer) before any real run.
+
+Checks (the ids are in `deployments/hol-hedera-testnet.json`):
+
+```sh
+curl -s "$MIRROR/api/v1/accounts/<listing 0.0.x>" | grep -o '"memo":"[^"]*"'     # hcs-11:hcs://1/<profile topic>
+curl -s "$MIRROR/api/v1/topics/<inbound 0.0.x>" | grep -o '"memo":"[^"]*"'       # hcs-10:0:60:0:<listing 0.0.x>
+curl -s "https://moonscape.tech/api/registrations?accountId=<listing 0.0.x>&network=testnet" | head -c 400
+```
+
+and the listing appears in the search of `hol.org/registry` (task S.7).
+
 ## 13. While it runs
 
 - Admissions end after 8 days: `admit.ts … --renew` (step 6) before.
