@@ -157,6 +157,21 @@ describe("the skill machine compose (I3, I13, I14)", () => {
   });
 });
 
+describe("the package's runtime imports are its dependencies (not dev ones)", () => {
+  it("every package a source file imports at run time is in dependencies", () => {
+    const pkg = JSON.parse(read("enclave/skill-base/package.json").toString()) as { dependencies: Record<string, string> };
+    const sources = ["src/compose.ts", "src/cli/compose.ts", "src/runtime.ts", "src/plan.ts", "src/split.ts", "src/hederaTransfers.ts", "src/chain.ts", "src/gate.ts", "src/drivers/videoCut.ts"];
+    for (const file of sources) {
+      const text = read(`enclave/skill-base/${file}`).toString();
+      // value imports only (`import type` is erased)
+      for (const [, name] of text.matchAll(/^import (?!type )[^;]*? from "((?:@[^/"]+\/)?[^./"][^/"]*)/gm)) {
+        if (name!.startsWith("node:")) continue;
+        expect(pkg.dependencies, `${file} imports ${name}`).toHaveProperty([name!]);
+      }
+    }
+  });
+});
+
 describe("the hand-written ABIs match the contracts' exported ABIs", () => {
   const exported = (name: string) => JSON.parse(read(`contracts/abi/${name}.json`).toString()) as Array<{ type: string; name?: string }>;
   const signatures = (abi: readonly unknown[]) =>

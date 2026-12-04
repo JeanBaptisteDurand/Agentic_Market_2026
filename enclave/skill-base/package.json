@@ -16,19 +16,19 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@am/enclave-deploy": "workspace:*",
     "@am/enclave-kit": "workspace:*",
     "@am/sdk": "workspace:*",
     "@am/skill-video-cut": "workspace:*",
     "@hiero-ledger/sdk": "2.91.0",
+    "@phala/dstack-sdk": "0.6.0",
     "@x402/core": "2.33.0",
     "@x402/hedera": "2.33.0",
     "viem": "2.58.8",
+    "yaml": "2.9.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@am/attacker": "workspace:*",
-    "@am/enclave-deploy": "workspace:*",
-    "@phala/dstack-sdk": "0.6.0",
-    "yaml": "2.9.1"
+    "@am/attacker": "workspace:*"
   }
 }
