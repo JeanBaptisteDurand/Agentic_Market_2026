@@ -22,6 +22,8 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@am/gateway": "workspace:*"
+    "@am/enclave-deploy": "workspace:*",
+    "@am/gateway": "workspace:*",
+    "yaml": "2.9.1"
   }
 }
