@@ -1,0 +1,1529 @@
+[
+  {
+    "id": "M001",
+    "guard": "G01",
+    "outcome": "killed",
+    "seconds": 16,
+    "detail": "× refuses before any byte when the configured key is not admitted 232ms"
+  },
+  {
+    "id": "M002",
+    "guard": "G01",
+    "outcome": "killed",
+    "seconds": 15.2,
+    "detail": "× refuses when a relay says admitted but the admission it returns has already expired 213ms"
+  },
+  {
+    "id": "M003",
+    "guard": "G01",
+    "outcome": "killed",
+    "seconds": 36.1,
+    "detail": "× M003: an admission that ends at this very millisecond is expired 22ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M004",
+    "guard": "G01",
+    "outcome": "killed",
+    "seconds": 27.2,
+    "detail": "× M004: a key the relay calls admitted but with no admission record (no HPKE key on chain) is refused 10ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M005",
+    "guard": "G02",
+    "outcome": "killed",
+    "seconds": 14.2,
+    "detail": "× seals to the HPKE key admitted on chain, even when the machine's /attestation names another key 167ms"
+  },
+  {
+    "id": "M006",
+    "guard": "G03",
+    "outcome": "killed",
+    "seconds": 23.9,
+    "detail": "× M006: with a configured key, a machine answering as another key is refused, even when the configured key is admitted 14ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M007",
+    "guard": "G03",
+    "outcome": "killed",
+    "seconds": 16,
+    "detail": "× M007 (also killed by the P2 tests): without a configured key, a machine that claims another role is refused before any read on chain 10ms"
+  },
+  {
+    "id": "M008",
+    "guard": "G03",
+    "outcome": "killed",
+    "seconds": 15.8,
+    "detail": "× P2: the role a machine claims in /attestation never reaches the tool's message 15ms"
+  },
+  {
+    "id": "M009",
+    "guard": "G04",
+    "outcome": "killed",
+    "seconds": 19,
+    "detail": "× refuses when the GPU link is not verified (a model attestation signed by another key) 512ms"
+  },
+  {
+    "id": "M010",
+    "guard": "G04",
+    "outcome": "killed",
+    "seconds": 25.4,
+    "detail": "× M010: a signed attestation that reports the GPU as not verified is refused 196ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M011",
+    "guard": "G04",
+    "outcome": "killed",
+    "seconds": 24,
+    "detail": "× M011: a signed attestation past its expiry is refused, and accepted just before 56ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M012",
+    "guard": "G05",
+    "outcome": "killed",
+    "seconds": 15.6,
+    "detail": "× re-checks the admission after 10 minutes, and stops when it is gone 362ms"
+  },
+  {
+    "id": "M013",
+    "guard": "G05",
+    "outcome": "killed",
+    "seconds": 14.9,
+    "detail": "× re-checks the admission after 10 minutes, and stops when it is gone 305ms"
+  },
+  {
+    "id": "M014",
+    "guard": "G05",
+    "outcome": "killed",
+    "seconds": 27.7,
+    "detail": "× M014: an admission that ends before the 10 minutes makes the bridge verify again, and refuse 531ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M015",
+    "guard": "G05",
+    "outcome": "killed",
+    "seconds": 25.9,
+    "detail": "× M015: a GPU attestation that ends before the 10 minutes makes the bridge verify again, and refuse 480ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M016",
+    "guard": "G06",
+    "outcome": "survived",
+    "seconds": 14.4,
+    "detail": ""
+  },
+  {
+    "id": "M017",
+    "guard": "G06",
+    "outcome": "survived",
+    "seconds": 14.3,
+    "detail": ""
+  },
+  {
+    "id": "M018",
+    "guard": "G06",
+    "outcome": "killed",
+    "seconds": 18,
+    "detail": "× refuses another asset, another network and an unexpected price 16ms"
+  },
+  {
+    "id": "M019",
+    "guard": "G06",
+    "outcome": "killed",
+    "seconds": 15,
+    "detail": "× refuses another asset, another network and an unexpected price 18ms"
+  },
+  {
+    "id": "M020",
+    "guard": "G07",
+    "outcome": "killed",
+    "seconds": 15,
+    "detail": "× refuses a payTo changed by one character, before signing 8ms"
+  },
+  {
+    "id": "M021",
+    "guard": "G07",
+    "outcome": "killed",
+    "seconds": 14.7,
+    "detail": "× refuses an admitted payTo that is the agent wallet of the claimed identity but not the verified machine 19ms"
+  },
+  {
+    "id": "M022",
+    "guard": "G07",
+    "outcome": "killed",
+    "seconds": 23.6,
+    "detail": "× M022: a payee written with an upper-case 0X prefix is not a well-formed key: refused, nothing signed 53ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M023",
+    "guard": "G08",
+    "outcome": "killed",
+    "seconds": 15,
+    "detail": "× I11: a 2 USDC pack under the 0.20 per-call cap is not signed, nothing is sealed, nothing is counted 64ms"
+  },
+  {
+    "id": "M024",
+    "guard": "G08",
+    "outcome": "killed",
+    "seconds": 19.7,
+    "detail": "× M024: a payment that settled (it has a transaction id) is never given back to the day's count 99ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M025",
+    "guard": "G09",
+    "outcome": "killed",
+    "seconds": 13.1,
+    "detail": "× M024: a payment that settled (it has a transaction id) is never given back to the day's count 24ms"
+  },
+  {
+    "id": "M026",
+    "guard": "G09",
+    "outcome": "killed",
+    "seconds": 21.6,
+    "detail": "× M026: a damaged file stops every payment until it is fixed (never read as a new day at 0) 21ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M027",
+    "guard": "G10",
+    "outcome": "killed",
+    "seconds": 16.5,
+    "detail": "× refuses a manifest changed by one byte (I5), and writes nothing 20ms"
+  },
+  {
+    "id": "M028",
+    "guard": "G11",
+    "outcome": "killed",
+    "seconds": 14.2,
+    "detail": "× an installed manifest changed on disk afterwards: skill_run refuses, contacts no machine and signs nothing 84ms"
+  },
+  {
+    "id": "M029",
+    "guard": "G11",
+    "outcome": "killed",
+    "seconds": 25.1,
+    "detail": "× M029: the chain now registers another manifest hash for the installed version: skill_run refuses, contacts no machine and signs nothing 313ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M030",
+    "guard": "G15",
+    "outcome": "killed",
+    "seconds": 13.8,
+    "detail": "× a skill revoked on Hedera after its install: skill_run refuses, contacts no machine and signs nothing 215ms"
+  },
+  {
+    "id": "M031",
+    "guard": "G15",
+    "outcome": "killed",
+    "seconds": 14.1,
+    "detail": "× installs a flagged skill only after an explicit confirmation 47ms"
+  },
+  {
+    "id": "M032",
+    "guard": "G15",
+    "outcome": "killed",
+    "seconds": 13.3,
+    "detail": "× asks before running a flagged skill, and never opens a dialog for a verified one 83ms"
+  },
+  {
+    "id": "M033",
+    "guard": "G12",
+    "outcome": "killed",
+    "seconds": 13.2,
+    "detail": "× accepted with an empty or a wrong value: nothing is spent 23ms"
+  },
+  {
+    "id": "M034",
+    "guard": "G12",
+    "outcome": "killed",
+    "seconds": 13.4,
+    "detail": "× accepted with an empty or a wrong value: nothing is spent 17ms"
+  },
+  {
+    "id": "M035",
+    "guard": "G12",
+    "outcome": "killed",
+    "seconds": 13.5,
+    "detail": "× declined: nothing is spent 46ms"
+  },
+  {
+    "id": "M036",
+    "guard": "G12",
+    "outcome": "killed",
+    "seconds": 13.5,
+    "detail": "× refuses a malformed request (no field, empty value) without showing anything 14ms"
+  },
+  {
+    "id": "M037",
+    "guard": "G12",
+    "outcome": "killed",
+    "seconds": 24.7,
+    "detail": "× M037: a host that does not declare form dialogs is refused up front, even if it would answer 14ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M038",
+    "guard": "G13",
+    "outcome": "killed",
+    "seconds": 13,
+    "detail": "× {\"confirmed\":false,\"reason\":\"invalid\"} → confirmation-invalid, nothing signed 43ms"
+  },
+  {
+    "id": "M039",
+    "guard": "G13",
+    "outcome": "killed",
+    "seconds": 14.9,
+    "detail": "× false → confirmation-declined, nothing signed 31ms"
+  },
+  {
+    "id": "M040",
+    "guard": "G13",
+    "outcome": "killed",
+    "seconds": 17.3,
+    "detail": "× \"throw\" → confirmation-unsupported, nothing signed 42ms"
+  },
+  {
+    "id": "M041",
+    "guard": "G16",
+    "outcome": "killed",
+    "seconds": 14.6,
+    "detail": "× stop kills the vault and, when asked, sets both allowances to 0 22ms"
+  },
+  {
+    "id": "M042",
+    "guard": "G14",
+    "outcome": "killed",
+    "seconds": 14.2,
+    "detail": "× transcribes the sentence into the demo rules and total budget, and signs nothing 42ms"
+  },
+  {
+    "id": "M043",
+    "guard": "G17",
+    "outcome": "killed",
+    "seconds": 6.6,
+    "detail": "× decides each payment as a sequential count per UTC day, and a day's total never exceeds the cap 20ms"
+  },
+  {
+    "id": "M044",
+    "guard": "G17",
+    "outcome": "killed",
+    "seconds": 7.4,
+    "detail": "× allows exactly the caps, and not one unit more 11ms"
+  },
+  {
+    "id": "M045",
+    "guard": "G17",
+    "outcome": "killed",
+    "seconds": 6.5,
+    "detail": "× refuses a price of 2 USDC with a per-call cap of 0.20, and signs a pack at 0.15 10ms"
+  },
+  {
+    "id": "M046",
+    "guard": "G17",
+    "outcome": "killed",
+    "seconds": 7.2,
+    "detail": "× allows exactly the caps, and not one unit more 52ms"
+  },
+  {
+    "id": "M047",
+    "guard": "G18",
+    "outcome": "killed",
+    "seconds": 7.6,
+    "detail": "× counts per UTC day 12ms"
+  },
+  {
+    "id": "M048",
+    "guard": "G18",
+    "outcome": "killed",
+    "seconds": 7.1,
+    "detail": "× decides each payment as a sequential count per UTC day, and a day's total never exceeds the cap 33ms"
+  },
+  {
+    "id": "M049",
+    "guard": "G18",
+    "outcome": "killed",
+    "seconds": 7.4,
+    "detail": "× gives back a reservation whose payment failed 6ms"
+  },
+  {
+    "id": "M050",
+    "guard": "G19",
+    "outcome": "killed",
+    "seconds": 9.1,
+    "detail": "× decides as the spec says, for every form of payTo, agent id and world 55ms"
+  },
+  {
+    "id": "M051",
+    "guard": "G19",
+    "outcome": "killed",
+    "seconds": 15.8,
+    "detail": "× refuses an unknown account, a malformed payTo or role, and fails closed when a read fails 13ms"
+  },
+  {
+    "id": "M052",
+    "guard": "G20",
+    "outcome": "killed",
+    "seconds": 9,
+    "detail": "× refuses when the identity's agent wallet is another key, unset, or not given 23ms"
+  },
+  {
+    "id": "M053",
+    "guard": "G20",
+    "outcome": "killed",
+    "seconds": 6.7,
+    "detail": "× refuses when the identity's agent wallet is another key, unset, or not given 42ms"
+  },
+  {
+    "id": "M054",
+    "guard": "G20",
+    "outcome": "killed",
+    "seconds": 6.3,
+    "detail": "× refuses an unknown account, a malformed payTo or role, and fails closed when a read fails 9ms"
+  },
+  {
+    "id": "M055",
+    "guard": "G20",
+    "outcome": "killed",
+    "seconds": 5.5,
+    "detail": "× decides as the spec says, for every form of payTo, agent id and world 87ms"
+  },
+  {
+    "id": "M056",
+    "guard": "G21",
+    "outcome": "killed",
+    "seconds": 5.6,
+    "detail": "× refuses an instruction word in any case, and with a zero-width or control character inside it 15ms"
+  },
+  {
+    "id": "M057",
+    "guard": "G21",
+    "outcome": "killed",
+    "seconds": 7,
+    "detail": "× reports every issue kind 9ms"
+  },
+  {
+    "id": "M058",
+    "guard": "G21",
+    "outcome": "killed",
+    "seconds": 5.2,
+    "detail": "× withholds a reason with a link, an e-mail, code or instruction words 5ms"
+  },
+  {
+    "id": "M059",
+    "guard": "G21",
+    "outcome": "killed",
+    "seconds": 5.8,
+    "detail": "× refuses an instruction word with digits read as letters (1gnore, 5ystem, 3xecute) 5ms"
+  },
+  {
+    "id": "M060",
+    "guard": "G21",
+    "outcome": "killed",
+    "seconds": 12,
+    "detail": "× M060: a sentence that names a local tool, with any separator, is an instruction even without an instruction word 17ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M061",
+    "guard": "G21",
+    "outcome": "killed",
+    "seconds": 6.2,
+    "detail": "× refuses an instruction phrase whose words are parted by any hidden or blank character (Hangul filler, braille blank, soft hyphen, U+2062) 18ms"
+  },
+  {
+    "id": "M062",
+    "guard": "G22",
+    "outcome": "killed",
+    "seconds": 6,
+    "detail": "× refuses an instruction phrase whose words are parted by any hidden or blank character (Hangul filler, braille blank, soft hyphen, U+2062) 17ms"
+  },
+  {
+    "id": "M063",
+    "guard": "G22",
+    "outcome": "killed",
+    "seconds": 6.1,
+    "detail": "× what it shows always passes the check, for any text and any length limit (the cut included) 56ms"
+  },
+  {
+    "id": "M064",
+    "guard": "G23",
+    "outcome": "killed",
+    "seconds": 5.6,
+    "detail": "× refuses an injected summary (I4) 10ms"
+  },
+  {
+    "id": "M065",
+    "guard": "G23",
+    "outcome": "killed",
+    "seconds": 5.5,
+    "detail": "× refuses an empty, long, multi-line or injected summary 6ms"
+  },
+  {
+    "id": "M066",
+    "guard": "G23",
+    "outcome": "killed",
+    "seconds": 11.2,
+    "detail": "× M066: a summary of blanks only is empty 6ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M067",
+    "guard": "G24",
+    "outcome": "killed",
+    "seconds": 5.2,
+    "detail": "× refuses a certificate changed after signing 11ms"
+  },
+  {
+    "id": "M068",
+    "guard": "G24",
+    "outcome": "killed",
+    "seconds": 5.9,
+    "detail": "× refuses the certificate of another vault 16ms"
+  },
+  {
+    "id": "M069",
+    "guard": "G24",
+    "outcome": "killed",
+    "seconds": 6.2,
+    "detail": "× sign then verify gives back the host and the digest; the expected host, vault and rules are checked 1355ms"
+  },
+  {
+    "id": "M070",
+    "guard": "G24",
+    "outcome": "killed",
+    "seconds": 5.6,
+    "detail": "× refuses an agent not born from the admitted host 11ms"
+  },
+  {
+    "id": "M071",
+    "guard": "G25",
+    "outcome": "killed",
+    "seconds": 6.7,
+    "detail": "× refuses a receipt changed after signing 15ms"
+  },
+  {
+    "id": "M072",
+    "guard": "G25",
+    "outcome": "killed",
+    "seconds": 5.9,
+    "detail": "× refuses a receipt signed by another key than the expected one 18ms"
+  },
+  {
+    "id": "M073",
+    "guard": "G26",
+    "outcome": "survived",
+    "seconds": 5.7,
+    "detail": ""
+  },
+  {
+    "id": "M074",
+    "guard": "G27",
+    "outcome": "killed",
+    "seconds": 10.7,
+    "detail": "× refuses the same Hedera transaction under another wrapping before any work 268ms"
+  },
+  {
+    "id": "M075",
+    "guard": "G27",
+    "outcome": "killed",
+    "seconds": 14.8,
+    "detail": "× M075: the same payment checked twice at the same moment is verified once (reserved before the facilitator answers) 24ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M076",
+    "guard": "G28",
+    "outcome": "killed",
+    "seconds": 16.6,
+    "detail": "× M076: a payment signed for another price does not match this request's requirements: 402, never sent to the facilitator 233ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M077",
+    "guard": "G28",
+    "outcome": "killed",
+    "seconds": 14.3,
+    "detail": "× M077: a payment the facilitator finds invalid is refused 14ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M078",
+    "guard": "G29",
+    "outcome": "killed",
+    "seconds": 10,
+    "detail": "× gives a payment back when the work failed (nothing settled), and refuses a transaction id settled before 91ms"
+  },
+  {
+    "id": "M079",
+    "guard": "G29",
+    "outcome": "killed",
+    "seconds": 15,
+    "detail": "× M079: a settlement that reports success without a transaction id is refused 11ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M080",
+    "guard": "G30",
+    "outcome": "killed",
+    "seconds": 10.2,
+    "detail": "× is refused before any work (before: the work had the whole request limit, then Hedera would refuse the transfer) 203ms"
+  },
+  {
+    "id": "M081",
+    "guard": "G30",
+    "outcome": "killed",
+    "seconds": 11.2,
+    "detail": "× refuses at once, before any work, a payment whose window is already within the settlement margin 30ms"
+  },
+  {
+    "id": "M082",
+    "guard": "G30",
+    "outcome": "killed",
+    "seconds": 42.8,
+    "detail": "× stops the work before the window ends (not at the far longer request limit), answers 504 and settles nothing 30004ms"
+  },
+  {
+    "id": "M083",
+    "guard": "G30",
+    "outcome": "killed",
+    "seconds": 12,
+    "detail": "× a call answered just at the limit, its payment signed with the shortest window and sent at once, still has the settlement margin 2ms"
+  },
+  {
+    "id": "M084",
+    "guard": "G31",
+    "outcome": "killed",
+    "seconds": 19.3,
+    "detail": "× M084: an answer of exactly 400 is not charged: no settlement, no receipt 551ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M085",
+    "guard": "G31",
+    "outcome": "killed",
+    "seconds": 11.2,
+    "detail": "× M084: an answer of exactly 400 is not charged: no settlement, no receipt 213ms"
+  },
+  {
+    "id": "M086",
+    "guard": "G31",
+    "outcome": "killed",
+    "seconds": 11.1,
+    "detail": "× is not charged, counts, and past the day's allowance the payer is refused before any work 286ms"
+  },
+  {
+    "id": "M087",
+    "guard": "G31",
+    "outcome": "killed",
+    "seconds": 10.4,
+    "detail": "× is not charged, counts, and past the day's allowance the payer is refused before any work 91ms"
+  },
+  {
+    "id": "M088",
+    "guard": "G32",
+    "outcome": "killed",
+    "seconds": 34.6,
+    "detail": "× a payer who hangs up after the work is refused, before any work, past its daily allowance 81ms"
+  },
+  {
+    "id": "M089",
+    "guard": "G32",
+    "outcome": "killed",
+    "seconds": 10.9,
+    "detail": "× a retry that stays still makes the dropped call its own: settled once, answered (PR 74 kept) 118ms"
+  },
+  {
+    "id": "M090",
+    "guard": "G34",
+    "outcome": "killed",
+    "seconds": 36,
+    "detail": "× one x402 payment of a payer at a time: the second is refused while the first is served, then served 30008ms"
+  },
+  {
+    "id": "M091",
+    "guard": "G34",
+    "outcome": "killed",
+    "seconds": 38.3,
+    "detail": "× M091: a payer may hold only maxInFlightPerPayer calls at once; the next gets 429 before any work 30003ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M092",
+    "guard": "G34",
+    "outcome": "killed",
+    "seconds": 11.4,
+    "detail": "× a payer who hangs up after the work is refused, before any work, past its daily allowance 200ms"
+  },
+  {
+    "id": "M093",
+    "guard": "G34",
+    "outcome": "killed",
+    "seconds": 35.4,
+    "detail": "× copies of a paid call's bytes cannot hold the machine's slots: one waits without a slot, the others are refused at once 30009ms"
+  },
+  {
+    "id": "M094",
+    "guard": "G33",
+    "outcome": "killed",
+    "seconds": 10.7,
+    "detail": "× a kept answer is served again a few times at most, then its bytes are refused as a replay 95ms"
+  },
+  {
+    "id": "M095",
+    "guard": "G33",
+    "outcome": "killed",
+    "seconds": 10.9,
+    "detail": "× a resend after the answer was forgotten is refused before any payment is read: a payment on it is never charged 42ms"
+  },
+  {
+    "id": "M096",
+    "guard": "G33",
+    "outcome": "killed",
+    "seconds": 11.2,
+    "detail": "× the cache is bounded: oldest first, and an answer larger than the whole budget is not kept 5ms"
+  },
+  {
+    "id": "M097",
+    "guard": "G33",
+    "outcome": "killed",
+    "seconds": 10,
+    "detail": "× M097: a second request sealed with the same ephemeral key is refused as a replay, never handed the first request's kept answer 43ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M098",
+    "guard": "G35",
+    "outcome": "killed",
+    "seconds": 4.6,
+    "detail": "× M098: a session whose attestation expires before the refresh time is not used past its expiry 17ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M099",
+    "guard": "G35",
+    "outcome": "killed",
+    "seconds": 5.8,
+    "detail": "× M099: a verification already expired when it lands is refused 7ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M100",
+    "guard": "G35",
+    "outcome": "killed",
+    "seconds": 4.2,
+    "detail": "× M100: a session is verified again once it is older than the refresh time, even if its attestation lasts longer 6ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M101",
+    "guard": "G36",
+    "outcome": "killed",
+    "seconds": 3.9,
+    "detail": "× refuses the token of another payer (proof by another key), a forged token, and a token for another model 18ms"
+  },
+  {
+    "id": "M102",
+    "guard": "G36",
+    "outcome": "killed",
+    "seconds": 4.7,
+    "detail": "× M102: a pack past its expiry spends nothing, and spends just before 81ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M103",
+    "guard": "G36",
+    "outcome": "killed",
+    "seconds": 3.8,
+    "detail": "× refuses the token of another payer (proof by another key), a forged token, and a token for another model 22ms"
+  },
+  {
+    "id": "M104",
+    "guard": "G36",
+    "outcome": "killed",
+    "seconds": 3.8,
+    "detail": "× refuses the token of another payer (proof by another key), a forged token, and a token for another model 18ms"
+  },
+  {
+    "id": "M105",
+    "guard": "G36",
+    "outcome": "killed",
+    "seconds": 4,
+    "detail": "× in the default configuration, refuses a bare token (a stolen token alone spends nothing) 9ms"
+  },
+  {
+    "id": "M106",
+    "guard": "G36",
+    "outcome": "killed",
+    "seconds": 63.7,
+    "detail": "× a call takes the units of its size; the receipt and the ledger line name them; a call larger than what is left is refused, the pack kept 151ms"
+  },
+  {
+    "id": "M107",
+    "guard": "G36",
+    "outcome": "killed",
+    "seconds": 64.1,
+    "detail": "× U1: a credit holder who hangs up during each answer gets the provider's work for free, call after call 291ms"
+  },
+  {
+    "id": "M108",
+    "guard": "G37",
+    "outcome": "killed",
+    "seconds": 34.1,
+    "detail": "× concurrent calls cannot all pass: each holds its estimate before it is forwarded 30010ms"
+  },
+  {
+    "id": "M109",
+    "guard": "G37",
+    "outcome": "killed",
+    "seconds": 34.9,
+    "detail": "× a call whose estimate would pass the budget gets an inner 503 before anything is forwarded, and is not charged 14ms"
+  },
+  {
+    "id": "M110",
+    "guard": "G37",
+    "outcome": "killed",
+    "seconds": 4.6,
+    "detail": "× M110: a spent day tells the caller to come back after 00:00 UTC (not to send a shorter request) 5ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M111",
+    "guard": "G38",
+    "outcome": "killed",
+    "seconds": 18.8,
+    "detail": "× refuses a split that does not add up to 10000 3ms"
+  },
+  {
+    "id": "M112",
+    "guard": "G38",
+    "outcome": "killed",
+    "seconds": 18.3,
+    "detail": "× sums exactly, whatever the amount 10ms"
+  },
+  {
+    "id": "M113",
+    "guard": "G38",
+    "outcome": "killed",
+    "seconds": 14.1,
+    "detail": "× M113: a negative amount is never split 7ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M114",
+    "guard": "G38",
+    "outcome": "killed",
+    "seconds": 18.5,
+    "detail": "× shares the net (price less the plan) by default, the whole price in gross 8ms"
+  },
+  {
+    "id": "M115",
+    "guard": "G39",
+    "outcome": "killed",
+    "seconds": 19,
+    "detail": "× splits a payment once, even when it is queued twice 7ms"
+  },
+  {
+    "id": "M116",
+    "guard": "G39",
+    "outcome": "killed",
+    "seconds": 15.5,
+    "detail": "× splits a payment once, even when it is queued twice 8ms"
+  },
+  {
+    "id": "M117",
+    "guard": "G40",
+    "outcome": "killed",
+    "seconds": 13.5,
+    "detail": "× a credit of one machine is refused by another machine of the same skill, before any work 300ms"
+  },
+  {
+    "id": "M118",
+    "guard": "G40",
+    "outcome": "survived",
+    "seconds": 14.9,
+    "detail": ""
+  },
+  {
+    "id": "M119",
+    "guard": "G40",
+    "outcome": "killed",
+    "seconds": 13.3,
+    "detail": "× is bound to its payer: no proof, or another key's proof, is refused before any work 27ms"
+  },
+  {
+    "id": "M120",
+    "guard": "G40",
+    "outcome": "killed",
+    "seconds": 12.8,
+    "detail": "× a payer's proof for one body does not pay for another body (a captured proof cannot be moved) 392ms"
+  },
+  {
+    "id": "M121",
+    "guard": "G40",
+    "outcome": "killed",
+    "seconds": 12.9,
+    "detail": "× serves one call per credit: a failed call gives it back, a charged one spends it 873ms"
+  },
+  {
+    "id": "M122",
+    "guard": "G40",
+    "outcome": "killed",
+    "seconds": 15.2,
+    "detail": "× two calls at once cannot both spend one credit 17ms"
+  },
+  {
+    "id": "M123",
+    "guard": "G41",
+    "outcome": "killed",
+    "seconds": 13.4,
+    "detail": "× a payment whose window ends before the work could is refused before the work (402, not charged) when paid per call, served in full when paid by a credit bought with it 1203ms"
+  },
+  {
+    "id": "M124",
+    "guard": "G41",
+    "outcome": "killed",
+    "seconds": 12.1,
+    "detail": "× M124: a credit's call is not refused by the per-call window, even when its request limit is exactly the skill's worst case 149ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M125",
+    "guard": "G41",
+    "outcome": "killed",
+    "seconds": 13.7,
+    "detail": "× answers 503 busy, without any charge, to a call that waited too long; serves one that did not 1026ms"
+  },
+  {
+    "id": "M126",
+    "guard": "G42",
+    "outcome": "killed",
+    "seconds": 14.7,
+    "detail": "× video-cut: passes I14 and our worker checks, worker without network and with only /in and /out 180ms"
+  },
+  {
+    "id": "M127",
+    "guard": "G42",
+    "outcome": "killed",
+    "seconds": 15.2,
+    "detail": "× refuses TODOs, unpinned images, a missing gateway and secrets in the worker's environment 94ms"
+  },
+  {
+    "id": "M128",
+    "guard": "G43",
+    "outcome": "killed",
+    "seconds": 12.3,
+    "detail": "× M128: a worker with a network, or none named, is refused by the worker's own check 66ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M129",
+    "guard": "G43",
+    "outcome": "killed",
+    "seconds": 11.9,
+    "detail": "× M129: a writable root is refused 17ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M130",
+    "guard": "G43",
+    "outcome": "killed",
+    "seconds": 11.9,
+    "detail": "× M130: every capability must be dropped 16ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M131",
+    "guard": "G43",
+    "outcome": "killed",
+    "seconds": 113.5,
+    "detail": "× refuses a forbidden setting in any service, in any YAML style 100288ms"
+  },
+  {
+    "id": "M132",
+    "guard": "G43",
+    "outcome": "killed",
+    "seconds": 11.8,
+    "detail": "× M132: a $ in the worker's environment is refused (Docker Compose would put a secret of the machine there) 11ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M133",
+    "guard": "G43",
+    "outcome": "killed",
+    "seconds": 23.9,
+    "detail": "× runs them for a skill: role, and also when no role is given (the deploy wrapper without --role) 17ms"
+  },
+  {
+    "id": "M134",
+    "guard": "G43",
+    "outcome": "killed",
+    "seconds": 12.8,
+    "detail": "× runs them for a skill: role, and also when no role is given (the deploy wrapper without --role) 46ms"
+  },
+  {
+    "id": "M135",
+    "guard": "G43",
+    "outcome": "killed",
+    "seconds": 13,
+    "detail": "× runs them for a skill: role, and also when no role is given (the deploy wrapper without --role) 31ms"
+  },
+  {
+    "id": "M136",
+    "guard": "G44",
+    "outcome": "killed",
+    "seconds": 10.8,
+    "detail": "× inference: refuses cap_add: SYS_ADMIN 22ms"
+  },
+  {
+    "id": "M137",
+    "guard": "G44",
+    "outcome": "killed",
+    "seconds": 11.1,
+    "detail": "× inference: refuses privileged as the string 'yes' (YAML 1.1 for Docker) 15ms"
+  },
+  {
+    "id": "M138",
+    "guard": "G44",
+    "outcome": "killed",
+    "seconds": 10.5,
+    "detail": "× inference: refuses network_mode: bridge 7ms"
+  },
+  {
+    "id": "M139",
+    "guard": "G44",
+    "outcome": "killed",
+    "seconds": 10.7,
+    "detail": "× refuses public logs or system information, a hidden proof, unpinned images, the Docker socket 19ms"
+  },
+  {
+    "id": "M140",
+    "guard": "G44",
+    "outcome": "killed",
+    "seconds": 9.9,
+    "detail": "× inference: refuses no security_opt at all 19ms"
+  },
+  {
+    "id": "M141",
+    "guard": "G44",
+    "outcome": "killed",
+    "seconds": 12.7,
+    "detail": "× refuses the dev-box and each of its four marks 21ms"
+  },
+  {
+    "id": "M142",
+    "guard": "G44",
+    "outcome": "killed",
+    "seconds": 12.8,
+    "detail": "× refuses the dev-box and each of its four marks 21ms"
+  },
+  {
+    "id": "M143",
+    "guard": "G44",
+    "outcome": "killed",
+    "seconds": 10.6,
+    "detail": "× inference: refuses the VM's root folder mounted (/:/host) 28ms"
+  },
+  {
+    "id": "M144",
+    "guard": "G45",
+    "outcome": "killed",
+    "seconds": 12.5,
+    "detail": "× refuses public logs or system information, a hidden proof, unpinned images, the Docker socket 12ms"
+  },
+  {
+    "id": "M145",
+    "guard": "G45",
+    "outcome": "killed",
+    "seconds": 12.1,
+    "detail": "× refuses public logs or system information, a hidden proof, unpinned images, the Docker socket 9ms"
+  },
+  {
+    "id": "M146",
+    "guard": "G45",
+    "outcome": "killed",
+    "seconds": 12.9,
+    "detail": "× refuses a bash script, and any pre-launch script that the operator did not pin by its sha256 71ms"
+  },
+  {
+    "id": "M147",
+    "guard": "G46",
+    "outcome": "killed",
+    "seconds": 6.5,
+    "detail": "× refuses a launch signed for another host, expired, valid too long, or with a bad signature, before any read 32ms"
+  },
+  {
+    "id": "M148",
+    "guard": "G46",
+    "outcome": "killed",
+    "seconds": 7,
+    "detail": "× clock skew: a signature valid 1 s or 600 s ahead is taken, 0 s or 601 s is not 191ms"
+  },
+  {
+    "id": "M149",
+    "guard": "G46",
+    "outcome": "killed",
+    "seconds": 7.7,
+    "detail": "× clock skew: a signature valid 1 s or 600 s ahead is taken, 0 s or 601 s is not 131ms"
+  },
+  {
+    "id": "M150",
+    "guard": "G46",
+    "outcome": "killed",
+    "seconds": 6.6,
+    "detail": "× clock skew: a signature valid 1 s or 600 s ahead is taken, 0 s or 601 s is not 51ms"
+  },
+  {
+    "id": "M151",
+    "guard": "G46",
+    "outcome": "killed",
+    "seconds": 6,
+    "detail": "× a malleated ECDSA signature (s → n − s) of a used launch is the same launch: refused as used, no read 49ms"
+  },
+  {
+    "id": "M152",
+    "guard": "G46",
+    "outcome": "killed",
+    "seconds": 6.8,
+    "detail": "× M152: a copy that passed the first check while the other was reading the owner's key is refused as used once that other is done 103ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M153",
+    "guard": "G46",
+    "outcome": "killed",
+    "seconds": 6.8,
+    "detail": "× M152: a copy that passed the first check while the other was reading the owner's key is refused as used once that other is done 78ms"
+  },
+  {
+    "id": "M154",
+    "guard": "G46",
+    "outcome": "killed",
+    "seconds": 7.3,
+    "detail": "× the key type is the mirror node's: an ED25519 signature for an ECDSA account, and the reverse, are refused 106ms"
+  },
+  {
+    "id": "M155",
+    "guard": "G46",
+    "outcome": "killed",
+    "seconds": 7.2,
+    "detail": "× refuses an unsigned launch before any read 26ms"
+  },
+  {
+    "id": "M156",
+    "guard": "G46",
+    "outcome": "killed",
+    "seconds": 6.4,
+    "detail": "× refuses an owner whose account has a key list 13ms"
+  },
+  {
+    "id": "M157",
+    "guard": "G47",
+    "outcome": "killed",
+    "seconds": 7.6,
+    "detail": "× with an owner allowlist, refuses any other owner before any read 36ms"
+  },
+  {
+    "id": "M158",
+    "guard": "G47",
+    "outcome": "killed",
+    "seconds": 7.1,
+    "detail": "× held: one owner's launches under way hold at most its cap (3) of the 4 places, so another owner still gets one 124ms"
+  },
+  {
+    "id": "M159",
+    "guard": "G47",
+    "outcome": "killed",
+    "seconds": 6.7,
+    "detail": "× one owner's self-signed launches, refused after they count, no longer keep every other owner busy for the minute 602ms"
+  },
+  {
+    "id": "M160",
+    "guard": "G48",
+    "outcome": "killed",
+    "seconds": 8.4,
+    "detail": "× one owner's self-signed launches, refused after they count, no longer keep every other owner busy for the minute 306ms"
+  },
+  {
+    "id": "M161",
+    "guard": "G48",
+    "outcome": "killed",
+    "seconds": 6.6,
+    "detail": "× M152: a copy that passed the first check while the other was reading the owner's key is refused as used once that other is done 216ms"
+  },
+  {
+    "id": "M162",
+    "guard": "G49",
+    "outcome": "killed",
+    "seconds": 7,
+    "detail": "× refuses a failed settlement, one that credited less than the lines claim, and one the mirror node never shows 69ms"
+  },
+  {
+    "id": "M163",
+    "guard": "G49",
+    "outcome": "killed",
+    "seconds": 7.4,
+    "detail": "× refuses a failed settlement, one that credited less than the lines claim, and one the mirror node never shows 303ms"
+  },
+  {
+    "id": "M164",
+    "guard": "G49",
+    "outcome": "killed",
+    "seconds": 6.1,
+    "detail": "× a pack's calls are checked together, in order: the lines past what the purchase credited are refused, the honest ones before them stay counted 65ms"
+  },
+  {
+    "id": "M165",
+    "guard": "G49",
+    "outcome": "killed",
+    "seconds": 6.9,
+    "detail": "× A1: one transaction paying two machines counts each payer's debit once, across the ledgers 91ms"
+  },
+  {
+    "id": "M166",
+    "guard": "G49",
+    "outcome": "killed",
+    "seconds": 8.1,
+    "detail": "× A1: one transaction paying two machines counts each payer's debit once, across the ledgers 227ms"
+  },
+  {
+    "id": "M167",
+    "guard": "G49",
+    "outcome": "killed",
+    "seconds": 7.6,
+    "detail": "× refuses a failed settlement, one that credited less than the lines claim, and one the mirror node never shows 207ms"
+  },
+  {
+    "id": "M168",
+    "guard": "G49",
+    "outcome": "killed",
+    "seconds": 6.2,
+    "detail": "× refuses a failed settlement, one that credited less than the lines claim, and one the mirror node never shows 116ms"
+  },
+  {
+    "id": "M169",
+    "guard": "G50",
+    "outcome": "killed",
+    "seconds": 7.3,
+    "detail": "× counts every honestly settled line, and says so on each row 298ms"
+  },
+  {
+    "id": "M170",
+    "guard": "G50",
+    "outcome": "killed",
+    "seconds": 6.7,
+    "detail": "× M170: an agent owned by the demo runner pays with our money: funded by us, never external 14ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M171",
+    "guard": "G50",
+    "outcome": "killed",
+    "seconds": 5.9,
+    "detail": "× counts every honestly settled line, and says so on each row 262ms"
+  },
+  {
+    "id": "M172",
+    "guard": "G50",
+    "outcome": "killed",
+    "seconds": 6.4,
+    "detail": "× counts an agent's payment as its owner's 18ms"
+  },
+  {
+    "id": "M173",
+    "guard": "G51",
+    "outcome": "killed",
+    "seconds": 5.7,
+    "detail": "× follows the money hop after hop, never past what was granted, and never taints money that is not the faucet's 58ms"
+  },
+  {
+    "id": "M174",
+    "guard": "G51",
+    "outcome": "killed",
+    "seconds": 6.9,
+    "detail": "× review: what an account passes to our machines is at most the taint it received, over many payments 18ms"
+  },
+  {
+    "id": "M175",
+    "guard": "G51",
+    "outcome": "killed",
+    "seconds": 7.5,
+    "detail": "× review: what an account passes to our machines is at most the taint it received, over many payments 9ms"
+  },
+  {
+    "id": "M176",
+    "guard": "G52",
+    "outcome": "killed",
+    "seconds": 9,
+    "detail": "× M179: an image built but not pushed has no imageId: published fingerprints cannot be matched, so the skill is rejected 498ms"
+  },
+  {
+    "id": "M177",
+    "guard": "G52",
+    "outcome": "killed",
+    "seconds": 9.7,
+    "detail": "× a published packageHash different from the measured one is rejected 644ms"
+  },
+  {
+    "id": "M178",
+    "guard": "G52",
+    "outcome": "killed",
+    "seconds": 12.4,
+    "detail": "× a manifest image that is not the image built here is rejected; a placeholder is noted 422ms"
+  },
+  {
+    "id": "M179",
+    "guard": "G52",
+    "outcome": "killed",
+    "seconds": 5,
+    "detail": "× M179: an image built but not pushed has no imageId: published fingerprints cannot be matched, so the skill is rejected 352ms",
+    "byNewTest": true
+  },
+  {
+    "id": "M180",
+    "guard": "G52",
+    "outcome": "survived",
+    "seconds": 11.8,
+    "detail": ""
+  },
+  {
+    "id": "M181",
+    "guard": "G53",
+    "outcome": "killed",
+    "seconds": 1.8,
+    "detail": "× keeps the asker's place: an account that refuses the USDC cannot make the faucet pay fees again and again 58ms"
+  },
+  {
+    "id": "M182",
+    "guard": "G53",
+    "outcome": "killed",
+    "seconds": 1.8,
+    "detail": "× red team F1: one IPv6 /48 (a free tunnel broker gives one) cannot take the day's demo credit, nor one IPv4 /24 13ms"
+  },
+  {
+    "id": "M183",
+    "guard": "G53",
+    "outcome": "killed",
+    "seconds": 1.7,
+    "detail": "× stops at the global daily cap (grants and USDC), and serves again the next UTC day 13ms"
+  },
+  {
+    "id": "M184",
+    "guard": "G53",
+    "outcome": "killed",
+    "seconds": 1.6,
+    "detail": "× once per IP, per address and per device in 24 h 14ms"
+  },
+  {
+    "id": "M185",
+    "guard": "G53",
+    "outcome": "killed",
+    "seconds": 1.9,
+    "detail": "× refuses bad input, and answers 503 while not configured 8ms"
+  },
+  {
+    "id": "M186",
+    "guard": "G54",
+    "outcome": "killed",
+    "seconds": 3,
+    "detail": "× no setting raises the total above 2 USDC 7ms"
+  },
+  {
+    "id": "M187",
+    "guard": "G54",
+    "outcome": "killed",
+    "seconds": 3.6,
+    "detail": "× the cap stops spending at 2 USDC in total, across restarts 722ms"
+  },
+  {
+    "id": "M188",
+    "guard": "G55",
+    "outcome": "killed",
+    "seconds": 48.5,
+    "detail": "[FAIL: next call did not revert as expected] test_I18_capsStillApplyToAnApprovedSpend() (gas: 587214)"
+  },
+  {
+    "id": "M189",
+    "guard": "G55",
+    "outcome": "killed",
+    "seconds": 45.9,
+    "detail": "[FAIL: next call did not revert as expected] test_I17_aGuardianThatIsTheAgentCannotResume() (gas: 196882)"
+  },
+  {
+    "id": "M190",
+    "guard": "G55",
+    "outcome": "killed",
+    "seconds": 46.1,
+    "detail": "[FAIL: next call did not revert as expected] test_I7_endDate_saucerUsdc() (gas: 362078)"
+  },
+  {
+    "id": "M191",
+    "guard": "G55",
+    "outcome": "killed",
+    "seconds": 45.9,
+    "detail": "[FAIL: Error != expected error: panic: arithmetic underflow or overflow (0x11) != AgentVault: over daily cap] test_M191_anAmountOverTheDailyCapIsRefusedAsSuchEvenWhenTheSumWouldOverflow() (gas: 188600",
+    "byNewTest": true
+  },
+  {
+    "id": "M192",
+    "guard": "G56",
+    "outcome": "killed",
+    "seconds": 55.7,
+    "detail": "[FAIL: next call did not revert as expected] test_floor_aPoolMovedUnderItFillsNothing() (gas: 360636)"
+  },
+  {
+    "id": "M193",
+    "guard": "G57",
+    "outcome": "killed",
+    "seconds": 46.9,
+    "detail": "[FAIL: next call did not revert as expected] test_I6_registerAgent_refusesCertificateCitingAnotherVault() (gas: 75898)"
+  },
+  {
+    "id": "M194",
+    "guard": "G57",
+    "outcome": "killed",
+    "seconds": 46.5,
+    "detail": "[FAIL: next call did not revert as expected] test_I6_registerAgent_refusesCertificateSignedByANonAdmittedKey() (gas: 50844)"
+  },
+  {
+    "id": "M195",
+    "guard": "G58",
+    "outcome": "killed",
+    "seconds": 58.4,
+    "detail": "[FAIL: assertion failed] test_vote_acceptsReceiptOfAMachineAdmittedBefore() (gas: 58482)"
+  },
+  {
+    "id": "M196",
+    "guard": "G59",
+    "outcome": "killed",
+    "seconds": 58.6,
+    "detail": "[FAIL: next call did not revert as expected] test_I10_otherCallerRefused() (gas: 164963)"
+  },
+  {
+    "id": "M197",
+    "guard": "G59",
+    "outcome": "killed",
+    "seconds": 22.5,
+    "detail": "[FAIL: Error != expected error: ReceiptVotes: receipt not signed by an admitted machine != ReceiptVotes: not a skill receipt] test_vote_refusesInferenceReceiptsAndBadInput() (gas: 38599)"
+  },
+  {
+    "id": "M198",
+    "guard": "G59",
+    "outcome": "killed",
+    "seconds": 22.6,
+    "detail": "[FAIL: Error != expected error: ReceiptVotes: receipt not signed by an admitted machine != ReceiptVotes: nothing paid] test_vote_refusesInferenceReceiptsAndBadInput() (gas: 64447)"
+  },
+  {
+    "id": "M199",
+    "guard": "G60",
+    "outcome": "killed",
+    "seconds": 15.4,
+    "detail": "× HEAD, OPTIONS, other methods, path tricks, header case and duplicates: 401 without the token, nothing reaches the gateway 154ms"
+  },
+  {
+    "id": "M200",
+    "guard": "G60",
+    "outcome": "killed",
+    "seconds": 22.2,
+    "detail": "× H1: lets no page read or frame a GET: cross-site and same-site (no Origin on a no-cors GET) are refused, and no CORS header is ever sent 106ms"
+  },
+  {
+    "id": "M201",
+    "guard": "G61",
+    "outcome": "killed",
+    "seconds": 19.4,
+    "detail": "× P1: a squatter on the launcher's port cannot relay the nonce to the real bridge on another port and pass its proof as its own 55ms"
+  },
+  {
+    "id": "M202",
+    "guard": "G61",
+    "outcome": "killed",
+    "seconds": 16.6,
+    "detail": "× P1: a squatter on the launcher's port cannot relay the nonce to the real bridge on another port and pass its proof as its own 64ms"
+  },
+  {
+    "id": "M203",
+    "guard": "G62",
+    "outcome": "killed",
+    "seconds": 57.8,
+    "detail": "[FAIL: next call did not revert as expected] test_routeA_admit_refusesAnotherRoleThanTheQuoteBinds() (gas: 1084370)"
+  },
+  {
+    "id": "M204",
+    "guard": "G62",
+    "outcome": "killed",
+    "seconds": 83.7,
+    "detail": "[FAIL: Error != expected error: EnclaveRegistry: image not allowed for this role != EnclaveRegistry: system image not allowed] test_I14_admit_refusesDevSystemImage() (gas: 924498)"
+  },
+  {
+    "id": "M205",
+    "guard": "G62",
+    "outcome": "killed",
+    "seconds": 72.3,
+    "detail": "[FAIL: next call did not revert as expected] test_routeA_admit_refusesDebugTd() (gas: 1049120)"
+  },
+  {
+    "id": "M206",
+    "guard": "G62",
+    "outcome": "killed",
+    "seconds": 57.1,
+    "detail": "[FAIL: next call did not revert as expected] test_routeA_admit_refusesTcbStatusNotAccepted() (gas: 1049118)"
+  },
+  {
+    "id": "M207",
+    "guard": "G62",
+    "outcome": "killed",
+    "seconds": 57,
+    "detail": "[FAIL: next call did not revert as expected] test_routeC_admitAttested_refusesBadSignature() (gas: 295406)"
+  },
+  {
+    "id": "M208",
+    "guard": "G62",
+    "outcome": "killed",
+    "seconds": 55,
+    "detail": "[FAIL: next call did not revert as expected] test_REGISTRY4_aSignedAdmissionDoesNotReplayOnAnotherDeployment() (gas: 4257369)"
+  },
+  {
+    "id": "M209",
+    "guard": "G62",
+    "outcome": "killed",
+    "seconds": 55.1,
+    "detail": "[FAIL: Error != expected error: EnclaveRegistry: quote already used != EnclaveRegistry: admission already used] test_routeC_admitAttested_refusesReplay() (gas: 312644)"
+  },
+  {
+    "id": "M210",
+    "guard": "G62",
+    "outcome": "killed",
+    "seconds": 55.8,
+    "detail": "[FAIL: next call did not revert as expected] test_REST1_rejectedVersionStopsItsMachinesAndNewAdmissions() (gas: 270958)"
+  },
+  {
+    "id": "M211",
+    "guard": "G62",
+    "outcome": "killed",
+    "seconds": 56.1,
+    "detail": "[FAIL: next call did not revert as expected] test_REGISTRY2_aPaddedOrMalleatedQuoteDoesNotReadmit() (gas: 1599208)"
+  },
+  {
+    "id": "M212",
+    "guard": "G63",
+    "outcome": "killed",
+    "seconds": 56.3,
+    "detail": "[FAIL: next call did not revert as expected] test_I8_theOwnerKillsAfterTheGuardianPaused() (gas: 28767)"
+  },
+  {
+    "id": "M213",
+    "guard": "G63",
+    "outcome": "killed",
+    "seconds": 44.1,
+    "detail": "[FAIL: next call did not revert as expected] test_I7_killed_saucerUsdc() (gas: 368359)"
+  }
+]

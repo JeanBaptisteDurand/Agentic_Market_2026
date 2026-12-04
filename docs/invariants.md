@@ -1,5 +1,7 @@
 # The 18 security invariants: where they are enforced, what proves them
 
+Mutation testing of these guards (213 mutants over 63 guards, each survivor killed by a new test or shown equivalent): [`docs/mutation.md`](mutation.md).
+
 Audit of `docs/specs/plans/ARCHITECTURE.md` § 4 (I1 to I18) against the code on `main` at `a349f2f`
 (December 4, 2026). One row per invariant: the rule in one sentence, where the code enforces it,
 the tests that prove it (file paths; every test named here was run and is green, or is the opt-in

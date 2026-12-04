@@ -531,3 +531,28 @@ describe("price by size at the bridge", () => {
     }
   });
 });
+
+describe("the verified gateway is reused for 10 minutes only while its admission and GPU attestation last (mutation lane)", () => {
+  it("M014: an admission that ends before the 10 minutes makes the bridge verify again, and refuse", async () => {
+    let clock = Date.now();
+    const t = await setup({ now: () => clock });
+    const admission = t.world.admitted.get(`${t.gateway.address}|inference`)!;
+    admission.expiresAt = Math.floor(clock / 1000) + 120;
+    expect((await t.post("/v1/chat/completions", chatBody())).status).toBe(200);
+    clock += 3 * 60_000; // past the admission, within the 10 minutes
+    expect((await t.post("/v1/chat/completions", chatBody())).status).toBe(503);
+    expect(t.machine.log.sealedCalls).toHaveLength(1);
+  });
+
+  it("M015: a GPU attestation that ends before the 10 minutes makes the bridge verify again, and refuse", async () => {
+    let clock = Date.now();
+    const expiresAt = new Date(clock + 120_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    const t = await setup({ now: () => clock, behaviour: { modelAttestation: (m) => signedModelAttestation(m, { expiresAt }) } });
+    expect((await t.post("/v1/chat/completions", chatBody())).status).toBe(200);
+    clock += 3 * 60_000; // past the GPU attestation, within the 10 minutes
+    const refused = await t.post("/v1/chat/completions", chatBody());
+    expect(refused.status).toBe(503);
+    expect(JSON.stringify(await refused.json())).toMatch(/GPU link not verified/);
+    expect(t.machine.log.sealedCalls).toHaveLength(1);
+  });
+});
