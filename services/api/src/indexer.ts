@@ -52,6 +52,7 @@ import {
 } from "./deployments.ts";
 import { ABIS, argAddress, argBytes32, byChainOrder, compareTimestamps, type ChainEvent } from "./events.ts";
 import { knownToken, type TokenInfo } from "./format.ts";
+import { readServedFile } from "./faucetServed.ts";
 import { loadManifestStore, manifestStoreOf, type ManifestStore } from "./manifests.ts";
 import {
   ClassificationSchema,
@@ -115,6 +116,8 @@ export const VAULTS_ACTIVE_MAX = 64;
 export const VAULTS_IDLE_PER_REFRESH = 8;
 /** Sentinels (guardians of the vaults read) followed per refresh, those of the newest vaults first. */
 export const SENTINELS_MAX = 16;
+/** New account lookups for the faucet's served addresses, per refresh. */
+const SERVED_LOOKUPS_PER_REFRESH = 32;
 
 type Cached<T> = { value: T; at: number };
 
@@ -301,6 +304,14 @@ export class Indexer implements IndexerView {
       for (const t of stream.transfers) {
         const g = grants.get(t.to) ?? { granted: 0n, first: null };
         grants.set(t.to, { granted: g.granted + t.amount, first: g.first ?? t.transactionId });
+      }
+    }
+    // The faucet's own served list (sent or pending): the grants the mirror node does not show (yet).
+    if (this.config.faucetServedFile) {
+      const seen = new Set([...this.faucetStreams.values()].flatMap((st) => st.transfers.map((t) => t.transactionId)));
+      for (const g of await this.servedGrants(this.config.faucetServedFile, seen, now, issues)) {
+        const prev = grants.get(g.account) ?? { granted: 0n, first: null };
+        grants.set(g.account, { granted: prev.granted + g.amount, first: prev.first ?? g.txId });
       }
     }
     const ours = new Map<string, string>();
@@ -836,6 +847,50 @@ export class Indexer implements IndexerView {
       out.add(toLongZeroAddressOrNull(id));
     }
     out.delete("");
+    return out;
+  }
+
+  /**
+   * The grants of the faucet's served list not already read on the mirror node (by transaction
+   * id), each with its account: the line's, else the account of its address (at most
+   * `SERVED_LOOKUPS_PER_REFRESH` new lookups per refresh; a lookup that fails waits for the next).
+   */
+  private async servedGrants(path: string, seen: ReadonlySet<string>, now: number, issues: string[]): Promise<Array<{ account: string; amount: bigint; txId: string }>> {
+    const file = await readServedFile(path);
+    if (file.kind === "absent") return [];
+    if (file.kind === "error") {
+      issues.push(file.error);
+      return [];
+    }
+    if (file.skipped > 0) issues.push(`the faucet's served list: ${file.skipped} line(s) not in its format were skipped`);
+    if (file.truncated) issues.push("the faucet's served list is larger than the indexer reads: its last lines are not counted");
+    const out: Array<{ account: string; amount: bigint; txId: string }> = [];
+    const counted = new Set<string>();
+    let lookups = 0;
+    let unresolved = 0;
+    for (const line of file.lines) {
+      if (seen.has(line.txId) || counted.has(line.txId)) continue;
+      let account = line.account;
+      if (account === null) {
+        const cached = this.accountCache.get(line.address);
+        if (cached !== undefined && (cached.value !== null || now - cached.at < RETRY_SECONDS)) account = cached.value?.account ?? null;
+        else if (lookups < SERVED_LOOKUPS_PER_REFRESH) {
+          lookups++;
+          try {
+            account = (await this.account(line.address, now))?.account ?? null;
+          } catch {
+            account = null;
+          }
+        }
+      }
+      if (account === null) {
+        unresolved++;
+        continue;
+      }
+      counted.add(line.txId);
+      out.push({ account, amount: BigInt(line.usdcBaseUnits), txId: line.txId });
+    }
+    if (unresolved > 0) issues.push(`the faucet's served list: ${unresolved} address(es) have no Hedera account yet`);
     return out;
   }
 
