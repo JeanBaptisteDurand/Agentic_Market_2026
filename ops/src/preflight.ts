@@ -75,7 +75,9 @@ export const SETTING_GROUPS: readonly SettingGroup[] = [
     optional: [],
     accounts: [{ label: "skill creator", idName: "SKILL_CREATOR_ACCOUNT_ID", keyName: "SKILL_CREATOR_PRIVATE_KEY", minTinybars: 10n * HBAR, minUsdc: 0n, usdcAssociated: true }],
   },
-  { id: "machines", label: "machines at Phala (deploy) and the gateway's model provider", required: ["PHALA_CLOUD_API_KEY", "REDPILL_API_KEY"], optional: [], accounts: [] },
+  // REDPILL_API_KEY is not checked here: it lives only in the gateway's encrypted Phala secrets file
+  // (S4), never in this .env; the gateway's readiness is its /model-attestation after admission
+  { id: "machines", label: "machines at Phala (deploy)", required: ["PHALA_CLOUD_API_KEY"], optional: [], accounts: [] },
   {
     id: "faucet",
     label: "demo credit faucet (services/faucet)",

@@ -22,6 +22,11 @@ describe(".env.example", () => {
     }
   });
 
+  it("keeps the gateway's provider key out: it lives only in the gateway's Phala secrets file", () => {
+    expect(values.has("REDPILL_API_KEY")).toBe(false);
+    expect(SETTING_GROUPS.flatMap((g) => [...g.required, ...g.optional])).not.toContain("REDPILL_API_KEY");
+  });
+
   it("no longer carries names that no code reads", () => {
     for (const name of ["HEDERA_OPERATOR_ID", "HEDERA_OPERATOR_KEY", "USDC_TOKEN_ID", "SAUCER_USDC_TOKEN_ID", "X402_FACILITATOR_URL"]) expect(values.has(name)).toBe(false); // gitleaks:allow (setting names, no value)
   });
