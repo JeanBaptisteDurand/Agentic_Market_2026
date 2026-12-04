@@ -175,7 +175,13 @@ the platform, atomic:
   costs (the plan): video-cut shares 0.035 of its 0.05 (29 750 / 3 500 / 1 750 micro-USDC) and keeps
   0.015 to pay its next plan, so its balance does not drop with each call; `gross` shares the price;
 - a transfer is signed once; one whose outcome is unknown is looked up on the mirror node before
-  any new one is made, so a part is never paid twice; a payment is split once.
+  any new one is made (for as long as it may still answer, 15 minutes at most), so a part is never
+  paid twice; a payment is split once;
+- a transfer Hedera refuses (for example `TOKEN_NOT_ASSOCIATED_TO_ACCOUNT`) is tried 3 times (each
+  try pays its HBAR fee); then the split is **kept** in `failedSplits` of `GET /skill` and logged
+  (`split.kept.failed`), never dropped, until it is queued again (`Splitter.retryFailed()`). The
+  queue is in memory: a restart loses the pending splits (the revenue lines on the ledger find
+  them again).
 
 `ledger-<agent>` (the kit's writer, the machine's key, ARCHITECTURE § 5.5): one line per revenue
 and per cost:
@@ -213,8 +219,12 @@ Every transaction of a line opens on HashScan as `https://hashscan.io/testnet/tr
   "ledgerTopic": "0.0.7019030", "ledgerLink": "https://hashscan.io/testnet/topic/0.0.7019030",
   "splits": [{ "paymentTx": "0.0.7000-1796900001-000000042", "tx": "0.0.7019029-1796900500-000000001",
     "link": "https://hashscan.io/testnet/transaction/0.0.7019029-1796900500-000000001", "total": "0.035",
-    "legs": [{ "role": "creator", "account": "0.0.786401", "amount": "0.02975" }] }] }
+    "legs": [{ "role": "creator", "account": "0.0.786401", "amount": "0.02975" }] }],
+  "failedSplits": [{ "paymentTx": "0.0.7000-1796900009-000000017", "reason": "refused",
+    "tx": "0.0.7019029-1796900600-000000001", "at": 1796900640 }] }
 ```
+
+`failedSplits`: the splits given up for now (`refused`, `error`, `outcome-unknown`), last 20.
 
 ## 7. The two skills of the demo
 

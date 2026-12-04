@@ -16,7 +16,14 @@
  * - One `usdc-cost` line on `ledger-<agent>` per split (its transaction, the creator as the
  *   counterparty, the total paid out); the transaction on HashScan shows every recipient.
  * - A transfer whose outcome is unknown (the node did not answer) is looked up before it is ever
- *   sent again, so a part is never paid twice.
+ *   sent again, so a part is never paid twice, and looked up for as long as the mirror node may
+ *   still give an answer (Hedera's valid window is 180 s), not a fixed number of times.
+ * - A transfer Hedera refuses (for example a recipient not associated with USDC) is tried again
+ *   a few times only (each try signs a new transaction and pays its HBAR fee); then the split is
+ *   kept in `failed`, shown in `GET /skill` and logged, never dropped silently, and
+ *   `retryFailed()` queues it again (after the cause is fixed).
+ * - The queue is in memory: a restart loses the pending splits (the ledger keeps the revenue
+ *   lines, so they can be found again).
  */
 import { formatUsdc, hashscanTransactionUrl, HEDERA_TESTNET_EXTERNAL, LedgerLineSchema, type LedgerLine } from "@am/sdk";
 import type { Ledger, Logger } from "@am/enclave-kit";
@@ -124,9 +131,13 @@ export type SplitJob = {
 
 export type SplitDone = { paymentTx: string; txId: string; legs: SplitLeg[]; total: bigint; link: string };
 
+/** A split given up for now: `refused` (Hedera refused it each time), `error` (recipients, account…), `outcome-unknown` (the mirror node never answered). */
+export type SplitFailed = { job: SplitJob; reason: "refused" | "error" | "outcome-unknown"; txId: string | null; at: number };
+
 /**
- * The queue of splits: one at a time, in order, each retried until done (an unknown outcome is
- * looked up first). Ledger line written once the transfer succeeded.
+ * The queue of splits: one at a time, in order (an unknown outcome is looked up before anything
+ * else is sent). Ledger line written once the transfer succeeded; a split given up is kept in
+ * `failed`.
  */
 export class Splitter {
   readonly #transfers: UsdcTransfers;
@@ -137,10 +148,13 @@ export class Splitter {
   readonly #log: Logger;
   readonly #retryMs: number;
   readonly #maxAttempts: number;
+  readonly #maxRefusals: number;
+  readonly #unknownMaxMs: number;
   readonly #now: () => number;
-  readonly #queue: SplitJob[] = [];
+  readonly #queue: Array<SplitJob & { lookupFirst?: { txId: string; legs: SplitLeg[] } }> = [];
   readonly #done = new Set<string>();
   readonly #history: SplitDone[] = [];
+  readonly #failed: Array<SplitFailed & { legs: SplitLeg[] | null }> = [];
   #running: Promise<void> | null = null;
   #idle: Array<() => void> = [];
 
@@ -153,7 +167,12 @@ export class Splitter {
     base: "net" | "gross";
     log: Logger;
     retryMs?: number;
+    /** Errors before anything is sent (recipients, account) before the split is kept in `failed`. */
     maxAttempts?: number;
+    /** Transfers refused by Hedera before the split is kept in `failed` (each one pays a fee). */
+    maxRefusals?: number;
+    /** How long an unknown outcome is looked up before the split is kept in `failed` (ms). */
+    unknownMaxMs?: number;
     now?: () => number;
   }) {
     this.#transfers = options.transfers;
@@ -164,7 +183,25 @@ export class Splitter {
     this.#log = options.log;
     this.#retryMs = options.retryMs ?? 10_000;
     this.#maxAttempts = options.maxAttempts ?? 8;
+    this.#maxRefusals = options.maxRefusals ?? 3;
+    this.#unknownMaxMs = options.unknownMaxMs ?? 15 * 60_000;
     this.#now = options.now ?? Date.now;
+  }
+
+  /** The splits given up for now (for `GET /skill` and the operator). */
+  get failed(): readonly SplitFailed[] {
+    return this.#failed.map(({ legs: _legs, ...f }) => f);
+  }
+
+  /** Queues the failed splits again; one whose outcome was unknown is looked up before anything is sent. */
+  retryFailed(): number {
+    const again = this.#failed.splice(0);
+    for (const f of again) {
+      if (this.#done.has(f.job.paymentTx)) continue;
+      this.#queue.push(f.reason === "outcome-unknown" && f.txId !== null && f.legs !== null ? { ...f.job, lookupFirst: { txId: f.txId, legs: f.legs } } : f.job);
+    }
+    this.#kick();
+    return again.length;
   }
 
   /** The splits done, most recent last (for `GET /skill`). */
@@ -178,7 +215,7 @@ export class Splitter {
 
   /** Queues the split of one settled payment (a payment is split once). */
   enqueue(job: SplitJob): void {
-    if (this.#done.has(job.paymentTx) || this.#queue.some((j) => j.paymentTx === job.paymentTx)) return;
+    if (this.#done.has(job.paymentTx) || this.#queue.some((j) => j.paymentTx === job.paymentTx) || this.#failed.some((f) => f.job.paymentTx === job.paymentTx)) return;
     this.#queue.push(job);
     this.#kick();
   }
@@ -206,39 +243,75 @@ export class Splitter {
     }
   }
 
-  async #split(job: SplitJob): Promise<void> {
+  async #split(job: SplitJob & { lookupFirst?: { txId: string; legs: SplitLeg[] } }): Promise<void> {
     const total = splitBase(job.gross, job.costs, this.#base);
     if (total === 0n) {
       this.#log.info("split.skipped", { reason: "nothing to share" });
       this.#done.add(job.paymentTx);
       return;
     }
-    let sent: { prepared: PreparedTransfer; legs: SplitLeg[] } | null = null;
-    for (let attempt = 1; attempt <= this.#maxAttempts; attempt++) {
+    const { lookupFirst, ...plain } = job;
+    // a transfer sent whose outcome is not known yet: never send another before knowing it
+    let sent: { txId: string; legs: SplitLeg[]; since: number } | null = lookupFirst ? { ...lookupFirst, since: this.#now() } : null;
+    let errors = 0;
+    let refusals = 0;
+    for (;;) {
+      if (sent !== null) {
+        let status: "success" | "failed" | "unknown";
+        try {
+          status = await this.#transfers.status(sent.txId);
+        } catch {
+          status = "unknown";
+        }
+        if (status === "success") return this.#record(plain, sent.txId, total, sent.legs);
+        if (status === "unknown") {
+          if (this.#now() - sent.since > this.#unknownMaxMs) return this.#fail(plain, "outcome-unknown", sent.txId, sent.legs);
+          await this.#sleep();
+          continue;
+        }
+        // it did not run: as a refusal
+        sent = null;
+        if (++refusals >= this.#maxRefusals) return this.#fail(plain, "refused", null, null);
+      }
+      let prepared: PreparedTransfer | null = null;
+      let legs: SplitLeg[] = [];
       try {
         const from = this.#account();
         if (from === null) throw new SplitError("the machine's account is not known yet");
-        if (sent !== null) {
-          // the last attempt's outcome was unknown: never send a second transfer before knowing it
-          const status = await this.#transfers.status(sent.prepared.txId);
-          if (status === "success") return this.#record(job, sent.prepared.txId, total, sent.legs);
-          if (status === "unknown") throw new SplitError("the last transfer's outcome is not known yet");
-          sent = null;
-        }
-        const recipients = await this.#recipients.recipients(job.creatorAddress);
-        const legs = splitLegs(total, job.bps, recipients);
-        const prepared = await this.#transfers.prepare(from, legs);
-        sent = { prepared, legs };
-        const ok = await prepared.submit();
-        if (ok) return this.#record(job, prepared.txId, total, legs);
-        sent = null;
-        this.#log.warn("split.refused", { attempt });
+        const recipients = await this.#recipients.recipients(plain.creatorAddress);
+        legs = splitLegs(total, plain.bps, recipients);
+        prepared = await this.#transfers.prepare(from, legs);
       } catch {
-        this.#log.warn("split.failed", { attempt, unknown: sent !== null });
+        this.#log.warn("split.failed", { attempt: errors + 1 });
+        if (++errors >= this.#maxAttempts) return this.#fail(plain, "error", null, null);
+        await this.#sleep();
+        continue;
       }
-      await new Promise<void>((resolve) => setTimeout(resolve, this.#retryMs).unref?.());
+      let ok: boolean;
+      try {
+        ok = await prepared.submit();
+      } catch {
+        // sent, outcome unknown: looked up before anything else is sent
+        this.#log.warn("split.unknown", { tx: prepared.txId });
+        sent = { txId: prepared.txId, legs, since: this.#now() };
+        await this.#sleep();
+        continue;
+      }
+      if (ok) return this.#record(plain, prepared.txId, total, legs);
+      this.#log.warn("split.refused", { attempt: refusals + 1 });
+      if (++refusals >= this.#maxRefusals) return this.#fail(plain, "refused", prepared.txId, null);
+      await this.#sleep();
     }
-    this.#log.error("split.abandoned", { paymentTx: job.paymentTx });
+  }
+
+  #sleep(): Promise<void> {
+    return new Promise<void>((resolve) => setTimeout(resolve, this.#retryMs).unref?.());
+  }
+
+  #fail(job: SplitJob, reason: SplitFailed["reason"], txId: string | null, legs: SplitLeg[] | null): void {
+    this.#failed.push({ job, reason, txId, at: Math.floor(this.#now() / 1000), legs });
+    if (this.#failed.length > 200) this.#failed.shift();
+    this.#log.error("split.kept.failed", { paymentTx: job.paymentTx, reason, ...(txId ? { tx: txId } : {}) });
   }
 
   #record(job: SplitJob, txId: string, total: bigint, legs: SplitLeg[]): void {

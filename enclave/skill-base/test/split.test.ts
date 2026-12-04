@@ -6,7 +6,7 @@ import { CREATOR, fakeReads, fakeTransfers, MACHINE_ACCOUNT, OPERATOR, PLATFORM 
 
 const BPS = { creator: 8500, operator: 1000, platform: 500 };
 
-function splitter(options: { transfers?: ReturnType<typeof fakeTransfers>; reads?: ReturnType<typeof fakeReads>; base?: "net" | "gross" } = {}) {
+function splitter(options: { transfers?: ReturnType<typeof fakeTransfers>; reads?: ReturnType<typeof fakeReads>; base?: "net" | "gross"; unknownMaxMs?: number } = {}) {
   const lines: LedgerLine[] = [];
   const transfers = options.transfers ?? fakeTransfers();
   const reads = options.reads ?? fakeReads();
@@ -18,6 +18,7 @@ function splitter(options: { transfers?: ReturnType<typeof fakeTransfers>; reads
     base: options.base ?? "net",
     log: silentLogger,
     retryMs: 1,
+    ...(options.unknownMaxMs === undefined ? {} : { unknownMaxMs: options.unknownMaxMs }),
   });
   return { s, lines, transfers };
 }
@@ -94,14 +95,53 @@ describe("the splitter", () => {
     ]);
   });
 
-  it("never sends a second transfer while the first one's outcome is unknown", async () => {
+  it("never sends a second transfer while the first one's outcome is unknown, and keeps it in failed (not dropped)", async () => {
     const transfers = fakeTransfers({ outcome: ["throw"], status: "unknown" });
-    const { s, lines } = splitter({ transfers });
+    const { s, lines } = splitter({ transfers, unknownMaxMs: 50 });
     s.enqueue({ paymentTx: "0.0.7000-1796900001-000000044", gross: 50_000n, costs: 0n, creatorAddress: CREATOR.address, bps: BPS });
     await s.flush();
     expect(transfers.prepared).toBe(1);
     expect(transfers.statusAsked.length).toBeGreaterThan(0);
     expect(lines).toEqual([]);
+    expect(s.failed).toMatchObject([{ reason: "outcome-unknown", txId: transfers.statusAsked[0], job: { paymentTx: "0.0.7000-1796900001-000000044" } }]);
+    // queued again later, it looks the old transfer up first: nothing new is sent while it is unknown
+    const before = transfers.statusAsked.length;
+    expect(s.retryFailed()).toBe(1);
+    await s.flush();
+    expect(transfers.statusAsked.length).toBeGreaterThan(before);
+    expect(transfers.prepared).toBe(1);
+  });
+
+  it("keeps looking an unknown outcome up past the attempt count, until the mirror node answers", async () => {
+    const transfers = fakeTransfers({ outcome: ["throw"], status: [...Array<"unknown">(20).fill("unknown"), "success"] });
+    const { s, lines } = splitter({ transfers });
+    s.enqueue({ paymentTx: "0.0.7000-1796900001-000000049", gross: 50_000n, costs: 0n, creatorAddress: CREATOR.address, bps: BPS });
+    await s.flush();
+    expect(transfers.statusAsked).toHaveLength(21);
+    expect(transfers.prepared).toBe(1);
+    expect(lines).toHaveLength(1);
+    expect(s.failed).toEqual([]);
+  });
+
+  it("stops after a few refusals (each pays a fee), keeps the split in failed, and can queue it again", async () => {
+    const transfers = fakeTransfers({ outcome: ["refused", "refused", "refused", "ok"] });
+    const { s, lines } = splitter({ transfers });
+    const job = { paymentTx: "0.0.7000-1796900001-000000050", gross: 50_000n, costs: 0n, creatorAddress: CREATOR.address, bps: BPS };
+    s.enqueue(job);
+    await s.flush();
+    expect(transfers.prepared).toBe(3);
+    expect(lines).toEqual([]);
+    expect(s.failed).toMatchObject([{ reason: "refused", job: { paymentTx: job.paymentTx } }]);
+    // queued again by the payment hook: still one split only
+    s.enqueue(job);
+    await s.flush();
+    expect(transfers.prepared).toBe(3);
+    // the operator fixed the cause (association): retried, done once
+    s.retryFailed();
+    await s.flush();
+    expect(transfers.prepared).toBe(4);
+    expect(lines).toHaveLength(1);
+    expect(s.failed).toEqual([]);
   });
 
   it("records a transfer found successful after an unknown outcome, without sending it again", async () => {
@@ -130,6 +170,7 @@ describe("the splitter", () => {
     await s.flush();
     expect(transfers.prepared).toBe(0);
     expect(lines).toEqual([]);
+    expect(s.failed).toMatchObject([{ reason: "error" }]);
   });
 
   it("shares nothing when the plan cost the whole price", async () => {

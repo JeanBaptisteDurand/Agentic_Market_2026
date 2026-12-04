@@ -178,8 +178,11 @@ export function fakeReads(options: {
 }
 
 /** USDC transfers in memory: each prepared transfer gets an id, `submit` succeeds unless told otherwise. */
-export function fakeTransfers(options: { outcome?: Array<"ok" | "refused" | "throw">; status?: "success" | "failed" | "unknown" } = {}) {
+type Outcome = "success" | "failed" | "unknown";
+/** `status`: one answer for every lookup, or a list of answers (the last one repeats). */
+export function fakeTransfers(options: { outcome?: Array<"ok" | "refused" | "throw">; status?: Outcome | Outcome[] } = {}) {
   let n = 0;
+  const statuses: Outcome[] = Array.isArray(options.status) ? [...options.status] : [options.status ?? "unknown"];
   const sent: Array<{ txId: string; from: string; legs: SplitLeg[] }> = [];
   const outcomes = [...(options.outcome ?? [])];
   const self: UsdcTransfers & { sent: typeof sent; prepared: number; statusAsked: string[] } = {
@@ -202,7 +205,7 @@ export function fakeTransfers(options: { outcome?: Array<"ok" | "refused" | "thr
     },
     async status(txId) {
       self.statusAsked.push(txId);
-      return options.status ?? "unknown";
+      return statuses.length > 1 ? statuses.shift()! : statuses[0]!;
     },
   };
   return self;

@@ -290,6 +290,8 @@ export class SkillGate {
       ledgerTopic: machine.state.ledgerTopic,
       ledgerLink: machine.state.ledgerTopic ? hashscanTopicUrl(machine.state.ledgerTopic) : null,
       splits: splitter.history.slice(-10).map((s) => ({ paymentTx: s.paymentTx, tx: s.txId, link: s.link, total: formatUsdc(s.total), legs: s.legs.map((l) => ({ role: l.role, account: l.account, amount: formatUsdc(l.amount) })) })),
+      // splits given up for now (Hedera refused them, or their outcome stayed unknown): never dropped silently
+      failedSplits: splitter.failed.slice(-20).map((f) => ({ paymentTx: f.job.paymentTx, reason: f.reason, tx: f.txId, at: f.at })),
     };
   }
 }
