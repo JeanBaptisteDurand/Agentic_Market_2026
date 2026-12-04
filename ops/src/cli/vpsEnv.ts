@@ -7,10 +7,15 @@
  */
 import { parseArgs } from "node:util";
 import { Redactor, loadEnv, redactingPrinter } from "../env.ts";
-import { splitEnv, writeSplit } from "../vpsEnv.ts";
+import { dockerBridgeGateways, splitEnv, writeSplit } from "../vpsEnv.ts";
 import type { CliIo } from "./createTopics.ts";
 
-export async function vpsEnvCli(argv: string[], io: CliIo = {}): Promise<number> {
+export type VpsEnvDeps = {
+  /** The gateways of this host's docker bridge networks (default: asks docker). */
+  dockerGateways?: () => readonly string[];
+};
+
+export async function vpsEnvCli(argv: string[], io: CliIo = {}, deps: VpsEnvDeps = {}): Promise<number> {
   let values;
   try {
     ({ values } = parseArgs({ args: argv, strict: true, options: { dotenv: { type: "string" }, out: { type: "string", default: "ops/vps" }, "dry-run": { type: "boolean", default: false } } }));
@@ -31,7 +36,10 @@ export async function vpsEnvCli(argv: string[], io: CliIo = {}): Promise<number>
   }
   const print = redactingPrinter(new Redactor(loaded.env), io.out, io.err);
   const map = new Map(Object.entries(loaded.env).filter((e): e is [string, string] => typeof e[1] === "string"));
-  const split = splitEnv(map);
+  // docker is asked only when the edge is not on loopback
+  const bind = map.get("SEALCELL_EDGE_BIND")?.trim();
+  const gateways = bind && bind !== "127.0.0.1" ? (deps.dockerGateways ?? dockerBridgeGateways)() : [];
+  const split = splitEnv(map, gateways);
   if (split.problems.length) {
     for (const p of split.problems) print.error(`refused: ${p}`);
     print.error("nothing written");

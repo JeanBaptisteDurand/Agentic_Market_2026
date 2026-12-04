@@ -5,7 +5,8 @@
 #
 # Client addresses: the front Caddy replaces any X-Forwarded-For a visitor sends with the visitor's
 # address. This edge trusts only private addresses as proxies (the front Caddy reaches it through
-# the docker bridge), reads the client from that header, and sends each service exactly one
+# the docker bridge; the edge listens only on 127.0.0.1 or a docker bridge gateway, which
+# ops/scripts/vps-env.ts enforces, so no other host on a private network reaches it), reads the client from that header, and sends each service exactly one
 # X-Forwarded-For entry: that client. The services run with *_TRUST_PROXY=1 and take the last
 # entry. No other request header is added that a service would trust.
 {

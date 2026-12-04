@@ -5,6 +5,7 @@
  * address, ports, `*_TRUST_PROXY=1`, state folders, the deployments file) are in compose.yaml and
  * are never copied from the server's `.env`.
  */
+import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { OpsError } from "./env.ts";
@@ -41,14 +42,23 @@ export const COMPOSE_ENV_NAMES = [
   "SEALCELL_VERIFY_REPORTS_DIR",
 ] as const;
 
-/** An address the edge may listen on: loopback or a private address (the docker bridge), never all interfaces. */
-export function isLocalBind(address: string): boolean {
-  if (address === "127.0.0.1" || address === "localhost") return true;
-  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(address);
-  if (!m) return false;
-  const [a, b] = [Number(m[1]), Number(m[2])];
-  if ([m[1], m[2], m[3], m[4]].some((p) => Number(p) > 255)) return false;
-  return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+/**
+ * An address the edge may listen on: loopback, or the gateway of a docker bridge network on this
+ * host (where a front Caddy in a container reaches the host). Never all interfaces, a public
+ * address, or any other private address: on a VPS whose private network (VPC, LAN) is shared, a
+ * neighbour could reach the edge directly and choose its own X-Forwarded-For.
+ */
+export function isLocalBind(address: string, dockerGateways: readonly string[] = []): boolean {
+  return address === "127.0.0.1" || (/^\d{1,3}(\.\d{1,3}){3}$/.test(address) && dockerGateways.includes(address));
+}
+
+/** The gateways of this host's docker bridge networks (`docker network inspect`); empty when docker cannot be asked. */
+export function dockerBridgeGateways(): string[] {
+  const ids = spawnSync("docker", ["network", "ls", "-q", "--filter", "driver=bridge"], { encoding: "utf8" });
+  const list = ids.status === 0 ? ids.stdout.split(/\s+/).filter(Boolean) : [];
+  if (!list.length) return [];
+  const r = spawnSync("docker", ["network", "inspect", "-f", "{{range .IPAM.Config}}{{.Gateway}} {{end}}", ...list], { encoding: "utf8" });
+  return r.status === 0 ? r.stdout.split(/\s+/).filter((g) => /^\d{1,3}(\.\d{1,3}){3}$/.test(g)) : [];
 }
 
 export type SplitResult = {
@@ -58,7 +68,7 @@ export type SplitResult = {
 };
 
 /** Splits the settings; never puts a value in a problem (names only). */
-export function splitEnv(values: ReadonlyMap<string, string>): SplitResult {
+export function splitEnv(values: ReadonlyMap<string, string>, dockerGateways: readonly string[] = []): SplitResult {
   const files: SplitResult["files"] = {};
   const missing: SplitResult["missing"] = {};
   const problems: string[] = [];
@@ -86,7 +96,7 @@ export function splitEnv(values: ReadonlyMap<string, string>): SplitResult {
   const domain = values.get("SITE_DOMAIN")?.trim();
   if (domain && !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(domain)) problems.push("SITE_DOMAIN must be a host name only (no scheme, path or port)");
   const bind = values.get("SEALCELL_EDGE_BIND")?.trim();
-  if (bind && !isLocalBind(bind)) problems.push("SEALCELL_EDGE_BIND must be 127.0.0.1 or a private address (the docker bridge), never all interfaces or a public one");
+  if (bind && !isLocalBind(bind, dockerGateways)) problems.push("SEALCELL_EDGE_BIND must be 127.0.0.1 or the gateway of a docker bridge network on this host (docker network inspect bridge), never all interfaces, a public address or another private one");
   return { files, missing, problems };
 }
 

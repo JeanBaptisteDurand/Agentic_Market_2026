@@ -42,8 +42,11 @@ visitor ──https──> front Caddy (the other project's container, certifica
 - **Ports:** every service is published on `127.0.0.1` only (for checks from the VPS shell); the
   edge on `SEALCELL_EDGE_BIND`, `127.0.0.1` by default. When the front Caddy runs in a container,
   it cannot reach the host's `127.0.0.1`: set `SEALCELL_EDGE_BIND` to the docker bridge gateway
-  (a private address, not reachable from the internet; `vps-env.ts` refuses `0.0.0.0` and public
-  addresses).
+  (`docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}'`). `vps-env.ts` accepts
+  only `127.0.0.1` or the gateway of one of this host's docker bridge networks (it asks docker), and
+  refuses `0.0.0.0`, public addresses and any other private address: on a VPS whose private network
+  (VPC, LAN) is shared, a neighbour reaching the edge directly could choose its own
+  `X-Forwarded-For` (the edge trusts private addresses as proxies) and its own per-client limits.
 - **No Docker socket** in any service, no `privileged`, no host network, PID or IPC, `cap_drop:
   ALL`, `no-new-privileges`, read-only root filesystem, user 1000, memory, CPU and process limits,
   `restart: unless-stopped`, rotated logs.

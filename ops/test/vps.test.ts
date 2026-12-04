@@ -120,6 +120,8 @@ describe("vps-env", () => {
   const FAUCET_KEY = `0x${"1e".repeat(32)}`;
   const DEMO_KEY = `0x${"0f".repeat(32)}`;
   const BACKUP = "https://testnet.relay.example/v1/FAKEAPIKEYFAKEAPIKEY0123";
+  // this host's docker bridge gateways, faked: tests never ask docker
+  const DOCKER = { dockerGateways: () => ["172.17.0.1"] };
   const serverEnv = [
     "# the server's .env (fake values)",
     "SITE_DOMAIN=site.example",
@@ -145,7 +147,7 @@ describe("vps-env", () => {
   it("gives each service only its own settings, 0600, and prints names only", async () => {
     const dir = setup();
     const io = capture();
-    expect(await vpsEnvCli(["--dotenv", join(dir, "server.env"), "--out", dir], io)).toBe(0);
+    expect(await vpsEnvCli(["--dotenv", join(dir, "server.env"), "--out", dir], io, DOCKER)).toBe(0);
     const read = (f: string) => readFileSync(join(dir, f), "utf8");
     expect(read("env/faucet.env")).toContain(`FAUCET_PRIVATE_KEY=${FAUCET_KEY}`);
     expect(read("env/demo-runner.env")).toContain(`DEMO_RUNNER_PRIVATE_KEY=${DEMO_KEY}`);
@@ -168,23 +170,31 @@ describe("vps-env", () => {
     expect(text).not.toContain("0.0.700");
   });
 
-  it("refuses an edge bound to all interfaces or a public address, and writes nothing", async () => {
-    for (const bind of ["0.0.0.0", "203.0.113.9", "::"]) {
+  it("refuses an edge bound to all interfaces, a public address or a private address that is not a docker bridge gateway, and writes nothing", async () => {
+    // 10.0.0.5 and 192.168.1.20: a VPC or LAN address, which neighbours could reach directly
+    for (const bind of ["0.0.0.0", "203.0.113.9", "::", "10.0.0.5", "192.168.1.20", "172.18.0.1", "localhost"]) {
       const dir = setup(`${serverEnv}\nSEALCELL_EDGE_BIND=${bind}`);
       const io = capture();
-      expect(await vpsEnvCli(["--dotenv", join(dir, "server.env"), "--out", dir], io)).toBe(1);
+      expect(await vpsEnvCli(["--dotenv", join(dir, "server.env"), "--out", dir], io, DOCKER)).toBe(1);
+      expect(io.text()).toContain("SEALCELL_EDGE_BIND must be 127.0.0.1 or the gateway of a docker bridge network on this host");
       expect(io.text()).toContain("nothing written");
       expect(() => statSync(join(dir, "env"))).toThrow();
     }
+    // docker cannot be asked: only loopback
+    const dir = setup();
+    const io = capture();
+    expect(await vpsEnvCli(["--dotenv", join(dir, "server.env"), "--out", dir], io, { dockerGateways: () => [] })).toBe(1);
+    expect(io.text()).toContain("nothing written");
     expect(isLocalBind("127.0.0.1")).toBe(true);
-    expect(isLocalBind("172.17.0.1")).toBe(true);
-    expect(isLocalBind("172.32.0.1")).toBe(false);
+    expect(isLocalBind("172.17.0.1", ["172.17.0.1"])).toBe(true);
+    expect(isLocalBind("172.17.0.1")).toBe(false);
+    expect(isLocalBind("10.0.0.5", ["172.17.0.1"])).toBe(false);
   });
 
   it("names what a service still needs", async () => {
     const dir = setup("SITE_DOMAIN=site.example\n");
     const io = capture();
-    expect(await vpsEnvCli(["--dotenv", join(dir, "server.env"), "--out", dir], io)).toBe(1);
+    expect(await vpsEnvCli(["--dotenv", join(dir, "server.env"), "--out", dir], io, DOCKER)).toBe(1);
     expect(io.text()).toContain("MISSING for faucet: FAUCET_ACCOUNT_ID, FAUCET_PRIVATE_KEY");
     expect(io.text()).toContain(`MISSING for demo-runner: ${SERVICE_ENV["demo-runner"].required.join(", ")}`);
   });
