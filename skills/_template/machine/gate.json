@@ -1,0 +1,12 @@
+{
+  "skill": "template-word-count",
+  "version": "0.1.0",
+  "driver": "single",
+  "outputs": {
+    "report": { "file": "report.json", "maxBytes": 65536 }
+  },
+  "worker": { "timeoutMs": 30000, "mode": "run" },
+  "requestTimeoutMs": 60000,
+  "maxWaiting": 4,
+  "split": { "base": "net" }
+}

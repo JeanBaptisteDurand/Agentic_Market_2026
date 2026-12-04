@@ -1,0 +1,29 @@
+{
+  "name": "template-word-count",
+  "version": "0.1.0",
+  "summary": "Counts the words and lines of a text document.",
+  "tool": {
+    "name": "count_words",
+    "inputs": [
+      {
+        "name": "document",
+        "type": "files",
+        "mediaTypes": ["text/plain", "text/markdown"],
+        "maxCount": 1,
+        "maxTotalBytes": 1048576
+      },
+      {
+        "name": "lookup",
+        "type": "text",
+        "maxLength": 200
+      }
+    ],
+    "outputs": [{ "name": "report", "type": "file", "mediaType": "application/json" }]
+  },
+  "runtime": "sealed",
+  "image": "pending.invalid/template-word-count@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "permissions": { "network": "none", "files": "in/out", "maxInputBytes": 1048576 },
+  "price": "0.01",
+  "split": { "creator": 8500, "operator": 1000, "platform": 500 },
+  "creator": { "account": "0.0.0", "address": "0x0000000000000000000000000000000000000000" }
+}
