@@ -118,6 +118,10 @@ export const StoredDraftSchema = z.object({
   budget: z.object({ saucerUsdc: z.string(), circleUsdc: z.string(), hbar: z.string() }),
   /** The Sentinel's watched agents (their `agents.json` ids). */
   watch: z.array(z.string()).default([]),
+  /** The recipe's params sent to the fleet host at launch (the threshold order: `{ thresholdBps }`); `{}` = defaults. */
+  params: z.record(z.string(), z.number().int()).default({}),
+  /** A fixed end date (unix seconds, "until Sunday"); null: `days` counted from the launch. */
+  endsAt: z.number().int().nullable().default(null),
   createdAt: z.string(),
 });
 export type StoredDraft = z.infer<typeof StoredDraftSchema>;
