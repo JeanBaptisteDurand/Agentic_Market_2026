@@ -157,7 +157,7 @@ async function world() {
     return true;
   });
   const context: AiAgentContext = { key: agent, account: AGENT_ACCOUNT, topUp };
-  return { agent, keys, gateway, facilitator, facilitatorPayer, signedBy, provider, guard, chainState, requests, hooks, balance, sign, decider, topUp, context, hedera };
+  return { agent, keys, gateway, facilitator, facilitatorPayer, signedBy, provider, guard, chainState, chain, fetchFn, requests, hooks, balance, sign, decider, topUp, context, hedera };
 }
 
 const sealedPosts = (w: World) => w.requests.filter((r) => r === "POST /sealed/v1").length;
@@ -258,6 +258,39 @@ describe("the AI decision bought from the gateway", () => {
     const result = await cheap.decide(REQUEST, w.context);
     expect(result).toMatchObject({ ok: false, reason: expect.stringMatching(/per-call cap/) });
     expect(w.sign).not.toHaveBeenCalled();
+  });
+
+  it("each agent's day cap is its own vault top-up cap: an agent every 10 minutes is not stopped at 0.40 USDC", async () => {
+    const w = await world();
+    w.balance.value = 10_000_000n;
+    // aiDailyCap(600 s) of the MCP's plan: 144 turns × 0.015 × 1.1.
+    const context = { ...w.context, dailyCap: 2_376_000n };
+    for (let i = 0; i < 30; i++) {
+      const result = await w.decider.decide(REQUEST, context);
+      expect(result, `decision ${i + 1}`).toMatchObject({ ok: true });
+    }
+    expect(w.sign).toHaveBeenCalledTimes(30);
+  }, 30_000);
+
+  it("a host ceiling, when set, still bounds an agent's own cap, before signing", async () => {
+    const w = await world();
+    w.balance.value = 1_000_000n;
+    const capped = createGatewayAiDecider({
+      gatewayUrl: GATEWAY_URL,
+      chain: w.chain,
+      fetch: w.fetchFn,
+      usdcBalanceOf: async () => w.balance.value,
+      dailyCap: 30_000n,
+      signerFor: (a) => {
+        const real = createAgentX402Signer(a.key, a.account, { nodeAccountIds: ["0.0.3"] });
+        return { accountId: real.accountId, createPartiallySignedTransferTransaction: async (r) => (w.sign(r), real.createPartiallySignedTransferTransaction(r)) };
+      },
+    });
+    const context = { ...w.context, dailyCap: 2_376_000n };
+    expect((await capped.decide(REQUEST, context)).ok).toBe(true);
+    expect((await capped.decide(REQUEST, context)).ok).toBe(true);
+    expect(await capped.decide(REQUEST, context)).toMatchObject({ ok: false, reason: expect.stringMatching(/daily cap/) });
+    expect(w.sign).toHaveBeenCalledTimes(2);
   });
 
   it("gives up when the vault cannot top the agent up", async () => {

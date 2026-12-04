@@ -128,7 +128,8 @@ describe("the deployments file", () => {
 
   it("reads the host's environment with its defaults, and names a bad variable without its value", () => {
     const env = readFleetHostEnv({});
-    expect(env).toMatchObject({ MAX_AGENTS: 5, POLL_MS: 5000, AI_MAX_PRICE: 15_000n, AI_DAILY_CAP: 400_000n });
+    expect(env).toMatchObject({ MAX_AGENTS: 5, POLL_MS: 5000, AI_MAX_PRICE: 15_000n });
+    expect(env.AI_DAILY_CAP).toBeUndefined();
     expect(env.DEPLOYMENTS_FILE).toMatch(/deployments\/hedera-testnet\.json$/);
     expect(() => readFleetHostEnv({ GATEWAY_URL: "http://secret-host.example" })).toThrow(/^bad environment: GATEWAY_URL$/);
   });

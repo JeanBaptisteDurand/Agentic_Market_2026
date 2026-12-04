@@ -810,7 +810,7 @@ export function createFleetHost(options: FleetHostOptions) {
         const result = await ai
           .decide(
             { templateId: record.templateId, proposal: decision.reason, facts: decision.data, bounds: { maxAmount: plan.amount, minAmount: BigInt(params.minAmount) } },
-            { key: record.key, account: record.account!, topUp: (amount, minimum) => topUpForAi(record, amount, minimum ?? 1n) },
+            { key: record.key, account: record.account!, topUp: (amount, minimum) => topUpForAi(record, amount, minimum ?? 1n), dailyCap: BigInt(rules.topUpDailyCap) },
           )
           .catch((e: unknown): AiDecisionResult => ({ ok: false, reason: ERROR_TEXT(e) }));
         // What was paid is written to the ledger even when the decision is refused afterwards.

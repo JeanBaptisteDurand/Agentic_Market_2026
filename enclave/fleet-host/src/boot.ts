@@ -84,7 +84,7 @@ export async function bootFleetHost(options: BootFleetHostOptions): Promise<Boot
       chain,
       usdcBalanceOf: tokenBalanceReader(ethCall, lower(deployments.external.usdc.address)),
       maxPricePerDecision: env.AI_MAX_PRICE,
-      dailyCap: env.AI_DAILY_CAP,
+      dailyCap: env.AI_DAILY_CAP ?? null,
       ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
       log: (event, fields) => log.info(`fleet.${event}`, fields),
     });

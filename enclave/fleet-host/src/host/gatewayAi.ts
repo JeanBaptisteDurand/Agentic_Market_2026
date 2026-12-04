@@ -14,7 +14,7 @@
  *    the agent key signs anything, the payer's hook checks **I16** (the `payTo` is a key admitted
  *    now for `inference` and the `agentWallet` of the gateway's ERC-8004 identity, sdk
  *    `checkPayTo`) and the per-agent caps (one call at most `maxPricePerDecision`, a day at most
- *    `dailyCap`). A 503 (the gateway's provider is not verified, I2) is answered before any payment.
+ *    the agent's own vault top-up cap, under the host's optional `dailyCap` ceiling). A 503 (the gateway's provider is not verified, I2) is answered before any payment.
  * 4. **The answer:** opened with this request's key; its receipt must be signed by the admitted key,
  *    for `inference`, name the agent as payer, cover what was sent, and the amount paid; then
  *    `parseAiAnswer` (strict, clamped to the recipe's bounds).
@@ -46,7 +46,10 @@ import { createAgentX402Signer } from "./agentX402.ts";
 export const DEFAULT_DECISION_MODEL = "deepseek/deepseek-v4.1-flash-1017";
 /** One decision's price with the default model (base units of Circle USDC). */
 export const DEFAULT_DECISION_PRICE = 15_000n;
-/** The agent's AI spending per UTC day at most: the vault's top-up cap of the demo rules (spec S6 § 2). */
+/**
+ * The agent's AI spending per UTC day at most when its context gives no cap of its own: the vault's
+ * top-up cap of the demo rules (spec S6 § 2). Each agent's own cap is its vault's `topUpDailyCap`.
+ */
 export const DEFAULT_AI_DAILY_CAP = 400_000n;
 /** What a top-up asks for when the agent runs short: 24 decisions (one a day's worth at one an hour). */
 export const DEFAULT_TOP_UP = 360_000n;
@@ -66,8 +69,11 @@ export type GatewayAiOptions = {
   signerFor?: (agent: AiAgentContext) => X402Signer;
   /** One decision at most (the 402's amount above it is refused before signing). Default 0.015 USDC. */
   maxPricePerDecision?: bigint;
-  /** The agent's AI spending per UTC day at most. Default 0.40 USDC. */
-  dailyCap?: bigint;
+  /**
+   * A host-wide ceiling on one agent's AI spending per UTC day, on top of the agent's own cap (its
+   * vault's top-up cap, `AiAgentContext.dailyCap`). Absent or null: the agent's own cap alone.
+   */
+  dailyCap?: bigint | null;
   /** What a top-up asks for when the agent has less than one decision. Default 0.36 USDC. */
   topUpAmount?: bigint;
   /** The model's answer length bound. Default 200 tokens. */
@@ -111,18 +117,25 @@ export function createGatewayAiDecider(options: GatewayAiOptions): AiDecider {
   const fetchFn = options.fetch ?? globalThis.fetch;
   const now = options.now ?? (() => Date.now());
   const price = options.maxPricePerDecision ?? DEFAULT_DECISION_PRICE;
-  const dailyCap = options.dailyCap ?? DEFAULT_AI_DAILY_CAP;
+  const ceiling = options.dailyCap ?? null;
   const topUpAmount = options.topUpAmount ?? DEFAULT_TOP_UP;
   const log = options.log ?? (() => undefined);
   const signerFor = options.signerFor ?? ((agent: AiAgentContext) => createAgentX402Signer(agent.key, agent.account));
-  // One day counter per agent, in memory (a restarted host has new agents anyway).
-  const guards = new Map<string, SpendGuard>();
-  const guardOf = (address: string): SpendGuard => {
-    let guard = guards.get(address);
-    if (!guard) {
-      guard = createSpendGuard({ counter: createMemoryDayCounter(), caps: { perCall: price, daily: dailyCap }, now });
-      guards.set(address, guard);
-    }
+  // One day counter per agent, in memory (a restarted host has new agents anyway). The agent's
+  // cap is its own (its vault's top-up cap, which the owner confirmed), under the host's ceiling.
+  const guards = new Map<string, { daily: bigint; guard: SpendGuard; counter: ReturnType<typeof createMemoryDayCounter> }>();
+  const dailyCapOf = (agent: AiAgentContext): bigint => {
+    const own = agent.dailyCap ?? DEFAULT_AI_DAILY_CAP;
+    return ceiling !== null && ceiling < own ? ceiling : own;
+  };
+  const guardOf = (agent: AiAgentContext): SpendGuard => {
+    const daily = dailyCapOf(agent);
+    const known = guards.get(agent.key.address);
+    if (known && known.daily === daily) return known.guard;
+    // A new cap (new rules) keeps the day's count.
+    const counter = known?.counter ?? createMemoryDayCounter();
+    const guard = createSpendGuard({ counter, caps: { perCall: price, daily }, now });
+    guards.set(agent.key.address, { daily, guard, counter });
     return guard;
   };
 
@@ -157,7 +170,7 @@ export function createGatewayAiDecider(options: GatewayAiOptions): AiDecider {
       // 3. The sealed call, paid in x402 by the agent after the I16 check.
       const body = { model, messages: buildAiMessages(request), max_tokens: options.maxTokens ?? 200, temperature: 0 };
       const message = await sealInner(machine.hpkePublicKey, { v: 1, method: "POST", path: "/v1/chat/completions", headers: {}, body });
-      const payer = createX402Payer({ signer: signerFor(agent), guard: guardOf(agent.key.address), payToReads: options.chain, fetch: fetchFn });
+      const payer = createX402Payer({ signer: signerFor(agent), guard: guardOf(agent), payToReads: options.chain, fetch: fetchFn });
       let paid: Awaited<ReturnType<typeof payer.fetchPaying>>;
       try {
         paid = await payer.fetchPaying(

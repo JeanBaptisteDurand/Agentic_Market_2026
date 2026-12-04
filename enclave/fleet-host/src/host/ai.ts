@@ -55,6 +55,11 @@ export type AiAgentContext = {
    * True when a top-up of at least `minimum` arrived.
    */
   topUp(amount: bigint, minimum?: bigint): Promise<boolean>;
+  /**
+   * The agent's AI spending per UTC day at most: the vault's top-up cap of the owner's rules
+   * (`topUpDailyCap`, what the owner confirmed at launch). Absent: the decider's default.
+   */
+  dailyCap?: bigint;
 };
 
 export type AiDecider = {
