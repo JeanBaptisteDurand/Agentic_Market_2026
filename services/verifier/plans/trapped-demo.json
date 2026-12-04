@@ -1,0 +1,7 @@
+{
+  "$comment": "The verifier's own test run for trapped-demo (spec S5 § 8.3): the sealed worker on one generated README, with no network.",
+  "args": ["--in", "/in", "--out", "/out"],
+  "files": [{ "name": "README.md", "kind": "text" }],
+  "job": { "readme": ["README.md"] },
+  "expectOutputs": ["result.json"]
+}
