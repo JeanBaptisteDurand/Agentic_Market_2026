@@ -16,7 +16,9 @@ docker buildx build -f enclave/deploy/docker/machine.Dockerfile \
 # note the digest buildx prints: the compose pins the image by digest (I14)
 ```
 
-Node 24 slim, non-root user `node`, production dependencies of the role's package only. The fleet
+Node 24 slim, non-root user `node`, production dependencies of the role's package only, and only
+the workspace packages it needs at run time (`src/cli/prune-workspace.ts`: the closure of its
+`dependencies`; video-cut's gate keeps `skills/video-cut`, the gateway keeps no skill). The fleet
 host (lane C) and a skill's gate (lane E) use the same Dockerfile with their `PACKAGE` and `ENTRY`.
 
 ## 2. The compose (I14)
