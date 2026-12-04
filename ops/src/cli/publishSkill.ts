@@ -41,6 +41,8 @@ export interface SkillReads {
   get(id: string, version: string): Promise<OnChainSkill>;
   creatorOf(id: string): Promise<string>;
   verifier(): Promise<string>;
+  /** The account's `evm_address` on the mirror node (its EVM alias, else its long-zero address), lowercase; null when not found. */
+  accountEvmAddress(accountId: string): Promise<string | null>;
 }
 
 export interface SkillWriter {
@@ -75,8 +77,13 @@ export function jsonRpcSkillReads(env: Env, skillRegistry: string): SkillReads {
     const result = await rpc.ethCall({ to: skillRegistry, data });
     return decodeFunctionResult({ abi: SKILL_REGISTRY_ABI, functionName, data: result } as Parameters<typeof decodeFunctionResult>[0]);
   };
+  const mirror = createMirrorNodeClient({ baseUrl: mirrorNodeUrl(env) });
   return {
     chainId: () => rpc.chainId(),
+    accountEvmAddress: async (accountId) => {
+      const json = (await mirror.getJson(`/api/v1/accounts/${accountId}?transactions=false`)) as { evm_address?: unknown } | null;
+      return json && typeof json.evm_address === "string" ? json.evm_address.toLowerCase() : null;
+    },
     get: async (id, version) => decodeGet(await rpc.ethCall({ to: skillRegistry, data: getCallData(id, version) })),
     creatorOf: async (id) => String(await call("creatorOf", [await call("keyOf", [id])])).toLowerCase(),
     verifier: async () => String(await call("verifier", [])).toLowerCase(),
@@ -221,6 +228,12 @@ async function runPublish(ctx: RunContext): Promise<number> {
     const expectedCreator = signer?.evmAddress ?? plan.manifest?.creator.address.toLowerCase() ?? null;
     const ownerOk = owner === `0x${"0".repeat(40)}` || owner === expectedCreator;
     checks.push({ name: "skill id", ok: ownerOk, detail: ownerOk ? "free, or already this creator's" : "the id belongs to another creator on SkillRegistry (the platform can give it back: setCreator)" });
+    if (signer?.accountId) {
+      // SkillRegistry stores msg.sender: the account's EVM alias, or its long-zero address when it has none
+      const evm = await ctx.reads.accountEvmAddress(signer.accountId);
+      const evmOk = evm === signer.evmAddress;
+      checks.push({ name: "creator account", ok: evmOk, detail: evmOk ? "SKILL_CREATOR_ACCOUNT_ID's EVM address is SKILL_CREATOR_PRIVATE_KEY's" : evm === null ? "SKILL_CREATOR_ACCOUNT_ID was not found on the mirror node" : "SKILL_CREATOR_ACCOUNT_ID's EVM address is not SKILL_CREATOR_PRIVATE_KEY's (no EVM alias: SkillRegistry would record its long-zero address; create the account with an EVM alias)" });
+    }
     const verifier = await ctx.reads.verifier();
     print.line(`  info SkillRegistry.verifier: ${verifier === `0x${"0".repeat(40)}` ? "not set yet (setVerifier, platform): the status cannot be set" : "set"}`);
   } else if (values.offline) print.line("  info offline: the chain was not read");

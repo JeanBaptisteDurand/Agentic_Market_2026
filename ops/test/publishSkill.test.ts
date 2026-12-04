@@ -40,7 +40,7 @@ function preparedSkill(edit?: (m: Record<string, any>) => void): { dir: string; 
 const NONE: OnChainSkill = { status: "none", creator: `0x${"0".repeat(40)}`, price: 0n, creatorBps: 0, operatorBps: 0, platformBps: 0, manifestHash: `0x${"0".repeat(64)}`, packageHash: `0x${"0".repeat(64)}`, imageId: `0x${"0".repeat(64)}`, measuredImageId: `0x${"0".repeat(64)}`, reportHash: `0x${"0".repeat(64)}` };
 
 /** A fake SkillRegistry and HCS: `publish` stores what the call says, `submit` keeps the messages. */
-function fakeChain(options: { chainId?: number; initial?: OnChainSkill; owner?: string } = {}) {
+function fakeChain(options: { chainId?: number; initial?: OnChainSkill; owner?: string; creatorEvm?: string | null } = {}) {
   let skill: OnChainSkill = options.initial ?? NONE;
   const submitted: Array<{ topicId: string; bytes: Uint8Array }> = [];
   const published: Hex[] = [];
@@ -49,6 +49,7 @@ function fakeChain(options: { chainId?: number; initial?: OnChainSkill; owner?: 
     get: async () => skill,
     creatorOf: async () => options.owner ?? (skill.status === "none" ? `0x${"0".repeat(40)}` : skill.creator),
     verifier: async () => `0x${"11".repeat(20)}`,
+    accountEvmAddress: async () => (options.creatorEvm === undefined ? CREATOR : options.creatorEvm),
   };
   const writer: SkillWriter = {
     async publish(data) {
@@ -138,6 +139,22 @@ describe("publish-skill", () => {
     expect(await publishSkillCli([skill.dir, "--image-id", IMAGE_ID, "--deployments", d.path], { env: ENV, ...io }, { reads: () => chain.reads, writer: () => chain.writer })).toBe(1);
     expect(io.text()).toContain("FAIL creator");
     expect(chain.published).toHaveLength(0);
+  });
+
+  it("refuses before any fee when the creator account has no EVM alias (SkillRegistry would record its long-zero address)", async () => {
+    const d = withTopics();
+    const skill = preparedSkill();
+    const chain = fakeChain({ creatorEvm: `0x${(7002).toString(16).padStart(40, "0")}` });
+    const io = capture();
+    expect(await publishSkillCli([skill.dir, "--report", skill.reportPath, "--deployments", d.path], { env: ENV, ...io }, { reads: () => chain.reads, writer: () => chain.writer })).toBe(1);
+    expect(io.text()).toContain("FAIL creator account: SKILL_CREATOR_ACCOUNT_ID's EVM address is not SKILL_CREATOR_PRIVATE_KEY's");
+    expect(io.text()).toContain("refused: see FAIL above (nothing was sent)");
+    expect(chain.published).toHaveLength(0);
+    expect(chain.submitted).toHaveLength(0);
+    const missing = fakeChain({ creatorEvm: null });
+    const io2 = capture();
+    expect(await publishSkillCli([skill.dir, "--report", skill.reportPath, "--dry-run", "--deployments", d.path], { env: ENV, ...io2 }, { reads: () => missing.reads, writer: () => missing.writer })).toBe(1);
+    expect(io2.text()).toContain("FAIL creator account: SKILL_CREATOR_ACCOUNT_ID was not found on the mirror node");
   });
 
   it("refuses a report made for another manifest, and a rejected package", async () => {

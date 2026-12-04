@@ -43,8 +43,10 @@ needs them (`--only <group>`); all at once: `node ops/scripts/preflight.ts --dot
 
 ## 1. Accounts
 
-Create each account at the Hedera portal (ECDSA, testnet), put its id and key in `.env`, fund it
-from the portal faucet (HBAR) and the Circle faucet (testnet USDC, Hedera). Two or three portal
+Create each account at the Hedera portal (ECDSA, testnet, **with an EVM alias**, i.e. the
+account's EVM address is its key's: contracts record `msg.sender`, which is the long-zero address
+for an account without an alias), put its id and key in `.env`, fund it from the portal faucet
+(HBAR) and the Circle faucet (testnet USDC, Hedera). Two or three portal
 accounts the day before: the platform's ≈ 300 HBAR come from one of them.
 
 | Role | Settings in `.env` | HBAR (ESTIMATED) | Circle USDC associated | Used at step |
@@ -66,7 +68,7 @@ node ops/scripts/associate-usdc.ts --dotenv .env      # each account signs its o
 node ops/scripts/preflight.ts --dotenv .env --only network,platform,vault-deployer,operator,machine-verifier,skill-verifier,creator
 ```
 
-Checks: every account `exists`, `<KEY> matches its key`, HBAR above the line, `USDC (associated)`
+Checks: every account `exists`, `<KEY> matches its key`, `EVM address is its key's`, HBAR above the line, `USDC (associated)`
 where the table says yes; `preflight: 0 blocker(s)`. HashScan:
 `https://hashscan.io/testnet/account/<0.0.x>` for each.
 
