@@ -139,7 +139,9 @@ manifest (`sealedBodyLimit`, `@am/skill-base`): `permissions.maxInputBytes` in b
 padded to 4 characters), 4 KB per file entry, 12 bytes per character of each text input, 16 KB for
 the inner request's fields and 16 KB for the HPKE envelope; never under the kit's default 1 MB, never
 over its 64 MiB ceiling (`MachineConfig.maxSealedBytes`, read as a stream; outer `413` above it).
-video-cut: ≈ 42 MB (its 30 MB of clips); trapped-demo: 1 MB. A client sends the same body twice
+video-cut: ≈ 42 MB (its 30 MB of clips); trapped-demo: 1 MB. The machine holds at most
+`maxWaiting + 3` sealed requests at once (outer `503` with `Retry-After: 5` beyond, before reading
+the body), so unpaid large bodies cannot fill its memory. A client sends the same body twice
 when it pays after a 402 (the x402 retry). The base64 of each file is checked in one linear pass.
 
 ## 4. Purchases for the worker: two-phase runs (video-cut)

@@ -114,6 +114,12 @@ export type MachineConfig = {
    * (`MAX_SEALED_BYTES_CEILING` at most).
    */
   maxSealedBytes?: number;
+  /**
+   * Sealed requests held at once (read, opened, served), beyond which the next gets an outer 503
+   * before its body is read: bounds the memory a machine with a large `maxSealedBytes` spends on
+   * calls nobody paid yet. Default: no bound (1 MB bodies).
+   */
+  maxConcurrentSealed?: number;
   /** Poll periods (ms). */
   pollMs?: { funding?: number; admission?: number; retry?: number };
   /** Run the ERC-8004 steps (P0 identity, P1 verdict); default true when `publicUrl` is set. */
@@ -168,6 +174,7 @@ export class Machine {
   readonly #replays: ReplayGuard;
   readonly #now: () => number;
   readonly #maxSealedBytes: number;
+  #sealedHeld = 0;
   #stopped = false;
 
   private constructor(config: MachineConfig, deps: MachineDeps, proof: MachineProof) {
@@ -438,6 +445,20 @@ export class Machine {
   }
 
   async #sealed(c: Context): Promise<Response> {
+    const limit = this.config.maxConcurrentSealed;
+    if (limit !== undefined && this.#sealedHeld >= limit) {
+      this.#deps.log.info("sealed.refused", { status: 503, reason: "busy" });
+      return json(503, { error: "this machine is busy: try again shortly" }, { "retry-after": "5" });
+    }
+    this.#sealedHeld++;
+    try {
+      return await this.#sealedHeldCall(c);
+    } finally {
+      this.#sealedHeld--;
+    }
+  }
+
+  async #sealedHeldCall(c: Context): Promise<Response> {
     const started = this.#now();
     const { log } = this.#deps;
     const body = await this.#readBody(c);

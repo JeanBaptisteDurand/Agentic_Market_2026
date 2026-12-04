@@ -102,6 +102,36 @@ describe("the sealed body limit, per machine", () => {
   });
 });
 
+describe("sealed requests held at once (a large limit's memory bound)", () => {
+  it("answers 503 before reading a body past maxConcurrentSealed, and serves again once one ends", async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const slow: SealedRoute = {
+      async handle() {
+        await gate;
+        return { status: 200, body: { ok: true } };
+      },
+    };
+    const t = await createTestMachine({ role: "skill:video-cut", config: { skillVersion: "1.0.0", maxSealedBytes: 8 * 1024 * 1024, maxConcurrentSealed: 2 } });
+    machines.push(t.machine);
+    t.machine.sealedRoute("/run", slow);
+    const calls = await Promise.all([1, 2, 3].map((n) => sealInnerRequest(t.machine.keys.hpke.publicKey, { path: "/run", body: { n } })));
+    const first = post(t.machine, calls[0]!.message);
+    const second = post(t.machine, calls[1]!.message);
+    await new Promise((r) => setTimeout(r, 20));
+    const third = await post(t.machine, calls[2]!.message);
+    expect(third.status).toBe(503);
+    expect(third.headers.get("retry-after")).toBe("5");
+    release();
+    expect((await first).status).toBe(200);
+    expect((await second).status).toBe(200);
+    // the refused message was never read nor served: it can be sent again
+    expect((await post(t.machine, calls[2]!.message)).status).toBe(200);
+  });
+});
+
 describe("the post-settlement hook", () => {
   function hookedRoute(options: { status?: number; throws?: boolean; rejects?: boolean } = {}) {
     const events: Array<{ path: string; body: unknown; event: SettledPayment }> = [];

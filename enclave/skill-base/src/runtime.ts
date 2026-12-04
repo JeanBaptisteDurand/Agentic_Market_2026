@@ -72,6 +72,8 @@ export async function createSkillMachineFromEnv(env: MachineEnv, skillEnv: Skill
       requestTimeoutMs: skill.config.requestTimeoutMs,
       // the manifest's inputs in one sealed call (video-cut: ≈ 42 MB); 1 MB for a small skill
       maxSealedBytes: skill.maxSealedBytes,
+      // the call on the worker, those waiting for it, and two being read or refused: the memory bound
+      maxConcurrentSealed: skill.config.maxWaiting + 3,
     },
     env,
     log,

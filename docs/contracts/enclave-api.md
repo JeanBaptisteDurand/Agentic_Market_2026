@@ -140,7 +140,9 @@ skill's split); the hook never changes the answer.
     `X-Credit-Refused` says why a credit token was not used;
   - `413`: over the machine's limit (`{ "error": "request too large (<n> bytes at most)" }`);
   - `503`: the machine refuses to serve: not admitted yet, the gateway's model provider not
-    verified now (I2), payments unavailable.
+    verified now (I2), payments unavailable, or busy (`MachineConfig.maxConcurrentSealed`: more
+    sealed requests held at once than it allows, refused before the body is read, `Retry-After: 5`;
+    a skill machine allows its worker's queue plus 3).
 - No streaming through the seal in v1: the bridge asks for a complete answer and re-emits SSE.
 
 ### Receipts (I9)
