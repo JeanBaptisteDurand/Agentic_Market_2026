@@ -15,3 +15,5 @@ export { preflightCli } from "./cli/preflight.ts";
 export { vpsEnvCli } from "./cli/vpsEnv.ts";
 export { associateUsdcCli } from "./cli/associateUsdc.ts";
 export { addressesCli } from "./cli/addresses.ts";
+export * from "./accounts.ts";
+export { createAccountsCli } from "./cli/createAccounts.ts";

@@ -14,7 +14,8 @@
     "vps-env": "node scripts/vps-env.ts",
     "register-hol": "node scripts/register-hol.ts",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run --testTimeout=30000"
+    "test": "vitest run --testTimeout=30000",
+    "create-accounts": "node scripts/create-accounts.ts"
   },
   "dependencies": {
     "@am/sdk": "workspace:*",
