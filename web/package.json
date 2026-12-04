@@ -3,7 +3,7 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "description": "The site: proofs, the store, the agents' books and the agent page for judges (spec S4 \u00a7 1).",
+  "description": "The site: proofs, the store, the agents' books and the agent page for judges (spec S4 § 1).",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
@@ -23,6 +23,8 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@am/attacker": "workspace:*",
+    "@am/demo-runner": "workspace:*",
     "@tailwindcss/vite": "4.3.5",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
