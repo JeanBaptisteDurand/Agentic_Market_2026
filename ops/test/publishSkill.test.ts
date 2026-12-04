@@ -215,6 +215,102 @@ describe("publish-skill", () => {
     } else throw new Error("not an update message");
   });
 
+  describe("two machines, two keys: --no-register (the creator) then --publish-tx (the team)", () => {
+    const CREATOR_ENV = { SKILL_CREATOR_ACCOUNT_ID: ENV.SKILL_CREATOR_ACCOUNT_ID, SKILL_CREATOR_PRIVATE_KEY: ENV.SKILL_CREATOR_PRIVATE_KEY };
+    const TEAM_ENV = { PLATFORM_ACCOUNT_ID: ENV.PLATFORM_ACCOUNT_ID, PLATFORM_PRIVATE_KEY: ENV.PLATFORM_PRIVATE_KEY };
+    const PLACEHOLDER = "'<path to the manifest.json of trapped-demo>'";
+    /** The printed command, its placeholder for the manifest replaced by the team's own path. */
+    const commandIn = (text: string, manifestPath: string): string[] => {
+      const line = text.split("\n").find((l) => l.trim().startsWith("node ops/scripts/publish-skill.ts"));
+      if (!line) throw new Error(`no command in:\n${text}`);
+      expect(line).toContain(` ${PLACEHOLDER} `);
+      return line.trim().replace(PLACEHOLDER, manifestPath).split(" ");
+    };
+
+    it("dry run: no platform setting, no topics in the deployments file, prints the team's command to come", async () => {
+      const skill = preparedSkill();
+      const chain = fakeChain();
+      const io = capture();
+      const code = await publishSkillCli([skill.dir, "--report", skill.reportPath, "--no-register", "--dry-run", "--deployments", tempDeployments().path], { env: CREATOR_ENV, ...io }, { reads: () => chain.reads, writer: () => chain.writer });
+      expect(code).toBe(0);
+      const text = io.text();
+      expect(text).toContain("creator-only run (--no-register)");
+      expect(text).toContain("dry run: nothing sent; ready to publish");
+      expect(text).not.toContain("missing topics");
+      expect(text).toContain(`node ops/scripts/publish-skill.ts ${PLACEHOLDER} --image-id ${IMAGE_ID} --publish-tx '<publish transaction id>'`);
+      // no path of the creator's machine in the team's command
+      expect(text.split("\n").find((l) => l.includes("the team will run"))).not.toMatch(/--deployments|\/tmp|\/var\//);
+      expect(chain.published).toHaveLength(0);
+      expect(chain.submitted).toHaveLength(0);
+      expect(text).not.toContain("PLATFORM_PRIVATE_KEY");
+    });
+
+    it("the creator's run publishes, posts nothing on HCS and prints the exact command; the team's run posts the register message", async () => {
+      const skill = preparedSkill();
+      const chain = fakeChain();
+      const io = capture();
+      const deployments = tempDeployments().path;
+      const code = await publishSkillCli([skill.dir, "--report", skill.reportPath, "--no-register", "--deployments", deployments], { env: CREATOR_ENV, ...io }, { reads: () => chain.reads, writer: () => chain.writer });
+      expect(code).toBe(0);
+      expect(chain.published).toHaveLength(1);
+      expect(chain.submitted).toHaveLength(0);
+      const text = io.text();
+      expect(text).toContain("published: https://hashscan.io/testnet/transaction/0.0.7002-1796380000-000000001");
+      expect(text).toContain("creator-only run: done");
+      expect(text).not.toContain("PLATFORM_PRIVATE_KEY");
+      for (const form of keyForms(FAKE_CREATOR_KEY)) expect(text).not.toContain(form);
+      const printed = text.split("\n").find((l) => l.trim().startsWith("node ops/scripts/publish-skill.ts")) ?? "";
+      expect(printed).not.toContain(skill.dir);
+      expect(printed).not.toContain(deployments);
+      expect(printed).not.toContain("--deployments");
+      expect(text).toMatch(/send the team your manifest\.json \(keccak256 0x[0-9a-f]{64}\)/);
+      // the team saved the creator's manifest somewhere of its own
+      const teamCopy = preparedSkill().dir;
+      const command = commandIn(text, teamCopy);
+      expect(command).toEqual(["node", "ops/scripts/publish-skill.ts", teamCopy, "--image-id", IMAGE_ID, "--publish-tx", "0.0.7002-1796380000-000000001"]);
+
+      // the team: the platform's settings only, no creator key, and a deployments file with the topics
+      const teamIo = capture();
+      const args = [...command.slice(2), "--deployments", withTopics().path];
+      expect(await publishSkillCli(args, { env: TEAM_ENV, ...teamIo }, { reads: () => chain.reads, writer: () => chain.writer })).toBe(0);
+      expect(chain.published).toHaveLength(1);
+      expect(chain.submitted).toHaveLength(1);
+      const message = decodeHcsMessage(SkillsTopicMessageSchema, chain.submitted[0]!.bytes);
+      if (message.ok && message.message.op === "register") expect(message.message.skill).toMatchObject({ id: "trapped-demo", creator: CREATOR, txId: "0.0.7002-1796380000-000000001", imageId: IMAGE_ID, status: "pending" });
+      else throw new Error("not a register message");
+      expect(teamIo.text()).toContain("already published with the same fields: only the register message is posted");
+    });
+
+    it("the team's --publish-tx run refuses a version that is not on SkillRegistry, and never publishes it", async () => {
+      const skill = preparedSkill();
+      const chain = fakeChain();
+      const io = capture();
+      expect(await publishSkillCli([skill.dir, "--image-id", IMAGE_ID, "--publish-tx", "0.0.7002-1796380000-000000001", "--deployments", withTopics().path], { env: TEAM_ENV, ...io }, { reads: () => chain.reads, writer: () => chain.writer })).toBe(1);
+      expect(io.text()).toContain("--publish-tx needs the creator's publish first");
+      expect(chain.published.length + chain.submitted.length).toBe(0);
+    });
+
+    it("--no-register with --update or --publish-tx is a usage error", async () => {
+      const skill = preparedSkill();
+      for (const extra of [["--update"], ["--publish-tx", "0.0.7002-1796380000-000000001"]]) {
+        const io = capture();
+        expect(await publishSkillCli([skill.dir, "--image-id", IMAGE_ID, "--no-register", ...extra], { env: CREATOR_ENV, ...io })).toBe(2);
+        expect(io.text()).toContain("usage:");
+      }
+    });
+
+    it("the script itself: an offline creator-only dry run without any platform setting", () => {
+      const skill = preparedSkill();
+      const out = execFileSync(process.execPath, [join(REPO_ROOT, "ops/scripts/publish-skill.ts"), skill.dir, "--report", skill.reportPath, "--no-register", "--dry-run", "--offline", "--deployments", tempDeployments().path], {
+        env: { PATH: process.env.PATH ?? "", ...CREATOR_ENV },
+        encoding: "utf8",
+      });
+      expect(out).toContain("ready to publish");
+      expect(out).toContain("--publish-tx '<publish transaction id>'");
+      for (const form of keyForms(FAKE_CREATOR_KEY)) expect(out).not.toContain(form);
+    });
+  });
+
   it("the script itself runs an offline dry run", () => {
     const d = withTopics();
     const skill = preparedSkill();

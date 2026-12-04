@@ -1,5 +1,6 @@
 /**
- * `node ops/scripts/publish-skill.ts <skill dir | manifest.json> (--report <verifier report> | --image-id 0x…) [--dry-run] [--offline]`
+ * `node ops/scripts/publish-skill.ts <skill dir | manifest.json> (--report <verifier report> | --image-id 0x…) [--dry-run] [--offline] [--no-register]`
+ * `node ops/scripts/publish-skill.ts <skill dir | manifest.json> --image-id 0x… --publish-tx <id>`
  * `node ops/scripts/publish-skill.ts <skill dir | manifest.json> --update [--uid <n>] [--status-tx <id>] [--t-id 0.0.x]`
  *
  * Publishes one sealed skill on `SkillRegistry` (the creator's key) from its manifest's exact bytes,
@@ -7,6 +8,15 @@
  * verifier set the status, `--update` posts the HCS-2 `update` with the status read on chain.
  * Every check runs before any fee; `--dry-run` sends nothing (and needs no key); `--offline` also
  * skips the chain reads.
+ *
+ * Two machines, two keys (an outside creator, `docs/creators.md`):
+ * - `--no-register` is the creator's run: it stops cleanly after `SkillRegistry.publish` and
+ *   prints the exact `--publish-tx` command for the team. It never posts on HCS, never asks for
+ *   the platform's settings and never reads `PLATFORM_PRIVATE_KEY`, and the `skills` and `verify`
+ *   topics need not be in the deployments file.
+ * - `--publish-tx <id>` is the team's run: the version is already on `SkillRegistry`; the script
+ *   checks it against the manifest (the creator is the manifest's) and posts only the `register`
+ *   message. It needs no creator key.
  *
  * Settings: `SKILL_CREATOR_ACCOUNT_ID`, `SKILL_CREATOR_PRIVATE_KEY` (publish), `PLATFORM_ACCOUNT_ID`,
  * `PLATFORM_PRIVATE_KEY` (the `skills` topic), `HEDERA_JSON_RPC_URL`, `HEDERA_JSON_RPC_BACKUP_URL`,
@@ -60,7 +70,7 @@ export type PublishSkillDeps = {
   topicMessages?: (env: Env) => TopicMessages;
 };
 
-const USAGE = "usage: publish-skill <skill dir | manifest.json> (--report <file> | --image-id 0x...) [--dry-run] [--offline] [--publish-tx <id>] [--deployments <file>] [--dotenv <file>]\n       publish-skill <skill dir | manifest.json> --update [--uid <n>] [--status-tx <id>] [--t-id 0.0.x]";
+const USAGE = "usage: publish-skill <skill dir | manifest.json> (--report <file> | --image-id 0x...) [--dry-run] [--offline] [--no-register | --publish-tx <id>] [--deployments <file>] [--dotenv <file>]\n       publish-skill <skill dir | manifest.json> --update [--uid <n>] [--status-tx <id>] [--t-id 0.0.x]";
 
 function relaysOf(env: Env): RelayEndpoint[] {
   const relays: RelayEndpoint[] = [{ url: setting(env, "HEDERA_JSON_RPC_URL") ?? HEDERA_TESTNET.hashioUrl, label: "primary relay" }];
@@ -87,6 +97,15 @@ export function jsonRpcSkillReads(env: Env, skillRegistry: string): SkillReads {
     get: async (id, version) => decodeGet(await rpc.ethCall({ to: skillRegistry, data: getCallData(id, version) })),
     creatorOf: async (id) => String(await call("creatorOf", [await call("keyOf", [id])])).toLowerCase(),
     verifier: async () => String(await call("verifier", [])).toLowerCase(),
+  };
+}
+
+/** The creator's writer (`--no-register`): it can only publish; any HCS post is refused before a platform key is read. */
+function creatorOnly(writer: SkillWriter): SkillWriter {
+  return {
+    publish: (data) => writer.publish(data),
+    submit: () => Promise.reject(new Error("creator-only run (--no-register): the register message is the team's step")),
+    close: () => writer.close(),
   };
 }
 
@@ -147,6 +166,7 @@ export async function publishSkillCli(argv: string[], io: CliIo = {}, deps: Publ
         uid: { type: "string" },
         "status-tx": { type: "string" },
         "publish-tx": { type: "string" },
+        "no-register": { type: "boolean", default: false },
         "t-id": { type: "string" },
         gas: { type: "string", default: "800000" },
         deployments: { type: "string", default: DEFAULT_DEPLOYMENTS_FILE },
@@ -158,7 +178,8 @@ export async function publishSkillCli(argv: string[], io: CliIo = {}, deps: Publ
     return 2;
   }
   const { values, positionals } = parsed;
-  if (positionals.length !== 1) {
+  const creatorOnlyConflict = values["no-register"] && (values.update || values["publish-tx"] !== undefined);
+  if (positionals.length !== 1 || creatorOnlyConflict) {
     (io.err ?? ((t) => process.stderr.write(t)))(`${USAGE}\n`);
     return 2;
   }
@@ -182,7 +203,7 @@ export async function publishSkillCli(argv: string[], io: CliIo = {}, deps: Publ
 }
 
 type RunContext = {
-  values: { report?: string | undefined; "image-id"?: string | undefined; "dry-run"?: boolean | undefined; offline?: boolean | undefined; uid?: string | undefined; "status-tx"?: string | undefined; "publish-tx"?: string | undefined; "t-id"?: string | undefined; gas?: string | undefined };
+  values: { report?: string | undefined; "image-id"?: string | undefined; "dry-run"?: boolean | undefined; offline?: boolean | undefined; uid?: string | undefined; "status-tx"?: string | undefined; "publish-tx"?: string | undefined; "no-register"?: boolean | undefined; "t-id"?: string | undefined; gas?: string | undefined };
   env: Env;
   print: Printer;
   deps: PublishSkillDeps;
@@ -191,12 +212,28 @@ type RunContext = {
   reads: SkillReads | null;
 };
 
+/** Quotes one shell argument when it needs it (paths with spaces). */
+const shellArg = (arg: string): string => (/^[A-Za-z0-9_./:@=+-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, "'\\''")}'`);
+
+/**
+ * The command the team runs, with the platform's settings, to post the register message of a
+ * published version. It holds no path of the creator's machine: the manifest is a placeholder the
+ * team fills with where they saved the manifest the creator sent (the run checks its keccak256
+ * against `SkillRegistry`, I5), and the team's own default deployments file is used.
+ */
+export function teamRegisterCommand(input: { skillId: string; imageId: string; publishTx: string }): string {
+  const manifest = `<path to the manifest.json of ${input.skillId}>`;
+  return ["node", "ops/scripts/publish-skill.ts", `'${manifest}'`, ...["--image-id", input.imageId, "--publish-tx", input.publishTx].map(shellArg)].join(" ");
+}
+
 function printChecks(print: Printer, checks: Array<{ name: string; ok: boolean; detail: string }>): void {
   for (const c of checks) print.line(`  ${c.ok ? "ok  " : "FAIL"} ${c.name}: ${c.detail}`);
 }
 
 async function runPublish(ctx: RunContext): Promise<number> {
   const { values, env, print, targets } = ctx;
+  const noRegister = values["no-register"] === true;
+  const resume = values["publish-tx"] !== undefined;
   let report: unknown;
   if (values.report) {
     try {
@@ -210,14 +247,17 @@ async function runPublish(ctx: RunContext): Promise<number> {
   const signer = key ? { evmAddress: key.evmAddress, accountId: readAccountId(env, "SKILL_CREATOR_ACCOUNT_ID") } : null;
   const plan = planPublication({ manifestBytes: ctx.manifestBytes, imageId: values["image-id"], report, signer });
   const checks = [...plan.checks];
-  for (const m of targets.missing) checks.push({ name: "deployments", ok: false, detail: `missing ${m}` });
-  if (!signer && !values["dry-run"]) checks.push({ name: "creator key", ok: false, detail: "SKILL_CREATOR_PRIVATE_KEY is not set" });
+  // the creator's run never posts on HCS: the topics are the team's business
+  for (const m of targets.missing) if (!(noRegister && m.startsWith("topics."))) checks.push({ name: "deployments", ok: false, detail: `missing ${m}` });
+  // the team's --publish-tx run only posts the register message: the creator's key is not needed
+  if (!signer && !values["dry-run"] && !resume) checks.push({ name: "creator key", ok: false, detail: "SKILL_CREATOR_PRIVATE_KEY is not set" });
+  if (noRegister) print.line("  info creator-only run (--no-register): publish only; the team posts the register message");
 
   let alreadyPublished = false;
   const p = plan.publication;
   if (ctx.reads && p) {
     const onChain = await ctx.reads.get(p.id, p.version);
-    if (onChain.status === "none") checks.push({ name: "not published yet", ok: true, detail: `${p.id} ${p.version} is not on SkillRegistry` });
+    if (onChain.status === "none") checks.push({ name: "not published yet", ok: !resume, detail: resume ? `${p.id} ${p.version} is not on SkillRegistry: --publish-tx needs the creator's publish first` : `${p.id} ${p.version} is not on SkillRegistry` });
     else {
       const same = checkPublished({ ...onChain, status: "pending" }, p, onChain.creator).ok;
       alreadyPublished = true;
@@ -249,9 +289,13 @@ async function runPublish(ctx: RunContext): Promise<number> {
   const ok = checks.every((c) => c.ok);
   if (values["dry-run"]) {
     print.line(ok ? "dry run: nothing sent; ready to publish" : "dry run: nothing sent; REFUSED (see FAIL)");
+    if (ok && noRegister && p) print.line(`after the publish, the team will run: ${teamRegisterCommand({ skillId: p.id, imageId: p.imageId, publishTx: "<publish transaction id>" })}`);
     return ok ? 0 : 1;
   }
-  if (!ok || !p || !plan.data || !signer || !targets.skillRegistry || !targets.skillsTopic || !targets.verifyTopic) {
+  // SkillRegistry records msg.sender: the creator's key when it publishes here, the manifest's creator when the team resumes
+  const creator = signer?.evmAddress ?? (resume ? (plan.manifest?.creator.address.toLowerCase() ?? null) : null);
+  const topicsReady = noRegister || (targets.skillsTopic !== null && targets.verifyTopic !== null);
+  if (!ok || !p || !plan.data || !creator || !targets.skillRegistry || !topicsReady) {
     print.error("refused: see FAIL above (nothing was sent)");
     return 1;
   }
@@ -259,7 +303,8 @@ async function runPublish(ctx: RunContext): Promise<number> {
     print.error("refused: the chain must be read before publishing (drop --offline)");
     return 1;
   }
-  const writer = (ctx.deps.writer ?? ((e: Env) => hieroSkillWriter(e, targets.skillRegistry!.contractId, Number(values.gas))))(env);
+  const anyWriter = (ctx.deps.writer ?? ((e: Env) => hieroSkillWriter(e, targets.skillRegistry!.contractId, Number(values.gas))))(env);
+  const writer = noRegister ? creatorOnly(anyWriter) : anyWriter;
   try {
     let txId: string;
     if (alreadyPublished) txId = toDashTransactionId(values["publish-tx"] as string);
@@ -267,11 +312,18 @@ async function runPublish(ctx: RunContext): Promise<number> {
       ({ txId } = await writer.publish(plan.data));
       print.line(`published: ${hashscanTransactionUrl(txId)}`);
     }
-    const after = checkPublished(await ctx.reads.get(p.id, p.version), p, signer.evmAddress);
+    const after = checkPublished(await ctx.reads.get(p.id, p.version), p, creator);
     printChecks(print, [after]);
     if (!after.ok) return 1;
+    if (noRegister) {
+      print.line("creator-only run: done. The register message is the team's step (it needs the platform's settings, never yours).");
+      print.line(`send the team your manifest.json (keccak256 ${p.manifestHash}) and this line; they run it from the repository root, with the path of that manifest in place of the first argument:`);
+      print.line(`  ${teamRegisterCommand({ skillId: p.id, imageId: p.imageId, publishTx: txId })}`);
+      return 0;
+    }
+    if (!targets.skillsTopic || !targets.verifyTopic) return 1;
     const tId = values["t-id"] ?? targets.verifyTopic;
-    const posted = await writer.submit(targets.skillsTopic, registerMessage(p, signer.evmAddress, txId, tId));
+    const posted = await writer.submit(targets.skillsTopic, registerMessage(p, creator, txId, tId));
     print.line(`register message: sequence ${posted.sequenceNumber} on ${hashscanTopicUrl(targets.skillsTopic)} (${hashscanTransactionUrl(posted.txId)})`);
     print.line(`next: the verifier sets the status (node services/verifier/src/cli.ts <skill dir> --machine-template <file> --out <dir>), then publish-skill ${"<skill dir>"} --update --uid ${posted.sequenceNumber}`);
     return 0;

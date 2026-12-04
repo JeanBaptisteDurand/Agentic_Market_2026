@@ -4,11 +4,16 @@
  * 10 000, a price above 1 USDC, an image not pinned by sha256, and any permission other
  * than `network: none` and `files: in/out` for a sealed skill.
  *
- * No other free text from the creator: the generated `SKILL.md` uses the summary only.
+ * No other free text from the creator: the generated `SKILL.md` uses the summary only. The names
+ * (the skill id, the tool, its inputs and outputs) are printed in `SKILL.md` too, so each one
+ * passes `checkSkillName` (I4): no instruction word, no secret or order word, even split at
+ * hyphens, underscores, capitals or digits; plain ASCII after NFKC; 5 words at most. The media
+ * types are printed there too: each one is from the fixed table `SKILL_FILE_MEDIA_TYPES` or a
+ * whole family (`video/*`), so no creator word reaches the agent through them either.
  */
 import { z } from "zod";
 import { USDC_DECIMALS, parseUsdc, tryParseUnits } from "../amounts.ts";
-import { checkSummary } from "../textFilter.ts";
+import { checkSkillName, checkSummary, type SkillNameKind } from "../textFilter.ts";
 import {
   AddressSchema,
   EntityIdSchema,
@@ -25,19 +30,81 @@ export const SkillSummarySchema = z.string().superRefine((summary, ctx) => {
 });
 
 const IdentifierSchema = z.string().regex(/^[a-z][a-zA-Z0-9_]{0,31}$/, "expected an identifier like clips or maxSeconds");
-const MediaTypeSchema = z.string().regex(/^[a-z]+\/[a-z0-9.+*-]+$/, "expected a media type like video/mp4 or video/*");
+
+/** Adds the I4 name check to a name's shape: every reader of a manifest refuses a name that talks to the agent. */
+function checkedName<T extends z.ZodString>(shape: T, kind: SkillNameKind): T {
+  return shape.superRefine((name, ctx) => {
+    for (const problem of checkSkillName(name, kind)) ctx.addIssue({ code: "custom", message: `this name ${problem}` });
+  }) as T;
+}
+
+/** The skill id of a manifest: `SkillIdSchema` plus the I4 name check. */
+export const SkillManifestIdSchema = checkedName(SkillIdSchema, "skill");
+const ToolNameSchema = checkedName(IdentifierSchema, "tool");
+const InputNameSchema = checkedName(IdentifierSchema, "input");
+const OutputNameSchema = checkedName(IdentifierSchema, "output");
+
+/**
+ * The media types a skill may name, by file extension (I4): a media type is printed in `SKILL.md`,
+ * so it comes from this fixed table, never from the creator's words. `skill_run` uploads a file
+ * only when its extension is here (the same table), so a media type outside it could never be sent.
+ */
+export const SKILL_FILE_MEDIA_TYPES: Readonly<Record<string, string>> = {
+  ".mp4": "video/mp4",
+  ".mov": "video/quicktime",
+  ".m4v": "video/x-m4v",
+  ".webm": "video/webm",
+  ".mkv": "video/x-matroska",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".srt": "application/x-subrip",
+  ".vtt": "text/vtt",
+  ".txt": "text/plain",
+  ".md": "text/markdown",
+  ".json": "application/json",
+  ".pdf": "application/pdf",
+};
+
+/** The families a manifest may accept whole (`video/*`). */
+export const SKILL_MEDIA_TYPE_FAMILIES = ["video", "audio", "image", "text", "application"] as const;
+
+const SKILL_MEDIA_TYPES: ReadonlySet<string> = new Set([...Object.values(SKILL_FILE_MEDIA_TYPES), ...SKILL_MEDIA_TYPE_FAMILIES.map((f) => `${f}/*`)]);
+
+/** The refusal of a media type outside the table (never quotes it). */
+export const SKILL_MEDIA_TYPE_PROBLEM = "this media type is not one of the accepted media types (SKILL_FILE_MEDIA_TYPES, or video/*, audio/*, image/*, text/*, application/*)";
+
+/** True when a manifest may name this media type: one of `SKILL_FILE_MEDIA_TYPES`, or `<family>/*`. */
+export const isSkillMediaType = (type: string): boolean => SKILL_MEDIA_TYPES.has(type);
+
+/** The problems of the media types of a manifest, as `<path>: ...` (empty: accepted; never quotes a media type). */
+export function checkSkillManifestMediaTypes(manifest: {
+  tool: { inputs: ReadonlyArray<{ type: string; mediaTypes?: readonly string[] }>; outputs: ReadonlyArray<{ type: string; mediaType?: string }> };
+}): string[] {
+  return [
+    ...manifest.tool.inputs.flatMap((input, i) => (input.mediaTypes ?? []).flatMap((t, j) => (isSkillMediaType(t) ? [] : [`tool.inputs.${i}.mediaTypes.${j}: ${SKILL_MEDIA_TYPE_PROBLEM}`]))),
+    ...manifest.tool.outputs.flatMap((output, i) => (output.mediaType === undefined || isSkillMediaType(output.mediaType) ? [] : [`tool.outputs.${i}.mediaType: ${SKILL_MEDIA_TYPE_PROBLEM}`])),
+  ];
+}
+
+const MediaTypeSchema = z
+  .string()
+  .refine(isSkillMediaType, SKILL_MEDIA_TYPE_PROBLEM);
 
 /** One input of the skill's tool: files or a short text, with their limits. */
 export const SkillToolInputSchema = z.discriminatedUnion("type", [
   z.strictObject({
-    name: IdentifierSchema,
+    name: InputNameSchema,
     type: z.literal("files"),
     mediaTypes: z.array(MediaTypeSchema).min(1).max(8),
     maxCount: z.number().int().min(1).max(20),
     maxTotalBytes: z.number().int().min(1).max(100 * 1024 * 1024),
   }),
   z.strictObject({
-    name: IdentifierSchema,
+    name: InputNameSchema,
     type: z.literal("text"),
     maxLength: z.number().int().min(1).max(2000),
   }),
@@ -46,15 +113,15 @@ export type SkillToolInput = z.infer<typeof SkillToolInputSchema>;
 
 /** One output of the skill's tool. */
 export const SkillToolOutputSchema = z.discriminatedUnion("type", [
-  z.strictObject({ name: IdentifierSchema, type: z.literal("file"), mediaType: MediaTypeSchema }),
-  z.strictObject({ name: IdentifierSchema, type: z.literal("text"), maxLength: z.number().int().min(1).max(20000) }),
+  z.strictObject({ name: OutputNameSchema, type: z.literal("file"), mediaType: MediaTypeSchema }),
+  z.strictObject({ name: OutputNameSchema, type: z.literal("text"), maxLength: z.number().int().min(1).max(20000) }),
 ]);
 export type SkillToolOutput = z.infer<typeof SkillToolOutputSchema>;
 
 /** The tool that `skill_run` exposes; the MCP tool and the generated `SKILL.md` come from it. */
 export const SkillToolSchema = z
   .strictObject({
-    name: IdentifierSchema,
+    name: ToolNameSchema,
     inputs: z.array(SkillToolInputSchema).min(1).max(8),
     outputs: z.array(SkillToolOutputSchema).min(1).max(4),
   })
@@ -98,7 +165,7 @@ export const SkillCreatorSchema = z.strictObject({
 });
 
 const ManifestBase = {
-  name: SkillIdSchema,
+  name: SkillManifestIdSchema,
   version: SemverSchema,
   summary: SkillSummarySchema,
   tool: SkillToolSchema,

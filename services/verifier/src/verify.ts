@@ -3,7 +3,7 @@
  * build from source, the rules, the network-less run, the fingerprints (I13), the status.
  *
  * Status (spec S5 § 8.5, spec S1 § 2):
- * - `rejected`: manifest refused (§ 1), Dockerfile outside our template, package refused
+ * - `rejected`: manifest refused (§ 1, including a name that talks to the agent, I4), Dockerfile outside our template, package refused
  *   (links, limits), build or run failed, a published fingerprint different from the measured
  *   one (I13), or a manifest `image` that is not the image built here;
  * - `flagged`: a risky behaviour found (network, reads outside `/in`, obfuscated code,
@@ -19,7 +19,7 @@ import { mkdir, mkdtemp, open, readdir, readFile, rm, writeFile } from "node:fs/
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BRAND, SkillManifestSchema, canonicalJson, type SkillManifest } from "@am/sdk";
+import { BRAND, SkillManifestSchema, canonicalJson, checkSkillManifestMediaTypes, checkSkillManifestNames, type SkillManifest } from "@am/sdk";
 import { ContextError, stageContext } from "./context.ts";
 import { DockerError, type ImageBuilder, type SandboxRunner } from "./docker.ts";
 import { isIgnored, parseDockerignore } from "./dockerignore.ts";
@@ -160,6 +160,9 @@ function checkManifest(bytes: Uint8Array): { manifest: SkillManifest | null; che
   const parsed = SkillManifestSchema.safeParse(json);
   if (!parsed.success) return { manifest: null, check: { ok: false, problems: parsed.error.issues.slice(0, 10).map((i) => `${i.path.join(".") || "manifest"}: ${i.message}`) } };
   if (parsed.data.runtime !== "sealed") return { manifest: parsed.data, check: { ok: false, problems: ["only sealed skills are verified here (runtime: sealed)"] } };
+  // I4, again (the schema runs it too): a name that talks to the agent, or a media type outside the sdk's table, rejects the package.
+  const names = [...checkSkillManifestNames(parsed.data), ...checkSkillManifestMediaTypes(parsed.data)];
+  if (names.length > 0) return { manifest: parsed.data, check: { ok: false, problems: names.slice(0, 10) } };
   return { manifest: parsed.data, check: { ok: true, problems: [] } };
 }
 
