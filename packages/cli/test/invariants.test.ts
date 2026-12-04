@@ -415,3 +415,16 @@ describe("I4: creator text other than the filtered summary never reaches SKILL.m
     await t.close();
   });
 });
+
+describe("I5 at run time: a new hash on Hedera since the install (mutation lane)", () => {
+  it("M029: the chain now registers another manifest hash for the installed version: skill_run refuses, contacts no machine and signs nothing", async () => {
+    const t = await skillWorld();
+    expect((await call(t.session.client, "skill_add", { id: "video-cut" })).structured.ok).toBe(true);
+    t.world.skills.set("video-cut", { ...t.world.skills.get("video-cut")!, manifestHash: keccak256(toBytes("another manifest")) });
+    const result = await call(t.session.client, "skill_run", { id: "video-cut", files: [t.clip] });
+    expect(result.structured.error?.code).toBe("fingerprint-mismatch");
+    expect(t.gate.log.requests).toEqual([]);
+    expect(t.sign).not.toHaveBeenCalled();
+    await t.close();
+  });
+});
