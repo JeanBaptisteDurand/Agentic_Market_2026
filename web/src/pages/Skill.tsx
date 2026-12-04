@@ -1,7 +1,7 @@
 /** One skill (spec S4 § 1): the manifest, the fingerprints compared with the verifier's (I13), its machine, its split, its receipts, its report. */
 import { hashscanAccountUrl, hashscanTopicUrl } from "@am/sdk";
 import type { SkillDetail } from "@am/api/schemas";
-import { Badge, CopyButton, ExternalLink, Facts, Freshness, Gate, Hash, HashscanLink, Id, Notice, PageTitle, Section, SplitBar, When } from "../components/ui.tsx";
+import { Badge, CodeBlock, CopyButton, ExternalLink, Facts, Freshness, Gate, Hash, HashscanLink, Id, Notice, PageTitle, Section, SplitBar, When } from "../components/ui.tsx";
 import { Seal } from "../components/Seal.tsx";
 import { SITE } from "../config.ts";
 import { useApi, usePolled } from "../hooks.ts";
@@ -12,9 +12,16 @@ export function SkillPage({ id }: { id: string }) {
   const api = useApi();
   const polled = usePolled(() => api.skill(id), `skill-${id}`);
   return (
-    <Gate polled={polled} what={`the skill ${id}`}>
-      {(detail) => <SkillView skill={detail} />}
-    </Gate>
+    <>
+      {polled.data === null ? (
+        <PageTitle>
+          <span className="font-mono">{id}</span>
+        </PageTitle>
+      ) : null}
+      <Gate polled={polled} what={`the skill ${id}`}>
+        {(detail) => <SkillView skill={detail} />}
+      </Gate>
+    </>
   );
 }
 
@@ -171,7 +178,7 @@ export function SkillView({ skill: s }: { skill: SkillDetail }) {
 
       {s.manifest ? (
         <Section title="The manifest" aside="as registered; the creator's own words, shown as text">
-          <pre className="overflow-x-auto rounded border border-rule bg-surface p-4 font-mono text-[0.85rem]">{JSON.stringify(s.manifest, null, 2)}</pre>
+          <CodeBlock text={JSON.stringify(s.manifest, null, 2)} label="The manifest" className="p-4 text-[0.85rem]" />
         </Section>
       ) : null}
 

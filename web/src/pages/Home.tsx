@@ -116,7 +116,7 @@ export function HomePage() {
             {agent ? (
               <>
                 <span className="font-semibold">{agent.name}</span> ({agent.template}) is {agent.state}
-                {agent.lastAction ? <>: {agent.lastAction.text}, <When iso={agent.lastAction.at} relativeOnly /></> : null}. Its owner is <Id value={fleet.data!.owner} />.
+                {agent.lastAction ? <>. Last action, <When iso={agent.lastAction.at} relativeOnly />: {agent.lastAction.text}</> : null}. Its owner is <Id value={fleet.data!.owner} />.
               </>
             ) : demoOwner === null ? (
               "No demo fleet is set yet."

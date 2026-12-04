@@ -1,6 +1,6 @@
 /** "Use our private inference from your agent": copy-paste setup for OpenCode and Claude Code (spec S3 § 1). */
 import { hashscanAccountUrl } from "@am/sdk";
-import { CopyButton, Gate, HashscanLink, Id, PageTitle, Section, When } from "../components/ui.tsx";
+import { CodeBlock, CopyButton, Gate, HashscanLink, Id, PageTitle, Section, When } from "../components/ui.tsx";
 import { SITE } from "../config.ts";
 import { useApi, usePolled } from "../hooks.ts";
 
@@ -32,10 +32,10 @@ const CLAUDE_VARS: Array<[string, string]> = [
 ];
 const CLAUDE_ENV = CLAUDE_VARS.map(([name, value]) => `${name}=${value}`).join("\n");
 
-function Block({ text, label }: { text: string; label: string }) {
+function Block({ text, label, name }: { text: string; label: string; name: string }) {
   return (
     <div className="mt-2">
-      <pre className="overflow-x-auto rounded border border-rule bg-surface p-4 font-mono text-[0.88rem]">{text}</pre>
+      <CodeBlock text={text} label={name} className="p-4 text-[0.88rem]" />
       <div className="mt-2">
         <CopyButton text={text} label={label} />
       </div>
@@ -70,23 +70,23 @@ export function InferencePage() {
 
       <Section title="The quick way">
         <p>One command sets up the bridge, a wallet with daily caps, OpenCode and Claude Code. It prints what it changes.</p>
-        <Block text={`npx ${cli} init`} label="Copy the command" />
+        <Block text={`npx ${cli} init`} label="Copy the command" name="The init command" />
         <p className="mt-3">Then start the bridge, and use your agent as usual:</p>
-        <Block text={`npx ${cli} up`} label="Copy the command" />
+        <Block text={`npx ${cli} up`} label="Copy the command" name="The command that starts the bridge" />
       </Section>
 
       <Section title="OpenCode, by hand">
         <p>
           In <span className="font-mono">opencode.json</span> (OpenCode 2), with the port the bridge printed. OpenCode 1 uses an older format: let <span className="font-mono">init</span> write it.
         </p>
-        <Block text={OPENCODE} label="Copy the settings" />
+        <Block text={OPENCODE} label="Copy the settings" name="The OpenCode settings" />
       </Section>
 
       <Section title="Claude Code, by hand">
         <p>Launch Claude Code through the bridge with one command:</p>
-        <Block text={`npx ${cli} claude`} label="Copy the command" />
+        <Block text={`npx ${cli} claude`} label="Copy the command" name="The command that launches Claude Code through the bridge" />
         <p className="mt-3">It sets these variables for that session only; your global settings are not touched:</p>
-        <Block text={CLAUDE_ENV} label="Copy the variables" />
+        <Block text={CLAUDE_ENV} label="Copy the variables" name="The variables for Claude Code" />
       </Section>
 
       <Section title="What the bridge checks, every time">

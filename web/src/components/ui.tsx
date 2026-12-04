@@ -52,15 +52,21 @@ export function CopyButton({ text, label = "Copy" }: { text: string; label?: str
       setDone(false);
     }
   };
+  // A short value is part of the name ("Copy: 0x84db…"); a long block keeps its visible label.
   return (
-    <button
-      type="button"
-      onClick={() => void copy()}
-      className="rounded border border-rule px-2 py-0.5 text-sm font-semibold text-muted hover:border-ink hover:text-ink"
-      aria-label={`${label}: ${text}`}
-    >
-      {done ? "Copied" : label}
-    </button>
+    <>
+      <button
+        type="button"
+        onClick={() => void copy()}
+        className="rounded border border-rule px-2 py-0.5 text-sm font-semibold text-muted hover:border-ink hover:text-ink"
+        aria-label={text.length <= 80 ? `${label}: ${text}` : undefined}
+      >
+        {done ? "Copied" : label}
+      </button>
+      <span role="status" className="sr-only">
+        {done ? "Copied" : ""}
+      </span>
+    </>
   );
 }
 
@@ -92,6 +98,18 @@ export function Id({ value, href }: { value: string; href?: string | null }) {
     <HashscanLink href={href ?? null} className="font-mono text-[0.92em]">
       {value}
     </HashscanLink>
+  );
+}
+
+/**
+ * A block of code or JSON that may scroll sideways on a phone: it takes the keyboard focus (so
+ * that it can be scrolled without a mouse) and is named for screen readers.
+ */
+export function CodeBlock({ text, label, className = "" }: { text: string; label: string; className?: string }) {
+  return (
+    <pre tabIndex={0} role="region" aria-label={label} className={`overflow-x-auto rounded border border-rule bg-surface font-mono ${className}`}>
+      {text}
+    </pre>
   );
 }
 

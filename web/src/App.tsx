@@ -90,7 +90,8 @@ export function App({ client }: { client: ApiClient }) {
         <Header route={route} />
         {client.demo ? <DemoBanner /> : null}
         <ProofStrip />
-        <main id="main" className="mx-auto w-full max-w-[72rem] flex-1 px-4 py-10 sm:px-6">
+        {/* At least a screen high: the footer starts below the fold, so it does not jump when the data arrives. */}
+        <main id="main" className="mx-auto min-h-svh w-full max-w-[72rem] flex-1 px-4 py-10 sm:px-6">
           <PageBoundary key={path}>{page}</PageBoundary>
         </main>
         <Footer />
@@ -212,7 +213,7 @@ function ProofStrip() {
   const notDeployed = machines.latest?.kind === "not-deployed";
   const routeC = m !== null && m.routes.C > 0 && m.routes.A === 0;
   return (
-    <div className="border-b border-rule bg-surface">
+    <section aria-label="What Hedera says now" className="border-b border-rule bg-surface">
       <div className="tabular mx-auto flex max-w-[72rem] flex-wrap items-center gap-x-8 gap-y-1 px-4 py-2 text-sm sm:px-6">
         {notDeployed ? (
           <span>Not deployed on Hedera testnet yet: the figures appear here as soon as our contracts are.</span>
@@ -230,7 +231,7 @@ function ProofStrip() {
           </>
         )}
       </div>
-    </div>
+    </section>
   );
 }
 
