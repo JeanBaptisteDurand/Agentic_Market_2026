@@ -8,9 +8,9 @@ import type { AddressInfo } from "node:net";
 import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createFleetHostClient, createFleetTools, type FleetReads, type OwnerChain } from "@am/cli/mcp/fleet";
+import { createFleetHostClient, createFleetTools, type ConfirmRequest, type FleetReads, type OwnerChain } from "@am/cli/mcp/fleet";
 import { decodeHcsMessage, deriveHpkeKeyPair, JournalMessageSchema, verifyBirthCertificate, type JournalMessage } from "@am/sdk";
-import { decodeFunctionData, keccak256, parseAbi, toBytes, type Hex } from "viem";
+import { decodeFunctionData, encodeAbiParameters, keccak256, parseAbi, toBytes, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { afterEach, describe, expect, it } from "vitest";
 import { agentKeyFromAccount } from "../src/host/agentKey.ts";
@@ -35,6 +35,7 @@ const VAULT_OWNER = parseAbi([
   "function pause()",
   "function unpause()",
   "function kill()",
+  "function approve(uint256 id)",
   "function registerAgent((address agent, address owner, bytes32 templateHash, bytes32 rulesHash, address vault, uint64 bornAt) cert, bytes hostSignature)",
 ]);
 
@@ -47,7 +48,7 @@ function ownerChainOn(world: FakeHedera, ops: string[]): OwnerChain {
     async createVault(_factoryId, data) {
       ops.push("createVault");
       const cfg = decodeFunctionData({ abi: FACTORY, data }).args[0] as {
-        tokens: ReadonlyArray<{ token: string; dailyCap: bigint; maxPerOp: bigint }>;
+        tokens: ReadonlyArray<{ token: string; dailyCap: bigint; maxPerOp: bigint; softLimit: bigint }>;
         topUpToken: string;
         topUpDailyCap: bigint;
         endsAt: bigint;
@@ -77,7 +78,7 @@ function ownerChainOn(world: FakeHedera, ops: string[]): OwnerChain {
         topUpDailyCap: cfg.topUpDailyCap,
         topUpSpent: 0n,
         routes: new Map(cfg.swapRoutes.map((r) => [routeKeyOf(r.venue, r.path), r.minRate])),
-        softLimits: new Map(),
+        softLimits: new Map(cfg.tokens.filter((t) => t.softLimit > 0n).map((t) => [lower(t.token), t.softLimit])),
         requests: [],
         pendingSwap: 0n,
       });
@@ -103,6 +104,13 @@ function ownerChainOn(world: FakeHedera, ops: string[]): OwnerChain {
       if (functionName === "pause") vault.paused = true;
       if (functionName === "unpause") vault.paused = false;
       if (functionName === "kill") vault.killed = true;
+      if (functionName === "approve") {
+        try {
+          world.approve((args as readonly [bigint])[0], NEW_VAULT);
+        } catch (e) {
+          return { txId: txId(), status: "reverted", revertReason: (e as Error).message };
+        }
+      }
       return { txId: txId(), status: "success", revertReason: null };
     },
     async approveAllowances() {
@@ -139,9 +147,20 @@ function mcpReads(world: FakeHedera, kit: HostKit): FleetReads {
     },
     tokenLimit: async () => ({ listed: true, dailyCap: 2_000_000n, maxPerOp: 500_000n, spent: 0n }),
     topUp: async () => ({ cap: 400_000n, spent: 0n }),
-    request: async () => ({ action: 2, token: "0x0000000000000000000000000000000000001549", amount: 0n, approvedUntil: 0, executed: false, requestedAt: 0, agent: "0x0000000000000000000000000000000000000000", terms: `0x${"00".repeat(32)}` }),
-    swapRequest: async () => null,
-    pendingRequest: async () => 0n,
+    // The fake vault's large requests, as `requestOf`, `LargeSwapRequested` and `pendingRequestOf` give them.
+    async request(address, id) {
+      const r = world.vaults.get(lower(address))!.requests[Number(id) - 1];
+      const zero = "0x0000000000000000000000000000000000000000" as Address;
+      if (r === undefined) return { action: 0, token: zero, amount: 0n, approvedUntil: 0, executed: false, requestedAt: 0, agent: zero, terms: `0x${"00".repeat(32)}` };
+      const terms = swapTermsOf(r.terms);
+      const hash = keccak256(encodeAbiParameters([{ type: "uint8" }, { type: "bytes" }, { type: "uint256" }], [terms.venue, terms.path, terms.amountOutMin]));
+      return { action: r.action, token: r.token, amount: r.amount, approvedUntil: r.approvedUntil, executed: r.executed, requestedAt: r.requestedAt, agent: r.agent, terms: hash };
+    },
+    async swapRequest(address, id) {
+      const r = world.vaults.get(lower(address))!.requests[Number(id) - 1];
+      return r === undefined ? null : swapTermsOf(r.terms);
+    },
+    pendingRequest: async (address, action) => (action === 2 ? world.vaults.get(lower(address))!.pendingSwap : 0n),
     allowance: async () => 0n,
     async account(id) {
       if (id === OWNER_ACCOUNT) return { accountId: OWNER_ACCOUNT, hbarTinybars: 1_000n * 100_000_000n, tokens: new Map([["0.0.5449", 100_000_000n]]) };
@@ -154,6 +173,12 @@ function mcpReads(world: FakeHedera, kit: HostKit): FleetReads {
     admission: async () => ({ hpkeKey: `0x${Buffer.from(kit.hpke.publicKey).toString("hex")}` as Hex, admittedAt: 0, expiresAt: 0 }),
     chainlinkPrice: async () => 5_036_552n,
   };
+}
+
+/** The fake vault keeps a swap request's terms as `venue|path|minOut`. */
+function swapTermsOf(text: string): { venue: number; path: Hex; amountOutMin: bigint } {
+  const [venue, path, minOut] = text.split("|");
+  return { venue: Number(venue), path: path as Hex, amountOutMin: BigInt(minOut!) };
 }
 
 describe("MCP fleet tools ↔ fleet host, end to end", () => {
@@ -193,6 +218,7 @@ describe("MCP fleet tools ↔ fleet host, end to end", () => {
     const ops: string[] = [];
     const reads = mcpReads(world, kit);
     let journalAnswered = false;
+    const dialogs: ConfirmRequest[] = [];
     const tools = createFleetTools({
       configDir,
       now: world.now,
@@ -202,7 +228,10 @@ describe("MCP fleet tools ↔ fleet host, end to end", () => {
         // While the MCP waits for the journal, the host's loop runs.
         if (!journalAnswered) await host.tick();
       },
-      confirm: async () => true,
+      confirm: async (request) => {
+        dialogs.push(request);
+        return true;
+      },
       openOwnerChain: () => ownerChainOn(world, ops),
       host: createFleetHostClient({ baseUrl: base, reads: { isAdmitted: reads.isAdmitted, admittedHpkeKey: async () => kit.hpke.publicKey } }),
       reads,
@@ -232,7 +261,7 @@ describe("MCP fleet tools ↔ fleet host, end to end", () => {
       journalWaitMs: 60_000,
       pollMs: 3000,
     });
-    return { world, host, tools, ops, stopAnswering: () => (journalAnswered = true) };
+    return { world, host, tools, ops, dialogs, stopAnswering: () => (journalAnswered = true) };
   }
 
   const journal = (world: FakeHedera, topic: string): JournalMessage[] =>
@@ -274,5 +303,70 @@ describe("MCP fleet tools ↔ fleet host, end to end", () => {
     expect(test, JSON.stringify(test)).toMatchObject({ ok: true, outcome: "refused", refusedBy: "vault", reason: "refused by vault: over daily cap", message: "Refused by vault: 200 > daily cap" });
     if (!test.ok || !("vault" in test) || typeof test.vault !== "string") throw new Error("no refusal link");
     expect(test.vault).toMatch(/^https:\/\/hashscan\.io\/testnet\/transaction\/0\.0\.7019501-/);
+  });
+  describe("the green light on a threshold order (spec S6 § 2 quinquies)", () => {
+    const SENTENCE = "Buy 1.5 USDC of HBAR if it drops 1 % below now, until Sunday. Above 1 USDC, ask me first.";
+
+    async function asked() {
+      const t = await setup();
+      const plan = await t.tools.call("fleet_plan", { instruction: SENTENCE });
+      if (!plan.ok || !("draft" in plan)) throw new Error(JSON.stringify(plan));
+      const launch = await t.tools.call("fleet_launch", { draftId: plan.draft.draftId });
+      if (!launch.ok || !("agent" in launch) || typeof launch.agent === "string") throw new Error(JSON.stringify(launch));
+      expect(launch.agent).toMatchObject({ id: "order-1", templateId: "threshold-order", aiModel: null });
+      expect(t.world.vaults.get(NEW_VAULT)!.softLimits.get("0x0000000000000000000000000000000000001549")).toBe(1_000_000n);
+      await t.host.tick(); // the reference
+      t.world.setChainlink(4_976_000n);
+      t.world.setSupra(49_780_000_000_000_000n);
+      t.world.advance(300);
+      await t.host.tick(); // crossed: above the soft limit, the agent asks
+      const requested = t.world.sent.filter((s) => s.fn === "requestLargeSwap");
+      expect(requested).toHaveLength(1);
+      expect(t.world.sent.filter((s) => s.fn === "swap")).toEqual([]);
+      const ask = journal(t.world, launch.agent.journalTopic).find((m) => m.type === "approval-request");
+      expect(ask).toMatchObject({ id: "1", amount: "1500000", tokenId: "0.0.5449" });
+      return { ...t, journalTopic: launch.agent.journalTopic, requested: requested[0]! };
+    }
+
+    it("request → fleet_approve under I15 with the exact route and minimum output → the host makes that swap once", async () => {
+      const { world, host, tools, ops, dialogs, journalTopic, requested } = await asked();
+      const [amountIn, minOut, path, venue] = requested.args as [bigint, bigint, Hex, number];
+      const approved = await tools.call("fleet_approve", { agent: "order-1", id: "1" });
+      expect(approved, JSON.stringify(approved)).toMatchObject({ ok: true, agent: "order-1", id: "1", message: "Approved 1.5 USDC for 30 minutes" });
+      const dialog = dialogs.at(-1)!;
+      expect(dialog.requiredField).toMatchObject({ kind: "type-exact", name: "amount", mustEqual: "1.5" });
+      const minimum = (Number(minOut) / 1e8).toFixed(8).replace(/0+$/, "").replace(/\.$/, "");
+      expect(dialog.message).toContain(`one swap of 1.5 USDC: USDC (SaucerSwap) → WHBAR on SaucerSwap ${venue === 0 ? "V2 (pool fee 0.30 %)" : "V1"}, at least ${minimum} WHBAR out`);
+      expect(ops.at(-1)).toBe("approve");
+
+      world.advance(300);
+      await host.tick();
+      const swaps = world.sent.filter((s) => s.fn === "swap");
+      expect(swaps).toHaveLength(1);
+      expect(swaps[0]!.args).toEqual([amountIn, minOut, path, venue]);
+      expect(swaps[0]!.outcome.status).toBe("success");
+      expect(world.vaults.get(NEW_VAULT)!.requests[0]!.executed).toBe(true);
+      expect(journal(world, journalTopic).at(-1)).toMatchObject({ type: "decision", decision: "stop", reason: "Order filled once, as the owner approved: closed." });
+      // Once: later turns, and an approval sent again, change nothing.
+      for (let i = 0; i < 3; i++) {
+        world.advance(300);
+        await host.tick();
+      }
+      expect(world.sent.filter((s) => s.fn === "swap" || s.fn === "requestLargeSwap")).toHaveLength(2);
+      expect(await tools.call("fleet_approve", { agent: "order-1", id: "1" })).toMatchObject({ ok: false, error: { message: expect.stringMatching(/already used/) } });
+    });
+
+    it("unapproved, the request expires after 1 hour: nothing is swapped, and the old request cannot be approved", async () => {
+      const { world, host, tools, ops } = await asked();
+      for (let i = 0; i < 13; i++) {
+        world.advance(300);
+        await host.tick();
+      }
+      expect(world.sent.filter((s) => s.fn === "swap")).toEqual([]);
+      // The order watches again and asks again (request 2); request 1 is too old and replaced.
+      expect(world.sent.filter((s) => s.fn === "requestLargeSwap")).toHaveLength(2);
+      expect(await tools.call("fleet_approve", { agent: "order-1", id: "1" })).toMatchObject({ ok: false, error: { code: "invalid-input" } });
+      expect(ops).not.toContain("approve");
+    });
   });
 });
