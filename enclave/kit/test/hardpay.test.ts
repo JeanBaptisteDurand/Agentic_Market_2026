@@ -12,6 +12,7 @@ import { AnswerCache, sealedMessageKey } from "../src/answerCache.ts";
 import { SETTLEMENT_MARGIN_MS, X402_MIN_PAYMENT_WINDOW_MS, X402_PAID_CALL_LIMIT_MS, type Machine, type PrepaidUse, type SealedRoute, type SettledPayment } from "../src/machine.ts";
 import { sealInnerRequest } from "../src/sealed.ts";
 import { createTestMachine, payFor } from "../src/testing.ts";
+import { waitUntil } from "./helpers.ts";
 import { DEFAULT_BILLED_ERROR_COOL_DOWN_MS, DEFAULT_BILLED_ERRORS_PER_PAYER_DAILY } from "../src/unpaid.ts";
 import type { Price } from "../src/x402.ts";
 
@@ -39,7 +40,8 @@ const post = async (machine: Machine, message: Uint8Array, headers: Record<strin
   machine.app.request("/sealed/v1", { method: "POST", body: message as Uint8Array<ArrayBuffer>, headers: { "content-type": "application/octet-stream", ...headers }, ...(signal === undefined ? {} : { signal }) });
 
 const PAYER = { accountId: "0.0.8001", evmAddress: "0x5b38da6a701c568545dcfcb03fcb875f56beddc4" as const };
-const tick = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
+// The calls in flight below are ordered by waiting for their state (the work started, the retry
+// waiting), never by a delay: a slow runner keeps no order of events that a delay assumed.
 
 /** One x402-paid sealed call: the 402, then the same bytes with a payment. */
 async function paidCall(machine: Machine, body: unknown = { n: 1 }, payer?: string) {
@@ -126,9 +128,9 @@ describe("remains 3: a charged answer lost during its settlement is served again
     const sealed = await sealInnerRequest(t.machine.keys.hpke.publicKey, { path: "/run", body: { slow: true } });
     const required = await post(t.machine, sealed.message);
     const firstCall = post(t.machine, sealed.message, { "payment-signature": payFor(required).header });
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await waitUntil(() => runs === 1); // the paid call is working
     const retry = post(t.machine, sealed.message);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await waitUntil(() => t.machine.retriesWaiting === 1); // its retry waits for it (not served from the cache later)
     release();
     const [a, b] = await Promise.all([firstCall, retry]);
     expect(a.status).toBe(200);
@@ -150,10 +152,11 @@ describe("remains 3: a charged answer lost during its settlement is served again
     const sealed = await sealInnerRequest(t.machine.keys.hpke.publicKey, { path: "/run", body: { long: true } });
     const required = await post(t.machine, sealed.message);
     const first = post(t.machine, sealed.message, { "payment-signature": payFor(required).header });
-    await tick();
+    await waitUntil(() => runs === 1);
     const waiting = post(t.machine, sealed.message);
-    await tick();
+    await waitUntil(() => t.machine.retriesWaiting === 1);
     for (let i = 0; i < 3; i++) expect((await post(t.machine, sealed.message)).status).toBe(409);
+    expect(t.machine.retriesWaiting).toBe(1);
     // another user still gets a slot (its 402), while the paid call runs and its retry waits
     const other = await sealInnerRequest(t.machine.keys.hpke.publicKey, { path: "/run", body: { other: true } });
     expect((await post(t.machine, other.message)).status).toBe(402);
@@ -177,10 +180,11 @@ describe("remains 3: a charged answer lost during its settlement is served again
     const header = payFor(await post(t.machine, sealed.message)).header;
     const dropped = new AbortController();
     const first = post(t.machine, sealed.message, { "payment-signature": header }, dropped.signal).catch((error: unknown) => error);
-    await tick();
+    await waitUntil(() => runs === 1); // mid-work
     dropped.abort(); // the client's network error during the long work
     const retry = post(t.machine, sealed.message, { "payment-signature": header });
-    await tick();
+    // the work ends only once the retry waits for it: the retry is then the caller of that work
+    await waitUntil(() => t.machine.retriesWaiting === 1);
     release();
     const [, again] = await Promise.all([first, retry]);
     expect(again.status).toBe(200);
@@ -205,14 +209,17 @@ describe("remains 3: a charged answer lost during its settlement is served again
     const header = payFor(await post(t.machine, sealed.message)).header;
     const dropped = new AbortController();
     const first = post(t.machine, sealed.message, { "payment-signature": header }, dropped.signal).catch((error: unknown) => error);
-    await tick();
+    await waitUntil(() => runs === 1);
     dropped.abort();
     release();
-    await first;
-    await tick();
+    // the dropped call has ended (its answer is out, its bytes released), with nothing settled
+    expect(((await first) as Response).status).toBe(503);
+    expect(t.facilitator.settled).toHaveLength(0);
+    expect(t.machine.retriesWaiting).toBe(0);
     const retry = await post(t.machine, sealed.message, { "payment-signature": header });
     expect(retry.status).toBe(200);
     expect((await sealed.openResponse(new Uint8Array(await retry.arrayBuffer()))).receipt).not.toBeNull();
+    expect(runs).toBe(2);
     expect(t.facilitator.settled).toHaveLength(1);
   });
 

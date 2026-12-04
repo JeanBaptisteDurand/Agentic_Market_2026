@@ -18,6 +18,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Machine, SealedRoute } from "../src/machine.ts";
 import { sealInnerRequest } from "../src/sealed.ts";
 import { createTestMachine, payFor, type MockFacilitator } from "../src/testing.ts";
+import { waitUntil } from "./helpers.ts";
 import { paymentReplayKey, type Price } from "../src/x402.ts";
 import { encodePaymentSignatureHeader, decodePaymentSignatureHeader } from "@x402/core/http";
 
@@ -148,8 +149,14 @@ describe("U1 to U3 at the kit: unpaid work is bounded per payer", () => {
       const caller = new AbortController();
       let release: () => void = () => undefined;
       t.holdWork(new Promise<void>((r) => (release = r)));
-      const pending = call(t.machine, payFor(required).header, caller.signal).catch(() => null);
-      await new Promise((r) => setTimeout(r, 10));
+      let answered = false;
+      const pending = call(t.machine, payFor(required).header, caller.signal)
+        .catch(() => null)
+        .finally(() => (answered = true));
+      // The first two reach the work: hang up while it runs (mid-work, whatever the scheduling).
+      // The next two must be refused before it: wait for their answer (or for a wrong third run).
+      if (i < 2) await waitUntil(() => t.work.runs === i + 1);
+      else await waitUntil(() => answered || t.work.runs > 2);
       caller.abort();
       release();
       await pending;
