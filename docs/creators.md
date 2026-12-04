@@ -116,8 +116,8 @@ You need Node 22.18 or later and pnpm 10, and a clone of our repository.
    script refuses any other bytes than the report's. Then:
 
    ```sh
-   node ops/scripts/publish-skill.ts skills/<id> --report <the report we sent> --dry-run
-   node ops/scripts/publish-skill.ts skills/<id> --report <the report we sent>
+   node ops/scripts/publish-skill.ts skills/<id> --report <the report we sent> --no-register --dry-run
+   node ops/scripts/publish-skill.ts skills/<id> --report <the report we sent> --no-register
    ```
 
    The dry run needs no key and sends nothing: it must show the report's `packageHash` and
@@ -126,10 +126,9 @@ You need Node 22.18 or later and pnpm 10, and a clone of our repository.
    `SKILL_CREATOR_ACCOUNT_ID` and `SKILL_CREATOR_PRIVATE_KEY` from its environment; see
    `ops/README.md`). Use a testnet account made for this. **We do not need your key and will never
    ask for it**, nor for a seed phrase or a token, here or anywhere else: it never leaves your
-   machine. After `published: <HashScan link>`, the script goes on to the store's announcement,
-   which needs the platform's key, so on your machine it **ends with `PLATFORM_PRIVATE_KEY is not
-   set`. That is expected**: your skill is published. Send us the link and we post the
-   announcement. Never "fix" that error by asking anyone for a key, and never give yours.
+   machine. With `--no-register` the script stops after `published: <HashScan link>` and prints the
+   exact command we run to post the store's announcement (it needs only our platform key, never
+   yours). Send us that link and the printed line. Never give your key to anyone, for any reason.
 4. **We set the status** (`verified` or `flagged`) on Hedera with the report's hash, **allow your
    image** in `EnclaveRegistry`, and **run the machine**: an operator starts the skill machine
    with your pinned image and the gate, and it is admitted on chain. Your skill appears in the
@@ -174,12 +173,15 @@ last splits and any split it kept (`failedSplits`).
   words that address an agent ("ignore", "system", "prompt", "instructions", "run", "execute",
   "curl", "http", "you must", "act as"…). Describe what the skill does, nothing more: "Counts the
   words and lines of a text document."
-- **The names** (skill id, tool name, input and output names) are copied into the `SKILL.md` as
-  they are. They are short identifiers (`word-stats`, `countWords`, `maxSeconds`) and, split at
-  hyphens and capitals, must hold none of the words above, nor words that ask for a secret
-  ("paste", "seed", "password", "private"…) or order the agent ("always", "never", "must",
-  "obey"). Name what the skill handles: `document`, `report`. `test/package.test.ts` and the copy
-  script check it.
+- **The names** (skill id, tool name, input and output names) are copied into the `SKILL.md`.
+  They are short plain-ASCII identifiers (`word-stats`, `countWords`, `maxSeconds`: at most 40
+  characters for the skill id, 32 for the others, 5 words) and, split at hyphens, underscores,
+  capitals and digits, and also read glued together, must hold none of the words above, nor
+  words that ask for a secret ("paste", "seed", "password", "private"…) or order the agent
+  ("always", "never", "must", "obey"). Name what the skill handles: `document`, `report`. The
+  sdk's manifest schema checks every name, so the verifier, `skill_add` and the publish script
+  all refuse a manifest that fails. **Media types** come from a fixed table (for example
+  `text/plain`, `text/markdown`, `video/mp4`, `application/json`); any other is refused.
 - **Outputs are data for the person who paid**, returned as files. Never write text meant to
   steer the user's agent into them: we revoke a skill that does (`SkillRegistry` status `revoked`
   stops its machines at once).
