@@ -14,7 +14,7 @@
  * `createMachineFromEnv` of the kit builds its own `PaymentGate`; the wiring below is the same,
  * with ours (see the journal's requests: a hook in the kit would remove this copy).
  */
-import { createAdmissionReader, createDstackAttester, createErc8004Ops, createHederaOps, createMachineKeys, createMockAttester, createPayerDirectory, createRegistryOperatorOps, facilitatorsFromUrls, Machine, type Logger, type MachineConfig, type MachineEnv } from "@am/enclave-kit";
+import { MAX_INNER_BODY_BYTES, createAdmissionReader, createDstackAttester, createErc8004Ops, createHederaOps, createMachineKeys, createMockAttester, createPayerDirectory, createRegistryOperatorOps, facilitatorsFromUrls, Machine, type Logger, type MachineConfig, type MachineEnv } from "@am/enclave-kit";
 import { createJsonRpcClient, createMirrorNodeClient, HEDERA_TESTNET_EXTERNAL, serverRelays } from "@am/sdk";
 import { createClientHederaSigner, PrivateKey } from "@x402/hedera";
 import { ExactHederaScheme } from "@x402/hedera/exact/client";
@@ -53,6 +53,18 @@ export function readSkillEnv(env: Record<string, string | undefined> = process.e
   const skill = loadSkill(config, new Uint8Array(Buffer.from(parsed.data.SKILL_MANIFEST_B64, "base64")));
   if (skill.config.driver === "video-cut" && parsed.data.GATEWAY_URL === undefined) throw new Error("bad environment: GATEWAY_URL is needed for the plan purchase");
   return { skillEnv: parsed.data, skill };
+}
+
+/**
+ * The most input bytes one sealed call can carry today: the kit caps the inner body at
+ * `MAX_INNER_BODY_BYTES` (1 MB), and files travel in base64 inside a JSON envelope (4 KB kept for it).
+ */
+export const SEALED_INPUT_CEILING = Math.floor(((MAX_INNER_BODY_BYTES - 4096) * 3) / 4);
+
+/** A warning when the manifest promises more input than one sealed call can carry (null when it fits). */
+export function inputCeilingWarning(skill: LoadedSkill): { maxInputBytes: number; ceiling: number } | null {
+  const max = skill.manifest.permissions.maxInputBytes;
+  return max > SEALED_INPUT_CEILING ? { maxInputBytes: max, ceiling: SEALED_INPUT_CEILING } : null;
 }
 
 export type SkillMachine = { machine: Machine; gate: SkillGate; splitter: Splitter; reads: GateChainReads };
@@ -128,6 +140,9 @@ export async function createSkillMachineFromEnv(env: MachineEnv, skillEnv: Skill
     });
   }
   const worker = new FileWorker({ inDir: skillEnv.SKILL_IN_DIR, outDir: skillEnv.SKILL_OUT_DIR, ctlDir: skillEnv.SKILL_CTL_DIR, timeoutMs: skill.config.worker.timeoutMs });
+  const ceiling = inputCeilingWarning(skill);
+  // inputs above the kit's sealed body limit get an outer 413 (chunked upload: journal, still open)
+  if (ceiling) log.warn("skill.inputs.over.sealed.limit", ceiling);
   const driver = await loadDriver(skill.config.driver);
   const gate = new SkillGate({ machine: m, driver, payments, skill, reads, worker, splitter, planBuyer, log });
   return { machine: m, gate, splitter, reads };

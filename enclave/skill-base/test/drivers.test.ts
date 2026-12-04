@@ -34,3 +34,16 @@ describe("the drivers are loaded on demand", () => {
     expect(JSON.parse(result.stdout.trim().split("\n").at(-1)!)).toEqual({ single: "function", videoCut: "not in this image" });
   });
 });
+
+describe("the sealed input ceiling (review: video-cut's 30 MB do not fit in one sealed call yet)", () => {
+  it("warns for video-cut's manifest, not for trapped-demo's", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { loadSkill } = await import("../src/config.ts");
+    const { inputCeilingWarning, SEALED_INPUT_CEILING } = await import("../src/runtime.ts");
+    const repo = path.resolve(import.meta.dirname, "../../..");
+    const load = (id: string) => loadSkill(JSON.parse(readFileSync(path.join(repo, `skills/${id}/machine/gate.json`), "utf8")), new Uint8Array(readFileSync(path.join(repo, `skills/${id}/manifest.json`))));
+    expect(SEALED_INPUT_CEILING).toBeLessThan(750_000);
+    expect(inputCeilingWarning(load("video-cut"))).toMatchObject({ ceiling: SEALED_INPUT_CEILING });
+    expect(inputCeilingWarning(load("trapped-demo"))).toBeNull();
+  });
+});
