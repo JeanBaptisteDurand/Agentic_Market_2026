@@ -11,6 +11,7 @@ import { BRAND, createMirrorNodeClient, type SignedReceipt } from "@am/sdk";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { Hex } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
 import { z } from "zod";
 import { RECEIPT_VOTES_ABI, chainReadsFromConfig, type ChainReads } from "../chain.ts";
 import { configPath, type ResolvedConfig } from "../config.ts";
@@ -149,18 +150,18 @@ export function createMcpServer(deps: McpDeps): { server: McpServer; confirmer: 
     (args) => guarded((a: { folder: string }) => storePublish(a), args),
   );
 
-  // Built as a value, then typed: `deployments` (read by the fleet tools of lane C's branch) rides
-  // along without being a field of main's `FleetToolContext` yet.
-  const context = {
+  // I15: the fleet tools get the dialog's exact outcome (declined, invalid, unsupported), so they
+  // answer the exact error code; anything but `{ confirmed: true }` signs nothing.
+  const fleetContext: FleetToolContext = {
     configDir: deps.config.configDir,
     apiBaseUrl: deps.config.apiBaseUrl,
     fleetHostUrl: deps.config.fleetHostUrl,
     jsonRpcUrls: [...deps.config.jsonRpcUrls],
     mirrorNodeUrl: deps.config.mirrorNodeUrl,
-    confirm: (request: Parameters<FleetToolContext["confirm"]>[0]) => confirmer.confirm(request),
+    confirm: (request) => confirmer.confirmAnswer(request),
+    // `deployments/hedera-testnet.json`; null until deployed: the writing tools answer `not-supported`.
     deployments: deps.config.deployments,
   };
-  const fleetContext: FleetToolContext = context;
   registerFleetTools(server, fleetContext);
   return { server, confirmer, fleetContext };
 }
@@ -207,7 +208,14 @@ export function mcpDepsFromConfig(config: ResolvedConfig): McpDeps {
     payer ??= (async () => {
       const wallet = await loadInitWallet(config.configDir);
       const signer = await createInitWalletSigner(wallet);
-      return { payer: createX402Payer({ signer, guard, payToReads: reads }), address: wallet.address, accountId: wallet.accountId as string };
+      const account = privateKeyToAccount(wallet.privateKey);
+      // Every handle can sign the gateway's credit proof (`x-credit-proof`, required by default).
+      return {
+        payer: createX402Payer({ signer, guard, payToReads: reads }),
+        address: wallet.address,
+        accountId: wallet.accountId as string,
+        signMessage: (message: string) => account.signMessage({ message }),
+      };
     })();
     payer.catch(() => {
       payer = null;
