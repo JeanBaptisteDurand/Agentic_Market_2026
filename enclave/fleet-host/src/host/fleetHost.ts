@@ -953,6 +953,12 @@ export function createFleetHost(options: FleetHostOptions) {
       record.pendingSwap = null;
       record.turn += 1;
       const result = await runAction(record, pending.action, { test: false, approved: true });
+      // Paused between the gate and the send: nothing was sent, and the pause wins. The approval
+      // stays the vault's to judge (30 minutes): kept, used after a resume, or dropped once lapsed.
+      if (result !== null && result.status === "blocked" && result.reason === "the vault is paused") {
+        record.pendingSwap = pending;
+        return { kind: "waiting" };
+      }
       return { kind: "done", result };
     }
     const expired = request.executed || latest !== pending.id || (approved ? BigInt(now) > request.approvedUntil : now > pending.requestedAt + VAULT_REQUEST_TTL_SECONDS);

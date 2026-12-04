@@ -5,9 +5,10 @@
  * nothing while paused; ends at its date; above the soft limit, a request the owner approves.
  */
 import { buildVaultRules, decodeHcsMessage, deriveHpkeKeyPair, JournalMessageSchema, rulesHash, type JournalMessage, type VaultRules } from "@am/sdk";
-import { keccak256, toBytes } from "viem";
+import { encodeFunctionData, keccak256, toBytes } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { beforeEach, describe, expect, it } from "vitest";
+import { AGENT_VAULT_ABI } from "../src/abi.ts";
 import { agentKeyFromAccount, type AgentKey } from "../src/host/agentKey.ts";
 import { createFleetHost, type FleetHost } from "../src/host/fleetHost.ts";
 import type { HostKit } from "../src/kit.ts";
@@ -62,10 +63,10 @@ describe("the threshold order in the fleet host", () => {
     host = newHost();
   }
 
-  function newHost(): FleetHost {
+  function newHost(reads = world.reads): FleetHost {
     return createFleetHost({
       kit,
-      reads: world.reads,
+      reads,
       hcs: world.hcs,
       evm: world.evm,
       deployments: DEPLOYMENTS,
@@ -317,6 +318,44 @@ describe("the threshold order in the fleet host", () => {
       expect(swaps()).toEqual([]);
       // An approval of the old request is refused by the vault (replaced by a newer one).
       expect(() => world.approve(1n)).toThrow();
+    });
+
+    it("paused between its gate and the approved swap: nothing sent, and the approval is used after the resume", async () => {
+      // The Sentinel pauses the vault right after the host read the request (before the executor's check).
+      const requestOf = encodeFunctionData({ abi: AGENT_VAULT_ABI, functionName: "requestOf", args: [1n] }).slice(0, 10);
+      let pauseOnRequestRead = false;
+      host = newHost({
+        ...world.reads,
+        ethCall: async (call) => {
+          if (pauseOnRequestRead && call.data.startsWith(requestOf)) {
+            pauseOnRequestRead = false;
+            world.vault.paused = true;
+          }
+          return world.reads.ethCall(call);
+        },
+      });
+      const { address, journal } = await start();
+      await host.tick();
+      drop();
+      await check();
+      const asked = world.sent.filter((s) => s.fn === "requestLargeSwap");
+      expect(asked).toHaveLength(1);
+      world.approve(1n);
+      pauseOnRequestRead = true;
+      await check();
+      expect(world.vault.paused).toBe(true);
+      expect(swaps()).toEqual([]);
+      expect(host.status(address).phase).toBe("active"); // not closed: the order still holds its approval
+      expect(journal().find((m) => m.type === "refusal")).toMatchObject({ refusedBy: "host", reason: expect.stringMatching(/paused/) });
+      await check(); // still paused: nothing
+      expect(swaps()).toEqual([]);
+      world.vault.paused = false;
+      await check();
+      expect(swaps()).toHaveLength(1);
+      expect(swaps()[0]!.args).toEqual(asked[0]!.args);
+      expect(swaps()[0]!.outcome.status).toBe("success");
+      expect(world.sent.filter((s) => s.fn === "requestLargeSwap")).toHaveLength(1);
+      expect(journal().at(-1)).toMatchObject({ decision: "stop", reason: "Order filled once, as the owner approved: closed." });
     });
 
     it("an approval that comes after the 30-minute window is not used: the order watches again", async () => {
