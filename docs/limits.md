@@ -39,7 +39,7 @@ One line per limit. Where a limit comes from an agent's journal, the journal is 
 ## Skills
 
 - **One sealed body per call, with a per-role limit** (1 MB by default, 12 MB + 64 KiB for the gateway, about 42 MB for `video-cut`); no chunked upload (skillse2e and polish2 journals).
-- **Creator names are filtered, not replaced:** skill ids and tool, input and output names pass the same word filter as the summary (and media types come from a fixed table), but a word list cannot be complete; names that suggest without using a listed word still reach the `SKILL.md` (i4names journal).
+- **Only the skill id of a creator's names reaches the agent, and it is filtered, not replaced:** tool, input and output names are replaced by neutral names in the `SKILL.md` and in `skill_run` (`file_1`, `text_1`, `output_1`; aliases journal), but the id passes a word list (`checkSkillName`), which cannot be complete: an id that suggests without using a listed word still reaches the `SKILL.md` (i4names journal). The agent knows an input only by its kind, limits and position, so a skill with several text inputs relies on its summary to say which is which.
 - **A sender slower than about 2 Mbit/s up cannot send `video-cut`'s full 42 MB:** sealed bodies must arrive at 256 KiB/s after 10 s of grace (skillse2e journal, review).
 - **"Verified" means verified by our verifier**, a single service in v1. A `flagged` skill is admitted because its worker has no network, not because detection catches everything.
 - **The verifier allows one base image (`node:24.23.0-trixie-slim`) and one apt package (`ffmpeg`)**; anything else needs a reviewed change (services journal).

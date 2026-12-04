@@ -19,9 +19,10 @@ A skill an AI agent can call (Claude Code, OpenCode) **without trusting its code
 - **We build your worker image from your source**, never from an image you send. The image's
   fingerprint is written on Hedera; a machine can run only that image.
 - **The user's agent reads almost none of your words**: one line of free text, the `summary` of
-  your manifest, filtered, and the short names of your manifest (skill id, tool, inputs, outputs),
-  which must avoid the same words (§ 5). The `SKILL.md` it installs is written by us from your
-  manifest (inputs, output, price). None of your code is installed on the user's computer.
+  your manifest, filtered, and your skill id. Your tool, input and output names stay between us
+  and your machine: the `SKILL.md` it installs is written by us from your manifest and calls the
+  inputs `file_1`, `text_1`… and the outputs `output_1`… (§ 5). None of your code is installed on
+  the user's computer.
 
 ## 2. What you earn
 
@@ -173,15 +174,21 @@ last splits and any split it kept (`failedSplits`).
   words that address an agent ("ignore", "system", "prompt", "instructions", "run", "execute",
   "curl", "http", "you must", "act as"…). Describe what the skill does, nothing more: "Counts the
   words and lines of a text document."
-- **The names** (skill id, tool name, input and output names) are copied into the `SKILL.md`.
-  They are short plain-ASCII identifiers (`word-stats`, `countWords`, `maxSeconds`: at most 40
-  characters for the skill id, 32 for the others, 5 words) and, split at hyphens, underscores,
-  capitals and digits, and also read glued together, must hold none of the words above, nor
-  words that ask for a secret ("paste", "seed", "password", "private"…) or order the agent
-  ("always", "never", "must", "obey"). Name what the skill handles: `document`, `report`. The
-  sdk's manifest schema checks every name, so the verifier, `skill_add` and the publish script
-  all refuse a manifest that fails. **Media types** come from a fixed table (for example
-  `text/plain`, `text/markdown`, `video/mp4`, `application/json`); any other is refused.
+- **The names**: only the skill id is copied into the `SKILL.md`. Your tool, input and output
+  names are not: the agent sees `file_1`, `file_2`… for your files inputs and `text_1`,
+  `text_2`… for your text inputs (in your manifest's order within each kind), `output_1`,
+  `output_2`… for your outputs, and `skill_run` maps them back, so your gate and your worker
+  still receive your own names. The user's agent knows an input only by its kind, its limits and
+  its position, so put the inputs that matter first and say in the `summary` what the skill takes.
+  The names are still checked (defense in depth): short plain-ASCII identifiers (`word-stats`,
+  `countWords`, `maxSeconds`: at most 40 characters for the skill id, 32 for the others,
+  5 words) and, split at hyphens, underscores, capitals and digits, and also read glued
+  together, must hold none of the words above, nor words that ask for a secret ("paste", "seed",
+  "password", "private"…) or order the agent ("always", "never", "must", "obey"). Name what the
+  skill handles: `document`, `report`. The sdk's manifest schema checks every name, so the
+  verifier, `skill_add` and the publish script all refuse a manifest that fails; two inputs or
+  two outputs with the same name are refused too. **Media types** come from a fixed table (for
+  example `text/plain`, `text/markdown`, `video/mp4`, `application/json`); any other is refused.
 - **Outputs are data for the person who paid**, returned as files. Never write text meant to
   steer the user's agent into them: we revoke a skill that does (`SkillRegistry` status `revoked`
   stops its machines at once).

@@ -105,9 +105,11 @@ Inner request (COMMON.md sealed format), body as `skill_run` sends it:
   "run": "0123456789abcdef0123456789abcdef" }
 ```
 
-- `skill_run` sends **every input the manifest declares, by name** (its `files` and `instruction`
-  fill the first files and text inputs, its `inputs` any one: `{"subtitles": ["subs.srt"],
-  "seconds": "30"}`), checked on the workstation first, and waits up to 295 s for the answer (under Node's 300 s
+- `skill_run` sends **every input the manifest declares, by the manifest's name** (the agent
+  names them by the neutral names of the generated `SKILL.md`: its `files` and `instruction` fill
+  `file_1` and `text_1`, its `inputs` any one, `{"file_2": ["subs.srt"], "text_2": "30"}` for
+  video-cut's `subtitles` and `seconds`; `skill_run` maps them to the manifest's names, see
+  [README](README.md#the-generated-skillmd-i4)), checked on the workstation first, and waits up to 295 s for the answer (under Node's 300 s
   for response headers; a gate must answer within it, and a machine whose caller has gone settles
   nothing).
 - `inputs` keys are the manifest's input names; a files input is a list of
@@ -131,7 +133,9 @@ Answer `200` (sealed), inner body:
     "report": { "mediaType": "application/json", "data": "<base64>" } } }
 ```
 
-A `file` output is `{ mediaType (the manifest's), data }`, a `text` output `{ text }`; the receipt
+A `file` output is `{ mediaType (the manifest's), data }`, a `text` output `{ text }`, keyed by
+the manifest's output names; `skill_run` writes them as `<id>-output_<n><ext>` and shows the agent
+`output_<n>` only (an output the manifest does not declare is dropped). The receipt
 is the kit's (`role: "skill:<id>"`, `skillVersion`). Errors: `{ "error": { "code", "message" } }`,
 codes `invalid-input`, `unavailable`, `busy`, `worker-timeout`, `worker-failed`, `refused` (or the
 worker's own code, `[A-Z_]`), `bad-output`, `bad-analysis`.

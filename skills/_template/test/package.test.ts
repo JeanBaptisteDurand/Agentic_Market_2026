@@ -40,6 +40,11 @@ describe("the generated SKILL.md (spec S5 § 2, I4)", () => {
     expect(verified).toContain(`> ${manifest.summary}\n`);
     expect(verified).toContain("it has no network access");
     expect(flagged).toContain("flagged");
+    // Your tool, input and output names are never printed: the agent knows them as file_1, text_1…
+    // and output_1… (kind and position), and skill_run maps them back to yours for the gate.
+    const kinds = { files: 0, text: 0 };
+    for (const input of manifest.tool.inputs) expect(verified).toContain(`- \`${input.type === "files" ? "file" : "text"}_${(kinds[input.type] += 1)}\`: `);
+    manifest.tool.outputs.forEach((_, i) => expect(verified).toContain(`- \`output_${i + 1}\`: `));
     // Swapping the summary for another accepted one changes only those places: the rest is ours.
     const other = new TextEncoder().encode(new TextDecoder().decode(bytes).replace(JSON.stringify(manifest.summary), JSON.stringify("Another short summary.")));
     const swapped = generatedSkillMd(other).verified;
