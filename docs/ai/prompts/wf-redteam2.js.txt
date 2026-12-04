@@ -1,0 +1,112 @@
+export const meta = {
+  name: 'red-team-sequential-2',
+  description: 'One attacker per attacker goal, in sequence on one branch (each proves findings with failing tests and fixes them), then an adversarial review of every claim and fix, then a fix and report pass',
+  phases: [
+    { title: 'Attack', detail: 'one attacker per goal, one at a time, same worktree' },
+    { title: 'Review', detail: 'verify each finding and try to break each fix' },
+    { title: 'Fix', detail: 'apply confirmed review findings, finish the report' },
+  ],
+}
+
+// args: { key, branch, brief, journalDate, report, goals: [{id, title, text}] }
+const SP = '<scratchpad>'
+const COMMON = SP + '/agents/COMMON.md'
+const ROOT = '<repo>'
+const L = args
+const WT = ROOT + '/.worktrees/' + L.key
+const JOURNAL = 'docs/ai/journal/' + L.journalDate + '-' + L.key + '.md'
+
+const ATTACK = {
+  type: 'object',
+  properties: {
+    goal: { type: 'string' },
+    attempts: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          attack: { type: 'string' },
+          outcome: { type: 'string', enum: ['held', 'found'] },
+          why: { type: 'string', description: 'held: the code that stopped it (file:line); found: what happens' },
+          severity: { type: 'string', enum: ['critical', 'high', 'medium', 'low', 'none'] },
+          test: { type: 'string', description: 'test file and name proving it (found: fails before the fix)' },
+          fix: { type: 'string' },
+          demoOrTestnetHit: { type: 'string' },
+        },
+        required: ['attack', 'outcome', 'why', 'severity'],
+      },
+    },
+    commits: { type: 'array', items: { type: 'string' } },
+    testsRun: { type: 'string' },
+    requestsToLead: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['goal', 'attempts', 'commits', 'testsRun'],
+}
+const REVIEW = {
+  type: 'object',
+  properties: {
+    testsPass: { type: 'boolean' },
+    testOutputSummary: { type: 'string' },
+    findings: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          severity: { type: 'string', enum: ['blocker', 'major', 'minor'] },
+          file: { type: 'string' },
+          issue: { type: 'string' },
+          evidence: { type: 'string' },
+          fix: { type: 'string' },
+        },
+        required: ['severity', 'file', 'issue', 'fix'],
+      },
+    },
+  },
+  required: ['testsPass', 'findings'],
+}
+const FIX = {
+  type: 'object',
+  properties: {
+    applied: { type: 'array', items: { type: 'string' } },
+    rejected: { type: 'array', items: { type: 'string' } },
+    commits: { type: 'array', items: { type: 'string' } },
+    testsPass: { type: 'boolean' },
+    testOutputSummary: { type: 'string' },
+    worktreeClean: { type: 'boolean' },
+    stillOpen: { type: 'array', items: { type: 'string' } },
+    requestsToLead: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['applied', 'rejected', 'testsPass', 'worktreeClean'],
+}
+
+phase('Attack')
+const results = []
+for (const g of L.goals) {
+  const prior = results.map((r) => ({ goal: r && r.goal, found: ((r && r.attempts) || []).filter((a) => a.outcome === 'found').map((a) => a.attack + ' -> ' + (a.fix || '')) }))
+  const r = await agent(
+    'You are attacker "' + L.key + '-' + g.id + '" in a security red team for a hackathon project (ETHGlobal Agentic Markets, Hedera testnet). First read and follow exactly: ' + COMMON + '. Then read the lane brief: ' + L.brief + ' (all sections: the rules, what you may edit, the security focus).\n\n' +
+    'Worktree: ' + WT + ' (branch ' + L.branch + '). Start every command with cd ' + WT + ' &&. Other attackers work on this branch BEFORE and AFTER you, one at a time; never rewrite their commits.\n\n' +
+    'YOUR GOAL ONLY (goal ' + g.id + ': ' + g.title + '):\n' + g.text + '\n\n' +
+    'Earlier attackers on this branch already found: ' + JSON.stringify(prior) + '\n\n' +
+    'Method: read the code that defends this goal end to end (find it; do not trust docs), list the attacks a capable attacker would try, then try each one for real, offline (start the services as their tests do, with the stand-ins in the repository; no network beyond 127.0.0.1, no Docker engine start, no key). For each attack that works: write a test that fails on the current code, then fix the code at its cause, and see the test pass; severity critical/high/medium/low. For each attack that fails: one line with the code that stopped it (file:line). Stop at proof: never write a usable exploit against a third party.\n\n' +
+    'Write your part of ' + L.report + ' (create it if missing, with a short intro for a judge: attacker goals, method, what held, what was found and fixed, what remains; keep the other attackers\' sections): one section for your goal, honest. Add your notes to the journal ' + JOURNAL + ' (one section for your goal). Run the typecheck and tests of every package you touched and the root pnpm typecheck. Commit everything for your goal in ONE commit (two at most). Leave the worktree clean and no process running. Your final answer is the structured report.',
+    { label: 'attack:' + g.id, phase: 'Attack', schema: ATTACK, effort: 'high' })
+  results.push(r)
+  log('goal ' + g.id + ': ' + (r ? r.attempts.filter((a) => a.outcome === 'found').length + ' found, ' + r.attempts.filter((a) => a.outcome === 'held').length + ' held' : 'no result'))
+}
+
+phase('Review')
+const review = await agent(
+  'You review a security red team\'s work on branch ' + L.branch + ' in worktree ' + WT + '. Read ' + COMMON + ' for the project rules and ' + L.brief + ' for what was asked. You are a REVIEWER: do not edit, create or commit any file in the worktree; you may run commands there and write throwaway files only under ' + SP + '/review-' + L.key + '/.\n\n' +
+  'The attackers reported: ' + JSON.stringify(results) + '\n\n' +
+  'Check, with evidence: (1) every "found" claim has a test that fails without the fix (revert the fix in a throwaway copy under your scratch folder, or reason from the diff, and say which); (2) every fix removes the cause and keeps the invariants (docs/invariants.md), with no check weakened elsewhere; try to break each fix with a variant of the attack; (3) every "held" claim names code that really stops the attack (spot-check the most important ones: the bridge against web pages, prompt injection into spending tools, payments without delivery); (4) ' + L.report + ' is honest and matches the tests; (5) the root pnpm typecheck and pnpm test pass (run them). Read the full diff: cd ' + WT + ' && git diff main...HEAD. Report only real problems. Severity: blocker, major, minor.',
+  { label: 'review:' + L.key, phase: 'Review', schema: REVIEW, effort: 'high' })
+
+phase('Fix')
+const fix = await agent(
+  'You are the red team\'s lead attacker "' + L.key + '". First read and follow exactly: ' + COMMON + '. The lane brief: ' + L.brief + '. Worktree: ' + WT + ', branch ' + L.branch + '.\n\n' +
+  'The attackers reported: ' + JSON.stringify(results) + '\n\nA reviewer checked the work. Findings:\n' + JSON.stringify(review, null, 1) + '\n\n' +
+  'For each finding, verify it against the code. If it is real, fix it (with a test when it is a behavior), blockers first; if you disagree, leave the code and give a one-line reason. Then make ' + L.report + ' one coherent report for a judge (intro, a table of the goals with held/found counts, each finding with severity, test and fix, what remains), and add a "Review" section to the journal ' + JOURNAL + '. If main has moved (git -C ' + ROOT + ' log --oneline -5 main), merge main into the branch (lockfile conflict: take main\'s, pnpm install, commit). Run the root pnpm typecheck and pnpm test, commit all of this in ONE commit (two at most), and leave the worktree clean with no process running.',
+  { label: 'fix:' + L.key, phase: 'Fix', schema: FIX, effort: 'high' })
+
+return { key: L.key, branch: L.branch, attacks: results, findings: ((review && review.findings) || []).map((f) => f.severity + ': ' + f.issue + ' (' + f.file + ')'), fix }

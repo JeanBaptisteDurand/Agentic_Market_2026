@@ -71,7 +71,7 @@ S6 (§ 1, § 2, § 4, § 7), ARCHITECTURE invariants I5 to I9, I15.
   launches were born; `auth` was an unknown field).
 - After, offline: `enclave/fleet-host` 179 passed (17 files; was 161 before the new ones),
   `packages/cli` 321 passed (31 files, after merging `main`), recipes included; forge 1.5.1
-  (`/Users/beorlor/.foundry/bin/forge`) `forge test` 260 passed (21 suites, `AgentVaultFloorTest` 4),
+  (`~/.foundry/bin/forge`) `forge test` 260 passed (21 suites, `AgentVaultFloorTest` 4),
   `forge fmt --check` clean (the soldeer dependencies restored with `forge soldeer install`, checksums
   of `soldeer.lock`, not committed); root `pnpm typecheck` and `pnpm test` green after merging `main`
   (`250e597`): sdk 417 (+6 skipped), plugin 65, api 165, kit 91, gateway 55, deploy 169, skill-base

@@ -47,10 +47,10 @@ sealing; the per-call cap applies to that price before anything is signed.
   `{ "input_tokens": n }`;
 - `GET /local/status`: the sdk's `BridgeStatus` (leak counter, today's spending, the gateway); with
   an `x-bridge-nonce` (32 bytes, hex), the answer carries `x-bridge-proof` = HMAC-SHA256(local token,
-  `bridge-proof:<nonce>`), **also on the 401 of a request without the token**: `sealcell claude`,
+  `bridge-proof:127.0.0.1:<port>:<nonce>`: the proof names the port it answers on, so a squatter cannot relay it from another port), **also on the 401 of a request without the token**: `sealcell claude`,
   `sealcell leaks` and the measurement runner check this proof first and only then send the token
   (`src/bridge/client.ts`, exported as `@am/cli/bridge-client`), so a process that took the port while
-  the bridge was down never gets the prompts nor the token (`src/bridge/proof.ts`);
+  the bridge was down never gets the prompts nor the token (`src/bridge/proof.ts`); `sealcell claude` checks the proof again every second and stops the assistant when it fails;
 - `GET /local/leaks`: the leak page (`sealcell leaks` writes it to `leaks.html` in the config folder:
   a browser cannot send the token).
 
