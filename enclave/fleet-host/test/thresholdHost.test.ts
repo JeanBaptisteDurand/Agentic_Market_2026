@@ -121,6 +121,7 @@ describe("the threshold order in the fleet host", () => {
     await host.tick();
     const reference = journal().find((m) => m.type === "decision");
     expect(reference).toMatchObject({ decision: "watch", aiModel: null, data: { refPrice: "0.05036552", triggerPrice: "0.04986186", thresholdBps: "100" } });
+    expect(reference).toMatchObject({ text: "Watching: buys 1.00 USDC of HBAR at 0.04986186 USD or under" });
     expect(host.status(address)).toMatchObject({ phase: "active", turnSeconds: 1800 });
 
     // Nothing changes: no new line (until the heartbeat), no swap.
@@ -186,7 +187,8 @@ describe("the threshold order in the fleet host", () => {
     const before = journal().length;
     for (let i = 0; i < 6; i++) await check(); // 30 minutes
     expect(journal().length).toBe(before + 1);
-    expect(journal().at(-1)).toMatchObject({ type: "decision", decision: "watch" });
+    expect(journal().at(-1)).toMatchObject({ type: "decision", decision: "watch", text: "Watching: buys 1.00 USDC of HBAR at 0.04986186 USD or under" });
+    expect(journal().some((m) => "text" in m && m.text === "All watched vaults look normal")).toBe(false);
   });
 
   it("ends at its date without buying", async () => {

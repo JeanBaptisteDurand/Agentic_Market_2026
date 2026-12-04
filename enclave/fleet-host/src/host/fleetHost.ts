@@ -687,13 +687,17 @@ export function createFleetHost(options: FleetHostOptions) {
       aiModel: ai.model,
       aiReceiptHash: ai.receiptHash,
       data: decision.data,
-      text: storedText(decisionLine(decision)),
+      text: storedText(decisionLine(decision, record.templateId)),
     });
   }
 
-  function decisionLine(d: Decision): string {
+  function decisionLine(d: Decision, templateId: string): string {
     if (d.verb === "buy" && d.amount !== null && d.venue !== null) return `Buy ${formatUsdc(d.amount, { minFractionDigits: 2 })} USDC of HBAR on ${d.venue.toUpperCase()}`;
     if (d.verb === "pause") return `Pause ${d.actions.length} vault${d.actions.length === 1 ? "" : "s"}`;
+    if (d.verb === "watch" && templateId === THRESHOLD_ORDER_ID) {
+      const amount = typeof d.data.amountIn === "string" ? `${d.data.amountIn} USDC of HBAR` : "HBAR";
+      return typeof d.data.triggerPrice === "string" ? `Watching: buys ${amount} at ${d.data.triggerPrice} USD or under` : "Watching the price";
+    }
     if (d.verb === "watch") return "All watched vaults look normal";
     if (d.verb === "stop") return "Stopped: the rules have ended";
     return d.verb === "wait" ? "Wait for a cheaper hour" : "Skip this turn";
