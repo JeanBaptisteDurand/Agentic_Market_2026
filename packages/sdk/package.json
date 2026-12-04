@@ -14,5 +14,8 @@
     "@hpke/core": "1.10.1",
     "viem": "2.58.8",
     "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "fast-check": "4.11.0"
   }
 }
