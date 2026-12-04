@@ -234,6 +234,21 @@ describe("the AI decision bought from the gateway", () => {
     expect(w.provider.calls).toBe(0);
   });
 
+  it("names a payment sent after signing whose request then failed: it may have settled", async () => {
+    const w = await world();
+    w.balance.value = 20_000n;
+    let posts = 0;
+    w.hooks.beforeSealed = () => {
+      posts += 1;
+      if (posts === 2) throw new TypeError("fetch failed: connection reset");
+    };
+    const result = await w.decider.decide(REQUEST, w.context);
+    expect(result).toMatchObject({ ok: false, reason: expect.stringMatching(/after signing/), purchase: null });
+    if (result.ok) throw new Error("expected a refusal");
+    expect(result.unconfirmed).toEqual({ amount: 15_000n, payTo: w.gateway.payTo });
+    expect(w.sign).toHaveBeenCalledTimes(1);
+  });
+
   it("refuses a 402 asking more than one decision's price, before signing", async () => {
     const w = await world();
     w.balance.value = 1_000_000n;

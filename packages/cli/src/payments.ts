@@ -47,10 +47,16 @@ export class PaymentRefusedError extends Error {
   readonly code: PaymentRefusalCode;
   /** True when the wallet signed nothing. */
   readonly nothingSigned: boolean;
-  constructor(code: PaymentRefusalCode, message: string, nothingSigned: boolean) {
+  /**
+   * A signed payment that was sent and may have settled (its settlement is unknown): what it was,
+   * so the caller can trace the money. Null when nothing was signed or the payment was refused.
+   */
+  readonly unconfirmed: PaymentRecord | null;
+  constructor(code: PaymentRefusalCode, message: string, nothingSigned: boolean, unconfirmed: PaymentRecord | null = null) {
     super(message);
     this.code = code;
     this.nothingSigned = nothingSigned;
+    this.unconfirmed = unconfirmed;
   }
 }
 
@@ -171,7 +177,13 @@ export function createX402Payer(options: {
           throw error;
         }
         // The signed payment was sent, then the request failed: it may have settled, so it stays counted.
-        throw new PaymentRefusedError("payment-failed", `the paid request failed after signing (counted as spent): ${reason}`, false);
+        const sent = state.reserved;
+        throw new PaymentRefusedError("payment-failed", `the paid request failed after signing (counted as spent): ${reason}`, false, {
+          amount: sent.amount,
+          payTo: sent.payTo,
+          transactionId: null,
+          day: sent.day,
+        });
       }
       const held = state.reserved;
       if (held === null) return { response, payment: null };

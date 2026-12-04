@@ -826,6 +826,18 @@ export function createFleetHost(options: FleetHostOptions) {
             .ledger({ kind: "usdc-cost", amount: purchase.amount.toString(), asset: "USDC", counterparty: purchase.payee, txId: purchase.txId, receiptHash: result.ok ? result.receiptHash : null, at: now })
             .catch(() => undefined);
         }
+        // A signed payment whose settlement is not known has no transaction for a ledger line: the
+        // journal names it, so the money can be traced on the mirror node.
+        const unconfirmed = result.unconfirmed ?? null;
+        if (unconfirmed !== null) {
+          log("ai-payment-unconfirmed", { amount: unconfirmed.amount.toString() });
+          await journal(record, {
+            v: 1,
+            type: "error",
+            turn: record.turn,
+            reason: storedReason(`A payment of ${formatUsdc(unconfirmed.amount)} USDC to ${unconfirmed.payTo} for the AI decision was signed and sent; its settlement is not known.`),
+          });
+        }
         if (!result.ok) {
           decision = { ...decision, verb: "skip", reason: `No AI decision this turn (${result.reason}); nothing done in doubt.`, actions: [], amount: null, tokenId: null, venue: null };
         } else {

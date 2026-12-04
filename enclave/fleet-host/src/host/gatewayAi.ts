@@ -20,7 +20,9 @@
  *    `parseAiAnswer` (strict, clamped to the recipe's bounds).
  *
  * The purchase (amount, settlement transaction, the gateway's account) is returned for the agent's
- * `ledger-<agent>` line, also when the decision is refused after a settled payment.
+ * `ledger-<agent>` line, also when the decision is refused after a settled payment. A payment the
+ * agent signed and sent whose settlement is not known (the paid request failed on the way, or no
+ * transaction came back) is returned as `unconfirmed`, never dropped.
  */
 import { createMemoryDayCounter, createSpendGuard, formatUsdc, type SpendGuard } from "@am/sdk";
 import {
@@ -39,7 +41,15 @@ import {
 } from "@am/cli/gateway-client";
 import { parseAbi } from "viem";
 import { readContract, type Address, type EthCall } from "../chain/evm.ts";
-import { buildAiMessages, parseAiAnswer, type AiAgentContext, type AiDecider, type AiDecisionResult, type AiPurchase } from "./ai.ts";
+import {
+  buildAiMessages,
+  parseAiAnswer,
+  type AiAgentContext,
+  type AiDecider,
+  type AiDecisionResult,
+  type AiPurchase,
+  type AiUnconfirmedPayment,
+} from "./ai.ts";
 import { createAgentX402Signer } from "./agentX402.ts";
 
 /** The default model (spec S2 § 2): DeepSeek V4.1 Flash, 0.015 USDC a call. */
@@ -90,7 +100,11 @@ export function tokenBalanceReader(ethCall: EthCall, token: Address): (address: 
   return (address) => readContract(ethCall, { address: token, abi: ERC20_BALANCE_ABI, functionName: "balanceOf", args: [address] });
 }
 
-const fail = (reason: string, purchase: AiPurchase | null = null): AiDecisionResult => ({ ok: false, reason: reason.slice(0, 200), purchase });
+/** What a turn without a decision paid: a settled purchase for the ledger, or a payment of unknown settlement. */
+type Paid = { purchase: AiPurchase | null; unconfirmed: AiUnconfirmedPayment | null };
+const NOTHING_PAID: Paid = { purchase: null, unconfirmed: null };
+
+const fail = (reason: string, paid: Paid = NOTHING_PAID): AiDecisionResult => ({ ok: false, reason: reason.slice(0, 200), purchase: paid.purchase, unconfirmed: paid.unconfirmed });
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -109,6 +123,13 @@ function purchaseOf(payment: PaymentRecord | null, receiptPayment: string | null
   const txId = payment.transactionId ?? receiptPayment;
   if (txId === null || !/^\d+\.\d+\.\d+-\d+-\d{9}$/.test(txId) || !/^\d+\.\d+\.\d+$/.test(payment.payTo)) return null;
   return { amount: payment.amount, txId, payee: payment.payTo };
+}
+
+/** A signed payment: the ledger's purchase when its settlement is known, else an unconfirmed payment. */
+function paidOf(payment: PaymentRecord | null, receiptPayment: string | null = null): Paid {
+  if (payment === null) return NOTHING_PAID;
+  const purchase = purchaseOf(payment, receiptPayment);
+  return purchase !== null ? { purchase, unconfirmed: null } : { purchase: null, unconfirmed: { amount: payment.amount, payTo: payment.payTo } };
 }
 
 export function createGatewayAiDecider(options: GatewayAiOptions): AiDecider {
@@ -179,37 +200,61 @@ export function createGatewayAiDecider(options: GatewayAiOptions): AiDecider {
           { role: "inference", agentId: machine.agentId },
         );
       } catch (error) {
-        if (error instanceof PaymentRefusedError) return fail(error.message);
+        // Sent after signing and then failed on the way: it may have settled; it is named, not lost.
+        if (error instanceof PaymentRefusedError) return fail(error.message, error.unconfirmed === null ? NOTHING_PAID : paidOf(error.unconfirmed));
         return fail("the gateway did not answer");
       }
       const { response, payment } = paid;
-      if (response.status !== 200) {
-        if (payment !== null) await payer.releaseUnsettled(payment);
-        log("ai.refused", { status: response.status });
-        return fail(response.status === 503 ? "the gateway refuses to serve now (503: its model provider is not verified)" : `the gateway answered HTTP ${response.status}`);
-      }
-
-      // 4. The answer and its receipt.
-      let inner: Awaited<ReturnType<typeof openInner>>;
       try {
-        inner = await openInner(message, new Uint8Array(await response.arrayBuffer()));
+        return await readAnswer(request, agent, machine, message, body, response, payment, payer);
       } catch (error) {
-        return fail(`the gateway's answer cannot be read: ${messageOf(error)}`, purchaseOf(payment, null));
+        // Whatever fails after the payment, what was paid is reported.
+        return fail(`the gateway's answer could not be handled: ${messageOf(error)}`, paidOf(payment));
       }
-      if (inner.status !== 200) {
-        // An error answer is not settled (the kit settles only a served call).
-        if (payment !== null && payment.transactionId === null) await payer.releaseUnsettled(payment);
-        return fail(`the gateway answered ${inner.status} inside the seal`, purchaseOf(payment, null));
-      }
-      const receipt = await checkReceipt(inner.receipt, { signer: machine.address, role: "inference", payer: agent.key.address, sent: message, sentBody: body });
-      if (!receipt.ok) return fail(`the gateway's receipt does not verify: ${receipt.reason}`, purchaseOf(payment, null));
-      const r = receipt.signed.receipt;
-      const purchase = purchaseOf(payment, r.payment);
-      if (payment !== null && BigInt(r.amount) !== payment.amount) return fail("the gateway's receipt is for another amount than the one paid", purchase);
-      const text = completionText(inner.body);
-      const answer = text === null ? null : parseAiAnswer(text, request.bounds);
-      if (answer === null) return fail("the AI's answer could not be read", purchase);
-      return { ok: true, answer, model, receiptHash: receipt.receiptHash, purchase };
     },
   };
+
+  async function readAnswer(
+    request: Parameters<AiDecider["decide"]>[0],
+    agent: AiAgentContext,
+    machine: VerifiedMachine,
+    message: Awaited<ReturnType<typeof sealInner>>,
+    body: unknown,
+    response: Response,
+    payment: PaymentRecord | null,
+    payer: ReturnType<typeof createX402Payer>,
+  ): Promise<AiDecisionResult> {
+    if (response.status !== 200) {
+      // Released only when no settlement header came back (the kit settles only a served call).
+      if (payment !== null && payment.transactionId === null) await payer.releaseUnsettled(payment);
+      log("ai.refused", { status: response.status });
+      const reason = response.status === 503 ? "the gateway refuses to serve now (503: its model provider is not verified)" : `the gateway answered HTTP ${response.status}`;
+      return fail(reason, payment !== null && payment.transactionId !== null ? paidOf(payment) : NOTHING_PAID);
+    }
+
+    // 4. The answer and its receipt.
+    let inner: Awaited<ReturnType<typeof openInner>>;
+    try {
+      inner = await openInner(message, new Uint8Array(await response.arrayBuffer()));
+    } catch (error) {
+      return fail(`the gateway's answer cannot be read: ${messageOf(error)}`, paidOf(payment));
+    }
+    if (inner.status !== 200) {
+      // An error answer is not settled (the kit settles only a served call).
+      if (payment !== null && payment.transactionId === null) {
+        await payer.releaseUnsettled(payment);
+        return fail(`the gateway answered ${inner.status} inside the seal`);
+      }
+      return fail(`the gateway answered ${inner.status} inside the seal`, paidOf(payment));
+    }
+    const receipt = await checkReceipt(inner.receipt, { signer: machine.address, role: "inference", payer: agent.key.address, sent: message, sentBody: body });
+    if (!receipt.ok) return fail(`the gateway's receipt does not verify: ${receipt.reason}`, paidOf(payment));
+    const r = receipt.signed.receipt;
+    const spent = paidOf(payment, r.payment);
+    if (payment !== null && BigInt(r.amount) !== payment.amount) return fail("the gateway's receipt is for another amount than the one paid", spent);
+    const text = completionText(inner.body);
+    const answer = text === null ? null : parseAiAnswer(text, request.bounds);
+    if (answer === null) return fail("the AI's answer could not be read", spent);
+    return { ok: true, answer, model, receiptHash: receipt.receiptHash, purchase: spent.purchase, unconfirmed: spent.unconfirmed };
+  }
 }

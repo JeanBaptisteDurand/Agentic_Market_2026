@@ -565,6 +565,24 @@ describe("fleet host", () => {
       expect(ledger.some((l) => l.ok && l.message.line.kind === "usdc-cost" && l.message.line.amount === "15000" && l.message.line.receiptHash === null)).toBe(true);
     });
 
+    it("journals a payment of unknown settlement, and trades nothing", async () => {
+      host = newHost({
+        ai: {
+          model: AI_MODEL,
+          async decide() {
+            return { ok: false, reason: "the paid request failed after signing", purchase: null, unconfirmed: { amount: 15_000n, payTo: "0.0.7019010" } };
+          },
+        },
+      });
+      const { active, address } = await activate();
+      await register(address);
+      await turn();
+      expect(world.sent.filter((s) => s.fn === "swap")).toEqual([]);
+      const errors = journalOf(world, active.agent.journalTopic).filter((m) => m.type === "error");
+      expect(errors).toHaveLength(1);
+      expect((errors[0] as Extract<JournalMessage, { type: "error" }>).reason).toMatch(/0\.015 USDC to 0\.0\.7019010 .*settlement is not known/);
+    });
+
     it("cuts the AI's top-up to what the vault allows now, and sends none under the minimum", async () => {
       const asked: boolean[] = [];
       host = newHost({
