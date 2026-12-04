@@ -27,7 +27,7 @@ field is added (`side`), which the site's schema ignores.
 
 | Route | Answer |
 |---|---|
-| `POST /run` (body `{}`) | `202` + a run (below) with `status: "running"`; `429` + `Retry-After` (one run per visitor per minute); `409` + `Retry-After` (another run in progress); `503` (budget spent, or not configured) |
+| `POST /run` (body `{}`) | `202` + a run (below) with `status: "running"`; `429` + `Retry-After` (one run per visitor per minute, an IPv6 visitor counted by its /64; or the hour's sealed runs for all visitors are used up, `DEMO_RUNNER_RUNS_PER_HOUR`, default 6); `409` + `Retry-After` (another run in progress); `503` (budget spent, or not configured) |
 | `GET /run/<runId>` | `200` + the run; `404` unknown (runs are kept in memory, the last 200); `400` bad id |
 | `POST /left/run` | `200` + a run with `side: "left"`, already `done` or `failed` (the left side, run locally, nothing paid) |
 | `GET /health` | `{ok, service, configured, account, spent, cap, perRun, busy}` (amounts as decimal strings) |
@@ -60,7 +60,10 @@ rather fails to post) under `/collect/<runId>`.
 The CLI's schema (`DemoCreditResponseSchema`: `account?`, `funder?`, `hbar?`, `usdc?`) parses the
 answer (tested). Each grant is **one public Hedera transfer from the faucet's own account** (HBAR
 and Circle USDC together, memo "demo credit (funded by us)"). `served.jsonl` is the I12 source of
-truth; the indexer can also rebuild it from the faucet account's USDC transfers.
+truth; the indexer can also rebuild it from the faucet account's USDC transfers. Each line (and
+each entry of `GET /served`) carries `status`: `"sent"` (confirmed) or `"pending"` (the outcome was
+unknown when the faucet answered; its `txId`, chosen before sending, is on the mirror node if it
+went through). Count both as "funded by us".
 
 ## I12: accounts to list in `services/api/config/accounts.hedera-testnet.json`
 
@@ -77,6 +80,8 @@ Public ids only, filled at deploy time (no id is invented here):
 **Report** (written to `<out>/<skill>-<version>.json`, the exact canonical JSON bytes; served at
 `VERIFIER_REPORT_BASE_URL`): `{v: 1, type: "skill-verification", skill, version, manifestHash,
 status, summary, findings, checks: {manifest, template, context, build, run, fingerprints},
+(`checks.template` also gives `network`, the build's network, `"none"` unless an allowed apt step
+needs `"default"`, and `aptPackages`)
 measured: {workerImage, workerDigest, composeHash, imageId, packageHash}, published, evidence,
 evidenceOmitted, verifier}`. `reportHash` = sha256 of those bytes; it goes to
 `SkillRegistry.setStatus` and to the `verify-report` HCS message (`docs/contracts/hcs-messages.md`).
@@ -144,6 +149,8 @@ formats in `services/well-known/README.md`. The registration file follows the sd
   "registrations": [{ "agentRegistry": "eip155:296:0x8004A818BFB912233c491871b3d84c89A494BD9e", "agentId": "212" }],
   "supportedTrust": ["tee-attestation", "reputation"]
 }
-``` The index's `digest` is the SHA-256 of the
+```
+
+The index's `digest` is the SHA-256 of the
 `SKILL.md` as `skill_add` installs it (status from the chain); its `sealcell.packageHash` is the
 on-chain package fingerprint (S5 § 2, the choice between the two hashes).
