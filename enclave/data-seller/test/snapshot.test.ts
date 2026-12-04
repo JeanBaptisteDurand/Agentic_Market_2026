@@ -68,9 +68,12 @@ describe("the snapshot's facts", () => {
     const state = testnetState(c.t);
     state.chainlink = "hang";
     state.v1 = "hang";
+    // the two hanging reads never settle: without the bound this snapshot would hang until the
+    // test's own timeout, so its answer proves the bound (no wall-clock upper bound, which a slow
+    // runner could miss); it never comes before the read limit
     const started = Date.now();
     const { facts } = await takeSnapshot(fakeChain(state), { now: c.now, limits: { readTimeoutMs: 50 } });
-    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(45);
     expect(facts.chainlinkHbarUsd).toMatchObject({ status: "missing", reason: "the read timed out" });
     expect(facts.saucerswapV1).toMatchObject({ status: "missing", reason: "the read timed out" });
     expect(facts.supraHbarUsd.status).toBe("ok");

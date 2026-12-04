@@ -382,6 +382,8 @@ export function LedgerLineItem({ line: l }: { line: LedgerLine }) {
       <HashscanLink href={l.messageLink} className="text-sm">
         line on HCS
       </HashscanLink>
+      {/* what a skill's split kept for its next AI plan: the indexer's text (from a fixed reason code, never the machine's words), never summed */}
+      {l.kept ? <span className="basis-full text-sm text-muted">{l.kept.text}</span> : null}
     </li>
   );
 }

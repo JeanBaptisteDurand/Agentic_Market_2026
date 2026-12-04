@@ -30,6 +30,7 @@ import { bazaarResourceServerExtension, declareDiscoveryExtension } from "@x402/
 import { inspectHederaTransaction } from "@x402/hedera";
 import { ExactHederaScheme } from "@x402/hedera/exact/server";
 import { canonicalJson, HEDERA_TESTNET_EXTERNAL } from "@am/sdk";
+import { Transaction } from "@hiero-ledger/sdk";
 import { createHash } from "node:crypto";
 import type { Logger } from "./log.ts";
 import { silentLogger } from "./log.ts";
@@ -67,7 +68,36 @@ export type VerifiedPayment = {
   payer: string;
   /** The payment's replay key (reserved until settled or released). */
   replayKey: string;
+  /**
+   * When the payer's signed transfer stops being valid on Hedera (ms since the epoch): its
+   * transaction id's valid start plus its valid duration. A settlement after it fails
+   * (`TRANSACTION_EXPIRED`), so the work of the call must end before it. Null when the payload is
+   * not a readable Hedera transaction (the `transferExecutor` method, the tests' mock payments).
+   */
+  validUntil: number | null;
 };
+
+/**
+ * The end of a payment's validity window (ms since the epoch), read from the partially signed
+ * Hedera transfer of an `exact` `cryptoTransfer` payload, or null. The `@x402/hedera` 2.33.0
+ * client signs with the SDK's defaults: a valid start 3 to 8 s in the past
+ * (`TransactionId.generate`) and a valid duration of 120 s, so the window is ≈ 112 to 117 s from
+ * the signature, which happens after the 402 and before the body is sent again.
+ */
+export function paymentValidUntil(payload: PaymentPayload): number | null {
+  const transaction = (payload.payload as { transaction?: unknown } | undefined)?.transaction;
+  if (typeof transaction !== "string" || transaction.length < 16 || transaction.length > 64 * 1024) return null;
+  try {
+    const tx = Transaction.fromBytes(Buffer.from(transaction, "base64"));
+    const start = tx.transactionId?.validStart;
+    const duration = tx.transactionValidDuration;
+    if (!start || typeof duration !== "number" || !Number.isFinite(duration) || duration <= 0) return null;
+    const until = start.toDate().getTime() + duration * 1000;
+    return Number.isFinite(until) ? until : null;
+  } catch {
+    return null;
+  }
+}
 
 export type Settlement =
   | { ok: true; transaction: string; payer: string; headers: Record<string, string> }
@@ -124,8 +154,11 @@ export function paymentReplayKey(payload: PaymentPayload, header: string): strin
   return createHash("sha256").update(text).digest("hex");
 }
 
+/** How long the kit waits for one facilitator call (`/verify`, `/settle`), by default. */
+export const FACILITATOR_TIMEOUT_MS = 30_000;
+
 /** The facilitators of the environment, in order (`FACILITATOR_URLS`, comma separated). */
-export function facilitatorsFromUrls(urls: readonly string[], timeoutMs = 30_000): FacilitatorClient[] {
+export function facilitatorsFromUrls(urls: readonly string[], timeoutMs = FACILITATOR_TIMEOUT_MS): FacilitatorClient[] {
   return urls.map((url) => new HTTPFacilitatorClient({ url, timeoutMs }));
 }
 
@@ -293,7 +326,7 @@ export class PaymentGate {
       }
       const payer = verified.payer ?? "";
       reserved = false; // kept: the caller settles or releases it
-      return { kind: "verified", payment: { payload, requirements: matched, extensions, payer, replayKey } };
+      return { kind: "verified", payment: { payload, requirements: matched, extensions, payer, replayKey, validUntil: paymentValidUntil(payload) } };
     } finally {
       if (reserved) this.#payments.delete(replayKey);
     }

@@ -141,7 +141,7 @@ export function echoSkill(config: Record<string, unknown> = {}, manifest: Uint8A
       driver: "single",
       outputs: { copy: { file: "copy.txt", maxBytes: 4096 } },
       worker: { timeoutMs: 20_000, mode: "run" },
-      requestTimeoutMs: 30_000,
+      requestTimeoutMs: 45_000,
       ...config,
     },
     manifest,
@@ -254,6 +254,10 @@ export async function createSkillTestMachine(options: {
   planBuyer?: (machine: Machine, reads: GateChainReads, log: Logger) => PlanBuyer | null;
   workerEnv?: Record<string, string>;
   logSink?: (line: string) => void;
+  /** The clock of the gate and of the kit (their timers stay real). */
+  now?: () => number;
+  /** The gate's plan budget (ms), shorter than the real one in a test. */
+  planBudgetMs?: number;
 }) {
   const facilitator: MockFacilitator = createMockFacilitator();
   const hedera = createMockHedera();
@@ -285,6 +289,7 @@ export async function createSkillTestMachine(options: {
       payments,
       payers: createMockPayers({ "0.0.8001": "0x5b38da6a701c568545dcfcb03fcb875f56beddc4", "0.0.8002": "0xab8483f64d9c6d1ecf9b849ae677dd3315835cb2" }),
       log,
+      ...(options.now ? { now: options.now } : {}),
     },
   );
   const m = machine;
@@ -294,7 +299,7 @@ export async function createSkillTestMachine(options: {
   const splitter = new Splitter({ transfers, recipients: new RecipientBook({ reads, machineAddress: keys.address }), ledger: m.ledger, account: () => m.state.account, base: options.skill.config.split.base, log, retryMs: 5 });
   const { worker, inDir, outDir, tmpDir } = await startWorker(options.commands, { timeoutMs: options.skill.config.worker.timeoutMs, ...(options.workerEnv ? { env: options.workerEnv } : {}) });
   const planBuyer = options.planBuyer ? options.planBuyer(m, reads, log) : null;
-  const gate = new SkillGate({ machine: m, driver: await loadDriver(options.skill.config.driver), skill: options.skill, reads, worker, splitter, planBuyer, log });
+  const gate = new SkillGate({ machine: m, driver: await loadDriver(options.skill.config.driver), skill: options.skill, reads, worker, splitter, planBuyer, log, ...(options.now ? { now: options.now } : {}), ...(options.planBudgetMs ? { planBudgetMs: options.planBudgetMs } : {}) });
   await m.start();
   await gate.refresh();
   return { machine: m, gate, facilitator, hedera, reads, transfers, splitter, worker, inDir, outDir, tmpDir, keys };

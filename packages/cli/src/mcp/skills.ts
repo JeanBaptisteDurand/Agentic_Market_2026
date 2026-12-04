@@ -94,7 +94,10 @@ export type SkillToolDeps = {
   timestampOfEvmTx?: (hash: Hex) => Promise<string | null>;
   /** Where `skill_run` writes outputs when no folder is given (the project). */
   cwd: string;
-  /** How long `skill_run` waits for a skill's answer (ms); default `SKILL_RUN_TIMEOUT_MS`. */
+  /**
+   * How long `skill_run` waits for a skill's answer (ms), in all (tests); default
+   * `skillRunWaitMs(<sealed bytes>)`, and the answer's download gets its own time after its headers.
+   */
   skillRunTimeoutMs?: number;
   now?: () => number;
 };
@@ -304,6 +307,33 @@ export type SkillRunInput = { id: string; files?: string[]; instruction?: string
  */
 export const SKILL_RUN_TIMEOUT_MS = 295_000;
 
+/**
+ * The least pace a machine accepts for a sealed body (the kit's `DEFAULT_SEALED_BODY_PACE`: 10 s of
+ * grace, then 256 KiB/s; a slower sender gets `408`). `skill_run` allows each transfer that much
+ * time, so its own deadline never cuts a body the machine is still willing to read.
+ */
+export const MACHINE_BODY_PACE = { graceMs: 10_000, minBytesPerSecond: 256 * 1024 } as const;
+
+/** The time a body of `bytes` may take at the machines' least pace (ms). */
+export function transferAllowanceMs(bytes: number): number {
+  return MACHINE_BODY_PACE.graceMs + Math.ceil((Math.max(0, bytes) / MACHINE_BODY_PACE.minBytesPerSecond) * 1000);
+}
+
+/**
+ * How long `skill_run` waits for the answer's headers (ms): `SKILL_RUN_TIMEOUT_MS` once the body is
+ * sent, plus the time of the two uploads of the sealed body (the first is answered `402`, the paid
+ * one is the call) at the least pace. Node's fetch counts its own 300 s for the headers only after
+ * the body is sent, so for a skill whose `requestTimeoutMs`, settlement included, ends within
+ * 295 s, every client deadline ends after the machine's (a call cut here would not be charged: the
+ * kit settles nothing for a caller who has gone; see docs/contracts/skill-machine.md § 2.1).
+ */
+export function skillRunWaitMs(sealedBytes: number): number {
+  return SKILL_RUN_TIMEOUT_MS + 2 * transferAllowanceMs(sealedBytes);
+}
+
+/** An answer without `content-length` is downloaded within the time of this many bytes (the kit's sealed ceiling). */
+const UNKNOWN_ANSWER_BYTES = 64 * 1024 * 1024;
+
 type EncodedFile = { name: string; mediaType: string; size: number; data: string };
 
 /**
@@ -459,28 +489,40 @@ export async function skillRun(deps: SkillToolDeps, input: SkillRunInput): Promi
   const message = await sealInner(machine.hpkePublicKey, { v: 1, method: "POST", path: "/run", headers: { [REQUEST_SALT_HEADER]: `0x${randomBytes(32).toString("hex")}` }, body });
   await deps.leaks.recordEncrypted(machine, message.plaintext.length);
   let paid;
-  const timeoutMs = deps.skillRunTimeoutMs ?? SKILL_RUN_TIMEOUT_MS;
-  const deadline = AbortSignal.timeout(timeoutMs);
-  try {
-    paid = await handle.payer.fetchPaying(
-      `${machineUrl}${SEALED_PATH}`,
-      { method: "POST", headers: { "content-type": "application/octet-stream" }, body: message.sealed.message, signal: deadline },
-      { role, agentId: machine.agentId, payee: machine.address, exactAmount: skill.price },
-    );
-  } catch (error) {
-    if (error instanceof PaymentRefusedError) return failure(error.code, deadline.aborted ? `${error.message} (no answer within ${Math.round(timeoutMs / 1000)} s)` : error.message);
-    if (deadline.aborted) return failure("machine-timeout", `the skill's machine did not answer within ${Math.round(timeoutMs / 1000)} s`);
-    return failure("machine-unreachable", `the skill's machine did not answer: ${error instanceof Error ? networkText(error.message) : "network error"}`);
-  }
-  if (paid.response.status !== 200) {
-    if (paid.payment) await handle.payer.releaseUnsettled(paid.payment);
-    return failure("machine-error", `the skill's machine answered HTTP ${paid.response.status}`);
-  }
+  const timeoutMs = deps.skillRunTimeoutMs ?? skillRunWaitMs(message.sealed.message.length);
+  const deadline = new AbortController();
+  let timer = setTimeout(() => deadline.abort(), timeoutMs);
   let inner;
   try {
-    inner = await openInner(message, new Uint8Array(await paid.response.arrayBuffer()));
-  } catch (error) {
-    return failure("machine-error", error instanceof Error ? error.message : "the answer cannot be read");
+    try {
+      paid = await handle.payer.fetchPaying(
+        `${machineUrl}${SEALED_PATH}`,
+        { method: "POST", headers: { "content-type": "application/octet-stream" }, body: message.sealed.message, signal: deadline.signal },
+        { role, agentId: machine.agentId, payee: machine.address, exactAmount: skill.price },
+      );
+    } catch (error) {
+      if (error instanceof PaymentRefusedError) return failure(error.code, deadline.signal.aborted ? `${error.message} (no answer within ${Math.round(timeoutMs / 1000)} s)` : error.message);
+      if (deadline.signal.aborted) return failure("machine-timeout", `the skill's machine did not answer within ${Math.round(timeoutMs / 1000)} s`);
+      return failure("machine-unreachable", `the skill's machine did not answer: ${error instanceof Error ? networkText(error.message) : "network error"}`);
+    }
+    if (paid.response.status !== 200) {
+      if (paid.payment) await handle.payer.releaseUnsettled(paid.payment);
+      return failure("machine-error", `the skill's machine answered HTTP ${paid.response.status}`);
+    }
+    // The headers are in: a 200 answer is already settled. Its download gets its own time (its
+    // size at the least pace), never what is left of the wait for the work: a promo cut halfway
+    // would be paid for and lost.
+    clearTimeout(timer);
+    const declared = Number(paid.response.headers.get("content-length"));
+    timer = setTimeout(() => deadline.abort(), deps.skillRunTimeoutMs ?? transferAllowanceMs(Number.isSafeInteger(declared) && declared > 0 ? declared : UNKNOWN_ANSWER_BYTES));
+    try {
+      inner = await openInner(message, new Uint8Array(await paid.response.arrayBuffer()));
+    } catch (error) {
+      if (deadline.signal.aborted) return failure("machine-timeout", "the skill's answer did not finish downloading in time (it may have been charged: check the payer's transfers on HashScan)");
+      return failure("machine-error", error instanceof Error ? error.message : "the answer cannot be read");
+    }
+  } finally {
+    clearTimeout(timer);
   }
   const receipt = await checkReceipt(inner.receipt, { signer: machine.address, role, payer: handle.address, skillVersion: record.version, sent: message, sentBody: body });
   if (receipt.ok) await deps.receipts.append(receipt.signed);

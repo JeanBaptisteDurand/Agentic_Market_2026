@@ -23,7 +23,7 @@ import {
 
 type Command = { command: string; args: readonly string[] };
 
-/** Above the worker's 110 s default, for busy machines; the gate enforces the real limit. */
+/** Above the worker's 65 s default, for busy machines running the tests; the gate enforces the real limit. */
 const RUN_TIMEOUT_MS = 170_000;
 
 let root = "";

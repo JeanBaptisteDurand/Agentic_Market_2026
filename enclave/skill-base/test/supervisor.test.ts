@@ -201,8 +201,8 @@ describe("the worker supervisor and the file channel", () => {
     const config = GateConfigSchema.parse({ skill: "x", version: "1", driver: "single", outputs: {} });
     expect(config.worker.timeoutMs + DEFAULT_GRACE_MS).toBeLessThan(config.requestTimeoutMs);
     // and in every shipped skill: one worker run that ran out of time is reported within the call's
-    // limit. (video-cut runs the worker twice, analyze then render: its two runs together are not
-    // bounded by its requestTimeoutMs, a gap listed for the team in docs/ai/journal/2026-12-04-flaky.md.)
+    // limit. (All the runs of a call, video-cut's two included, with the plan and the gate's steps:
+    // `workBudgetMs`, checked against every shipped skill in packages/cli/test/timeoutChain.test.ts.)
     const skillsDir = path.join(import.meta.dirname, "../../../skills");
     const shipped = readdirSync(skillsDir).filter((name) => existsSync(path.join(skillsDir, name, "machine", "gate.json")));
     expect(shipped.length).toBeGreaterThan(0);

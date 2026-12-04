@@ -109,8 +109,16 @@ describe("sealed requests held at once (a large limit's memory bound)", () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
+    // the route is entered only once its call holds a slot (counted before the body is read):
+    // waiting for two entries is waiting for the two slots to be held, with no fixed delay
+    let entered = 0;
+    let bothEntered: () => void = () => undefined;
+    const twoHeld = new Promise<void>((resolve) => {
+      bothEntered = resolve;
+    });
     const slow: SealedRoute = {
       async handle() {
+        if (++entered === 2) bothEntered();
         await gate;
         return { status: 200, body: { ok: true } };
       },
@@ -121,7 +129,7 @@ describe("sealed requests held at once (a large limit's memory bound)", () => {
     const calls = await Promise.all([1, 2, 3].map((n) => sealInnerRequest(t.machine.keys.hpke.publicKey, { path: "/run", body: { n } })));
     const first = post(t.machine, calls[0]!.message);
     const second = post(t.machine, calls[1]!.message);
-    await new Promise((r) => setTimeout(r, 20));
+    await twoHeld;
     const third = await post(t.machine, calls[2]!.message);
     expect(third.status).toBe(503);
     expect(third.headers.get("retry-after")).toBe("5");
@@ -133,25 +141,38 @@ describe("sealed requests held at once (a large limit's memory bound)", () => {
   });
 });
 
-/** A body that sends `first`, then nothing until `stop` is called (a sender who trickles). */
+/**
+ * A body that sends `first`, then nothing until `stop` is called (a sender who trickles).
+ * `reading` resolves when the reader asks for more than `first`: the machine has started reading
+ * the body, so it already holds its sealed slot (taken before the read).
+ */
 function trickle(first: Uint8Array) {
   let controller!: ReadableStreamDefaultController<Uint8Array>;
+  let started: () => void = () => undefined;
+  const reading = new Promise<void>((resolve) => {
+    started = resolve;
+  });
   const body = new ReadableStream<Uint8Array>({
     start(c) {
       controller = c;
       c.enqueue(first);
     },
+    pull() {
+      started();
+    },
   });
-  return { body, stop: () => controller.close() };
+  return { body, reading, stop: () => controller.close() };
 }
 
 describe("the least pace of a sealed body (a trickling sender cannot hold a slot)", () => {
   it("readBodyLimited cuts off a body slower than its pace, and reads a body at pace in full", async () => {
     const slow = trickle(new Uint8Array(10));
     const started = Date.now();
+    // the trickler never sends more nor ends: without the pace this read would hang until the
+    // test's own timeout, so the rejection itself proves the cut (no upper bound on the wall clock,
+    // which a slow runner could miss); it never comes before the grace
     await expect(readBodyLimited(new Request("http://x/", { method: "POST", body: slow.body, duplex: "half" } as RequestInit), 1024, { graceMs: 50, minBytesPerSecond: 1000 })).rejects.toBeInstanceOf(BodyTooSlowError);
-    // 50 ms of grace + 10 bytes at 1000 B/s = 60 ms
-    expect(Date.now() - started).toBeLessThan(1000);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(45);
     const fast = await readBodyLimited(new Request("http://x/", { method: "POST", body: new Uint8Array(500) }), 1024, { graceMs: 50, minBytesPerSecond: 1000 });
     expect(fast?.length).toBe(500);
     // no pace: no deadline (the gateway's plain bodies), the size limit still holds
@@ -167,7 +188,7 @@ describe("the least pace of a sealed body (a trickling sender cannot hold a slot
     const call = await sealInnerRequest(t.machine.keys.hpke.publicKey, { path: "/run", body: { n: 1 } });
     const slow = trickle(new Uint8Array(10));
     const held = t.machine.app.request("/sealed/v1", { method: "POST", body: slow.body, headers: { "content-type": "application/octet-stream" }, duplex: "half" } as RequestInit);
-    await new Promise((r) => setTimeout(r, 30));
+    await slow.reading;
     // while the trickler holds the only slot, the next caller is told the machine is busy
     expect((await post(t.machine, call.message)).status).toBe(503);
     const cut = await held;
@@ -282,9 +303,15 @@ describe("the post-settlement hook", () => {
     });
     const events: SettledPayment[] = [];
     const gone: string[] = [];
+    // the caller gives up once the work has started (an event, not a fixed delay)
+    let started: () => void = () => undefined;
+    const inWork = new Promise<void>((resolve) => {
+      started = resolve;
+    });
     const route: SealedRoute = {
       price: () => PRICE,
       async handle() {
+        started();
         await working;
         return { status: 200, body: { done: true } };
       },
@@ -300,7 +327,7 @@ describe("the post-settlement hook", () => {
     const { header } = payFor(await post(t.machine, sealed.message));
     const caller = new AbortController();
     const pending = t.machine.app.request("/sealed/v1", { method: "POST", body: sealed.message as Uint8Array<ArrayBuffer>, headers: { "content-type": "application/octet-stream", "payment-signature": header }, signal: caller.signal });
-    await new Promise((r) => setTimeout(r, 20));
+    await inWork;
     caller.abort();
     release();
     expect((await pending).status).toBe(503);

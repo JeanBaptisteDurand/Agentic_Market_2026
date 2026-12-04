@@ -30,6 +30,12 @@ depth = 100
 fail_on_revert = false
 show_metrics = true
 
+# The deep profile (`FOUNDRY_PROFILE=deep`): the nightly run (.github/workflows/fuzz-nightly.yml), never a PR's.
+# Everything else comes from the default profile. The seed is not set here: the nightly run draws one, prints it,
+# and a failure is replayed with `FOUNDRY_PROFILE=deep forge test --fuzz-seed <seed>`.
+[profile.deep.fuzz]
+runs = 10000
+
 [profile.deep.invariant]
 runs = 1000
 depth = 150

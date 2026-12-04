@@ -48,7 +48,8 @@ export type PlanRefusalCode =
   | "over-payer-cap"
   | "insufficient-funds"
   | "payment-failed"
-  | "bad-answer";
+  | "bad-answer"
+  | "timed-out";
 
 export class PlanPurchaseError extends Error {
   override name = "PlanPurchaseError";
@@ -200,7 +201,35 @@ export type PlanBuyerOptions = {
   now?: () => number;
 };
 
+/**
+ * `promise`, or a rejection as soon as `signal` aborts (at once when it already has): a read that
+ * takes no signal (a chain read with its own relay time-outs) still ends with the caller's budget.
+ */
+export function untilAborted<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (signal === undefined) return promise;
+  if (signal.aborted) {
+    promise.catch(() => {});
+    return Promise.reject(new Error("aborted"));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new Error("aborted"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
 async function fetchWithTimeout(fetchFn: typeof globalThis.fetch, url: string, init: RequestInit, signal?: AbortSignal, timeoutMs = TIMEOUT_MS): Promise<Response> {
+  // an already spent budget sends nothing
+  if (signal?.aborted) throw new Error("aborted");
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const onAbort = () => controller.abort();
@@ -242,10 +271,11 @@ export class PlanBuyer {
     const address = attestation.data.address.toLowerCase();
     let admission: Awaited<ReturnType<GateChainReads["admissionOf"]>>;
     try {
-      if (!(await this.#o.reads.isAdmitted(address, PLAN_ROLE))) throw new PlanPurchaseError("not-admitted", "the gateway's key is not admitted now on Hedera", true);
-      admission = await this.#o.reads.admissionOf(address, PLAN_ROLE);
+      if (!(await untilAborted(this.#o.reads.isAdmitted(address, PLAN_ROLE), signal))) throw new PlanPurchaseError("not-admitted", "the gateway's key is not admitted now on Hedera", true);
+      admission = await untilAborted(this.#o.reads.admissionOf(address, PLAN_ROLE), signal);
     } catch (error) {
       if (error instanceof PlanPurchaseError) throw error;
+      if (signal?.aborted) throw new PlanPurchaseError("timed-out", "the plan's time was over before the gateway's admission was read", true);
       throw new PlanPurchaseError("not-admitted", "the gateway's admission could not be read", true);
     }
     if (admission === null || admission.expiresAt * 1000 <= this.#now()) throw new PlanPurchaseError("not-admitted", "the gateway has no admission in force", true);
@@ -297,9 +327,17 @@ export class PlanBuyer {
       if (typeof r.amount !== "string" || !/^[1-9]\d{0,30}$/.test(r.amount) || BigInt(r.amount) !== this.#o.price) {
         return refuse("unexpected-amount", `the gateway asks ${typeof r.amount === "string" && /^\d{1,30}$/.test(r.amount) ? formatUsdc(BigInt(r.amount)) : "?"} USDC, the plan price is ${formatUsdc(this.#o.price)} USDC`);
       }
-      const payTo = await checkPayTo({ payTo: String(r.payTo), role: PLAN_ROLE, agentId: gateway.agentId }, this.#o.reads);
+      let payTo: Awaited<ReturnType<typeof checkPayTo>>;
+      try {
+        payTo = await untilAborted(checkPayTo({ payTo: String(r.payTo), role: PLAN_ROLE, agentId: gateway.agentId }, this.#o.reads), signal);
+      } catch (error) {
+        if (signal?.aborted) return refuse("timed-out", "the plan's time was over before payTo was checked");
+        throw error;
+      }
       if (!payTo.ok) return refuse("pay-to-refused", payTo.message.replace(/^payment refused, nothing signed: /, ""));
       if (payTo.address !== gateway.address) return refuse("pay-to-refused", "payTo is not the key the gateway sealed for");
+      // the last point before the signer: a spent budget signs nothing (the paid call would be aborted anyway)
+      if (signal?.aborted) return refuse("timed-out", "the plan's time was over");
       if (!this.#o.daily.reserve(this.#o.price)) return refuse("over-daily-cap", "the daily cap of plan purchases is reached");
       reserved = { amount: this.#o.price, payTo: String(r.payTo) };
       return undefined;

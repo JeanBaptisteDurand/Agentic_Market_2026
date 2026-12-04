@@ -22,3 +22,11 @@ export function captureLogs(): { lines: string[]; sink: (line: string) => void }
   const lines: string[] = [];
   return { lines, sink: (line) => lines.push(line) };
 }
+
+/**
+ * Waits until `condition` holds, checking it after each turn of the event loop and every few
+ * milliseconds: a wait for an event, never a fixed delay. Only the test's own timeout bounds it.
+ */
+export async function waitUntil(condition: () => boolean): Promise<void> {
+  while (!condition()) await new Promise((resolve) => setTimeout(resolve, 2));
+}

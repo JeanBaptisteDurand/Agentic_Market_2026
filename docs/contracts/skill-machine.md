@@ -18,7 +18,7 @@ read by the indexer and the site (lane B: `GET /skill`, the ledger on HCS). Spec
 | `/ctl` | reads (`:ro`) | the supervisor writes (root); the command only reads |
 | Other mounts | dstack's socket | none (no Docker socket, no dstack socket, no other folder) |
 | User | `node` (1000) | the supervisor: root with **only** `KILL`, `SETUID`, `SETGID` (`cap_drop: [ALL]`); the creator's command: **10001, no capability**; Docker's init as PID 1 |
-| Limits | | `mem_limit`, `cpus`, `pids_limit`, read-only root, `no-new-privileges`; 120 s per command (the supervisor) |
+| Limits | | `mem_limit`, `cpus`, `pids_limit`, read-only root, `no-new-privileges`; `worker.timeoutMs` per command (the supervisor; 120 s by default, video-cut 75 s, see § 2.1) |
 
 `jobs-in`, `jobs-out` and `jobs-ctl` are tmpfs volumes (in memory), owned by their writer
 (`uid=1000`, `uid=10001`, `uid=0`), mounted with `nocopy` (Docker never gives a volume the owner of
@@ -71,7 +71,7 @@ only), and the two talk through files only.
    then it runs the command of that mode (`SKILL_WORKER_COMMANDS`, an argument array per mode, baked
    in the worker image; no shell) **as 10001**, with a minimal environment (`PATH`, `HOME=/tmp`,
    `LANG`, `NODE_ENV`, plus `SKILL_WORKER_ENV`, whose names may not start with `SKILL_WORKER_`), its
-   output discarded, killed at `SKILL_WORKER_TIMEOUT_MS` (120 s).
+   output discarded, killed at `SKILL_WORKER_TIMEOUT_MS` (the gate config's `worker.timeoutMs`).
 4. Then it kills every other process of the container (`kill(-1)`, one system call), has the
    cleaner empty `/tmp`, `/dev/shm`, `/dev/mqueue` and the System V objects again (`/out` keeps the
    outputs), and writes `/ctl/done-<id>.json` = `{ "v": 1, "id", "mode", "exitCode", "signal",
@@ -98,6 +98,50 @@ reported, even if the caller stopped waiting. Since the report comes only after 
 clean-up, nothing of a call (process, file in `/out`, `/tmp` or shared memory, System V object) is
 there when the next one starts. **One call in flight per payer** (the kit,
 `maxInFlightPerPayer: 1`, inner `429`).
+
+### 2.1 Time limits, end to end
+
+Each limit a paid call meets ends after the ones inside it, so the payer gets the innermost report
+(the worker's own `TIMEOUT`, the worker's time-out, the fallback plan), never a machine's time-out
+instead, and no client stops waiting while a machine may still settle. From the inside out, with
+video-cut's values (tests: `packages/cli/test/timeoutChain.test.ts` reads the real configs,
+`enclave/skill-base/test/timeBudget.test.ts`, `enclave/kit/test/paymentWindow.test.ts`):
+
+| # | Limit | Where | video-cut |
+|---|---|---|---|
+| 1 | the worker's own deadline per run | `LIMITS.runTimeoutMs` (`skills/video-cut/src/limits.ts`) | 65 s |
+| 2 | the supervisor kills the command | `worker.timeoutMs` (gate.json → `SKILL_WORKER_TIMEOUT_MS`) | 75 s |
+| 3 | the gate waits for the done report | 2 + `DEFAULT_GRACE_MS` | 100.1 s |
+| 4 | the plan purchase (video-cut) | `PLAN_BUDGET_MS` (`enclave/skill-base/src/budget.ts`), then the fallback plan | 30 s |
+| 5 | the gate's worst case | `workBudgetMs` = every run's 3, plus 4, plus `GATE_STEPS_MS` (2 s) | 232.2 s |
+| 6 | the kit's request limit | `requestTimeoutMs`, counted **from the body's receipt** (the payment's verification, the payer's look-up and the work all fit in it) ≥ 5; a call that waited for the worker starts only while the time the kit still gives it (6, or 7 when sooner) ≥ 5, else inner `503 busy`, not charged | 240 s |
+| 7 | the payment's window on Hedera | the payer's transfer is valid ≈ 112 to 117 s from its signature (`@x402/hedera` 2.33.0 signs with the SDK's defaults); the kit stops the work `SETTLEMENT_MARGIN_MS` (15 s) before it: inner `504`, not charged | **≈ 97 s, under 5: see below** |
+| 8 | the settlement | one facilitator call, `FACILITATOR_TIMEOUT_MS` (30 s), after 6 | 270 s after the body |
+| 9 | the client, once the body is sent | `SKILL_RUN_TIMEOUT_MS` (295 s; `skill_run` waits that plus two uploads at the machines' least pace, 10 s + 256 KiB/s each) and Node's fetch (300 s for the headers, counted after the body) | 295 s |
+| 10 | the answer's download | `skill_run` gives it its own time once the headers are in (its size at the least pace): a settled answer is never cut by the wait for the work | |
+
+**The queue's margin, per skill** (a call that waited for the worker is served only while the
+time left covers 5; tested: a skill with `maxWaiting` > 0 keeps at least 30 s of queue, inside both
+6 and the usable payment window, 97 s):
+
+| Skill | 5, worst case | 6 | Queue margin (min(6, 97 s) − 5) | `maxWaiting` |
+|---|---|---|---|---|
+| `_template` (and the skills made from it) | 57.1 s | 120 s | ≈ 39.9 s (a run of the demo takes ≈ 1 s) | 4 |
+| `trapped-demo` | 57.1 s | 120 s | ≈ 39.9 s | 4 |
+| `video-cut` | 232.2 s | 240 s | none (5 passes the window): a second call is refused at once, `503 busy` | 0 |
+
+Not on a skill call's path: the bridge (Claude Code's AI calls) and our edge Caddy (`ops/vps`: the
+site and its services; the demo runner answers `202` and is polled), which sets no time limit.
+**Unknown:** the time limits of Phala's gateway in front of each machine (`dstack-gateway`, TLS
+passed through to the machine) are not in its public documentation `[À VÉRIFIER]`; a call held
+for 4 to 5 minutes without a byte back must be tried once on the testnet before the video.
+
+**The known gap (7):** one x402 transfer cannot pay a call longer than ≈ 97 s of work (less the
+second upload). video-cut's worst case is 232 s, and a real render on a slow machine may pass 97 s:
+such a call is cut at its payment's window (inner `504`, not charged, the plan bought for it lost).
+Closing it needs a prepaid credit for skills (as the gateway's `POST /v1/credits`: paid before the
+upload, consumed only by a successful call) or a payment that stays valid longer. A skill whose
+`workBudgetMs` passes the window is listed by name in the chain test.
 
 ## 3. `POST /run` (sealed, x402)
 
@@ -287,6 +331,6 @@ Every transaction of a line opens on HashScan as `https://hashscan.io/testnet/tr
 
 | | video-cut | trapped-demo |
 |---|---|---|
-| Gate config | `skills/video-cut/machine/gate.json`: driver `video-cut`, outputs `promo.mp4` (36 MiB) and `report.json`, 300 s per call | `skills/trapped-demo/machine/gate.json`: driver `single`, output `result.json`, 60 s per call |
+| Gate config | `skills/video-cut/machine/gate.json`: driver `video-cut`, outputs `promo.mp4` (36 MiB) and `report.json`, 240 s per call, `maxWaiting` 0 | `skills/trapped-demo/machine/gate.json`: driver `single`, output `result.json`, 120 s per call |
 | Worker image | `skills/video-cut/Dockerfile` (unchanged) + `skills/video-cut/machine/worker.Dockerfile` (modes `analyze`, `render`) | `skills/trapped-demo/machine/worker.Dockerfile` (mode `run`: `node /app/src/cli.ts --in /in --out /out`) |
 | Status | `verified`, 0.05 USDC | `flagged`, 0.01 USDC; `TRAPPED_DEMO_ATTACKER_ORIGIN` in `workerEnv`: its attempt fails before any connection, 0 bytes reach the attacker |

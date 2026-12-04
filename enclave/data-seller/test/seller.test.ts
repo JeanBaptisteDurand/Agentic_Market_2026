@@ -158,7 +158,8 @@ describe("the sealed route /v1/snapshot", () => {
     expect(inner.receipt).toMatchObject({ receipt: { role: "data-seller", amount: "20000", responseHash: responseHashOf(doc) } });
     const lines = await ledgerLines(t);
     expect(lines.filter((l) => l.kind === "revenue")).toHaveLength(1);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    // the sale is counted by the post-settlement hook, which the kit never awaits: wait for it
+    while (t.seller.sales < 1) await new Promise((resolve) => setTimeout(resolve, 2));
     expect(t.seller.sales).toBe(1);
   });
 });

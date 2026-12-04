@@ -307,7 +307,12 @@ spent: no pack is sold that could not be served). Answer, once the payment settl
 - 20 paid calls in flight per payer (`429` beyond), of which 4 at most over 1 MB (`429` with
   `Retry-After: 5`, not charged), and one x402 payment at a time (above: calls in parallel go on a
   credit pack); 12 calls over 1 MB held by the gateway at once, all payers
-  together (outer `503` with `Retry-After: 5` beyond, before the body is read); 120 s per call (`504`).
+  together (outer `503` with `Retry-After: 5` beyond, before the body is read); 120 s per call (`504`),
+  counted from the body's receipt (the payment's verification is inside it; every machine).
+  A call paid by one x402 transfer (not a credit) is stopped sooner, 15 s before that transfer
+  stops being valid on Hedera (≈ 112 to 117 s after its signature): inner `504`, not charged; a
+  payment already that close to its end gets an x402 `402` (requirements in the clear) before any work (every machine, the kit's
+  `SETTLEMENT_MARGIN_MS`; docs/contracts/skill-machine.md § 2.1).
 - The body is 12 MB at most (below, "Request size"), **priced by its size** (below, "Price by size").
 - Before forwarding, the call's provider cost is estimated from its size and held against the
   day's provider budget (below, "Provider budget"): past it, an inner `503` with the reason, not

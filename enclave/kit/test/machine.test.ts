@@ -8,7 +8,7 @@ import type { Machine, SealedRoute } from "../src/machine.ts";
 import { responseHashOf, sealInnerRequest, SEALED_AAD } from "../src/sealed.ts";
 import { createMockFacilitator, createTestMachine, payFor } from "../src/testing.ts";
 import type { Price } from "../src/x402.ts";
-import { captureLogs } from "./helpers.ts";
+import { captureLogs, waitUntil } from "./helpers.ts";
 
 const machines: Machine[] = [];
 afterEach(() => {
@@ -324,14 +324,21 @@ describe("x402 on a sealed call", () => {
 describe("the boot", () => {
   it("waits for the funding, completes the account with its ledger topic, records the 25 HBAR, waits for the admission, then registers its ERC-8004 identity and asks for the verdict", async () => {
     const t = await machineWith({}, { funded: false, admitted: false });
+    // waits for events (the machine's own lookups), never for a fixed delay
+    let lookups = 0;
+    const findAccount = t.hedera.findAccount.bind(t.hedera);
+    t.hedera.findAccount = (address) => {
+      lookups++;
+      return findAccount(address);
+    };
     const booting = t.boot();
-    await new Promise((r) => setTimeout(r, 30));
+    await waitUntil(() => lookups >= 2); // it looked for its account twice and found none: it waits
     expect(t.machine.state.account).toBeNull();
     t.hedera.fund();
-    await new Promise((r) => setTimeout(r, 30));
+    await waitUntil(() => t.hedera.topics.length > 0 && t.admission.reads >= 2);
     expect(t.machine.state.account).toBe("0.0.7019029");
     expect(t.hedera.topics).toEqual([{ topicId: "0.0.7019030", memo: `sealcell:ledger:inference:${t.machine.keys.address}`, payer: "0.0.7019029" }]);
-    expect(t.erc8004.registered).toHaveLength(0); // not admitted yet
+    expect(t.erc8004.registered).toHaveLength(0); // not admitted yet (asked twice)
     t.admission.admitted = true;
     await booting;
     expect(t.machine.admitted).toBe(true);
@@ -428,7 +435,7 @@ describe("the operator, the renewal and the verdict after a lapse", () => {
     await t.machine.admission.refresh();
     t.admission.admitted = true;
     await t.machine.admission.refresh();
-    await new Promise((r) => setTimeout(r, 5));
+    await waitUntil(() => t.erc8004.answers.length >= 2); // the verdict is answered in the background
     expect(t.erc8004.answers).toHaveLength(2);
     expect(t.erc8004.answers[1]).toEqual(t.erc8004.answers[0]);
   });
