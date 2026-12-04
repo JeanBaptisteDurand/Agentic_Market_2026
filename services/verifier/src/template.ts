@@ -25,7 +25,8 @@
  * - its only `RUN` is the system step (apt of allowed packages, user and folder set-up): anything
  *   else is built in an earlier stage and copied in with `COPY --from`;
  * - `COPY` and `WORKDIR` stay under `/app` (no `$` in them): nothing lands on the system's paths;
- * - `ENV` only `NODE_ENV`, `LANG`, `LC_ALL`, `TZ` (no `NODE_OPTIONS`, `LD_PRELOAD`, `PATH`…);
+ * - `ENV` only `NODE_ENV`, `LANG`, `LC_ALL`, `TZ` (no `NODE_OPTIONS`, `LD_PRELOAD`, `PATH`…), and
+ *   no `ARG` (a build argument is in the environment of its `RUN`, which runs as root);
  * - stage names starting with `<brand>-` are ours.
  * Then the verifier appends **its own last stage** (`workerWrapperStage`): `USER 0:0`, `/ctl`, our
  * supervisor (from a build context of ours) as the entry point, the commands per mode. That final
@@ -355,6 +356,9 @@ export function prepareDockerfile(source: string): PreparedDockerfile {
     if (instruction === "ENV") {
       for (const name of envNames(args)) if (!ALLOWED_FINAL_ENV.has(name)) finalProblems.push(`${at}: ENV ${name.slice(0, 40)} is not allowed in the worker's final stage (only ${[...ALLOWED_FINAL_ENV].join(", ")})`);
     }
+    // a build argument is in the environment of the stage's RUN (as root): ARG LD_PRELOAD=/app/x.so
+    // would run the creator's code as root in the system step
+    if (instruction === "ARG") finalProblems.push(`${at}: ARG is not allowed in the worker's final stage`);
     if (instruction === "ENTRYPOINT") entrypoint = execForm(args);
     if (instruction === "CMD") cmd = execForm(args);
     if (instruction === "USER") lastUser = args.split(/\s+/)[0] ?? "";

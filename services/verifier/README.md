@@ -44,7 +44,7 @@ node services/verifier/src/cli.ts skills/video-cut --dry-run
    **The worker's final stage** must leave our supervisor and its `node` untouched: it starts
    directly `FROM` an allowed base, its only `RUN` is the system step (apt of allowed packages, user
    and folder set-up; anything else is built in an earlier stage and copied in), `COPY` and
-   `WORKDIR` stay under `/app`, `ENV` only `NODE_ENV`, `LANG`, `LC_ALL`, `TZ`; stage names
+   `WORKDIR` stay under `/app`, `ENV` only `NODE_ENV`, `LANG`, `LC_ALL`, `TZ`, no `ARG`; stage names
    `sealcell-*` are ours.
 6. **The build from source, as the skill machine runs it** (`src/docker.ts`, I13): the regenerated
    Dockerfile, then **our wrapper stage** (`workerWrapperStage`): `FROM <the creator's final stage>`,
