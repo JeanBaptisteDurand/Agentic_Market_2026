@@ -1,4 +1,4 @@
-import { decodeHcsMessage, MachinesTopicMessageSchema, quoteKey } from "@am/sdk";
+import { decodeHcsMessage, MachineProofMessageSchema, MachinesTopicMessageSchema, quoteKey } from "@am/sdk";
 import { createMockAttester, parseTdxQuote, runtimeEventDigest, DSTACK_EVENT_TAG, type AttestationDocument, type Machine } from "@am/enclave-kit";
 import { createTestMachine } from "@am/enclave-kit/testing";
 import { bytesToHex, concat, hexToBytes, keccak256, recoverTypedDataAddress, sha256, stringToBytes, toBytes, type Hex } from "viem";
@@ -12,6 +12,7 @@ import {
   checkIdentity,
   fetchAttestation,
   imageIdOf,
+  machineProofMessage,
   renewQuote,
   MACHINE_FUNDING_TINYBARS,
   osIdOf,
@@ -417,5 +418,51 @@ describe("the admission of a skill machine (skill:<id>)", () => {
     expect(failed(plan)).toContain("compose-i14");
     expect(plan.checks.find((c) => c.name === "compose-i14")!.detail).toContain("worker: entrypoint is not allowed");
     await expect(runAdmission(doc, plan, { dryRun: true, reads: mockReads() })).rejects.toThrow(/compose-i14/);
+  });
+});
+
+describe("the machine-proof message names the machine's public URL (discovery)", () => {
+  async function proofWith(publicUrl: string | null | undefined) {
+    const { doc } = await machineDoc();
+    const plan = await planAdmission(doc, { machineUrl: "x", role: "inference", route: "A", vmSize: "tdx.small", reads: mockReads() });
+    const { writes, calls } = mockWrites();
+    await runAdmission(doc, plan, { dryRun: false, reads: mockReads({ until: 1_797_600_000 }), writes, machinesTopic: "0.0.7019020", ...(publicUrl !== undefined ? { publicUrl } : {}) });
+    const proof = decodeHcsMessage(MachinesTopicMessageSchema, (calls[1]!.args as { message: Uint8Array }).message);
+    if (!proof.ok || proof.message.type !== "machine-proof") throw new Error("the machine-proof message does not parse with the sdk schema");
+    return { doc, message: proof.message, raw: machineProofMessage(doc, "tdx.small", publicUrl) };
+  }
+
+  it("a public https host name is published, normalized, and parses with the sdk schema", async () => {
+    const { message, raw } = await proofWith("https://Seller.Example-Host.org/base/");
+    expect(message.publicUrl).toBe("https://seller.example-host.org/base");
+    expect(MachineProofMessageSchema.parse(message).publicUrl).toBe("https://seller.example-host.org/base");
+    expect(decodeHcsMessage(MachinesTopicMessageSchema, raw)).toMatchObject({ ok: true, message: { publicUrl: "https://seller.example-host.org/base" } });
+    expect((await proofWith("https://abc123-8080.dstack-prod5.phala.network")).message.publicUrl).toBe("https://abc123-8080.dstack-prod5.phala.network");
+  });
+
+  it("an http, IP, keyed, special-use or odd URL is left out (the message still parses)", async () => {
+    for (const url of [
+      "http://seller.example-host.org",
+      "https://203.0.113.7",
+      "https://203.0.113.7:8443/x",
+      "https://[2001:db8::1]",
+      "https://user:pass@seller.example-host.org",
+      "https://seller.example-host.org/?key=abc",
+      "https://seller.example-host.org/#frag",
+      "https://localhost:8080",
+      "https://machine.internal",
+      "https://seller.example",
+      "https://seller.test",
+      "https://seller.local",
+      "https://seller.example-host.org/a/../b",
+      "ftp://seller.example-host.org",
+      "",
+      null,
+    ]) {
+      const { message, raw } = await proofWith(url);
+      expect(message.publicUrl, String(url)).toBeUndefined();
+      expect(new TextDecoder().decode(raw)).not.toContain("publicUrl");
+    }
+    expect((await proofWith(undefined)).message.publicUrl).toBeUndefined();
   });
 });

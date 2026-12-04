@@ -111,6 +111,31 @@ export const execCapped: Exec = (file, args, options) =>
     child.stdin?.end();
   });
 
+/** The one line the CLI prints (exit 2, no report, nothing on chain) when Docker cannot build here. */
+export const DOCKER_MISSING = "Docker 23+ with buildx not found";
+/** The oldest Docker Engine the build accepts: BuildKit by default, `--build-context` through buildx. */
+export const MIN_DOCKER_MAJOR = 23;
+
+/**
+ * Checks, before any build, that Docker can build a skill here: a daemon that answers, Engine 23+,
+ * and the buildx plugin (`--build-context`). Returns null when ready, else the reason in a few
+ * words (printed after `DOCKER_MISSING`). Without it, a missing tool would read as "the build
+ * failed", that is, as a rejected skill.
+ */
+export async function dockerMissing(options: { binary?: string; exec?: Exec } = {}): Promise<string | null> {
+  const docker = options.binary ?? "docker";
+  const exec = options.exec ?? execCapped;
+  const server = await exec(docker, ["version", "--format", "{{.Server.Version}}"], { timeoutMs: 20_000 });
+  if (server.exitCode !== 0) return server.exitCode === null && !server.timedOut ? "no docker command" : "no Docker daemon answered";
+  const version = server.stdout.trim();
+  const major = /^v?(\d+)\./.exec(version);
+  if (major === null) return "the Docker version could not be read";
+  if (Number(major[1]) < MIN_DOCKER_MAJOR) return `Docker ${version.slice(0, 32)} is older than ${MIN_DOCKER_MAJOR}`;
+  const buildx = await exec(docker, ["buildx", "version"], { timeoutMs: 20_000 });
+  if (buildx.exitCode !== 0) return "the buildx plugin is missing";
+  return null;
+}
+
 /** The Docker CLI. `docker` must be on PATH (or given), with a daemon the verifier owns. */
 export function dockerCli(options: { binary?: string; exec?: Exec; buildTimeoutMs?: number; watchMs?: number; /** `--pull` (default true; tests with a local base set false). */ pull?: boolean } = {}): ImageBuilder & SandboxRunner {
   const docker = options.binary ?? "docker";

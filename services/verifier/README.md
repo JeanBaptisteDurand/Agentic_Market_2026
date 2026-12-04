@@ -16,11 +16,12 @@ node services/verifier/src/cli.ts skills/video-cut --out /tmp/verify-reports --w
 The dry run needs no key and writes nothing on chain (it pushes the image only when
 `VERIFIER_PUSH_REPOSITORY` is set), but it really builds and runs the worker: it needs
 **Docker 23 or later with buildx** (BuildKit), and **ffmpeg** on the `PATH` for video-cut's test
-clips; gitleaks is used when it is on the `PATH`. Without Docker it prints
-`rejected: the build from source failed (the build failed)`: that is the missing Docker, not the
-skill. Measured on December 4, 2026 (Docker 29.1.3): about 3 s for trapped-demo and 47 s for
-video-cut with the base images already pulled. `--out` defaults to `verify-reports/` in the
-current folder, which git does not ignore: give it a folder outside the repository.
+clips; gitleaks is used when it is on the `PATH`. Docker is checked first (a daemon that
+answers, Engine 23+, `docker buildx version`): without it the verifier prints one line,
+`verify: Docker 23+ with buildx not found (<reason>)`, and exits 2, with no report and nothing read
+from or written to Hedera. Measured on December 4, 2026 (Docker 29.1.3): about 3 s for trapped-demo
+and 47 s for video-cut with the base images already pulled. `--out` defaults to `verify-reports/`
+in the current folder (git-ignored at the root).
 
 ## What it does, in order
 

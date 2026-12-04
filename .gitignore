@@ -22,6 +22,8 @@ wallets/
 contracts/out/
 contracts/cache/
 contracts/broadcast/**/31337/
+# the local network rehearsal (ops/rehearsal, chain id 298)
+contracts/broadcast/**/298/
 
 # local worktrees for parallel branches
 .worktrees/
@@ -31,3 +33,15 @@ demo/media/
 *.mp4
 *.mov
 *.webm
+
+# verifier reports (services/verifier, default --out)
+verify-reports/
+
+# filled per-deployment copies of the examples: digests and addresses of one deployment, not source
+skills/*/machine/compose.json
+enclave/deploy/config/*.json
+!enclave/deploy/config/*.example.json
+enclave/fleet-host/deploy/*.json
+!enclave/fleet-host/deploy/*.example.json
+enclave/data-seller/deploy/*.json
+!enclave/data-seller/deploy/*.example.json

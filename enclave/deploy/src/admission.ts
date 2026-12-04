@@ -27,7 +27,7 @@
  * 7. ERC-8004: the machine registers its own identity once admitted (its key must own it, so that
  *    its `agentWallet` is its `payTo`, I16); the script waits for it and checks the wallet.
  */
-import { BRAND, bytesToBase64, encodeHcsMessage, HEDERA_TESTNET_CHAIN_ID, MachinesTopicMessageSchema, parseEntityId, quoteKey } from "@am/sdk";
+import { BRAND, bytesToBase64, encodeHcsMessage, HEDERA_TESTNET_CHAIN_ID, MachinesTopicMessageSchema, parseEntityId, publicMachineUrl, quoteKey } from "@am/sdk";
 import { AttestationDocumentSchema, composeHashFromEventLog, composeHashFromMrConfigId, parseTdxQuote, reportDataFor, reportDataMatches, type AttestationDocument, type TdReport } from "@am/enclave-kit";
 import { concat, hexToBytes, keccak256, sha256, stringToBytes, type Hex } from "viem";
 import { checkAppCompose } from "./composeCheck.ts";
@@ -301,9 +301,16 @@ export async function planAdmission(doc: AttestationDocument, options: PlanOptio
   };
 }
 
-/** The `machine-proof` message (several HCS chunks: the quote is a few KB). */
-export function machineProofMessage(doc: AttestationDocument, vmSize: string): Uint8Array {
+/**
+ * The `machine-proof` message (several HCS chunks: the quote is a few KB). `publicUrl` is the
+ * machine's public URL (the `--machine` URL the admission read `/attestation` from): it is checked
+ * again here with the sdk's `publicMachineUrl` and published in its normalized form only when it
+ * is a public https host name (no http, IP address, user, query, port-only or special-use host such
+ * as `localhost` or `.internal`); anything else is left out, never published.
+ */
+export function machineProofMessage(doc: AttestationDocument, vmSize: string, publicUrl?: string | null): Uint8Array {
   const eventLog = bytesToBase64(new TextEncoder().encode(JSON.stringify(doc.eventLog)));
+  const url = publicUrl === undefined || publicUrl === null ? null : publicMachineUrl(publicUrl);
   return encodeHcsMessage(MachinesTopicMessageSchema, {
     v: 1,
     type: "machine-proof",
@@ -315,6 +322,7 @@ export function machineProofMessage(doc: AttestationDocument, vmSize: string): U
     ...(eventLog.length <= 60_000 ? { eventLog } : {}),
     osImage: DSTACK_IMAGE,
     vmSize,
+    ...(url !== null ? { publicUrl: url } : {}),
   });
 }
 
@@ -328,6 +336,12 @@ export type RunOptions = {
   machinesTopic?: string;
   /** The EnclaveRegistry address (route C binds the signed admission to it). */
   enclaveRegistry?: `0x${string}`;
+  /**
+   * The machine's public URL for the `machine-proof` message (discovery only): the CLI passes
+   * `publicMachineUrl(--machine)`; `machineProofMessage` checks it again and leaves out anything
+   * that is not a public https host name.
+   */
+  publicUrl?: string | null;
   now?: () => number;
 };
 
@@ -375,7 +389,7 @@ export async function runAdmission(doc: AttestationDocument, plan: AdmissionPlan
     result.funded = { txId: funded.txId, tinybars: MACHINE_FUNDING_TINYBARS.toString() };
   }
 
-  if (options.machinesTopic && plan.admits) result.proofSequence = (await writes.publish(options.machinesTopic, machineProofMessage(doc, plan.vmSize))).sequenceNumber;
+  if (options.machinesTopic && plan.admits) result.proofSequence = (await writes.publish(options.machinesTopic, machineProofMessage(doc, plan.vmSize, options.publicUrl))).sequenceNumber;
 
   if (plan.admits) {
     let txHash: Hex;

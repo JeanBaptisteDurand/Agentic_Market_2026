@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { fleetHostCompose, gatewayCompose, type BuiltCompose } from "../compose.ts";
-import { fail, printJson, readJsonConfig } from "./args.ts";
+import { fail, printJson, readJsonConfigOrFail } from "./args.ts";
 
 const { values } = parseArgs({ options: { role: { type: "string" }, config: { type: "string" }, out: { type: "string" }, skill: { type: "string" } } });
 if (!values.role || !values.config || !values.out) fail("usage: compose.ts --role inference|fleet-host|skill [--skill <id>] --config <file.json> --out <dir>");
@@ -27,7 +27,7 @@ if (values.role === "skill") {
   process.exit(result.status ?? 1);
 }
 
-const config = readJsonConfig(values.config!);
+const config = readJsonConfigOrFail(values.config!);
 let built: BuiltCompose;
 try {
   if (values.role === "inference") built = gatewayCompose(config as Parameters<typeof gatewayCompose>[0]);

@@ -21,10 +21,12 @@
  *   verifier's); in route C it defaults to `VERIFIER_KEY`;
  * - route C: `VERIFIER_KEY` (a verifier allowed on `EnclaveRegistry`), `PCCS_URL` (optional).
  * Without an `EnclaveRegistry` (and not `--offline`), it stops with "not deployed yet" before any call.
+ * The `machine-proof` message carries the `--machine` URL as the machine's `publicUrl` only when it
+ * is a public https host name (`publicMachineUrl` of the sdk; the dry run prints it, or null).
  */
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { HEDERA_TESTNET } from "@am/sdk";
+import { HEDERA_TESTNET, publicMachineUrl } from "@am/sdk";
 import { getComposeHash } from "@phala/dstack-sdk/get-compose-hash";
 import type { Hex } from "viem";
 import { createAdmissionReads, createAdmissionSigner, createAdmissionWrites, createDcapQvlVerifier } from "../adapters.ts";
@@ -80,8 +82,11 @@ if (!plan.ok && plan.checks.every((c) => c.ok || c.name === "quote-unused")) {
   doc = await renewQuote(values.machine!).catch((error: unknown) => fail(error instanceof Error ? error.message : "the machine gave no new quote"));
   plan = await planAdmission(doc, planOptions);
 }
+// The URL the machine-proof message publishes (discovery: the indexer, the site, well-known): the
+// --machine URL only when it is a public https host name (no http, IP, user, query or special-use host).
+const publicUrl = publicMachineUrl(values.machine);
 if (values["dry-run"] || values.offline) {
-  printJson({ dryRun: true, plan });
+  printJson({ dryRun: true, publicUrl, plan });
   process.exit(plan.ok ? 0 : 1);
 }
 if (!plan.ok) {
@@ -106,6 +111,7 @@ const result = await runAdmission(doc, plan, {
   writes,
   ...(machinesTopic ? { machinesTopic } : {}),
   enclaveRegistry: enclaveRegistry as `0x${string}`,
+  publicUrl,
   ...(route === "C" ? { verifier: createDcapQvlVerifier(env["PCCS_URL"] ? { pccsUrl: env["PCCS_URL"] } : {}) } : {}),
   ...(route === "C" && env["VERIFIER_KEY"] ? { signer: createAdmissionSigner(env["VERIFIER_KEY"]) } : {}),
 }).catch((error: unknown) => fail(error instanceof Error ? error.message : "the admission failed"));

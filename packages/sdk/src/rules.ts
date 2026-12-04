@@ -104,6 +104,15 @@ export function swapRouteMinRate(route: Pick<SwapRoute, "minRate">): bigint {
  * addresses), recipients sorted and unique, amounts as JSON integers, absent routers and
  * guardian as the zero address, swap routes sorted (V2 first, then by path) with `minRate`
  * always written.
+ *
+ * Long-zero addresses (B3, docs/rehearsal.md): `routerV1`/`routerV2`, recipients and tokens given
+ * as `0.0.x` become `0x` + the entity number in hex. The vault calls the HTS `approve(router)` with
+ * that address, and HTS accepts it only if it is the contract's canonical EVM address. That holds
+ * for HTS tokens and for contracts created with Hedera's `ContractCreate` (SaucerSwap's routers and
+ * quoter, VERIFIED on the testnet mirror node, 4/12), not for a contract created by an EVM `CREATE`
+ * through a JSON-RPC relay (our vaults, factory, registries, any new router): HTS answers
+ * `INVALID_ALLOWANCE_SPENDER_ID`. For such a router or recipient, pass its `evm_address` from the
+ * mirror node (`/api/v1/contracts/<id>`), never its `0.0.x`.
  */
 export function buildVaultRules(input: VaultRulesInput): VaultRules {
   return VaultRulesSchema.parse({

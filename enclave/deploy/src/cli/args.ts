@@ -10,6 +10,21 @@ export function readJsonConfig(path: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+/**
+ * `readJsonConfig` for a CLI: any refusal (missing file, TODO left, not JSON, not an object) is one
+ * line on stderr through `fail()`, never a stack trace.
+ */
+export function readJsonConfigOrFail(path: string): Record<string, unknown> {
+  try {
+    return readJsonConfig(path);
+  } catch (error) {
+    const code = (error as { code?: unknown }).code;
+    if (code === "ENOENT") fail(`${path} does not exist: copy the example next to it and fill it`);
+    if (error instanceof SyntaxError) fail(`${path} is not valid JSON`);
+    return fail(error instanceof Error ? (error.message.split("\n")[0] as string) : `cannot read ${path}`);
+  }
+}
+
 /** Prints a result as JSON on stdout. */
 export function printJson(value: unknown): void {
   process.stdout.write(`${JSON.stringify(value, (_k, v) => (typeof v === "bigint" ? v.toString() : v), 2)}\n`);

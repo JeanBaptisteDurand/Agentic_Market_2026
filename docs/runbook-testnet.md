@@ -315,9 +315,14 @@ image. The order below is the one the scripts support.
      --worker-image <worker image>
    # trapped-demo: flagged: reads a .env file, attempts network (demo, harmless); video-cut: verified
    # it prints the AllowImage line: ROLE=skill:trapped-demo MRTD=… RTMR0=… RTMR1=… RTMR2=… COMPOSE_HASH=…
+   sleep 10   # the relay reads the mirror node, a few seconds behind: right after setStatus, --update says "still pending" (B5)
    node ops/scripts/publish-skill.ts skills/trapped-demo --update --dotenv .env --dry-run
    node ops/scripts/publish-skill.ts skills/trapped-demo --update --dotenv .env    # HCS-2 update with the status on chain
    ```
+
+   Run `--update` a few seconds after the status is set (B5 in `docs/rehearsal.md`): the relay
+   simulates on the mirror node's state, which lags consensus by a few seconds, so an `--update` sent
+   at once still reads `pending`. If it does, wait and run it again; nothing was sent.
 
    Copy the report to the VPS (`ops/vps/data/verify-reports/`, step 10) so its `reportUrl` answers.
 
@@ -421,7 +426,14 @@ node packages/cli/src/cli.ts wallet                  # both accounts, no key sho
 
 Fund the owner: HBAR (portal faucet, ≈ 40: 25 for the agent and the launch fees), Circle USDC (≥ 3
 for the AI budget), SaucerSwap test USDC `0.0.5449` (the SaucerSwap testnet app: the trading budget,
-14 for the demo draft), and associate WHBAR `0.0.15058` (the swaps' output). Check:
+14 for the demo draft), and associate WHBAR `0.0.15058` (the swaps' output).
+
+Plan the agent's HBAR by its swaps (measured in the local rehearsal of 4/12, `docs/rehearsal.md`
+§ 2): a Smart DCA+ swap costs the agent ≈ 0.67 HBAR, mostly the vault's HTS `approve(router)` before
+each swap; its ERC-8004 registration ≈ 0.71 HBAR, its topic ≈ 0.085 HBAR, a journal line ≈ 0.007
+HBAR. The 25 HBAR it gets at launch last ≈ 30 swaps (COMPUTED): count the swaps a draft may make
+before its end, and give more HBAR at launch or send `fleet_topup {agent, hbar}` before they run
+out. Watch the agent's balance on the mirror node (`/api/v1/accounts/<agent 0.0.x>`). Check:
 
 ```sh
 curl -s "$MIRROR/api/v1/accounts/<owner 0.0.x>/tokens?limit=10"      # 0.0.429274, 0.0.5449, 0.0.15058
@@ -454,6 +466,8 @@ Checks:
 ## 13. While it runs
 
 - Admissions end after 8 days: `admit.ts … --renew` (step 6) before.
+- Agents' HBAR: ≈ 0.67 HBAR per swap (25 HBAR ≈ 30 swaps, step 12): `fleet_topup {agent, hbar}`
+  before it runs out.
 - Balances: `node ops/scripts/preflight.ts --dotenv .env --only operator,faucet,demo-runner`
   (HBAR and USDC per account, no value of `.env` printed); refill from the faucets, never from a
   team member's personal account (I12).
