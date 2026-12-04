@@ -116,6 +116,17 @@ describe.skipIf(!ENABLED)("the worker in a real container (I3, the clean-up betw
       IMAGE, "-e", "setInterval(() => {}, 1 << 30)",
     ]);
     expect(standIn.status, standIn.stderr).toBe(0);
+    // H3: the supervisor's boot clean-up kills every process of the command's user, a probe
+    // included. Wait until it says it is idle (after the sweep, /out and the old reports) before
+    // the first probe: every 200 ms, 30 s at most.
+    const deadline = Date.now() + 30_000;
+    let logs = "";
+    while (Date.now() < deadline) {
+      logs = docker(["logs", worker]).stdout ?? "";
+      if (logs.split("\n").some((line) => line.trim() === JSON.stringify({ event: "supervisor.idle" }))) break;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    expect(logs, "the supervisor never printed its idle event").toContain('{"event":"supervisor.idle"}');
   }, 600_000);
 
   afterAll(async () => {

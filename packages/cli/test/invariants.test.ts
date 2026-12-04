@@ -6,8 +6,9 @@
  *   for another role, or an admission already expired, gets no content.
  * - I16 and I11 through the bridge (not only the payer unit): a pack whose payTo is another
  *   admitted machine (the gateway honest about its identity), or a 2 USDC pack under the 0.20
- *   cap, is refused with nothing signed. Gap H4 (`it.fails`): a gateway that names another
- *   admitted machine's identity in its /attestation gets the pack paid to that machine.
+ *   cap, is refused with nothing signed. Gap H4 (closed): a gateway that names another
+ *   admitted machine's identity in its /attestation does not get the pack paid to that machine
+ *   (the payee is the key verified on chain, `PaymentExpectation.payee`).
  * - I5 at run time: an installed manifest changed on disk, or a skill revoked since its
  *   install, runs nothing and sends nothing.
  * - I4: the manifest's image string (free text of the creator that is not a name) never
@@ -181,12 +182,11 @@ describe("I16 and I11 through the bridge (the credit pack purchase)", () => {
     expect(await t.guard.spentToday()).toBe(0n);
   });
 
-  // Gap H4 (docs/invariants.md; fix in docs/ai/journal/2026-12-04-invariants.md, "Review"): the
-  // agentId the payTo check uses comes from the machine's own unauthenticated /attestation. A
-  // gateway that names another admitted inference machine's identity gets the pack paid to that
-  // machine, not to the key the bridge verified and sealed to. Today the payment is signed, so this
-  // test fails; when the payee is bound to the verified address, it passes: change `it.fails` to `it`.
-  it.fails("I16 (H4): a gateway whose /attestation names another admitted machine's ERC-8004 identity does not get the pack paid to that machine", async () => {
+  // Gap H4 (docs/invariants.md, closed): the agentId the payTo check uses comes from the machine's
+  // own unauthenticated /attestation. A gateway that names another admitted inference machine's
+  // identity must not get the pack paid to that machine: the payer compares the payTo with the key
+  // the bridge verified on chain and sealed to (`payee`), and refuses before signing.
+  it("I16 (H4): a gateway whose /attestation names another admitted machine's ERC-8004 identity does not get the pack paid to that machine", async () => {
     const t = await bridge({
       behaviour: { creditOffer: { amount: "150000", payTo: "0.0.7019099" } },
       wrapFetch: (inner) =>
@@ -202,6 +202,10 @@ describe("I16 and I11 through the bridge (the credit pack purchase)", () => {
     addMachine(t.world, other);
     const response = await t.post(chat());
     expect(response.status).not.toBe(200);
+    // Refused by the payee binding itself (the payTo passes the admission and wallet checks).
+    const body = JSON.stringify(await response.json());
+    expect(body).toContain("pay-to-refused");
+    expect(body).toMatch(/is not the machine that was verified/);
     expect(t.sign).not.toHaveBeenCalled();
     expect(sealedPosts(t.wire)).toEqual([]);
     expect(await t.guard.spentToday()).toBe(0n);
@@ -371,11 +375,10 @@ describe("I1 and I16 for a skill machine admitted for another role", () => {
   });
 });
 
-describe("I16 (gap H4) for skill_run: the payee must be the skill machine the MCP verified", () => {
-  // Same gap as the bridge's H4 test above: the agentId comes from the machine's own /attestation.
-  // Today the payment to the other admitted skill machine is signed, so this fails: when the payee
-  // is bound to the verified address (fix in the journal, "Review"), change `it.fails` to `it`.
-  it.fails("a skill machine whose /attestation names another admitted skill machine's identity does not get the call paid to that machine", async () => {
+describe("I16 (gap H4, closed) for skill_run: the payee must be the skill machine the MCP verified", () => {
+  // Same gap as the bridge's H4 test above (closed): the agentId comes from the machine's own
+  // /attestation; the payee is the skill machine verified on chain, so the payment is refused.
+  it("a skill machine whose /attestation names another admitted skill machine's identity does not get the call paid to that machine", async () => {
     const t = await skillWorld({
       offer: { amount: "50000", payTo: "0.0.7019098" },
       wrapGate: (inner) =>
@@ -391,6 +394,8 @@ describe("I16 (gap H4) for skill_run: the payee must be the skill machine the MC
     expect((await call(t.session.client, "skill_add", { id: "video-cut" })).structured.ok).toBe(true);
     const result = await call(t.session.client, "skill_run", { id: "video-cut", files: [t.clip] });
     expect(result.structured.ok).not.toBe(true);
+    expect(result.structured.error?.code).toBe("pay-to-refused");
+    expect(result.structured.error?.message).toMatch(/is not the machine that was verified/);
     expect(t.sign).not.toHaveBeenCalled();
     expect(await t.guard.spentToday()).toBe(0n);
     await t.close();

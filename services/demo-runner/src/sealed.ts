@@ -137,7 +137,7 @@ export function cliSealedRunner(deps: CliSealedRunnerDeps): SealedRunner {
         paid = await deps.payer.fetchPaying(
           `${machineUrl}${SEALED_PATH}`,
           { method: "POST", headers: { "content-type": "application/octet-stream" }, body: message.sealed.message },
-          { role: SKILL_ROLE, agentId: machine.agentId, exactAmount: skill.price },
+          { role: SKILL_ROLE, agentId: machine.agentId, payee: machine.address, exactAmount: skill.price },
         );
       } catch (error) {
         if (error instanceof PaymentRefusedError) throw new DemoRunError(error.code, error.message);

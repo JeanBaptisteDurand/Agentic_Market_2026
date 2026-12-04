@@ -7,7 +7,10 @@
  * 1. Hedera testnet, scheme `exact`, Circle USDC (`0.0.429274`), an amount above zero;
  * 2. the amount the caller expects (a skill's price registered on chain), when given;
  * 3. **I16**: the `payTo` is a key admitted now for the expected role in `EnclaveRegistry`,
- *    and the `agentWallet` of the machine's ERC-8004 identity (`checkPayTo` of the sdk);
+ *    and the `agentWallet` of the machine's ERC-8004 identity (`checkPayTo` of the sdk), and
+ *    it is the key of the machine the caller verified and sealed to (`payee`): the identity
+ *    comes from the machine's own `/attestation`, which nothing authenticates, so the payee
+ *    read on chain is what binds the payment to that machine (gap H4 of docs/invariants.md);
  * 4. **I11**: the init wallet's caps (0.20 USDC per call, a pack included; 1 USDC per day),
  *    reserved under a lock shared with the other process.
  *
@@ -66,6 +69,11 @@ export type PaymentExpectation = {
   role: string;
   /** The ERC-8004 identity the machine claims (its `/attestation`); verified on chain by I16. */
   agentId: string | null;
+  /**
+   * The verified machine's key (`VerifiedMachine.address`: admitted now on Hedera, the key the
+   * request was sealed to). Required: the `payTo` must resolve to exactly this address (I16).
+   */
+  payee: string;
   /** When set, any other amount is refused (a skill's price registered in `SkillRegistry`, or the gateway's price by size). */
   exactAmount?: bigint;
   /** Where `exactAmount` comes from, for the refusal message; default "registered on Hedera". */
@@ -147,6 +155,10 @@ export function createX402Payer(options: {
         // I16, before anything is reserved or signed.
         const payTo = await checkPayTo({ payTo: String(r.payTo), role: expectation.role, agentId: expectation.agentId }, options.payToReads);
         if (!payTo.ok) return refuse("pay-to-refused", payTo.message.replace(/^payment refused, nothing signed: /, ""));
+        // I16 (H4): the identity is the machine's own claim; the payee is the key verified on chain.
+        if (!/^0x[0-9a-fA-F]{40}$/.test(expectation.payee) || payTo.address !== expectation.payee.toLowerCase()) {
+          return refuse("pay-to-refused", `payTo ${String(r.payTo)} is not the machine that was verified (${expectation.payee})`);
+        }
         // I11, reserved under the lock shared with the other process.
         const decision = await options.guard.reserve(amount);
         if (!decision.allowed) {

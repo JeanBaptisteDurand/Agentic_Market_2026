@@ -68,16 +68,52 @@ describe("I2: the real ACI verifier wrapper", () => {
   });
 
   it("a transcript with a failed check (other than the channel pin the library enforces itself) is refused", async () => {
-    connectAci.mockResolvedValueOnce(connection({ verified: false, lines: [{ id: "id-1", status: "pass" }, { id: "id-5", status: "fail" }] }));
+    const lines: Line[] = [
+      { id: "id-1", status: "pass" },
+      { id: "id-2", status: "pass" },
+      { id: "id-3", status: "pass" },
+      { id: "id-4", status: "pass" },
+      { id: "id-5", status: "fail" },
+    ];
+    connectAci.mockResolvedValueOnce(connection({ verified: false, lines }));
     expect(await createAciVerifier(options).verify()).toEqual({ ok: false, reason: "id-5 failed" });
   });
 
-  // Hardening gap H2 (docs/invariants.md): a verdict "not verified" with no failed line (id-1, the
-  // hardware root, skipped: "PARTIAL") is accepted by the wrapper. Not reachable today, because
-  // connectAci 0.11.1 itself throws unless id-1 to id-4 pass; the wrapper should not rely on it.
-  it.fails("a 'PARTIAL' verdict (hardware root skipped, nothing failed) is refused (hardening H2, fails today)", async () => {
+  // Hardening gap H2 (docs/invariants.md, closed): a verdict "not verified" with no failed line
+  // (id-1, the hardware root, skipped: "PARTIAL") must be refused by the wrapper itself, not only
+  // because connectAci 0.11.1 throws unless id-1 to id-4 pass.
+  it("a 'PARTIAL' verdict (hardware root skipped, nothing failed) is refused (hardening H2)", async () => {
     connectAci.mockResolvedValueOnce(connection({ verified: false, lines: [{ id: "id-1", status: "skip" }, { id: "id-2", status: "pass" }] }));
-    expect((await createAciVerifier(options).verify()).ok).toBe(false);
+    expect(await createAciVerifier(options).verify()).toEqual({ ok: false, reason: "id-1 failed, id-3 failed, id-4 failed" });
+  });
+
+  it("each of id-1 to id-4 must be an explicit pass, even under a verdict that says verified (H2)", async () => {
+    const all: Line[] = [
+      { id: "id-1", status: "pass" },
+      { id: "id-2", status: "pass" },
+      { id: "id-3", status: "pass" },
+      { id: "id-4", status: "pass" },
+    ];
+    for (const id of ["id-1", "id-2", "id-3", "id-4"]) {
+      for (const status of ["skip", "info", "fail", "missing"] as const) {
+        const lines = status === "missing" ? all.filter((l) => l.id !== id) : all.map((l) => (l.id === id ? { id, status } : l));
+        connectAci.mockResolvedValueOnce(connection({ verified: true, lines }));
+        expect(await createAciVerifier(options).verify(), `${id} ${status}`).toEqual({ ok: false, reason: `${id} failed` });
+      }
+    }
+  });
+
+  it("the channel pin (id-6) failing and custody (id-5) skipped do not refuse when id-1 to id-4 pass (the library's live transcript)", async () => {
+    const lines: Line[] = [
+      { id: "id-1", status: "pass" },
+      { id: "id-2", status: "pass" },
+      { id: "id-3", status: "pass" },
+      { id: "id-4", status: "pass" },
+      { id: "id-5", status: "skip" },
+      { id: "id-6", status: "fail" },
+    ];
+    connectAci.mockResolvedValueOnce(connection({ verified: false, lines }));
+    expect((await createAciVerifier(options).verify()).ok).toBe(true);
   });
 
   it("a refresh that fails drops the connection: the next verification connects again from scratch", async () => {

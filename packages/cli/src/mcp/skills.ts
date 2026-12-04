@@ -453,7 +453,7 @@ export async function skillRun(deps: SkillToolDeps, input: SkillRunInput): Promi
     paid = await handle.payer.fetchPaying(
       `${machineUrl}${SEALED_PATH}`,
       { method: "POST", headers: { "content-type": "application/octet-stream" }, body: message.sealed.message, signal: deadline },
-      { role, agentId: machine.agentId, exactAmount: skill.price },
+      { role, agentId: machine.agentId, payee: machine.address, exactAmount: skill.price },
     );
   } catch (error) {
     if (error instanceof PaymentRefusedError) return failure(error.code, deadline.aborted ? `${error.message} (no answer within ${Math.round(timeoutMs / 1000)} s)` : error.message);

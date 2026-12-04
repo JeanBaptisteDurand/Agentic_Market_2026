@@ -135,6 +135,9 @@ export function reportHashOf(report: unknown): Hex {
   }
 }
 
+/** The ACI report checks that must each be an explicit "pass" (I2): hardware root, binding, expiry, compose. */
+export const REQUIRED_ACI_CHECKS = ["id-1", "id-2", "id-3", "id-4"] as const;
+
 /** The real verifier: `connectAci` of `@phala/aci-verifier` 0.11.1 (Node transport, pinned TLS). */
 export function createAciVerifier(options: {
   /** RedPill's OpenAI-compatible base, e.g. `https://api.redpill.ai/v1`. */
@@ -161,12 +164,16 @@ export function createAciVerifier(options: {
           await connection.refresh();
         }
         const identity = connection.identity;
-        if (!identity.transcript.verdict.verified) {
-          // The hardware root, the binding, the expiry and the compose measurement are required by
-          // connectAci itself; the channel pin (id-6) is the transport's. Anything else not verified: refuse.
-          const failed = identity.transcript.lines.filter((l) => l.status === "fail" && l.id !== "id-6");
-          if (failed.length > 0) return { ok: false, reason: failed.map((l) => `${l.id} failed`).join(", ") };
-        }
+        // Whatever the verdict says, the hardware root (id-1), the binding to our nonce (id-2), the
+        // expiry (id-3) and the compose measurement (id-4) must each be an explicit "pass": connectAci
+        // 0.11.1 already requires them, but this wrapper does not rely on it, so a "PARTIAL" verdict
+        // (a check skipped, nothing failed) is refused (gap H2). Any other failed line is refused too,
+        // except the channel pin (id-6), which the pinned transport enforces itself.
+        const lines = identity.transcript.lines;
+        const missing = REQUIRED_ACI_CHECKS.filter((id) => lines.find((l) => l.id === id)?.status !== "pass");
+        const failed = lines.filter((l) => l.status === "fail" && l.id !== "id-6").map((l) => l.id);
+        const refused = [...new Set([...missing, ...failed])];
+        if (refused.length > 0) return { ok: false, reason: refused.map((id) => `${id} failed`).join(", ") };
         const conn = connection;
         return {
           ok: true,

@@ -7,7 +7,9 @@ import { addMachine, emptyWorld, fakeChain, fakeSigner, GATEWAY_ACCOUNT, GATEWAY
 import { tempDir } from "./helpers.ts";
 
 const PACK = { token: "credit-token", requests: 10 };
-const INFERENCE: PaymentExpectation = { role: "inference", agentId: GATEWAY_AGENT_ID };
+/** The gateway's key is deterministic (`makeMachine` derives it from its label): it is the verified payee. */
+const GATEWAY_ADDRESS = (await makeMachine("gateway", "inference", GATEWAY_ACCOUNT, GATEWAY_AGENT_ID)).address;
+const INFERENCE: PaymentExpectation = { role: "inference", agentId: GATEWAY_AGENT_ID, payee: GATEWAY_ADDRESS };
 
 async function setup(caps: SpendCaps = INIT_WALLET_CAPS) {
   const dir = await tempDir();
@@ -146,9 +148,51 @@ describe("I16: the payTo check", () => {
     const { world, guard, signer, sign } = await setup();
     const wall = paywall({ amount: "50000", payTo: GATEWAY_ACCOUNT }, PACK);
     const payer = createX402Payer({ signer, guard, payToReads: fakeChain(world), fetch: wall.fetchFn });
-    const error = await refusal(payer.fetchPaying("https://skill.test/sealed/v1", { method: "POST" }, { role: "skill:video-cut", agentId: GATEWAY_AGENT_ID }));
+    const error = await refusal(payer.fetchPaying("https://skill.test/sealed/v1", { method: "POST" }, { role: "skill:video-cut", agentId: GATEWAY_AGENT_ID, payee: GATEWAY_ADDRESS }));
     expect(error.code).toBe("pay-to-refused");
     expect(sign).not.toHaveBeenCalled();
+  });
+});
+
+describe("I16 (H4): the payee is the machine that was verified, not the identity it claims", () => {
+  it("refuses an admitted payTo that is the agent wallet of the claimed identity but not the verified machine", async () => {
+    const { world, guard, signer, sign } = await setup();
+    // Another admitted inference machine, with its own ERC-8004 identity: the gateway names it.
+    const other = await makeMachine("other-gateway", "inference", "0.0.7019099", "999");
+    addMachine(world, other);
+    const wall = paywall({ amount: "150000", payTo: other.account }, PACK);
+    const payer = createX402Payer({ signer, guard, payToReads: fakeChain(world), fetch: wall.fetchFn });
+    const error = await refusal(payer.fetchPaying("https://gw.test/v1/credits", { method: "POST" }, { ...INFERENCE, agentId: other.agentId }));
+    expect(error.code).toBe("pay-to-refused");
+    expect(error.nothingSigned).toBe(true);
+    expect(error.message).toMatch(/is not the machine that was verified/);
+    expect(sign).not.toHaveBeenCalled();
+    expect(wall.calls.paid).toBe(0);
+    expect(await guard.spentToday()).toBe(0n);
+  });
+
+  it("refuses the same payTo given as the other machine's EVM address", async () => {
+    const { world, guard, signer, sign } = await setup();
+    const other = await makeMachine("other-gateway", "inference", "0.0.7019099", "999");
+    addMachine(world, other);
+    const wall = paywall({ amount: "150000", payTo: other.address }, PACK);
+    const payer = createX402Payer({ signer, guard, payToReads: fakeChain(world), fetch: wall.fetchFn });
+    expect((await refusal(payer.fetchPaying("https://gw.test/v1/credits", { method: "POST" }, { ...INFERENCE, agentId: other.agentId }))).code).toBe("pay-to-refused");
+    expect(sign).not.toHaveBeenCalled();
+  });
+
+  it("refuses a malformed payee (fail closed), and accepts the verified key in any letter case", async () => {
+    const { world, guard, signer, sign } = await setup();
+    const wall = paywall({ amount: "150000", payTo: GATEWAY_ACCOUNT }, PACK);
+    const payer = createX402Payer({ signer, guard, payToReads: fakeChain(world), fetch: wall.fetchFn });
+    for (const payee of ["", "0.0.7019010", GATEWAY_ADDRESS.slice(0, -1), `${GATEWAY_ADDRESS} `]) {
+      expect((await refusal(payer.fetchPaying("https://gw.test/v1/credits", { method: "POST" }, { ...INFERENCE, payee }))).code).toBe("pay-to-refused");
+    }
+    expect(sign).not.toHaveBeenCalled();
+    const upper = `0x${GATEWAY_ADDRESS.slice(2).toUpperCase()}`;
+    const { payment } = await payer.fetchPaying("https://gw.test/v1/credits", { method: "POST" }, { ...INFERENCE, payee: upper });
+    expect(payment).toMatchObject({ amount: 150000n, payTo: GATEWAY_ACCOUNT });
+    expect(sign).toHaveBeenCalledTimes(1);
   });
 });
 

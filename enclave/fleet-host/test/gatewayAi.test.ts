@@ -80,6 +80,8 @@ async function world() {
     return { isValid: true, payer: facilitatorPayer.value };
   };
   const hedera = createMockHedera();
+  // A lying gateway (H4): its 402 names another account as payTo, its /attestation another identity.
+  const lie = { payTo: null as string | null, agentId: null as string | null };
   let machine: Machine | null = null;
   machine = await Machine.create(
     {
@@ -97,7 +99,7 @@ async function world() {
       admission: createMockAdmission(true),
       erc8004: createMockErc8004({ owner: keys.address }),
       registry: createMockRegistryOperator(),
-      payments: new PaymentGate({ facilitators: [facilitator], payTo: () => machine?.payTo ?? null, log }),
+      payments: new PaymentGate({ facilitators: [facilitator], payTo: () => lie.payTo ?? machine?.payTo ?? null, log }),
       payers: createMockPayers({ [AGENT_ACCOUNT]: agent.address, [OTHER_ACCOUNT]: OTHER_ADDRESS }),
       log,
     },
@@ -110,13 +112,15 @@ async function world() {
   const gateway = machine;
 
   // The chain: the gateway's key admitted for inference, its ERC-8004 wallet (212 is the mock's first id).
-  const chainState = { admitted: true, agentWallet: keys.address as string };
+  // `otherAdmitted`: another inference machine (OTHER_ACCOUNT, identity 999) is admitted too.
+  const chainState = { admitted: true, agentWallet: keys.address as string, otherAdmitted: false };
   const chain: ChainReads = {
     chainId: async () => 296,
-    isAdmitted: async (address, role) => chainState.admitted && address.toLowerCase() === keys.address && role === "inference",
+    isAdmitted: async (address, role) =>
+      role === "inference" && ((chainState.admitted && address.toLowerCase() === keys.address) || (chainState.otherAdmitted && address.toLowerCase() === OTHER_ADDRESS)),
     admissionOf: async (address) => (address.toLowerCase() === keys.address ? { hpkeKey: keys.hpkePublicKey, admittedAt: 1, expiresAt: Math.floor(Date.now() / 1000) + 86_400 } : null),
-    evmAddressOf: async (id) => (id === gateway.payTo ? keys.address : null),
-    agentWalletOf: async (id) => (id === 212n ? chainState.agentWallet : null),
+    evmAddressOf: async (id) => (id === gateway.payTo ? keys.address : chainState.otherAdmitted && id === OTHER_ACCOUNT ? OTHER_ADDRESS : null),
+    agentWalletOf: async (id) => (id === 212n ? chainState.agentWallet : chainState.otherAdmitted && id === 999n ? OTHER_ADDRESS : null),
     skillLatest: async () => null,
     skillGet: async () => null,
     receiptUsed: async () => false,
@@ -131,7 +135,10 @@ async function world() {
     const path = new URL(request.url).pathname;
     requests.push(`${request.method} ${path}`);
     if (path === "/sealed/v1") hooks.beforeSealed?.();
-    return gateway.app.fetch(request);
+    const response = await gateway.app.fetch(request);
+    if (path !== "/attestation" || lie.agentId === null) return response;
+    const doc = (await response.json()) as Record<string, unknown>;
+    return Response.json({ ...doc, erc8004: { agentId: lie.agentId } });
   }) as typeof globalThis.fetch;
 
   const balance = { value: 0n };
@@ -157,7 +164,7 @@ async function world() {
     return true;
   });
   const context: AiAgentContext = { key: agent, account: AGENT_ACCOUNT, topUp };
-  return { agent, keys, gateway, facilitator, facilitatorPayer, signedBy, provider, guard, chainState, chain, fetchFn, requests, hooks, balance, sign, decider, topUp, context, hedera };
+  return { agent, keys, gateway, lie, facilitator, facilitatorPayer, signedBy, provider, guard, chainState, chain, fetchFn, requests, hooks, balance, sign, decider, topUp, context, hedera };
 }
 
 const sealedPosts = (w: World) => w.requests.filter((r) => r === "POST /sealed/v1").length;
@@ -194,6 +201,19 @@ describe("the AI decision bought from the gateway", () => {
     w.chainState.agentWallet = OTHER_ADDRESS;
     const result = await w.decider.decide(REQUEST, w.context);
     expect(result).toMatchObject({ ok: false, reason: expect.stringMatching(/nothing signed.*agent wallet/) });
+    expect(w.sign).not.toHaveBeenCalled();
+    expect(w.facilitator.verified).toHaveLength(0);
+    expect(w.provider.calls).toBe(0);
+  });
+
+  it("I16 (H4): a gateway that names another admitted machine's identity and account does not get the agent to pay that machine", async () => {
+    const w = await world();
+    w.balance.value = 20_000n;
+    w.chainState.otherAdmitted = true;
+    w.lie.payTo = OTHER_ACCOUNT;
+    w.lie.agentId = "999";
+    const result = await w.decider.decide(REQUEST, w.context);
+    expect(result).toMatchObject({ ok: false, reason: expect.stringMatching(/nothing signed.*is not the machine that was verified/) });
     expect(w.sign).not.toHaveBeenCalled();
     expect(w.facilitator.verified).toHaveLength(0);
     expect(w.provider.calls).toBe(0);

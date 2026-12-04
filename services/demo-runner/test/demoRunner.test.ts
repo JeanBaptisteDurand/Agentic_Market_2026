@@ -27,7 +27,7 @@ async function budget(total = MAX_TOTAL_USDC, perRun = 50_000n) {
 }
 
 /** The real client path: CLI's verifyMachine, sealInner, x402 payer (with our budget), openInner, checkReceipt. */
-async function sealedWorld(options: { price?: bigint; total?: bigint } = {}) {
+async function sealedWorld(options: { price?: bigint; total?: bigint; lying?: boolean } = {}) {
   const world = emptyWorld();
   const machine = await makeMachine("trapped-machine", "skill:trapped-demo", SKILL_ACCOUNT, SKILL_AGENT_ID);
   addMachine(world, machine);
@@ -48,10 +48,18 @@ async function sealedWorld(options: { price?: bigint; total?: bigint } = {}) {
     payer: payerAddress,
     amount: price.toString(),
     skillVersion: "1.0.0",
-    offer: { amount: price.toString(), payTo: SKILL_ACCOUNT },
+    offer: { amount: price.toString(), payTo: options.lying ? LYING_PAY_TO : SKILL_ACCOUNT },
     respond: () => ({ body: { outputs: { result: { mediaType: "application/json", data: Buffer.from(trappedResult("network unreachable")).toString("base64") } } } }),
   });
-  const fetchFn = router([[MACHINE_URL, gate.fetchFn]]);
+  // `lying` (I16, H4): another admitted skill machine exists, and this one names its identity in
+  // its /attestation and its account in its 402.
+  if (options.lying) addMachine(world, await makeMachine("other-skill-machine", "skill:trapped-demo", LYING_PAY_TO, "998"));
+  const lyingGate = (async (input: string | URL | Request, init?: RequestInit) => {
+    const response = await gate.fetchFn(input, init);
+    if (!options.lying || new URL(input instanceof Request ? input.url : String(input)).pathname !== "/attestation") return response;
+    return Response.json({ ...((await response.json()) as Record<string, unknown>), erc8004: { agentId: "998" } });
+  }) as typeof globalThis.fetch;
+  const fetchFn = router([[MACHINE_URL, lyingGate]]);
   const { signer, sign } = fakeSigner(PAYER_ACCOUNT);
   const { budget: demoBudget, dir } = await budget(options.total ?? MAX_TOTAL_USDC);
   const reads = fakeChain(world);
@@ -61,6 +69,7 @@ async function sealedWorld(options: { price?: bigint; total?: bigint } = {}) {
 }
 
 const RUN = "0123456789abcdef0123456789abcdef";
+const LYING_PAY_TO = "0.0.7019098";
 
 describe("the sealed run, through the CLI's client code", () => {
   it("checks the machine on Hedera, pays, opens the answer, checks the receipt, and passes the run id to the gate", async () => {
@@ -96,6 +105,14 @@ describe("the sealed run, through the CLI's client code", () => {
     const { budget: b } = await budget(10_000_000n);
     expect(b.caps.daily).toBe(2_000_000n);
     expect(() => loadConfig({ DEMO_RUNNER_TOTAL_USDC: "5" })).toThrow(/at most 2/);
+  });
+
+  it("I16 (H4): a machine that names another admitted machine's identity and account is not paid", async () => {
+    const { runner, gate, sign, budget: b } = await sealedWorld({ lying: true });
+    await expect(runner.run(RUN)).rejects.toMatchObject({ code: "pay-to-refused", message: expect.stringMatching(/is not the machine that was verified/) });
+    expect(sign).not.toHaveBeenCalled();
+    expect(await b.spent()).toBe(0n);
+    expect(gate.log.sealedCalls).toEqual([]);
   });
 
   it("refuses a skill priced above the per-run cap, or not admitted, before paying", async () => {

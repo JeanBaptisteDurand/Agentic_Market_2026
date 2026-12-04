@@ -68,6 +68,12 @@ export type SupervisorOptions = {
   sweep: boolean;
   /** Stops the loop (tests). */
   signal?: AbortSignal;
+  /**
+   * Called once, when the boot clean-up (the sweep, `/out`, the old reports) is over and the loop
+   * waits for its first request: the container prints `{"event":"supervisor.idle"}`, which the
+   * Docker test waits for before its probes (the sweep would kill them otherwise).
+   */
+  onIdle?: () => void;
 };
 
 /**
@@ -358,6 +364,7 @@ export async function supervise(options: SupervisorOptions): Promise<void> {
   await cleanWorker(options, "before");
   await clearReports(options.ctlDir);
   let last = (await readRunRequest(options.inDir))?.id ?? null;
+  options.onIdle?.();
   while (!options.signal?.aborted) {
     const request = await readRunRequest(options.inDir);
     if (request !== null && request.id !== last) {
@@ -443,7 +450,8 @@ if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === import.me
     }
     process.umask(0o022);
     process.stdout.write(`${JSON.stringify({ event: "supervisor.ready", modes: Object.keys(options.commands), sweep: options.sweep, commandUid: options.runAs?.uid ?? null })}\n`);
-    supervise(options).catch(() => {
+    const onIdle = () => void process.stdout.write(`${JSON.stringify({ event: "supervisor.idle" })}\n`);
+    supervise({ ...options, onIdle }).catch(() => {
       process.stderr.write("supervisor: a clean-up failed, stopping (the container restarts)\n");
       process.exit(1);
     });

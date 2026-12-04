@@ -198,7 +198,7 @@ export function createGatewayAiDecider(options: GatewayAiOptions): AiDecider {
         paid = await payer.fetchPaying(
           `${baseUrl}${SEALED_PATH}`,
           { method: "POST", headers: { "content-type": "application/octet-stream" }, body: message.sealed.message },
-          { role: "inference", agentId: machine.agentId },
+          { role: "inference", agentId: machine.agentId, payee: machine.address },
         );
       } catch (error) {
         // Sent after signing and then failed on the way: it may have settled; it is named, not lost.
