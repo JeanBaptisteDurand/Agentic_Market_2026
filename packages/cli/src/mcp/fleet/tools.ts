@@ -10,6 +10,7 @@
  * - Messages are English, and never carry a key or a keyed URL.
  */
 import {
+  AgentNameSchema,
   ALERT_TEXTS,
   aiModelLabel,
   canonicalRulesJson,
@@ -70,7 +71,7 @@ import {
 } from "./files.ts";
 import { HostCallError, type FleetHostClient } from "./hostClient.ts";
 import { ChainCallError, type Address, type OwnerChain } from "./ownerChain.ts";
-import { rulesAtLaunch, transcribe } from "./plan.ts";
+import { AI_BUDGET_MAX, AI_BUDGET_WARN, aiTurnsPerDay, cadenceText, DEFAULT_TURN_SECONDS, rulesAtLaunch, transcribe } from "./plan.ts";
 import type { FleetReads } from "./reads.ts";
 import type { ConfirmAnswer, ConfirmRequest } from "./types.ts";
 
@@ -90,6 +91,8 @@ export type FleetDeps = {
   siteUrl?: string | null;
   /** `GET <apiBaseUrl>/api/fleet?owner=…`, raw JSON; null when the indexer is not configured. */
   indexerFleet: ((owner: string) => Promise<unknown>) | null;
+  /** How long the indexer's names are waited for (B13); default `INDEXER_NAMES_TIMEOUT_MS`. */
+  indexerNamesTimeoutMs?: number;
   deployments: Deployments | null;
   /** How long `fleet_test_vault` and `fleet_test_sentinel` wait for the agent's journal. */
   journalWaitMs: number;
@@ -143,6 +146,28 @@ async function confirmSpend(deps: FleetDeps, request: ConfirmRequest): Promise<F
 }
 
 const money = (v: bigint) => formatUsdc(v, { minFractionDigits: 2 });
+
+/** How long `fleet_plan` and `fleet_launch` wait for the indexer's names (B13) before going on without them. */
+export const INDEXER_NAMES_TIMEOUT_MS = 4000;
+
+/**
+ * B13: the agent names the indexer knows for `owner` (`GET /api/fleet?owner=…`), only to avoid
+ * reusing one (a second workstation, or `init` again, has an empty `agents.json`). Read leniently
+ * and validated: an answer for another owner gives nothing; each name must be a valid agent name;
+ * 256 rows at most. Never trusted for anything else.
+ */
+export function agentNamesOf(raw: unknown, owner: string): string[] {
+  if (typeof raw !== "object" || raw === null) return [];
+  const answer = raw as { owner?: unknown; agents?: unknown };
+  if (answer.owner !== undefined && answer.owner !== owner) return [];
+  if (!Array.isArray(answer.agents)) return [];
+  const names = new Set<string>();
+  for (const row of answer.agents.slice(0, 256)) {
+    const name = typeof row === "object" && row !== null ? (row as { name?: unknown }).name : undefined;
+    if (AgentNameSchema.safeParse(name).success) names.add(name as string);
+  }
+  return [...names];
+}
 
 function vaultAddressOf(agent: AgentsJsonAgent): Address | null {
   if (agent.vaultAddress) return agent.vaultAddress.toLowerCase() as Address;
@@ -284,14 +309,39 @@ export function createFleetTools(deps: FleetDeps) {
 
   // ------------------------------------------------------------ fleet_plan
 
+  /** B13: the owner's names on the indexer, when it answers in time; [] otherwise (never fails the caller). */
+  async function indexerNames(fileOwner: string | null): Promise<string[]> {
+    let owner = fileOwner;
+    try {
+      owner = readOwnerWallet(deps.configDir)?.accountId ?? owner;
+    } catch {
+      // an unreadable owner.json: the agents file's owner
+    }
+    if (deps.indexerFleet === null || owner === null) return [];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const raw = await Promise.race([
+        deps.indexerFleet(owner),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("indexer timeout")), deps.indexerNamesTimeoutMs ?? INDEXER_NAMES_TIMEOUT_MS);
+        }),
+      ]);
+      return agentNamesOf(raw, owner);
+    } catch {
+      return [];
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function fleet_plan(input: { instruction: string }): Promise<Output<"fleet_plan">> {
     const file = readAgentsFile(deps.configDir);
     // The host's model (public /health), so a draft with AI names the model the host buys; a host
     // that cannot be read now gives the default (fleet_launch checks again before signing).
-    const offer = deps.host === null ? null : await deps.host.aiOffer().catch(() => null);
+    const [offer, remoteNames] = await Promise.all([deps.host === null ? null : deps.host.aiOffer().catch(() => null), indexerNames(file.owner)]);
     const result = transcribe(input.instruction, {
       nowMs: deps.now(),
-      takenNames: file.agents.map((a) => a.id),
+      takenNames: [...new Set([...file.agents.map((a) => a.id), ...remoteNames])],
       vaultAgents: file.agents.filter((a) => a.vault !== null).map((a) => a.id),
       randomHex: deps.randomHex(),
       hostAiModel: offer?.model ?? null,
@@ -319,10 +369,22 @@ export function createFleetTools(deps: FleetDeps) {
     const factory = deployments.contracts.AgentVaultFactory;
     if (!isSentinel && !factory) return fail("not-supported", "The vault factory is not deployed yet (AgentVaultFactory is not in the deployments).");
 
+    // A draft made before the AI budget's cap (or by hand): refused before anything is read or signed.
+    // Whatever aiModelId says: the Circle USDC budget is the vault's allowance at step 3.
+    const circleBudget = BigInt(stored.budget.circleUsdc);
+    if (circleBudget > AI_BUDGET_MAX) {
+      return fail("invalid-input", `This draft's AI budget (${money(circleBudget)} USDC) is over the ${formatUsdc(AI_BUDGET_MAX)} USDC an agent's AI may cost: call fleet_plan again with "every hour", fewer days, or "without AI" (nothing was signed).`);
+    }
+    if (stored.aiModelId === null && circleBudget > 0n) {
+      return fail("invalid-input", `This draft has no AI model but an AI budget of ${money(circleBudget)} USDC: call fleet_plan again (nothing was signed).`);
+    }
+
     // Read-only checks before the dialog.
     const file = readAgentsFile(deps.configDir);
+    // B13: never a name the owner already uses, here or on the indexer (another workstation's agent)
+    const taken = new Set([...file.agents.map((a) => a.id), ...(await indexerNames(file.owner))]);
     let name = stored.name;
-    for (let i = 2; file.agents.some((a) => a.id === name); i++) name = `${stored.name.replace(/-\d+$/, "")}-${i}`;
+    for (let i = 2; taken.has(name); i++) name = `${stored.name.replace(/-\d+$/, "")}-${i}`;
     const watched = stored.watch.map((id) => file.agents.find((a) => a.id === id)).filter((a): a is AgentsJsonAgent => a !== undefined && a.vault !== null);
     if (isSentinel && watched.length === 0) return fail("invalid-input", "The agents this Sentinel should watch are no longer in agents.json.");
     let hostAddress: string;
@@ -369,6 +431,19 @@ export function createFleetTools(deps: FleetDeps) {
     const typed = isSentinel ? formatHbar(budget.hbar) : formatUsdc(budget.saucer);
     const askLine = softLimit === null ? [] : [`Above ${money(softLimit)} USDC it asks you first: nothing larger is swapped until you approve that exact swap (fleet_approve).`];
     const thresholdBps = stored.params.thresholdBps ?? 0;
+    // The AI's cost, said in full: its model, its cadence, its total (the vault's Circle USDC allowance)
+    const aiLine =
+      stored.aiModelId === null || budget.circle === 0n
+        ? "Its AI decisions: none."
+        : `Its AI decisions: ${stored.draft.aiModel ?? aiModelLabel(stored.aiModelId)}, one at most per turn ${cadenceText(stored.turnSeconds)} (${aiTurnsPerDay(stored.turnSeconds)} a day), ${money(budget.circle)} USDC at most in all.`;
+    const aiWarning =
+      budget.circle > AI_BUDGET_WARN
+        ? [
+            stored.turnSeconds < DEFAULT_TURN_SECONDS
+              ? `Warning: a large AI budget (over ${formatUsdc(AI_BUDGET_WARN)} USDC), and the vault gets an allowance of all of it. One decision every hour costs far less: decline, then plan again with "every hour".`
+              : `Warning: a large AI budget (over ${formatUsdc(AI_BUDGET_WARN)} USDC), and the vault gets an allowance of all of it. Fewer days cost less: decline, then plan again with fewer days or "without AI".`,
+          ]
+        : [];
     const lines = isSentinel
       ? [
           `Launch the Sentinel "${name}": it watches ${watched.map((a) => a.id).join(", ")} and can only pause their vaults (never resume, stop or spend).`,
@@ -384,7 +459,8 @@ export function createFleetTools(deps: FleetDeps) {
           ]
         : [
             `Launch ${stored.draft.template} "${name}": it buys HBAR with SaucerSwap test USDC, ${stored.draft.maxPerOperation} per trade at most, ${stored.draft.dailyCap} per day at most, until ${endsAt}.`,
-            `Total budget: ${total} (allowances to its vault, and HBAR for its fees). Its AI decisions: ${stored.draft.aiModel ?? "none"}.`,
+            `Total budget: ${total} (allowances to its vault, and HBAR for its fees). ${aiLine}`,
+            ...aiWarning,
             ...askLine,
             `Rules hash ${rulesHash}.`,
             "Funds stay in your account; the vault can only pull what these rules allow.",

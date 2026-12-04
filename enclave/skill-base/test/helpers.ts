@@ -129,6 +129,8 @@ export function fakeReads(options: {
   operator?: string | null;
   agentWallet?: string | null;
   admitted?: boolean;
+  /** The machine's USDC balance as the mirror node gives it (B15); absent: the reads have no balance read. */
+  usdcBalance?: () => bigint;
 } = {}): GateChainReads & { skillReads: number } {
   const accounts: Record<string, string> = {
     [CREATOR.address]: CREATOR.account,
@@ -173,6 +175,8 @@ export function fakeReads(options: {
       return options.agentWallet === undefined ? (options.gatewayAddress?.toLowerCase() ?? null) : options.agentWallet;
     },
   };
+  const balance = options.usdcBalance;
+  if (balance !== undefined) return Object.assign(self, { usdcBalanceOf: async (_account: string) => balance() });
   return self;
 }
 

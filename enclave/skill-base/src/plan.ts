@@ -38,6 +38,7 @@ export type PlanRefusalCode =
   | "pay-to-refused"
   | "over-daily-cap"
   | "over-payer-cap"
+  | "insufficient-funds"
   | "payment-failed"
   | "bad-answer";
 

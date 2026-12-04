@@ -132,7 +132,10 @@ releases the payment instead of settling it.
 
 After a settled x402 payment (and the receipt and its revenue line), the kit calls the route's
 `settled(request, { payer, amount, transaction, receipt })` hook once, if the route has one (a
-skill's split); the hook never changes the answer.
+skill's split); the hook never changes the answer. A call whose work answered under 400 but that
+was not charged (the caller had gone, or the settlement failed) calls the route's
+`unsettled(request, "caller-gone" | "settlement-failed")` hook once instead, if it has one (a skill
+gives back its plan reserve); it never changes the answer either.
 
 - Outer errors (in the clear, JSON `{ "error": "…" }`), for the envelope only:
   - `400`: cannot open (sealed for another key, altered), malformed inner request, or **a replay**

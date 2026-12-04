@@ -67,7 +67,7 @@ export const THRESHOLD_ORDER_TURN_SECONDS = 1800;
 
 export type PlanContext = {
   nowMs: number;
-  /** The names already used by the owner's agents (`agents.json`). */
+  /** The names already used by the owner's agents: `agents.json`, and the indexer's names for this owner when it answers (B13). */
   takenNames: readonly string[];
   /** The owner's agents that have a vault (the Sentinel can watch them). */
   vaultAgents: readonly string[];
@@ -117,6 +117,17 @@ function firstMatch(text: string, patterns: RegExp[]): string | null {
   return null;
 }
 
+/** The cadence of an agent whose sentence names none, with or without AI: one turn (one AI decision at most) an hour. */
+export const DEFAULT_TURN_SECONDS = 3600;
+/** Above this total AI budget (Circle USDC base units), the I15 dialog warns: 5 USDC. */
+export const AI_BUDGET_WARN = 5_000_000n;
+/**
+ * Above this total AI budget, `fleet_plan` refuses (and `fleet_launch` refuses an older draft):
+ * 20 USDC. An AI decision every minute for 3 days drafts 71.28 USDC (rehearsal 2), and the vault
+ * gets an allowance of all of it.
+ */
+export const AI_BUDGET_MAX = 20_000_000n;
+
 /** Seconds between turns: "every hour", "every 10 minutes", "every 2 hours"; default 1 hour. */
 export function readPeriod(text: string): number {
   const minutes = /\bevery\s+(\d+)\s*(?:min|mins|minute|minutes)\b/i.exec(text);
@@ -124,7 +135,19 @@ export function readPeriod(text: string): number {
   const hours = /\bevery\s+(\d+)\s*(?:h|hr|hrs|hour|hours)\b/i.exec(text);
   if (hours) return Math.min(7 * DAY, Number(hours[1]) * 3600);
   if (/\bevery\s+minute\b/i.test(text)) return 60;
-  return 3600;
+  return DEFAULT_TURN_SECONDS;
+}
+
+/** "every 1 h", "every 10 min", "every 1 min": the cadence, as the draft and the dialog say it. */
+export function cadenceText(turnSeconds: number): string {
+  if (turnSeconds % 3600 === 0) return `every ${turnSeconds / 3600} h`;
+  if (turnSeconds % 60 === 0) return `every ${turnSeconds / 60} min`;
+  return `every ${turnSeconds} s`;
+}
+
+/** AI decisions a day at most: one per turn. */
+export function aiTurnsPerDay(turnSeconds: number): number {
+  return Math.ceil(DAY / turnSeconds);
 }
 
 /** Days: "for a week", "for 3 days", "for 2 weeks"; default 7; 30 at most. */
@@ -172,7 +195,7 @@ export function readUntil(text: string, nowSeconds: number): number | null {
  * 24 Flash decisions a day cost 0.36, cap 0.40 (spec S6 § 2); 24 GLM-5.3 decisions cost 1.20, cap 1.32.
  */
 export function aiDailyCap(turnSeconds: number, pricePerDecision: bigint = AI_DECISION_PRICE): bigint {
-  const turnsPerDay = BigInt(Math.ceil(DAY / turnSeconds));
+  const turnsPerDay = BigInt(aiTurnsPerDay(turnSeconds));
   const withMargin = (turnsPerDay * pricePerDecision * 11n) / 10n;
   const step = 10_000n; // 0.01 USDC
   return ((withMargin + step - 1n) / step) * step;
@@ -447,17 +470,42 @@ export function transcribe(instruction: string, ctx: PlanContext): { ok: true; s
   // Without AI the agent decides by its rule alone (`aiModel` null): no top-up, no AI budget.
   const aiModelId = saysNoAi(text) ? null : (ctx.hostAiModel ?? DEFAULT_AI_MODEL);
   // Priced with the drafted model: the vault's top-up cap is also the agent's daily AI limit on the host.
-  const topUpDailyCap = aiModelId === null ? 0n : aiDailyCap(turnSeconds, aiDecisionPrice(aiModelId, ctx.hostAiPrice ?? null));
+  const decisionPrice = aiModelId === null ? 0n : aiDecisionPrice(aiModelId, ctx.hostAiPrice ?? null);
+  const topUpDailyCap = aiModelId === null ? 0n : aiDailyCap(turnSeconds, decisionPrice);
   const budgetUsdc = dailyCap * BigInt(days);
   const budgetAi = topUpDailyCap * BigInt(days);
+  // A sane AI budget: the vault gets an allowance of all of it (rehearsal 2: "every minute" drafted 71.28 USDC for 3 days).
+  if (budgetAi > AI_BUDGET_MAX) {
+    // Only advice that passes: "every hour" if it fits; otherwise the most days it fits for, hourly
+    const hourlyDaily = aiDailyCap(DEFAULT_TURN_SECONDS, decisionPrice);
+    const hourly = hourlyDaily * BigInt(days);
+    const fitDays = hourlyDaily > 0n ? AI_BUDGET_MAX / hourlyDaily : 0n;
+    const advice =
+      turnSeconds < DEFAULT_TURN_SECONDS && hourly <= AI_BUDGET_MAX
+        ? `Say "every hour" (about ${money(hourly)} USDC) or "without AI".`
+        : fitDays >= 1n
+          ? `Say "every hour" for ${fitDays} ${fitDays === 1n ? "day" : "days"} at most (about ${money(hourlyDaily * fitDays)} USDC), or "without AI".`
+          : `Say "without AI".`;
+    return {
+      ok: false,
+      error: {
+        code: "invalid-input",
+        message: `An AI decision ${cadenceText(turnSeconds)} for ${days} days could cost ${money(budgetAi)} USDC (${aiTurnsPerDay(turnSeconds)} a day at ${formatUsdc(decisionPrice)} USDC, plus 10 %), over the ${whole(AI_BUDGET_MAX)} USDC an agent's AI may cost. ${advice}`,
+      },
+    };
+  }
   const hbar = AGENT_HBAR_TINYBARS;
   const rules = smartDcaRules({ dailyCap, maxPerOp, topUpDailyCap, endsAt, softLimit: soft.value });
   const template = templateLabel("smart-dca-plus");
   const ask = soft.value === null ? "" : ` · asks you above ${money(soft.value)}`;
-  const ai = aiModelId === null ? " (no AI)" : ` + ${money(budgetAi)} USDC AI`;
+  // The AI's total cost, said with its count: "+ 2.80 USDC AI (24/day × 0.015)" (the short form if the line would be too long)
+  const aiShort = ` + ${money(budgetAi)} USDC AI`;
+  const aiLong = `${aiShort} (${aiTurnsPerDay(turnSeconds)}/day × ${formatUsdc(decisionPrice)})`;
+  const line = (ai: string) => `Draft: ${template} · ${money(maxPerOp)}/trade · ${money(dailyCap)}/day · ${days} days${ask} · total budget ${whole(budgetUsdc)} USDC${ai} + ${formatHbar(hbar)} HBAR`;
+  const summary = aiModelId === null ? line(" (no AI)") : line(aiLong).length <= 160 ? line(aiLong) : line(aiShort);
   const draft: Draft = DraftSchema.parse({
     draftId: id,
-    summary: `Draft: ${template} · ${money(maxPerOp)}/trade · ${money(dailyCap)}/day · ${days} days${ask} · total budget ${whole(budgetUsdc)} USDC${ai} + ${formatHbar(hbar)} HBAR`.slice(0, 160),
+    summary: summary.slice(0, 160),
     template,
     aiModel: aiModelId === null ? null : aiModelLabel(aiModelId),
     maxPerOperation: money(maxPerOp),

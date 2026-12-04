@@ -7,7 +7,10 @@
  * 2. `/attestation` served at once (in the clear), so the operator can read and admit it;
  * 3. wait for the operator's 25 HBAR (the hollow account appears on the mirror node);
  * 4. first transaction: create `ledger-<agent>` with the machine key as submit key (completes
- *    the account), then write the 25 HBAR as the machine's HBAR cost;
+ *    the account), then write the 25 HBAR as the machine's HBAR cost; then (B14) associate Circle
+ *    USDC with its own account, paid by itself from the 25 HBAR, once (skipped when the mirror node
+ *    says it is associated already), so the first x402 payment to it does not make the
+ *    facilitator pay the automatic association;
  * 5. wait for `EnclaveRegistry.isAdmitted(address, role)`: no paid call before (503);
  * 6. name its operator on `EnclaveRegistry` (`setOperator`, signed by the machine key) when
  *    `operator` is set: sending an admission gives no right, the key or the platform names who
@@ -23,7 +26,7 @@
  * Every paid call: payment (credit or x402) → work → settlement → signed receipt → one ledger
  * line (I9). Logs hold sizes, durations and codes, never content.
  */
-import { BRAND, ledgerLineFromReceipt, type SignedReceipt } from "@am/sdk";
+import { BRAND, HEDERA_TESTNET_EXTERNAL, ledgerLineFromReceipt, type SignedReceipt } from "@am/sdk";
 import { Hono, type Context } from "hono";
 import { keccak256, type Hex } from "viem";
 import { AdmissionWatch, type AdmissionReader, type RegistryOperatorOps } from "./admission.ts";
@@ -79,6 +82,13 @@ export type SealedRoute = {
    * revenue line (a skill's split). Never changes the answer: a throw or a rejection is logged.
    */
   settled?(request: InnerRequest, event: SettledPayment): void | Promise<void>;
+  /**
+   * Called once for a paid call whose work answered under 400 but that was **not charged**: the
+   * caller had gone, or the settlement failed (a skill gives back what it counted on that payment,
+   * e.g. its plan reserve). Not called for an answer of 400 or more (the route saw it). Never
+   * changes the answer: a throw is logged.
+   */
+  unsettled?(request: InnerRequest, reason: "caller-gone" | "settlement-failed"): void;
 };
 
 /** A payment the facilitator settled for one sealed call (the `settled` hook of a route). */
@@ -134,6 +144,12 @@ export type MachineConfig = {
   operator?: string | null;
   /** Least time between two new quotes asked by `POST /attestation/renew` (ms); default 60 s. */
   renewProofMinIntervalMs?: number;
+  /**
+   * The token the machine associates with its own account at boot (B14): Circle USDC
+   * (`HEDERA_TESTNET_EXTERNAL.usdc.tokenId`, read at boot) by default, none by default for the
+   * role `fleet-host` (it receives no x402 payment); `null`: none.
+   */
+  associateToken?: string | null;
 };
 
 export type MachineDeps = {
@@ -158,7 +174,12 @@ export type MachineState = {
   fundingRecorded: boolean;
   /** The operator named on `EnclaveRegistry` by this machine (null until done). */
   operatorNamed: string | null;
+  /** B14: the token associated with the machine's account at boot, once done (or found done); null otherwise. */
+  tokenAssociated: string | null;
 };
+
+/** Attempts of the boot's token association before the machine gives up (the facilitator's automatic association still works). */
+export const ASSOCIATE_ATTEMPTS = 5;
 
 /** The default least pace of a sealed body: 10 s of grace, then 256 KiB/s (a 45 MB body in ≈ 3 min at most). */
 export const DEFAULT_SEALED_BODY_PACE: BodyPace = { graceMs: 10_000, minBytesPerSecond: 256 * 1024 };
@@ -176,7 +197,8 @@ export class Machine {
   readonly ledger: Ledger;
   readonly admission: AdmissionWatch;
   readonly app: Hono;
-  readonly state: MachineState = { account: null, ledgerTopic: null, erc8004AgentId: null, validationRequestHash: null, fundingRecorded: false, operatorNamed: null };
+  readonly state: MachineState = { account: null, ledgerTopic: null, erc8004AgentId: null, validationRequestHash: null, fundingRecorded: false, operatorNamed: null, tokenAssociated: null };
+  #associating = false;
   readonly #deps: MachineDeps;
   readonly #routes = new Map<string, SealedRoute>();
   readonly #inFlight = new Map<string, number>();
@@ -299,6 +321,8 @@ export class Machine {
       await sleep(retry);
     }
     this.ledger.kick();
+    // 4 bis. Circle USDC on its own account, paid by itself (B14)
+    await this.#associateToken(retry);
     // 5. the admission
     this.admission.start();
     await this.admission.untilAdmitted();
@@ -307,6 +331,44 @@ export class Machine {
     await this.#nameOperator(retry);
     // 7. the ERC-8004 identity (P0), then the verdict (P1)
     await this.#registerIdentity(retry);
+  }
+
+  /**
+   * B14: associates the configured token (Circle USDC) with the machine's own account, once: the
+   * mirror node is read first (already associated: nothing sent), then one `TokenAssociateTransaction`
+   * signed and paid by the machine (≈ 0.42 HBAR at testnet prices, ESTIMATED: the USD 0.05 fee of an
+   * association) from its 25 HBAR. A few attempts at most; giving up leaves the facilitator's
+   * automatic association (it works, the facilitator pays it). Never runs twice at once.
+   */
+  async #associateToken(retry: number): Promise<void> {
+    const { hedera, log } = this.#deps;
+    const configured = this.config.associateToken;
+    // by default only a machine paid in x402 associates: the fleet host sells nothing (its agents pay from their own accounts)
+    const tokenId = configured === undefined ? (this.config.role === "fleet-host" ? null : HEDERA_TESTNET_EXTERNAL.usdc.tokenId) : configured;
+    const account = this.state.account;
+    if (tokenId === null || account === null || this.state.tokenAssociated !== null || this.#associating) return;
+    if (!hedera.associateToken) return;
+    this.#associating = true;
+    try {
+      for (let attempt = 0; !this.#stopped && attempt < ASSOCIATE_ATTEMPTS; attempt++) {
+        try {
+          if (hedera.isAssociated && (await hedera.isAssociated(account, tokenId))) {
+            this.state.tokenAssociated = tokenId;
+            log.info("machine.token.associated", { token: tokenId, already: true });
+            return;
+          }
+          const done = await hedera.associateToken(account, tokenId);
+          this.state.tokenAssociated = tokenId;
+          log.info("machine.token.associated", { token: tokenId, tx: done.txId, already: done.already });
+          return;
+        } catch {
+          log.warn("machine.token.associate.failed", { attempt: attempt + 1 });
+          await sleep(retry);
+        }
+      }
+    } finally {
+      this.#associating = false;
+    }
   }
 
   async #nameOperator(retry: number): Promise<void> {
@@ -402,6 +464,7 @@ export class Machine {
         admitted: this.admitted,
         funded: this.state.account !== null,
         ledger: this.state.ledgerTopic !== null,
+        tokenAssociated: this.state.tokenAssociated,
         ledgerPending: this.ledger.pending,
       }),
     );
@@ -595,6 +658,7 @@ export class Machine {
       prepaid?.release();
       if (verified) this.#deps.payments.release(verified);
       log.info("sealed.unsettled", { path: request.path, reason: "the caller has gone" });
+      this.#unsettledHook(route, request, "caller-gone");
       return json(503, { error: "the caller has gone: nothing was settled" });
     }
 
@@ -605,7 +669,10 @@ export class Machine {
     let outerHeaders: Record<string, string> = {};
     if (verified) {
       const settled = await this.#deps.payments.settle(verified, price);
-      if (!settled.ok) return settled.response;
+      if (!settled.ok) {
+        this.#unsettledHook(route, request, "settlement-failed");
+        return settled.response;
+      }
       const tx = normalizeTransactionId(settled.transaction);
       if (tx === null) {
         log.error("receipt.unrecorded", { reason: "settlement without a Hedera transaction id" });
@@ -657,6 +724,16 @@ export class Machine {
       },
       this.#now,
     );
+  }
+
+  /** The route's hook for a call that ran but was not charged: once, never fatal. */
+  #unsettledHook(route: SealedRoute, request: InnerRequest, reason: "caller-gone" | "settlement-failed"): void {
+    if (!route.unsettled) return;
+    try {
+      route.unsettled(request, reason);
+    } catch {
+      this.#deps.log.error("route.unsettled.failed", { path: request.path });
+    }
   }
 
   /** The route's post-settlement hook: once per settled payment, never awaited, never fatal. */

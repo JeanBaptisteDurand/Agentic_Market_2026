@@ -310,7 +310,7 @@ export async function fleetAiFlow(ctx: FleetContext, host: LocalMachine, gateway
   const sdk = await import("@am/sdk");
   const { tools, dialogs } = await ownerTools(ctx, host);
   const plan = await step(flow, "fleet_plan (Smart DCA+ WITH AI: the host's model, the AI top-up cap priced per decision)", async () => {
-    const out = (await tools.call("fleet_plan", { instruction: "Buy HBAR every minute when it's cheap, max 2 USDC a day, 1 USDC per trade, for 3 days" })) as { ok: boolean; draft?: { draftId: string; summary: string }; error?: { message: string } };
+    const out = (await tools.call("fleet_plan", { instruction: "Buy HBAR every 10 minutes when it's cheap, max 2 USDC a day, 1 USDC per trade, for 3 days" })) as { ok: boolean; draft?: { draftId: string; summary: string }; error?: { message: string } };
     if (!out.ok || !out.draft) throw new Error(out.error?.message ?? "no draft");
     if (/no AI/.test(out.draft.summary)) throw new Error(`a draft without AI: ${out.draft.summary}`);
     return { value: out.draft, readback: out.draft.summary };

@@ -3,7 +3,8 @@
  * - `SkillRegistry.get(id, version)`: the price, the split, the creator, the manifest hash, the status;
  * - `EnclaveRegistry.operatorOf(machine)` (the operator's part) and `SkillRegistry.owner()` (the platform's part);
  * - `EnclaveRegistry.isAdmitted` / `admissionOf` (the gateway's HPKE key for the plan purchase, I1, I16);
- * - the ERC-8004 agent wallet (I16), and the mirror node's account ↔ EVM address links.
+ * - the ERC-8004 agent wallet (I16), and the mirror node's account ↔ EVM address links;
+ * - the machine's own Circle USDC balance (mirror node), before it buys a plan (B15).
  *
  * The ABIs are the few functions called, written by hand (the gate image holds no `contracts/`);
  * a test checks each one against `contracts/abi/*.json`.
@@ -12,6 +13,7 @@ import {
   createJsonRpcClient,
   createMirrorNodeClient,
   fromLongZeroAddress,
+  HEDERA_TESTNET_EXTERNAL,
   payToReadsFromChain,
   SKILL_STATUSES,
   type JsonRpcClient,
@@ -55,6 +57,12 @@ export type GateChainReads = PayToReads & {
   admissionOf(address: string, role: string): Promise<{ hpkeKey: Hex; expiresAt: number } | null>;
   /** The Hedera account of an EVM address (its long-zero form, or the mirror node's lookup); null if none. */
   accountIdOf(evmAddress: string): Promise<string | null>;
+  /**
+   * An account's Circle USDC balance (base units, mirror node); `0n` when it is not associated
+   * with USDC. Optional: a gate without it never checks its balance before a plan purchase (and
+   * never keeps a plan's price out of a split).
+   */
+  usdcBalanceOf?(accountId: string): Promise<bigint>;
 };
 
 export function gateChainReads(options: {
@@ -105,6 +113,9 @@ export function gateChainReads(options: {
       const longZero = fromLongZeroAddress(evmAddress);
       if (longZero !== null) return longZero;
       return (await mirror.getAccount(evmAddress))?.account ?? null;
+    },
+    async usdcBalanceOf(accountId) {
+      return (await mirror.getTokenBalance(accountId, HEDERA_TESTNET_EXTERNAL.usdc.tokenId)) ?? 0n;
     },
   };
 }

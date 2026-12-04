@@ -244,12 +244,44 @@ describe("the post-settlement hook", () => {
     expect(unsettled.events).toHaveLength(0);
   });
 
+  it("calls the unsettled hook once for a call that answered 200 but whose settlement failed, never for a failed run or a settled call", async () => {
+    const seen: Array<{ body: unknown; reason: string }> = [];
+    const withUnsettled = (status: number): SealedRoute => ({
+      price: () => PRICE,
+      async handle() {
+        return { status, body: { done: true } };
+      },
+      unsettled(request, reason) {
+        seen.push({ body: request.body, reason });
+      },
+    });
+    const u = await machineWith("skill:video-cut", withUnsettled(200));
+    u.facilitator.failSettlement = true;
+    expect((await paidCall(u.machine, { n: 1 })).paid.status).not.toBe(200);
+    expect(seen).toEqual([{ body: { n: 1 }, reason: "settlement-failed" }]);
+    u.facilitator.failSettlement = false;
+    expect((await paidCall(u.machine, { n: 2 })).paid.status).toBe(200);
+    expect(seen).toHaveLength(1);
+
+    const f = await machineWith("skill:video-cut", withUnsettled(500));
+    await paidCall(f.machine, { n: 3 });
+    expect(seen).toHaveLength(1);
+
+    // a throwing hook never changes the answer
+    const thrower: SealedRoute = { ...withUnsettled(200), unsettled: () => { throw new Error("hook failed"); } };
+    const th = await machineWith("skill:video-cut", thrower);
+    th.facilitator.failSettlement = true;
+    const answer = await paidCall(th.machine, { n: 4 });
+    expect(answer.paid.status).toBe(402);
+  });
+
   it("settles nothing when the caller has gone during the call (its client gave up)", async () => {
     let release: () => void = () => undefined;
     const working = new Promise<void>((resolve) => {
       release = resolve;
     });
     const events: SettledPayment[] = [];
+    const gone: string[] = [];
     const route: SealedRoute = {
       price: () => PRICE,
       async handle() {
@@ -258,6 +290,9 @@ describe("the post-settlement hook", () => {
       },
       settled(_request, event) {
         events.push(event);
+      },
+      unsettled(_request, reason) {
+        gone.push(reason);
       },
     };
     const t = await machineWith("skill:video-cut", route);
@@ -271,6 +306,7 @@ describe("the post-settlement hook", () => {
     expect((await pending).status).toBe(503);
     expect(t.facilitator.settled).toHaveLength(0);
     expect(events).toHaveLength(0);
+    expect(gone).toEqual(["caller-gone"]);
     // the payment was released, not spent: the same signed payment pays a new call that stays
     const again = await post(t.machine, sealed.message, { "payment-signature": header });
     expect(again.status).toBe(200);

@@ -16,6 +16,15 @@
  *    `settled` hook, where this gate queues the split: ONE transfer from the machine's account to the creator, the operator and the
  *    platform (recipients and parts from the chain), and one ledger line.
  *
+ * The plan's reserve (B15, split `net` only): before buying a plan, the gate reads its own Circle
+ * USDC balance; under one plan price it buys nothing (nothing signed), the driver uses the fallback
+ * plan, and **that call's split keeps the plan's price out** (the machine keeps it for its next
+ * plan: the client's payment settles after the run, so without it the machine would never hold the
+ * 0.015 of a plan). Bounded: the gate keeps at most one plan price in all (`planReserve`), less the
+ * plans it lost on calls that were not charged (an answer of 400 or more, a caller gone, a failed
+ * settlement: the kit's `unsettled` hook); beyond that, nothing is kept and the split is as before. The split is still on what the chain says (parts, recipients), on the net less the kept
+ * amount; the split's ledger line carries that smaller amount, and `GET /skill` shows `kept`.
+ *
  * Logs hold sizes, codes and durations only, never an input or an output.
  */
 import { parseUsdc, formatUsdc, hashscanAccountUrl, hashscanTopicUrl, type SkillStatus } from "@am/sdk";
@@ -55,6 +64,8 @@ type RunContext = {
   payer: string | null;
   /** Plans bought for this call and counted as unpaid for its payer until it settles. */
   unpaidPlans: number;
+  /** The plan was not bought because the machine held less USDC than one plan (B15). */
+  short: boolean;
 };
 
 export type ChainCheck = { ok: true; record: SkillRecord; checkedAt: number } | { ok: false; reason: string; checkedAt: number };
@@ -96,6 +107,8 @@ export class SkillGate {
   readonly #now: () => number;
   readonly #byRequest = new WeakMap<InnerRequest, RunContext>();
   readonly #unpaid: UnpaidPlans;
+  /** What the machine kept out of splits for its plans (B15), less the plans lost on uncharged calls; 0 ≤ it ≤ one plan price. */
+  #planReserve = 0n;
   #check: ChainCheck = { ok: false, reason: "not checked yet", checkedAt: 0 };
   #checking: Promise<ChainCheck> | null = null;
 
@@ -113,6 +126,7 @@ export class SkillGate {
       available: () => this.#available(),
       handle: (request, context) => this.#handle(request, context.signal, context.payer?.evmAddress ?? null),
       settled: (request, event) => this.#settled(request, event),
+      unsettled: (request) => this.#unsettled(request),
     });
     options.machine.app.get("/skill", (c) => c.json(this.describe()));
   }
@@ -177,7 +191,7 @@ export class SkillGate {
         output: { v: 1, status: 200, body: { outputs: {} }, receipt: { signer: "0x…" } },
       },
     };
-    const context: RunContext = { inputs, record: check.record, costs: 0n, purchases: [], payer: null, unpaidPlans: 0 };
+    const context: RunContext = { inputs, record: check.record, costs: 0n, purchases: [], payer: null, unpaidPlans: 0, short: false };
     this.#byRequest.set(request, context);
     return price;
   }
@@ -208,11 +222,45 @@ export class SkillGate {
     try {
       result = await raceAbort(work, signal);
     } catch (error) {
+      this.#lost(context);
       if (error instanceof SlotBusyError) return { status: 503, body: { error: { code: "busy", message: error.message } } };
       throw error;
     }
+    // an answer of 400 or more is not charged: the plans bought for it are lost
+    if (result.status >= 400) this.#lost(context);
     log.info("skill.run", { status: result.status, bytesIn: context.inputs.totalBytes, ms: this.#now() - started, planCost: context.costs.toString() });
     return result;
+  }
+
+  /** The one plan price (the gate config's), 0 when this skill buys no plan. */
+  get #planPrice(): bigint {
+    return this.#o.skill.config.plan?.price ?? 0n;
+  }
+
+  /** What the machine holds for its plans thanks to kept prices (B15), for `GET /skill` and the tests. */
+  get planReserve(): bigint {
+    return this.#planReserve;
+  }
+
+  /** The plans confirmed for a call that is not charged: the reserve no longer holds them. */
+  #lost(context: RunContext): void {
+    const lost = context.purchases.reduce((sum, p) => sum + p.amount, 0n);
+    if (lost === 0n) return;
+    this.#planReserve = this.#planReserve > lost ? this.#planReserve - lost : 0n;
+  }
+
+  /** True when the machine's USDC balance is known to be under one plan price (B15); false when unknown. */
+  async #shortOfFunds(): Promise<boolean> {
+    const read = this.#o.reads.usdcBalanceOf;
+    const account = this.#o.machine.state.account;
+    if (read === undefined || account === null || this.#planPrice === 0n) return false;
+    try {
+      return (await read.call(this.#o.reads, account)) < this.#planPrice;
+    } catch {
+      // unknown: the purchase is tried as before (the facilitator checks the balance anyway)
+      this.#o.log.warn("plan.balance.unread");
+      return false;
+    }
   }
 
   async #buyPlan(context: RunContext, body: Record<string, unknown>, signal: AbortSignal): Promise<string> {
@@ -221,6 +269,12 @@ export class SkillGate {
     if (context.payer === null || !this.#unpaid.allowed(context.payer)) {
       this.#o.log.info("plan.not.bought", { code: "over-payer-cap", signed: false });
       throw new PlanPurchaseError("over-payer-cap", "this payer left too many plans unpaid today: fallback plan", true);
+    }
+    // under one plan price: nothing signed (it would be refused), the split keeps the price (B15)
+    if (await this.#shortOfFunds()) {
+      context.short = true;
+      this.#o.log.info("plan.not.bought", { code: "insufficient-funds", signed: false });
+      throw new PlanPurchaseError("insufficient-funds", "the machine holds less USDC than one plan: fallback plan, the plan's price is kept from this call's split", true);
     }
     try {
       const { text, purchase } = await buyer.buy(body, signal);
@@ -258,6 +312,18 @@ export class SkillGate {
     }
   }
 
+  /**
+   * The kit's hook for a `/run` call that answered under 400 but was not charged (the caller had
+   * gone, or the settlement failed): the plans bought for it are lost, as for a failed run (B15:
+   * otherwise the reserve would count a plan the machine no longer holds and never keep again).
+   */
+  #unsettled(request: InnerRequest): void {
+    const context = this.#byRequest.get(request);
+    if (!context) return;
+    this.#byRequest.delete(request);
+    this.#lost(context);
+  }
+
   /** The kit's post-settlement hook: once per settled payment of a `/run` call. */
   #settled(request: InnerRequest, event: SettledPayment): void {
     const context = this.#byRequest.get(request);
@@ -271,7 +337,27 @@ export class SkillGate {
       this.#o.log.error("split.unqueued", { reason: "settlement without a transaction id" });
       return;
     }
-    this.#o.splitter.enqueue({ paymentTx, gross: event.amount, costs: context.costs, creatorAddress: context.record.creator, bps: context.record.split });
+    const kept = this.#keep(context, event.amount);
+    this.#o.splitter.enqueue({ paymentTx, gross: event.amount, costs: context.costs, kept, creatorAddress: context.record.creator, bps: context.record.split });
+  }
+
+  /**
+   * B15: what this charged call keeps out of its split for the next plan. Only for a call whose
+   * plan was not bought for lack of funds, on a `net` split, and never more than the reserve's
+   * room (one plan price in all) nor the net amount.
+   */
+  #keep(context: RunContext, gross: bigint): bigint {
+    if (!context.short || this.#o.skill.config.split.base !== "net") return 0n;
+    const room = this.#planPrice - this.#planReserve;
+    const net = gross > context.costs ? gross - context.costs : 0n;
+    const kept = room < net ? room : net;
+    if (kept <= 0n) {
+      this.#o.log.info("plan.price.not.kept", { reason: "reserve full" });
+      return 0n;
+    }
+    this.#planReserve += kept;
+    this.#o.log.info("plan.price.kept", { amount: formatUsdc(kept), reserve: formatUsdc(this.#planReserve) });
+    return kept;
   }
 
   /** `GET /skill`: what this machine sells, its parts, and its recent splits (public facts only). */
@@ -286,12 +372,14 @@ export class SkillGate {
       price: skill.manifest.price,
       split: skill.manifest.split,
       splitBase: skill.config.split.base,
+      // B15: the plan price kept out of splits for the next plan (at most one plan price)
+      planReserve: formatUsdc(this.#planReserve),
       registry: check.ok ? { status: check.record.status, manifestHash: skill.manifestHash } : { status: null, reason: check.reason, manifestHash: skill.manifestHash },
       account: machine.state.account,
       accountLink: machine.state.account ? hashscanAccountUrl(machine.state.account) : null,
       ledgerTopic: machine.state.ledgerTopic,
       ledgerLink: machine.state.ledgerTopic ? hashscanTopicUrl(machine.state.ledgerTopic) : null,
-      splits: splitter.history.slice(-10).map((s) => ({ paymentTx: s.paymentTx, tx: s.txId, link: s.link, total: formatUsdc(s.total), legs: s.legs.map((l) => ({ role: l.role, account: l.account, amount: formatUsdc(l.amount) })) })),
+      splits: splitter.history.slice(-10).map((s) => ({ paymentTx: s.paymentTx, tx: s.txId, link: s.link, total: formatUsdc(s.total), kept: formatUsdc(s.kept), legs: s.legs.map((l) => ({ role: l.role, account: l.account, amount: formatUsdc(l.amount) })) })),
       // splits given up for now (Hedera refused them, or their outcome stayed unknown): never dropped silently
       failedSplits: splitter.failed.slice(-20).map((f) => ({ paymentTx: f.job.paymentTx, reason: f.reason, tx: f.txId, at: f.at })),
     };
