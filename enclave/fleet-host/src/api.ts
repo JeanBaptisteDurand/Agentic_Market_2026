@@ -24,6 +24,7 @@ import {
   TransactionIdSchema,
 } from "@am/sdk";
 import { z } from "zod";
+import { LaunchAuthSchema } from "./host/launchAuth.ts";
 
 export const HOST_API_VERSION = 1;
 const V = z.literal(HOST_API_VERSION);
@@ -61,6 +62,12 @@ export const LaunchRequestSchema = z.strictObject({
   turnSeconds: z.number().int().min(60).max(7 * 86_400),
   /** The Sentinel's watch list. */
   watch: z.array(WatchEntrySchema).max(16).optional(),
+  /**
+   * The owner's signature of this body (without `auth`), this host and a short validity, with the
+   * key the mirror node shows for `ownerAccount` (`host/launchAuth.ts`). Required by the host the
+   * enclave runs; a launch without it, or signed by another key, is refused before any chain read.
+   */
+  auth: LaunchAuthSchema.optional(),
 });
 export type LaunchRequest = z.input<typeof LaunchRequestSchema>;
 
@@ -147,6 +154,10 @@ export const HOST_ERROR_CODES = [
   "not-admitted",
   /** Too many launches in flight or this minute (503): try again shortly. */
   "busy",
+  /** The launch is not signed by the owner account's key, for this host, now (401); or the owner is not on the host's allowlist (403). */
+  "unauthorized",
+  /** This owner already has the most live agents one owner may have on this host (409). */
+  "owner-limit",
   "chain-error",
   "internal",
 ] as const;

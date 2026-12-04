@@ -73,8 +73,23 @@ import {
 } from "./files.ts";
 import { networkText } from "../../networkText.ts";
 import { HostCallError, type FleetHostClient } from "./hostClient.ts";
-import { ChainCallError, type Address, type OwnerChain } from "./ownerChain.ts";
-import { AI_BUDGET_MAX, AI_BUDGET_WARN, aiTurnsPerDay, cadenceText, DEFAULT_TURN_SECONDS, rulesAtLaunch, transcribe } from "./plan.ts";
+import { signLaunch } from "./launchAuth.ts";
+import { ChainCallError, ownerSigner, type Address, type OwnerChain, type OwnerSigner } from "./ownerChain.ts";
+import {
+  AI_BUDGET_MAX,
+  AI_BUDGET_WARN,
+  aiTurnsPerDay,
+  cadenceText,
+  DEFAULT_TURN_SECONDS,
+  hbarPerUsdc,
+  ROUTE_FLOOR_BPS,
+  routeFloor,
+  rulesAtLaunch,
+  smartDcaSwapRoutes,
+  transcribe,
+  withRouteFloors,
+  type RouteFloors,
+} from "./plan.ts";
 import type { FleetReads } from "./reads.ts";
 import type { ConfirmAnswer, ConfirmRequest } from "./types.ts";
 
@@ -288,7 +303,10 @@ export function createFleetTools(deps: FleetDeps) {
 
   function ownerOr(): OwnerWalletFile | Failure {
     const wallet = readOwnerWallet(deps.configDir);
-    return wallet ?? fail("owner-wallet-missing", "No owner wallet (owner.json): the fleet never signs with the init wallet. Create the owner wallet first.");
+    return (
+      wallet ??
+      fail("owner-wallet-missing", "No owner wallet (owner.json): the fleet never signs with the init wallet, and the fleet host takes only launches signed with the owner key. Import or create the owner wallet first; nothing was signed.")
+    );
   }
 
   const isFailure = (v: unknown): v is Failure => typeof v === "object" && v !== null && (v as { ok?: unknown }).ok === false;
@@ -325,6 +343,24 @@ export function createFleetTools(deps: FleetDeps) {
       // an unreadable owner.json does not hide the list
     }
     return { ok: true, owner, agents: file.agents, launches: [...launches.values()].map((l) => ({ ...l, stepLinks: [...l.stepLinks] })) };
+  }
+
+  // ------------------------------------------------------------ the price floor
+
+  /**
+   * Each route's floor for a trade of `maxPerOp` (red team goal 6): `ROUTE_FLOOR_BPS` of the rate
+   * the pool gives now for that amount, on the exact path the vault takes. Null when no route quotes.
+   */
+  async function measureFloors(reads: FleetReads, maxPerOp: bigint): Promise<RouteFloors | null> {
+    const [v2, v1] = await Promise.all(
+      smartDcaSwapRoutes().map((r) =>
+        Promise.resolve()
+          .then(() => reads.quote(r.venue, r.path, maxPerOp))
+          .catch(() => null),
+      ),
+    );
+    if ((v2 ?? null) === null && (v1 ?? null) === null) return null;
+    return { V2: v2 == null ? null : routeFloor(maxPerOp, v2), V1: v1 == null ? null : routeFloor(maxPerOp, v1) };
   }
 
   // ------------------------------------------------------------ fleet_plan
@@ -369,8 +405,14 @@ export function createFleetTools(deps: FleetDeps) {
       siteUrl: deps.siteUrl ?? null,
     });
     if (!result.ok) return fail(result.error.code, result.error.message);
-    saveDraft(deps.configDir, result.stored, deps.now());
-    return { ok: true, draft: result.stored.draft };
+    // The routes' price floor, from the pools now (shown in the summary); measured again at launch.
+    let stored = result.stored;
+    if (stored.templateId !== "sentinel") {
+      const floors = deps.reads === null ? null : await measureFloors(deps.reads, BigInt(stored.draft.rules.tokens[0]!.maxPerOp));
+      stored = withRouteFloors(stored, floors);
+    }
+    saveDraft(deps.configDir, stored, deps.now());
+    return { ok: true, draft: stored.draft };
   }
 
   // ------------------------------------------------------------ fleet_launch
@@ -447,8 +489,39 @@ export function createFleetTools(deps: FleetDeps) {
       return failFrom(e, "Reading the owner account");
     }
 
-    // The final rules: the end date counts from now (the dialog shows these values).
-    const rules = rulesAtLaunch(stored, deps.now());
+    // The fleet host takes only launches signed by the owner account's key (red team goal 6): check
+    // now that owner.json holds that key, before anything is signed or spent.
+    let signer: OwnerSigner;
+    try {
+      signer = ownerSigner(wallet);
+    } catch {
+      return fail("owner-wallet-missing", "The owner key in owner.json cannot be read, and the fleet host takes only launches signed with it: import the owner key again. Nothing was signed.");
+    }
+    try {
+      const onChain = await reads.ownerKey(wallet.accountId);
+      if (onChain === null) return fail("owner-wallet-missing", `The owner account ${wallet.accountId} does not exist on Hedera testnet.`);
+      if (onChain.keyType === "other") {
+        return fail("not-supported", `The owner account ${wallet.accountId} has a key list or a threshold key; the fleet host takes launches signed by a single ECDSA or ED25519 key. Nothing was signed.`);
+      }
+      if (onChain.publicKey !== signer.publicKey) {
+        return fail("owner-wallet-missing", `The key in owner.json is not the key Hedera shows for ${wallet.accountId} (was it changed?), so the fleet host would refuse the launch. Import the account's current key. Nothing was signed.`);
+      }
+    } catch (e) {
+      return failFrom(e, "Reading the owner account's key");
+    }
+
+    // The price floor of each route, from the pools now: the vault refuses any swap under it.
+    let floors: RouteFloors | undefined;
+    if (!isSentinel) {
+      const measured = await measureFloors(reads, BigInt(stored.draft.rules.tokens[0]!.maxPerOp));
+      if (measured === null) {
+        return fail("network-error", "Neither SaucerSwap route could be quoted now, so the vault's price floor cannot be set. Nothing was signed; try again in a minute.");
+      }
+      floors = measured;
+    }
+
+    // The final rules: the end date counts from now, the floors are today's (the dialog shows these values).
+    const rules = rulesAtLaunch(stored, deps.now(), floors);
     if (rules.endsAt <= Math.floor(deps.now() / 1000) + 600) return fail("draft-expired", `The draft ${input.draftId} ends too soon (${isoSeconds(rules.endsAt)}): call fleet_plan again with a later end.`);
     const rulesJson = canonicalRulesJson(rules);
     const rulesHash = rulesHashOfText(rulesJson);
@@ -462,6 +535,13 @@ export function createFleetTools(deps: FleetDeps) {
     const typed = isSentinel ? formatHbar(budget.hbar) : formatUsdc(budget.saucer);
     const askLine = softLimit === null ? [] : [`Above ${money(softLimit)} USDC it asks you first: nothing larger is swapped until you approve that exact swap (fleet_approve).`];
     const thresholdBps = stored.params.thresholdBps ?? 0;
+    const floorParts = floors === undefined ? [] : (["V2", "V1"] as const).flatMap((v) => (floors[v] === null ? [] : [`${hbarPerUsdc(floors[v]!)} HBAR per USDC on ${v}`]));
+    const floorLine =
+      floors === undefined
+        ? []
+        : [
+            `Price floor, held by the vault: at least ${floorParts.join(" and ")} (${ROUTE_FLOOR_BPS / 100} % of what each pool gives now for ${money(BigInt(stored.draft.rules.tokens[0]!.maxPerOp))} USDC)${floorParts.length < 2 ? "; the other route did not quote and is left out" : ""}. The vault refuses any swap that would get less, whatever the fleet host sends; while the agent runs the floor can only be raised.`,
+          ];
     // The AI's cost, said in full: its model, its cadence, its total (the vault's Circle USDC allowance)
     const aiLine =
       stored.aiModelId === null || budget.circle === 0n
@@ -485,6 +565,7 @@ export function createFleetTools(deps: FleetDeps) {
             `Launch the threshold order "${name}": it buys ${stored.draft.maxPerOperation} USDC of HBAR with SaucerSwap test USDC once, when HBAR drops ${(thresholdBps / 100).toFixed(2)} % below the price at its start (both oracles agreeing; without such a price within 1 h, it closes), until ${endsAt}; then it stops.`,
             `Total budget: ${total} (an allowance of the order's amount to its vault, and HBAR for its fees). No AI.`,
             ...askLine,
+            ...floorLine,
             `Rules hash ${rulesHash}.`,
             "Funds stay in your account; the vault can only pull what these rules allow.",
           ]
@@ -493,6 +574,7 @@ export function createFleetTools(deps: FleetDeps) {
             `Total budget: ${total} (allowances to its vault, and HBAR for its fees). ${aiLine}`,
             ...aiWarning,
             ...askLine,
+            ...floorLine,
             `Rules hash ${rulesHash}.`,
             "Funds stay in your account; the vault can only pull what these rules allow.",
           ];
@@ -551,7 +633,8 @@ export function createFleetTools(deps: FleetDeps) {
 
       // 5. The birth, in the fleet host: its key, its certificate citing the vault.
       step(5, "agent born in the host");
-      const born = await launchWhenFree(() => host.launch({
+      // Signed with the owner key (each try signs again: a signed launch is used once, for 5 minutes).
+      const born = await launchWhenFree(() => host.launch(signLaunch(signer, {
         v: 1,
         name,
         template: stored.templateId,
@@ -564,7 +647,7 @@ export function createFleetTools(deps: FleetDeps) {
         aiModel: stored.aiModelId,
         turnSeconds: stored.turnSeconds,
         ...(isSentinel ? { watch: watched.map((a) => ({ name: a.id, account: a.account, vault: vaultAddressOf(a)! })) } : {}),
-      }));
+      }, hostAddress, deps.now())));
       const verified = await verifyBirthCertificate(born.agent.certificate, {
         expectedHost: hostAddress,
         expectedVault: vault?.address ?? ZERO,

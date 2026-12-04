@@ -14,7 +14,10 @@
  *    the V1 pair), buy where the output is larger; a non-zero minimum output (quote × (1 −
  *    slippage)) on every swap, which the vault also requires;
  * 5. the pool is compared only with itself (V1 against V2, and against its own recent quotes),
- *    never with an oracle: the test pools price HBAR about 47 times above the market (test S9).
+ *    never with an oracle: the test pools price HBAR about 47 times above the market (test S9);
+ * 6. the vault's price floor (each route's `minRate`, set by the owner's MCP at launch from the
+ *    pool's own rate): a quote under it is no buy (the vault would refuse the swap anyway), and the
+ *    minimum output is never under it.
  *
  * Nothing when in doubt, and the reason says why. The AI (when wired) only chooses the moment and
  * the size within these bounds (src/host/ai.ts clamps its answer); it never chooses the venue.
@@ -110,6 +113,17 @@ export type VenueQuotes = { amountIn: bigint; v2: bigint | null; v1: bigint | nu
 
 /** A past quote of one venue: WHBAR base units for one whole trading token. */
 export type PoolSample = { at: number; venue: Venue; perUnit: bigint };
+
+/**
+ * The vault's price floor of each allowed route (`minRate`: least output per unit of input × 1e18,
+ * in base units), from the owner's rules; a venue absent or at 0 has no floor beyond "non-zero".
+ */
+export type RouteFloors = Partial<Record<Venue, bigint>>;
+
+/** The least output the vault accepts for `amountIn` on a route (`AgentVault._checkSwap`: amountIn × minRate / 1e18, rounded down). */
+export function floorOutput(amountIn: bigint, minRate: bigint): bigint {
+  return (amountIn * minRate) / 10n ** 18n;
+}
 
 export type DcaBuyPlan = {
   kind: "buy";
@@ -248,6 +262,7 @@ export function finishBuy(
   trading: Pick<TradingToken, "token" | "tokenId" | "tokenOut">,
   poolHistory: readonly PoolSample[],
   now: number,
+  floors: RouteFloors = {},
 ): Decision {
   if (quotes.amountIn !== plan.amount) throw new Error("the quotes are not for the planned amount");
   const data: JournalData = { ...plan.data };
@@ -284,7 +299,19 @@ export function finishBuy(
     }
   }
 
-  const minOut = (expectedOut * BigInt(10_000 - params.slippageBps)) / 10_000n;
+  // The vault's floor (red team goal 6): a pool that pays under it is no buy, whatever moved it.
+  const floorOut = floorOutput(plan.amount, floors[venue] ?? 0n);
+  if (floorOut > 0n) {
+    if (expectedOut < floorOut) {
+      // Only on this line: a buy line already carries 16 data fields (the sdk's most).
+      data.floorOut = formatUnits(floorOut, WHBAR_DECIMALS);
+      return noBuy(
+        `The ${VENUE_LABEL[venue]} pool gives ${formatUnits(expectedOut, WHBAR_DECIMALS)} HBAR for ${formatUsdc(plan.amount, { minFractionDigits: 2 })} USDC, under the vault's price floor of ${formatUnits(floorOut, WHBAR_DECIMALS)}; nothing done (the vault would refuse it).`,
+      );
+    }
+  }
+  let minOut = (expectedOut * BigInt(10_000 - params.slippageBps)) / 10_000n;
+  if (minOut < floorOut) minOut = floorOut;
   if (minOut <= 0n) return noBuy("The quote is too small for a safe minimum output; nothing done in doubt.");
   data.minOut = formatUnits(minOut, WHBAR_DECIMALS);
   const reason =
@@ -316,13 +343,14 @@ export type DcaInput = DcaPlanInput & {
   /** The venues' quotes for an amount (a pure function: the host reads them after planning). */
   quotes: (amountIn: bigint) => VenueQuotes;
   poolHistory?: readonly PoolSample[];
+  floors?: RouteFloors;
 };
 
 /** The whole decision, when the quotes are known as a function of the amount (tests, replays). */
 export function decide(input: DcaInput, params: SmartDcaPlusParams): Decision {
   const plan = planBuy(input, params);
   if (plan.kind === "skip") return plan.decision;
-  return finishBuy(plan, input.quotes(plan.amount), params, input.trading, input.poolHistory ?? [], input.now);
+  return finishBuy(plan, input.quotes(plan.amount), params, input.trading, input.poolHistory ?? [], input.now, input.floors ?? {});
 }
 
 /**

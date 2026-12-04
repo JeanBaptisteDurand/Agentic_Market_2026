@@ -81,6 +81,22 @@ function ownerKey(wallet: OwnerWalletFile): PrivateKey {
   return wallet.keyType === "ecdsa" ? PrivateKey.fromStringECDSA(text) : PrivateKey.fromStringED25519(text);
 }
 
+/**
+ * The owner key as a signer of launches (`launchAuth.ts`): its type and raw public key (as the
+ * mirror node shows them: compressed secp256k1, or ED25519), and a signature of bytes (ECDSA over
+ * keccak256 of them, as Hiero signs; or ED25519). The private key stays in this object.
+ */
+export type OwnerSigner = { keyType: "ecdsa" | "ed25519"; publicKey: string; sign(message: Uint8Array): Uint8Array };
+
+export function ownerSigner(wallet: OwnerWalletFile): OwnerSigner {
+  const key = ownerKey(wallet);
+  return {
+    keyType: key.type === "secp256k1" ? "ecdsa" : "ed25519",
+    publicKey: key.publicKey.toStringRaw().toLowerCase(),
+    sign: (message) => key.sign(message),
+  };
+}
+
 export function createHieroOwnerChain(wallet: OwnerWalletFile): OwnerChain {
   const key = ownerKey(wallet);
   const client = Client.forTestnet().setOperator(AccountId.fromString(wallet.accountId), key);

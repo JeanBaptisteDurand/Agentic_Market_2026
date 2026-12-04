@@ -73,6 +73,24 @@ spec S6 § 4, spec S7 § 6 and § 8.1. Schemas: `FLEET_TOOLS[name].input` and `.
   4 `orders-<agent>` created and `set-rules` published, 5 agent born in the host, 6 HBAR sent,
   journal created, ERC-8004 identity, 7 `registerAgent` and `agents.json`. The panel shows
   "Starting 3/7: allowances set ↗".
+- **Before the dialog, `fleet_launch` also** (red team goal 6; nothing signed, nothing opened when
+  one fails):
+  - checks that `owner.json` holds the key the mirror node shows for the owner account (a single
+    ECDSA or ED25519 key): the fleet host takes only launches signed with it. A changed key gives
+    `owner-wallet-missing` ("The key in owner.json is not the key Hedera shows for 0.0.x …"); a key
+    list or a threshold key, `not-supported`. Without `owner.json`: `owner-wallet-missing`, "… the
+    fleet host takes only launches signed with the owner key. Import or create the owner wallet
+    first; nothing was signed." There is nothing else to do: the signing is automatic;
+  - measures the **price floor** again: each route is quoted for the per-operation maximum (the
+    order's amount), and its `minRate` is half of that rate (`ROUTE_FLOOR_BPS`, `routeFloor` in
+    `plan.ts`). A route that does not quote is left out of the rules (the dialog says so); none:
+    `network-error`, "… the vault's price floor cannot be set. Nothing was signed". The dialog says
+    "Price floor, held by the vault: at least 0.2119 HBAR per USDC on V2 and 0.1973 HBAR per USDC on
+    V1 (50 % of what each pool gives now for 0.50 USDC). The vault refuses any swap that would get
+    less, whatever the fleet host sends; while the agent runs the floor can only be raised.", and
+    `createVault` gets these floors.
+- **Step 5 is signed** (`auth`, docs/contracts/fleet-host-api.md): the body, the host's admitted
+  address and a 5-minute validity, with the owner key; each try on a `busy` host signs again.
 - **`fleet_test_vault`:** writes the `test-vault` order; the host signs, with the agent key, a
   swap beyond the rules without its own check; the vault reverts (`CONTRACT_REVERT_EXECUTED`,
   "AgentVault: over daily cap"). `unexpected-success` is an alarm.
@@ -139,8 +157,16 @@ Unknown parameters are refused (strict inputs).
 `draft`: `draftId`, `summary` (the card's line), `template`, `aiModel`, `maxPerOperation`,
 `dailyCap`, `days`, `budgetUsdc` (SaucerSwap USDC), `budgetAiUsdc` (Circle USDC for the AI),
 `budgetHbar`, `rules` (the rules as they would be published), `expiresAt`. `fleet_launch` sets
-`endsAt` again from the launch time, so the confirmed rules and hash may differ from the draft's:
-the dialog shows the final values.
+`endsAt` again from the launch time, and measures the routes' price floor again, so the confirmed
+rules and hash may differ from the draft's: the dialog shows the final values.
+
+**The price floor** (Smart DCA+ and the threshold order; red team goal 6): `fleet_plan` quotes each
+route for the per-operation maximum (the pools' own rate, never an oracle: the test pools price HBAR
+about 47 times above the oracles) and drafts half of it as the route's `minRate` (an 18-decimal rate
+in base units, a decimal string above 2^53). The summary ends with the lower of the two floors,
+" · floor ≥ 0.1973 HBAR/USDC" (the AI's count is dropped first when the line would pass 160
+characters), or " · price floor set at launch" when the pools cannot be quoted now (`minRate` 0 in
+the draft).
 
 **What `fleet_plan` recognizes** (spec S6 § 2 to § 2 quinquies; the draft's fields are the same):
 
@@ -182,7 +208,7 @@ the dialog shows the final values.
   "ok": true,
   "draft": {
     "draftId": "draft-7f3a9c",
-    "summary": "Draft: Smart DCA+ · 0.50/trade · 2.00/day · 7 days · total budget 14 USDC + 2.80 USDC AI (24/day × 0.015) + 25 HBAR",
+    "summary": "Draft: Smart DCA+ · 0.50/trade · 2.00/day · 7 days · total budget 14 USDC + 2.80 USDC AI (24/day × 0.015) + 25 HBAR · floor ≥ 0.1973 HBAR/USDC",
     "template": "Smart DCA+",
     "aiModel": "DeepSeek V4.1 Flash",
     "maxPerOperation": "0.50",
@@ -206,8 +232,8 @@ the dialog shows the final values.
       "endsAt": 1796947200,
       "guardian": "0x0000000000000000000000000000000000000000",
       "swapRoutes": [
-        { "venue": "V2", "path": "0x0000000000000000000000000000000000001549000bb80000000000000000000000000000000000003ad2", "minRate": 0 },
-        { "venue": "V1", "path": "0x00000000000000000000000000000000000015490000000000000000000000000000000000003ad2", "minRate": 0 }
+        { "venue": "V2", "path": "0x0000000000000000000000000000000000001549000bb80000000000000000000000000000000000003ad2", "minRate": "21190403000000000000" },
+        { "venue": "V1", "path": "0x00000000000000000000000000000000000015490000000000000000000000000000000000003ad2", "minRate": "19734684000000000000" }
       ]
     },
     "expiresAt": "2026-12-05T09:00:00Z"
@@ -257,7 +283,7 @@ the dialog shows the final values.
 | `confirmation-unsupported` | I15: the host cannot show the dialog |
 | `confirmation-declined` | I15: the person declined or cancelled |
 | `confirmation-invalid` | I15: the mandatory field is missing, empty or wrong |
-| `owner-wallet-missing` | no `owner.json` (the `init` wallet is never used instead) |
+| `owner-wallet-missing` | no `owner.json` (the `init` wallet is never used instead); for `fleet_launch`, also an `owner.json` whose key is not the one the mirror node shows for the owner account (the fleet host takes only launches signed with it) |
 | `insufficient-funds` | not enough HBAR or USDC on the owner account |
 | `agent-stopped` | the agent is stopped (killed or past its end date) |
 | `not-supported` | the piece is not delivered (selling, a stop-loss, a fixed-price order, an asset other than HBAR); also the data seller's sentence ("Launch an agent that sells a Hedera price snapshot …"): it is a machine of its own, not a fleet host agent, and the message points to its page (`<site>/data-seller`, the MCP's API base, or "our site's /data-seller page") |

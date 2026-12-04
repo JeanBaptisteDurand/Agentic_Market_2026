@@ -16,7 +16,8 @@ import {
   type AssembleResult,
   type VaultRules,
 } from "@am/sdk";
-import { decodeFunctionData, encodeAbiParameters, encodeEventTopics, parseAbi, type Hex } from "viem";
+import { PrivateKey } from "@hiero-ledger/sdk";
+import { bytesToHex, decodeFunctionData, encodeAbiParameters, encodeEventTopics, parseAbi, type Hex } from "viem";
 import type { z } from "zod";
 import {
   AGENT_VAULT_ABI,
@@ -31,6 +32,7 @@ import { lower, type Address } from "../src/chain/evm.ts";
 import { WHBAR_ADDRESS } from "../src/chain/saucerswap.ts";
 import type { FleetHostDeployments } from "../src/host/fleetHost.ts";
 import type { AgentKey } from "../src/host/agentKey.ts";
+import { launchAuthMessage, type OwnerAccountKey } from "../src/host/launchAuth.ts";
 import type { AgentEvm, AgentHcs, EvmLog, EvmOutcome, HostReads } from "../src/kit.ts";
 import { fakeEthCall, FakeRevert } from "./fakeChain.ts";
 
@@ -50,6 +52,15 @@ export const DEPLOYMENTS: FleetHostDeployments = {
 export const VAULT: Address = "0x9a3e0f7c41d2b8e6a5c4b3d2e1f0a9b8c7d6e5f4";
 export const OWNER: Address = "0x5b38da6a701c568545dcfcb03fcb875f56beddc4";
 export const OWNER_ACCOUNT = "0.0.7019100";
+/** The owner account's key (a fixed test scalar, never a real key): the mirror node shows its public key. */
+export const OWNER_KEY = PrivateKey.fromStringECDSA("5e".repeat(32));
+
+/** A launch body signed as the owner's MCP signs it (`auth`): for `host`, valid `validFor` seconds. */
+export function signedLaunch<T extends Record<string, unknown>>(body: T, host: string, nowSeconds: number, options: { key?: PrivateKey; validFor?: number } = {}): T & { auth: { v: 1; host: string; expiresAt: number; signature: Hex } } {
+  const expiresAt = nowSeconds + (options.validFor ?? 300);
+  const signature = bytesToHex((options.key ?? OWNER_KEY).sign(launchAuthMessage(body, host, expiresAt)));
+  return { ...body, auth: { v: 1, host: host.toLowerCase(), expiresAt, signature } };
+}
 
 /** The two Smart DCA+ routes: SaucerSwap USDC -> WHBAR on the V2 pool at 0.3 % and on the V1 pair. */
 export const DEMO_SWAP_ROUTES = [
@@ -58,7 +69,7 @@ export const DEMO_SWAP_ROUTES = [
 ];
 
 /** The demo rules of spec S6 § 2: 0.50 per trade, 2.00 a day, 0.40 of top-up a day, both routes. */
-export function demoRules(endsAt = NOW + 7 * 86_400, extra: { softLimit?: number; swapRoutes?: typeof DEMO_SWAP_ROUTES } = {}): VaultRules {
+export function demoRules(endsAt = NOW + 7 * 86_400, extra: { softLimit?: number; swapRoutes?: ReadonlyArray<{ venue: "V2" | "V1"; path: string; minRate?: bigint }> } = {}): VaultRules {
   return buildVaultRules({
     template: "smart-dca-plus",
     tokens: [
@@ -151,6 +162,9 @@ export function fakeHedera(options: { rules?: VaultRules; chainlinkUsd?: bigint;
   const vault = newVault(VAULT, rules);
   const topics = new Map<string, TopicMessage[]>();
   const accounts = new Map<string, { accountId: string; balanceTinybars: bigint }>();
+  /** The mirror node's account keys (`ownerKey`); the owner's ECDSA key, its alias = OWNER. */
+  const ownerKeys = new Map<string, OwnerAccountKey>([[OWNER_ACCOUNT, { keyType: "ecdsa", publicKey: OWNER_KEY.publicKey.toStringRaw(), evmAddress: OWNER }]]);
+  const keyReads = { count: 0 };
   const admitted = new Set<string>();
   let nextAgentId = 212n;
   const chainlink = { price: options.chainlinkUsd ?? 5_036_552n, count: 2400 };
@@ -269,6 +283,11 @@ export function fakeHedera(options: { rules?: VaultRules; chainlinkUsd?: bigint;
         .filter((m) => Number(m.consensusTimestamp) > after)
         .map((m) => ({ sequenceNumber: m.sequenceNumber, lastSequenceNumber: m.sequenceNumber, consensusTimestamp: m.consensusTimestamp, payerAccountId: m.payer, bytes: m.bytes }));
       return { messages, resumeAfter: messages.at(-1)?.consensusTimestamp ?? afterTimestamp ?? null, incompleteChunks: 0 };
+    },
+    async ownerKey(accountId) {
+      keyReads.count += 1;
+      if (mirrorDown) throw new Error("mirror node unreachable (network error)");
+      return ownerKeys.get(accountId) ?? null;
     },
     async hasLog(contract, topic0) {
       if (mirrorDown) throw new Error("mirror node unreachable (network error)");
@@ -433,6 +452,8 @@ export function fakeHedera(options: { rules?: VaultRules; chainlinkUsd?: bigint;
     newVault,
     topics,
     accounts,
+    ownerKeys,
+    keyReads,
     admitted,
     sent,
     reads,

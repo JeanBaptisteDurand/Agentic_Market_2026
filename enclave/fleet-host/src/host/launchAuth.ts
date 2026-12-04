@@ -1,0 +1,82 @@
+/**
+ * Authenticated launches (red team goal 6, "launches are not authenticated"). Anyone can seal a
+ * request to the host's public key, so a launch must also carry the signature of the account that
+ * owns the vault, made by the owner's MCP with the owner key (`owner.json`):
+ *
+ * - signed bytes: the canonical JSON (sdk) of `{ domain: "fleet-launch/v1", host, expiresAt, launch }`,
+ *   where `launch` is the request body without its `auth` field, exactly as sent; `host` binds it to
+ *   this host's admitted address, `expiresAt` (unix seconds, at most 10 minutes ahead) to a short
+ *   validity;
+ * - the key: the one the mirror node shows for `ownerAccount` (a single ECDSA secp256k1 or ED25519
+ *   key; a key list is refused), read once and cached for one minute (read again once when a signature fails against a key older than 30 s); Hiero's `PublicKey.verify`
+ *   (ECDSA over keccak256 of the bytes, as the Hiero SDK signs);
+ * - every check that needs no read runs first (shape, host, validity, the owner allowlist, a message
+ *   already used), so a refused launch costs at most one mirror-node read per unknown account,
+ *   itself bounded per minute.
+ *
+ * The vault's `owner()` must then be that account (its EVM address or its long-zero address):
+ * `fleetHost.ts`, after its first chain read.
+ */
+import { PublicKey } from "@hiero-ledger/sdk";
+import { canonicalJsonBytes, keccak256CanonicalJson, toLongZeroAddress } from "@am/sdk";
+import { hexToBytes, type Hex } from "viem";
+import { z } from "zod";
+import { lower, type Address } from "../chain/evm.ts";
+
+export const LAUNCH_AUTH_DOMAIN = "fleet-launch/v1";
+/** A launch signature is valid at most this long after it is made (the MCP signs right before sending). */
+export const LAUNCH_AUTH_MAX_VALIDITY_SECONDS = 600;
+
+export const LaunchAuthSchema = z.strictObject({
+  v: z.literal(1),
+  /** The fleet host's admitted address: a signature for another host is refused. */
+  host: z.string().regex(/^0x[0-9a-fA-F]{40}$/),
+  /** Unix seconds. */
+  expiresAt: z.number().int().positive(),
+  /** 64 bytes: ECDSA `r ‖ s` or ED25519. */
+  signature: z.string().regex(/^0x[0-9a-fA-F]{128}$/),
+});
+export type LaunchAuth = z.infer<typeof LaunchAuthSchema>;
+
+/** The key the mirror node shows for an account. `other`: a key list, a threshold key, or none. */
+export type OwnerAccountKey = { keyType: "ecdsa" | "ed25519" | "other"; publicKey: string | null; evmAddress: Address | null };
+
+/** The bytes the owner signs (and the host checks): the same function in the MCP (`packages/cli/src/mcp/fleet/launchAuth.ts`). */
+export function launchAuthMessage(launch: Record<string, unknown>, host: string, expiresAt: number): Uint8Array {
+  return canonicalJsonBytes({ domain: LAUNCH_AUTH_DOMAIN, host: lower(host), expiresAt, launch });
+}
+
+/** The mirror node's `key` of an account (`{ _type, key }`) as an `OwnerAccountKey`. */
+export function ownerKeyFromMirror(json: unknown): OwnerAccountKey | null {
+  if (typeof json !== "object" || json === null) return null;
+  const a = json as { key?: { _type?: unknown; key?: unknown } | null; evm_address?: unknown; deleted?: unknown };
+  if (a.deleted === true) return null;
+  const evmAddress = typeof a.evm_address === "string" && /^0x[0-9a-fA-F]{40}$/.test(a.evm_address) ? lower(a.evm_address) : null;
+  const type = a.key?._type;
+  const key = typeof a.key?.key === "string" ? a.key.key.toLowerCase() : null;
+  if (type === "ECDSA_SECP256K1" && key !== null && /^0[23][0-9a-f]{64}$/.test(key)) return { keyType: "ecdsa", publicKey: key, evmAddress };
+  if (type === "ED25519" && key !== null && /^[0-9a-f]{64}$/.test(key)) return { keyType: "ed25519", publicKey: key, evmAddress };
+  return { keyType: "other", publicKey: null, evmAddress };
+}
+
+/** True when `signature` is the account key's signature of `message`. */
+export function verifyOwnerSignature(key: OwnerAccountKey, message: Uint8Array, signature: Hex): boolean {
+  if (key.publicKey === null || key.keyType === "other") return false;
+  try {
+    const publicKey = key.keyType === "ecdsa" ? PublicKey.fromStringECDSA(key.publicKey) : PublicKey.fromStringED25519(key.publicKey);
+    return publicKey.verify(message, hexToBytes(signature));
+  } catch {
+    return false;
+  }
+}
+
+/** True when the vault's owner is this account: its EVM address (an ECDSA alias) or its long-zero address. */
+export function ownerIsAccount(owner: Address, accountId: string, key: OwnerAccountKey): boolean {
+  const o = lower(owner);
+  return o === lower(toLongZeroAddress(accountId)) || (key.evmAddress !== null && o === key.evmAddress);
+}
+
+/** The id under which a used message is remembered (any second use is refused until it expires). */
+export function launchMessageId(launch: Record<string, unknown>, host: string, expiresAt: number): Hex {
+  return keccak256CanonicalJson({ domain: LAUNCH_AUTH_DOMAIN, host: lower(host), expiresAt, launch });
+}

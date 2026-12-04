@@ -228,25 +228,67 @@ function noSpendRules(endsAt: number, template: string): VaultRules {
 export const SMART_DCA_V2_FEE = 3000;
 
 /**
- * The only swaps Smart DCA+ may make: SaucerSwap USDC `0.0.5449` → WHBAR `0.0.15058`, on the V2
- * pool at 0.3 % and on the V1 pair. `minRate` 0 (only a non-zero minimum output): the test pools
- * price HBAR about 47 times above the oracles (test S9), so a floor must come from the pools
- * themselves, after test S9/S7 (contracts review, decision 2).
+ * The price floor `fleet_launch` sets on each route (red team goal 6): half the rate the pool gives
+ * now for the per-operation maximum. The vault refuses any swap whose minimum output is under it,
+ * whatever the fleet host sends, so a hacked host (or a bug in it) cannot sell the day's cap at any
+ * price. Half, not tighter: the test pools are thin and anyone can trade them, and an owner can only
+ * raise a floor while an agent runs (`setSwapRoute`), never lower it. Never from an oracle: the test
+ * pools price HBAR about 47 times above the oracles (test S9).
  */
-export function smartDcaSwapRoutes() {
-  const { saucerUsdc } = HEDERA_TESTNET_EXTERNAL;
-  return [
-    { venue: "V2" as const, path: swapPathV2([saucerUsdc.tokenId, WHBAR_TOKEN_ID], [SMART_DCA_V2_FEE]), minRate: 0 },
-    { venue: "V1" as const, path: swapPathV1([saucerUsdc.tokenId, WHBAR_TOKEN_ID]), minRate: 0 },
-  ];
+export const ROUTE_FLOOR_BPS = 5000;
+
+/** Each route's floor (`minRate`), or null for a route that did not quote (it is then left out of the rules). */
+export type RouteFloors = { V2: bigint | null; V1: bigint | null };
+
+/** `minRate` (least output per unit of input × 1e18, base units) for a quote of `amountOut` for `amountIn`: `ROUTE_FLOOR_BPS` of its rate. */
+export function routeFloor(amountIn: bigint, amountOut: bigint): bigint {
+  if (amountIn <= 0n || amountOut <= 0n) return 0n;
+  return (amountOut * 10n ** 18n * BigInt(ROUTE_FLOOR_BPS)) / (amountIn * 10_000n);
 }
+
+/** A `minRate` of SaucerSwap USDC (6 decimals) → WHBAR (8 decimals) as HBAR per USDC, 4 decimals, rounded down. */
+export function hbarPerUsdc(minRate: bigint): string {
+  const tinybars = minRate / 10n ** 12n;
+  return `${tinybars / 10n ** 8n}.${(tinybars % 10n ** 8n).toString().padStart(8, "0").slice(0, 4)}`;
+}
+
+/** The floors of a rules' routes (0 = none). */
+export function floorsOfRules(rules: VaultRules): RouteFloors {
+  const of = (venue: "V2" | "V1") => {
+    const route = rules.swapRoutes.find((r) => r.venue === venue);
+    return route === undefined ? null : BigInt(route.minRate ?? 0);
+  };
+  return { V2: of("V2"), V1: of("V1") };
+}
+
+/**
+ * The only swaps Smart DCA+ (and the threshold order) may make: SaucerSwap USDC `0.0.5449` → WHBAR
+ * `0.0.15058`, on the V2 pool at 0.3 % and on the V1 pair. With `floors`, each route carries its
+ * floor (`minRate`) and a route without one (it did not quote) is left out; without, `minRate` 0
+ * (only a non-zero minimum output): a draft made while the pools could not be quoted, whose floor
+ * `fleet_launch` sets.
+ */
+export function smartDcaSwapRoutes(floors: RouteFloors | null = null) {
+  const { saucerUsdc } = HEDERA_TESTNET_EXTERNAL;
+  const routes = [
+    { venue: "V2" as const, path: swapPathV2([saucerUsdc.tokenId, WHBAR_TOKEN_ID], [SMART_DCA_V2_FEE]), minRate: 0n },
+    { venue: "V1" as const, path: swapPathV1([saucerUsdc.tokenId, WHBAR_TOKEN_ID]), minRate: 0n },
+  ];
+  if (floors === null) return routes;
+  return routes.flatMap((r) => {
+    const floor = floors[r.venue];
+    return floor === null || floor <= 0n ? [] : [{ ...r, minRate: floor }];
+  });
+}
+
+export type SwapRoutes = ReturnType<typeof smartDcaSwapRoutes>;
 
 /**
  * Smart DCA+ rules: SaucerSwap USDC (trading) first, Circle USDC (the agent's AI) second, both
  * routers and their exact USDC → WHBAR routes. No pay recipient: a router there would make
  * `createVault` revert, and the agent pays the gateway from its own account (`topUp`).
  */
-export function smartDcaRules(input: { dailyCap: bigint; maxPerOp: bigint; topUpDailyCap: bigint; endsAt: number; softLimit?: bigint | null }): VaultRules {
+export function smartDcaRules(input: { dailyCap: bigint; maxPerOp: bigint; topUpDailyCap: bigint; endsAt: number; softLimit?: bigint | null; swapRoutes?: SwapRoutes }): VaultRules {
   const { saucerUsdc, usdc, saucerswap } = HEDERA_TESTNET_EXTERNAL;
   const soft = input.softLimit ? { softLimit: input.softLimit } : {};
   // Without AI (top-up cap 0), Circle USDC is not in the rules at all: nothing to top up.
@@ -263,7 +305,7 @@ export function smartDcaRules(input: { dailyCap: bigint; maxPerOp: bigint; topUp
     routerV2: saucerswap.swapRouterV2.contractId,
     routerV1: saucerswap.routerV1.contractId,
     endsAt: input.endsAt,
-    swapRoutes: smartDcaSwapRoutes(),
+    swapRoutes: input.swapRoutes ?? smartDcaSwapRoutes(),
   });
 }
 
@@ -272,7 +314,7 @@ export function smartDcaRules(input: { dailyCap: bigint; maxPerOp: bigint; topUp
  * per-operation maximum (one order a day at most, whatever happens; the fleet host makes it once),
  * no top-up and no pay recipient (no AI), the same two routes as Smart DCA+, and its end date.
  */
-export function thresholdOrderRules(input: { amount: bigint; endsAt: number; softLimit?: bigint | null }): VaultRules {
+export function thresholdOrderRules(input: { amount: bigint; endsAt: number; softLimit?: bigint | null; swapRoutes?: SwapRoutes }): VaultRules {
   const { saucerUsdc, saucerswap } = HEDERA_TESTNET_EXTERNAL;
   return buildVaultRules({
     template: "threshold-order",
@@ -283,7 +325,7 @@ export function thresholdOrderRules(input: { amount: bigint; endsAt: number; sof
     routerV2: saucerswap.swapRouterV2.contractId,
     routerV1: saucerswap.routerV1.contractId,
     endsAt: input.endsAt,
-    swapRoutes: smartDcaSwapRoutes(),
+    swapRoutes: input.swapRoutes ?? smartDcaSwapRoutes(),
   });
 }
 
@@ -535,19 +577,55 @@ export function transcribe(instruction: string, ctx: PlanContext): { ok: true; s
   };
 }
 
-/** The rules again, with the end date counted from the launch (the dialog shows these final values). */
-export function rulesAtLaunch(stored: StoredDraft, nowMs: number): VaultRules {
+/**
+ * The rules again, with the end date counted from the launch, and the routes' floors measured at
+ * launch (`floors`; absent: the draft's routes as they are). The dialog shows these final values.
+ */
+export function rulesAtLaunch(stored: StoredDraft, nowMs: number, floors?: RouteFloors): VaultRules {
   // A fixed end ("until Sunday") stays; otherwise the days count from the launch.
   const endsAt = stored.endsAt ?? Math.floor(nowMs / 1000) + stored.days * DAY;
   if (stored.templateId === "sentinel") return noSpendRules(endsAt, "sentinel");
+  const swapRoutes =
+    floors !== undefined
+      ? smartDcaSwapRoutes(floors)
+      : stored.draft.rules.swapRoutes.map((r) => ({ venue: r.venue, path: r.path as `0x${string}`, minRate: BigInt(r.minRate ?? 0) }));
+  return rulesWith(stored, endsAt, swapRoutes);
+}
+
+/** A trading draft's rules with this end date and these routes. */
+function rulesWith(stored: StoredDraft, endsAt: number, swapRoutes: SwapRoutes): VaultRules {
   const tokens = stored.draft.rules.tokens;
   const softLimit = tokens[0]!.softLimit ? BigInt(tokens[0]!.softLimit) : null;
-  if (stored.templateId === "threshold-order") return thresholdOrderRules({ amount: BigInt(tokens[0]!.maxPerOp), endsAt, softLimit });
+  if (stored.templateId === "threshold-order") return thresholdOrderRules({ amount: BigInt(tokens[0]!.maxPerOp), endsAt, softLimit, swapRoutes });
   return smartDcaRules({
     dailyCap: BigInt(tokens[0]!.dailyCap),
     maxPerOp: BigInt(tokens[0]!.maxPerOp),
     topUpDailyCap: BigInt(stored.draft.rules.topUpDailyCap),
     endsAt,
     softLimit,
+    swapRoutes,
   });
 }
+
+/** " · floor ≥ 0.2119 HBAR/USDC" (the lowest of the routes' floors), or " · price floor set at launch". */
+export function floorSummary(floors: RouteFloors | null): string {
+  const set = floors === null ? [] : [floors.V2, floors.V1].filter((f): f is bigint => f !== null && f > 0n);
+  if (set.length === 0) return " · price floor set at launch";
+  return ` · floor ≥ ${hbarPerUsdc(set.reduce((a, b) => (b < a ? b : a)))} HBAR/USDC`;
+}
+
+/**
+ * The draft with its routes' floors (`fleet_plan`, after quoting the pools for the per-operation
+ * maximum; null: they could not be quoted, `fleet_launch` sets them), said at the end of its summary
+ * (the AI's count is dropped first if the line would pass 160 characters).
+ */
+export function withRouteFloors(stored: StoredDraft, floors: RouteFloors | null): StoredDraft {
+  if (stored.templateId === "sentinel") return stored;
+  const rules = rulesWith(stored, stored.draft.rules.endsAt, smartDcaSwapRoutes(floors));
+  const part = floorSummary(floors);
+  const base = stored.draft.summary;
+  const short = base.replace(/ \(\d+\/day × [0-9.]+\)/, "");
+  const summary = (base + part).length <= 160 ? base + part : (short + part).slice(0, 160);
+  return { ...stored, draft: DraftSchema.parse({ ...stored.draft, rules, summary }) };
+}
+

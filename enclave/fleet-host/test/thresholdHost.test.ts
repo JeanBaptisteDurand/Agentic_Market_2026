@@ -66,6 +66,8 @@ describe("the threshold order in the fleet host", () => {
   function newHost(reads = world.reads): FleetHost {
     return createFleetHost({
       kit,
+      // Launches unsigned here: the owner's signature is tested in hardenFleet.test.ts.
+      launchAuth: { required: false, maxAgentsPerOwner: 50 },
       reads,
       hcs: world.hcs,
       evm: world.evm,

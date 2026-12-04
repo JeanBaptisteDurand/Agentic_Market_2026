@@ -200,6 +200,23 @@ describe("Smart DCA+ recipe", () => {
     expect(drift.reason).toMatch(/pool moved/);
   });
 
+  it("the vault's price floor: a minimum output never under it, and no buy when the pool pays under it", () => {
+    const floors = { v2: 21_190_403n * 10n ** 12n, v1: 19_734_684n * 10n ** 12n };
+    const d = decide(input({ floors }), params);
+    const swap = swapOf(d);
+    expect(swap.minOut).toBeGreaterThanOrEqual((swap.amountIn * floors.v2) / 10n ** 18n);
+    // A floor just under the quote: 1 % of slippage would pass under it, so the minimum is the floor.
+    const tight = { v2: (whbar("0.42") * 10n ** 18n) / 10n ** 6n };
+    const tightSwap = swapOf(decide(input({ floors: tight }), params));
+    expect(tightSwap.minOut).toBe((tightSwap.amountIn * tight.v2) / 10n ** 18n);
+    // Both pools at 40 % of their rate: under the floor, no buy, with the reason.
+    const under = decide(input({ floors, quotes: (amountIn) => ({ amountIn, v2: pool("0.17")(amountIn), v1: pool("0.16")(amountIn) }) }), params);
+    expect(under.actions).toEqual([]);
+    expect(under.verb).toBe("skip");
+    expect(under.reason).toMatch(/V2 pool gives [\d.]+ HBAR for [\d.]+ USDC, under the vault's price floor of [\d.]+; nothing done/);
+    expect(detectUnsafeText(under.reason)).toEqual([]);
+  });
+
   it("does nothing when no venue quotes", () => {
     const d = decide(input({ quotes: (amountIn) => ({ amountIn, v2: null, v1: null }) }), params);
     expect(d.actions).toEqual([]);

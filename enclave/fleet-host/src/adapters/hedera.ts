@@ -17,6 +17,7 @@ import { HEDERA_TESTNET_CHAIN_ID, type JsonRpcClient, type MirrorNodeClient } fr
 import { decodeAbiParameters, type Hex } from "viem";
 import { lower, type Address } from "../chain/evm.ts";
 import type { AgentKey } from "../host/agentKey.ts";
+import { ownerKeyFromMirror } from "../host/launchAuth.ts";
 import type { AgentEvm, AgentHcs, EvmLog, EvmOutcome, HostReads } from "../kit.ts";
 
 export function createHostReads(options: { rpc: JsonRpcClient; mirror: MirrorNodeClient }): HostReads {
@@ -30,6 +31,10 @@ export function createHostReads(options: { rpc: JsonRpcClient; mirror: MirrorNod
     async hasLog(contract, topic0) {
       const logs = await options.mirror.getContractLogs(contract, { topic0, limit: 1, maxPages: 1 });
       return logs.length > 0;
+    },
+    async ownerKey(accountId) {
+      if (!/^0\.0\.\d{1,12}$/.test(accountId)) return null;
+      return ownerKeyFromMirror(await options.mirror.getJson(`/api/v1/accounts/${accountId}?transactions=false`));
     },
   };
 }

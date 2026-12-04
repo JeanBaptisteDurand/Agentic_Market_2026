@@ -28,9 +28,10 @@ import type { FleetToolContext } from "./types.ts";
 export type { ConfirmAnswer, ConfirmOutcome, ConfirmRequest, FleetToolContext } from "./types.ts";
 export { createFleetTools, journalRow, type FleetDeps, type FleetTools } from "./tools.ts";
 export { createFleetHostClient, HostCallError, type FleetHostClient } from "./hostClient.ts";
-export { transcribe, rulesAtLaunch } from "./plan.ts";
-export type { OwnerChain } from "./ownerChain.ts";
-export type { FleetReads } from "./reads.ts";
+export { transcribe, rulesAtLaunch, routeFloor, ROUTE_FLOOR_BPS } from "./plan.ts";
+export { launchAuthMessage, signLaunch, LAUNCH_AUTH_DOMAIN, LAUNCH_AUTH_TTL_SECONDS } from "./launchAuth.ts";
+export { ownerSigner, type OwnerChain, type OwnerSigner } from "./ownerChain.ts";
+export type { FleetReads, OwnerAccountKey } from "./reads.ts";
 
 /** Our words for each tool (no text from anyone else reaches the model). */
 export const FLEET_TOOL_DESCRIPTIONS: Record<FleetToolName, string> = {
@@ -75,6 +76,10 @@ export function createFleetDeps(ctx: FleetToolContext): FleetDeps {
     mirror,
     enclaveRegistry: registry === null ? null : (registry.toLowerCase() as `0x${string}`),
     chainlink: HEDERA_TESTNET_EXTERNAL.oracles.chainlinkHbarUsd.toLowerCase() as `0x${string}`,
+    saucerswap: {
+      quoterV2: (deployments?.external.saucerswap.quoterV2.address ?? HEDERA_TESTNET_EXTERNAL.saucerswap.quoterV2.address).toLowerCase() as `0x${string}`,
+      routerV1: (deployments?.external.saucerswap.routerV1.address ?? HEDERA_TESTNET_EXTERNAL.saucerswap.routerV1.address).toLowerCase() as `0x${string}`,
+    },
   });
   const api = ctx.apiBaseUrl.replace(/\/+$/, "");
   return {

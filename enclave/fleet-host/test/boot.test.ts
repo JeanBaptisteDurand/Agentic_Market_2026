@@ -17,7 +17,7 @@ import { InnerResponseSchema, LaunchResponseSchema, SEALED_AAD } from "../src/ap
 import { bootFleetHost, BootError, type BootedFleetHost } from "../src/boot.ts";
 import { loadHostDeployments, NotDeployedYetError } from "../src/deployments.ts";
 import { FleetHostEnvSchema, readFleetHostEnv } from "../src/env.ts";
-import { DEPLOYMENTS, fakeHedera, OWNER_ACCOUNT, VAULT } from "./fakeHedera.ts";
+import { DEPLOYMENTS, fakeHedera, OWNER_ACCOUNT, signedLaunch, VAULT } from "./fakeHedera.ts";
 
 const EXAMPLE = fileURLToPath(new URL("../../../deployments/hedera-testnet.example.json", import.meta.url));
 
@@ -88,12 +88,13 @@ describe("the fleet host on the enclave kit", () => {
   it("opens launches with the machine's HPKE key, signs the birth certificate with the machine's key, and refuses a replay", async () => {
     const { t, world, base } = await boot();
     world.publishOrder(world.ordersTopic, { v: 1, type: "set-rules", rulesJson: world.rulesJson, rulesHash: rulesHash(world.rules) });
-    const inner = {
-      v: 1,
-      method: "POST",
-      path: "/agents",
-      body: { v: 1, name: "dca-1", template: "smart-dca-plus", ownerAccount: OWNER_ACCOUNT, vault: VAULT, vaultId: "0.0.7019502", ordersTopic: world.ordersTopic, rulesJson: world.rulesJson, aiModel: null, turnSeconds: 3600 },
-    };
+    const body = { v: 1, name: "dca-1", template: "smart-dca-plus", ownerAccount: OWNER_ACCOUNT, vault: VAULT, vaultId: "0.0.7019502", ordersTopic: world.ordersTopic, rulesJson: world.rulesJson, aiModel: null, turnSeconds: 3600 };
+    // The booted host requires the owner's signature (red team goal 6): unsigned, refused before any chain read.
+    const unsigned = await sealRequest(t.machine.keys.hpke.publicKey, new TextEncoder().encode(JSON.stringify({ v: 1, method: "POST", path: "/agents", body })), { aad: SEALED_AAD });
+    const refused = await fetch(`${base}/sealed/v1`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: unsigned.message });
+    const refusal = InnerResponseSchema.parse(JSON.parse(new TextDecoder().decode(await unsigned.openResponse(new Uint8Array(await refused.arrayBuffer())))));
+    expect(refusal).toMatchObject({ status: 401, body: { error: { code: "unauthorized" } } });
+    const inner = { v: 1, method: "POST", path: "/agents", body: signedLaunch(body, t.machine.keys.address, Math.floor(world.now() / 1000)) };
     const request = await sealRequest(t.machine.keys.hpke.publicKey, new TextEncoder().encode(JSON.stringify(inner)), { aad: SEALED_AAD });
     const response = await fetch(`${base}/sealed/v1`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: request.message });
     expect(response.status).toBe(200);

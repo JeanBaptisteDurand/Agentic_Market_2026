@@ -21,7 +21,7 @@ import {
 import { createHieroAgentHcs, createHostReads, createRelayEvm } from "./adapters/hedera.ts";
 import { lower } from "./chain/evm.ts";
 import type { AiDecider } from "./host/ai.ts";
-import { createFleetHost, type FleetHost, type FleetHostDeployments } from "./host/fleetHost.ts";
+import { createFleetHost, type FleetHost, type FleetHostDeployments, type FleetHostOptions } from "./host/fleetHost.ts";
 import type { AgentEvm, AgentHcs, HostKit, HostReads } from "./kit.ts";
 import { createFleetHostServer, type FleetHostServerOptions } from "./server.ts";
 
@@ -51,6 +51,8 @@ export type FleetHostServiceConfig = {
   ai?: AiDecider | null;
   agentPageBaseUrl?: string | null;
   maxAgents?: number;
+  /** Who may launch (`FleetHostOptions.launchAuth`); default: the owner's signature required, 3 live agents per owner, any owner. */
+  launchAuth?: FleetHostOptions["launchAuth"];
   pollMs?: number;
   log?: (event: string, fields?: Record<string, string | number | boolean | null>) => void;
   /** The kit's replay guard on the sealed endpoint (`new ReplayGuard()` of `@am/enclave-kit`). */
@@ -76,6 +78,7 @@ export async function startFleetHostService(kit: HostKit, config: FleetHostServi
     ai: config.ai ?? null,
     agentPageBaseUrl: config.agentPageBaseUrl ?? null,
     ...(config.maxAgents !== undefined ? { maxAgents: config.maxAgents } : {}),
+    ...(config.launchAuth !== undefined ? { launchAuth: config.launchAuth } : {}),
     ...(config.log !== undefined ? { log: config.log } : {}),
   });
   const server = createFleetHostServer({
