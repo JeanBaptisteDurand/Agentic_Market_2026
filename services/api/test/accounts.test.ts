@@ -44,6 +44,19 @@ describe("the accounts file (I12)", () => {
     expect(accountsFileProblems([])).toEqual(["it is not a JSON object"]);
   });
 
+  it("reads a file written from services.md (no verifier key), but shows no external figure until the verifier is listed", async () => {
+    const s = await start();
+    await writeFile(s.world.config.accountsFile, JSON.stringify({ team: ID.team, platform: [ID.platform], operators: [ID.operator], faucet: [ID.faucet], demoRunner: [ID.demoRunner], testAgents: [] }));
+    await s.indexer.refresh();
+    expect((await loadOurAccounts(s.world.config.accountsFile)).kind).toBe("present");
+    const health = (await s.get("/api/health")).json as { issues: string[]; classificationComplete: boolean };
+    expect(health.classificationComplete).toBe(false);
+    expect(health.issues.some((i) => i.startsWith("accounts file ignored"))).toBe(false);
+    const revenue = RevenueResponseSchema.parse((await s.get("/api/revenue")).json);
+    expect(revenue.totals.external).toBeNull();
+    expect(revenue.classification.missing).toEqual(["verifier account (list it even if it is the platform's)"]);
+  });
+
   it("ignores a file that does not match, says why in /api/health, and serves no external figure", async () => {
     const s = await start();
     await writeFile(s.world.config.accountsFile, JSON.stringify({ team: ID.team, platform: [ID.platform], operators: [ID.operator], faucet: [ID.faucet] }));

@@ -71,8 +71,10 @@ export function readyTopic(deployments: Deployments, name: "machines" | "skills"
  * - `faucet`: the faucet's account (`FAUCET_ACCOUNT_ID`): what it gives is "funded by us";
  * - `demoRunner`: the demo button's account (`DEMO_RUNNER_ACCOUNT_ID`): its payments are "funded by us";
  * - `testAgents`: our own test agents (may be empty).
- * Every role must be present (an empty list is written `[]`). Our machines and the agents of our
- * owners are added by the indexer from public data.
+ * Every role must be present (an empty list is written `[]`), except `verifier`: a file written
+ * from docs/contracts/services.md (which puts the verifier under `platform`) is still read, and
+ * the classification stays incomplete (no external figure) until `verifier` is listed. Our
+ * machines and the agents of our owners are added by the indexer from public data.
  */
 export const ACCOUNT_ROLES = ["team", "platform", "operators", "verifier", "faucet", "demoRunner", "testAgents"] as const;
 export type AccountRole = (typeof ACCOUNT_ROLES)[number];
@@ -84,12 +86,12 @@ export const OurAccountsSchema = z.strictObject({
   team: AccountListSchema,
   platform: AccountListSchema,
   operators: AccountListSchema,
-  verifier: AccountListSchema,
+  verifier: AccountListSchema.optional(),
   faucet: AccountListSchema,
   demoRunner: AccountListSchema,
   testAgents: AccountListSchema,
 });
-export type OurAccounts = Omit<z.infer<typeof OurAccountsSchema>, "$comment">;
+export type OurAccounts = Omit<z.infer<typeof OurAccountsSchema>, "$comment" | "verifier"> & { verifier: string[] };
 
 export const NO_ACCOUNTS: OurAccounts = { team: [], platform: [], operators: [], verifier: [], faucet: [], demoRunner: [], testAgents: [] };
 
@@ -132,6 +134,6 @@ export async function loadOurAccounts(path: string): Promise<AccountsState> {
     const problems = accountsFileProblems(json);
     return { kind: "invalid", accounts: NO_ACCOUNTS, error: `the accounts file does not match its format: ${(problems.length > 0 ? problems : ["see accounts.hedera-testnet.example.json"]).join("; ")}` };
   }
-  const { $comment: _comment, ...accounts } = parsed.data;
-  return { kind: "present", accounts };
+  const { $comment: _comment, verifier, ...rest } = parsed.data;
+  return { kind: "present", accounts: { ...rest, verifier: verifier ?? [] } };
 }
