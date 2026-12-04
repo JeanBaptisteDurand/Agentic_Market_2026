@@ -13,12 +13,12 @@
  *   completes the agent's hollow account.
  */
 import { AccountId, Client, PublicKey, TopicCreateTransaction, TopicMessageSubmitTransaction, type TransactionId } from "@hiero-ledger/sdk";
-import { HEDERA_TESTNET_CHAIN_ID, type JsonRpcClient, type MirrorNodeClient } from "@am/sdk";
-import { decodeAbiParameters, type Hex } from "viem";
+import { HEDERA_TESTNET_CHAIN_ID, JsonRpcError, type JsonRpcClient, type MirrorNodeClient } from "@am/sdk";
+import { decodeAbiParameters, keccak256, type Hex } from "viem";
 import { lower, type Address } from "../chain/evm.ts";
 import type { AgentKey } from "../host/agentKey.ts";
 import { ownerKeyFromMirror } from "../host/launchAuth.ts";
-import type { AgentEvm, AgentHcs, EvmLog, EvmOutcome, HostReads } from "../kit.ts";
+import { EvmOutcomeUnknownError, type AgentEvm, type AgentHcs, type EvmLog, type EvmOutcome, type HostReads } from "../kit.ts";
 
 export function createHostReads(options: { rpc: JsonRpcClient; mirror: MirrorNodeClient }): HostReads {
   return {
@@ -120,29 +120,49 @@ export function createRelayEvm(options: {
         data: call.data,
         value: 0n,
       });
-      const hash = (await options.rpc.request<string>("eth_sendRawTransaction", [serialized])).toLowerCase() as Hex;
-      const receipt = await poll(() => options.rpc.request<RawReceipt | null>("eth_getTransactionReceipt", [hash]), "the receipt");
-      const result = await poll(() => options.mirror.getContractResult(hash), "the mirror node");
-      const page = (await poll(
-        () => options.mirror.getJson(`/api/v1/transactions?timestamp=${result.consensusTimestamp}&limit=1`),
-        "the transaction id",
-      )) as { transactions?: Array<{ transaction_id?: string }> };
-      const txId = page.transactions?.[0]?.transaction_id;
-      if (!txId) throw new Error("the mirror node gave no transaction id");
-      const success = receipt.status === "0x1";
-      const logs: EvmLog[] = (receipt.logs ?? []).map((l) => ({ address: lower(l.address), topics: l.topics as Hex[], data: l.data as Hex }));
-      const gasUsed = receipt.gasUsed ? BigInt(receipt.gasUsed) : 0n;
-      const price = receipt.effectiveGasPrice ? BigInt(receipt.effectiveGasPrice) : BigInt(gasPrice);
-      return {
-        txId,
-        hash,
-        status: success ? "success" : "reverted",
-        revertReason: success ? null : decodeRevertReason(receipt.revertReason ?? result.errorMessage),
-        logs,
-        feeTinybars: (gasUsed * price) / WEIBARS_PER_TINYBAR,
-      };
+      // The hash is known before sending: a relay that forwards the transaction and then loses its answer
+      // (a time-out, a reset socket, an outage) leaves a transaction that may execute (review of the chaos lane,
+      // finding 5). Only a JSON-RPC refusal (nonce too low, insufficient funds, a revert at pre-check) proves it
+      // was not sent; any other failure is an unknown outcome, never "could not be sent".
+      const localHash = keccak256(serialized);
+      let hash: Hex;
+      try {
+        hash = (await options.rpc.request<string>("eth_sendRawTransaction", [serialized])).toLowerCase() as Hex;
+      } catch (error) {
+        if (error instanceof JsonRpcError) throw error;
+        throw new EvmOutcomeUnknownError(localHash, error instanceof Error ? error.message : String(error));
+      }
+      // From here the transaction was accepted: a failure to read its outcome is not a failure to send it.
+      try {
+        return await outcomeOf(hash, gasPrice);
+      } catch (error) {
+        throw new EvmOutcomeUnknownError(hash, error instanceof Error ? error.message : String(error));
+      }
     },
   };
+
+  async function outcomeOf(hash: Hex, gasPrice: string): Promise<EvmOutcome> {
+    const receipt = await poll(() => options.rpc.request<RawReceipt | null>("eth_getTransactionReceipt", [hash]), "the receipt");
+    const result = await poll(() => options.mirror.getContractResult(hash), "the mirror node");
+    const page = (await poll(
+      () => options.mirror.getJson(`/api/v1/transactions?timestamp=${result.consensusTimestamp}&limit=1`),
+      "the transaction id",
+    )) as { transactions?: Array<{ transaction_id?: string }> };
+    const txId = page.transactions?.[0]?.transaction_id;
+    if (!txId) throw new Error("the mirror node gave no transaction id");
+    const success = receipt.status === "0x1";
+    const logs: EvmLog[] = (receipt.logs ?? []).map((l) => ({ address: lower(l.address), topics: l.topics as Hex[], data: l.data as Hex }));
+    const gasUsed = receipt.gasUsed ? BigInt(receipt.gasUsed) : 0n;
+    const price = receipt.effectiveGasPrice ? BigInt(receipt.effectiveGasPrice) : BigInt(gasPrice);
+    return {
+      txId,
+      hash,
+      status: success ? "success" : "reverted",
+      revertReason: success ? null : decodeRevertReason(receipt.revertReason ?? result.errorMessage),
+      logs,
+      feeTinybars: (gasUsed * price) / WEIBARS_PER_TINYBAR,
+    };
+  }
 }
 
 export function createHieroAgentHcs(options: { maxChunks?: number } = {}): AgentHcs {

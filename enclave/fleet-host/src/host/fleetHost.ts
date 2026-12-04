@@ -50,7 +50,7 @@ import { readChainlinkLatest, readSupra, type OraclePrice } from "../chain/oracl
 import { createChainlinkHistory, type ChainlinkHistory } from "../chain/priceHistory.ts";
 import { encodeV2Path, quoteV1, quoteV2, swapPath, VENUE_JOURNAL_NAME, WHBAR_ADDRESS, type Venue } from "../chain/saucerswap.ts";
 import { readTokenWindow, readTopUpRoom, readVaultGate, readVaultState } from "../chain/vault.ts";
-import type { AgentEvm, AgentHcs, HostKit, HostReads } from "../kit.ts";
+import { EvmOutcomeUnknownError, type AgentEvm, type AgentHcs, type HostKit, type HostReads } from "../kit.ts";
 import { getRecipe, isAllowedVaultFunction, type Decision, type RecipeAction, type RecipeInfo, type SwapAction } from "../../recipes/index.ts";
 import { finishBuy, planBuy, poolSample, SMART_DCA_PLUS_ID, type PoolSample, type RouteFloors, type SmartDcaPlusParams, type VenueQuotes } from "../../recipes/smartDcaPlus.ts";
 import { decide as sentinelDecide, SENTINEL_ID, type SentinelParams, type WatchedVault } from "../../recipes/sentinel.ts";
@@ -887,6 +887,14 @@ export function createFleetHost(options: FleetHostOptions) {
           tokenId,
           text: storedText(`Refused by host: ${action.fn} is not allowed for this recipe`),
         });
+        return null;
+      }
+      if (e instanceof EvmOutcomeUnknownError) {
+        // sent: it may have executed. Said as such (never "could not be sent"), never sent again for this action;
+        // the next turn decides on what the chain then shows (the vault's own caps hold either way)
+        record.lastError = `action outcome unknown: ${ERROR_TEXT(e)}`.slice(0, 200);
+        log("action-outcome-unknown", { fn: action.fn, hash: e.hash });
+        await journal(record, { v: 1, type: "error", turn: record.turn > 0 ? record.turn : null, reason: storedReason(`The ${action.fn} was sent, but its outcome could not be read yet (the chain's read side is behind or down): it may have gone through. It is not sent again.`) });
         return null;
       }
       record.lastError = `action failed: ${ERROR_TEXT(e)}`.slice(0, 200);

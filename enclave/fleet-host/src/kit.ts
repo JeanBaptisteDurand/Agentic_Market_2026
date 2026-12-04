@@ -64,9 +64,28 @@ export type EvmOutcome = {
 };
 
 export type AgentEvm = {
-  /** Signs with the agent key and sends; resolves once the transaction has reached consensus (or reverted). */
+  /**
+   * Signs with the agent key and sends; resolves once the transaction has reached consensus (or reverted).
+   * Throws `EvmOutcomeUnknownError` when the relay accepted the transaction but its outcome could not be read, or
+   * when sending it failed other than by a JSON-RPC refusal (the relay may have forwarded it before its answer was lost).
+   */
   send(agent: AgentKey, call: { to: Address; data: Hex; gas: bigint }): Promise<EvmOutcome>;
 };
+
+/**
+ * The relay accepted the agent's signed transaction, or may have (its answer to the send was lost), so it may have
+ * executed; then its receipt or record could not be read in time (the relay or the mirror node behind,
+ * docs/chaos.md § 5, C2). Not "could not be sent": the
+ * money may have moved; the journal says so, and nothing is sent again for this action.
+ */
+export class EvmOutcomeUnknownError extends Error {
+  override name = "EvmOutcomeUnknownError";
+  readonly hash: Hex;
+  constructor(hash: Hex, cause: string) {
+    super(`sent; its outcome could not be read (${cause})`);
+    this.hash = hash;
+  }
+}
 
 export type MirrorAccount = { accountId: string; balanceTinybars: bigint };
 

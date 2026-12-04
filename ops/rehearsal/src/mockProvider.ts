@@ -28,6 +28,14 @@ import { keccak256, toBytes } from "viem";
 
 export type MockProviderMode = "good" | "bad-quote" | "expired";
 
+/**
+ * How the stand-in's completions fail (the chaos rehearsal, docs/chaos.md § 5); its attestation stays good:
+ * - `5xx`: every completion answers 500 at once (the provider down behind its load balancer);
+ * - `slow`: every completion answers right after `ms` (the provider overloaded);
+ * - `hang`: every completion is read, then never answered (the connection stays open until the caller gives up).
+ */
+export type MockProviderFailure = null | { kind: "5xx" } | { kind: "slow"; ms: number } | { kind: "hang" };
+
 export type MockProvider = {
   url: string;
   /** The OpenAI-compatible base the gateway is configured with (`<url>/v1`). */
@@ -37,6 +45,10 @@ export type MockProvider = {
   /** The API key the gateway sends (a fixed rehearsal value: no real provider exists here). */
   apiKey: string;
   mode: MockProviderMode;
+  /** Completions fail this way while set (null: they are served). */
+  failure: MockProviderFailure;
+  /** Completions that reached the stand-in while it was failing (counted, never served). */
+  failed: number;
   /** Completions served (both routes), with the size of each request body and its number of messages. */
   completions: Array<{ path: string; bytes: number; model: string | null; kind: string; messages: number; tools: number }>;
   attestations: number;
@@ -208,7 +220,7 @@ export function answerFor(body: Record<string, unknown>): { text: string; kind: 
 export async function startMockProvider(port: number): Promise<MockProvider> {
   const key = privateKeyToAccount(generatePrivateKey());
   let receiptSeq = 0;
-  const self: Omit<MockProvider, "url" | "baseURL" | "close"> = { signer: key.address.toLowerCase() as `0x${string}`, apiKey: MOCK_API_KEY, mode: "good", completions: [], attestations: 0 };
+  const self: Omit<MockProvider, "url" | "baseURL" | "close"> = { signer: key.address.toLowerCase() as `0x${string}`, apiKey: MOCK_API_KEY, mode: "good", failure: null, failed: 0, completions: [], attestations: 0 };
 
   const server: Server = createServer((req, res) => {
     void (async () => {
@@ -239,6 +251,16 @@ export async function startMockProvider(port: number): Promise<MockProvider> {
         if (req.headers.authorization !== `Bearer ${MOCK_API_KEY}`) return send(res, 401, { error: { message: "bad key" } });
         const raw = await readBody(req, 16 * 1024 * 1024);
         if (raw === null) return send(res, 413, { error: { message: "too large" } });
+        const failure = self.failure;
+        if (failure !== null && failure.kind === "5xx") {
+          self.failed++;
+          return send(res, 500, { error: { message: "upstream unavailable (stand-in failing)", type: "server_error" } });
+        }
+        if (failure !== null && failure.kind === "hang") {
+          self.failed++;
+          return; // read, never answered: the caller's own limit ends it
+        }
+        if (failure !== null && failure.kind === "slow") await new Promise((r) => setTimeout(r, failure.ms));
         const body = JSON.parse(raw.toString("utf8")) as Record<string, unknown>;
         const messages = Array.isArray(body["messages"]) ? body["messages"].length : 0;
         const tools = toolNames(body).length;
@@ -271,7 +293,11 @@ export async function startMockProvider(port: number): Promise<MockProvider> {
   return Object.assign(self, {
     url,
     baseURL: `${url}/v1`,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections(); // a hung completion (failure "hang") never ends by itself
+      }),
   }) as MockProvider;
 }
 

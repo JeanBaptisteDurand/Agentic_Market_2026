@@ -953,19 +953,8 @@ export class Machine {
         return pre && "refused" in pre ? withPaymentError(decision.response, pre.refused) : decision.response;
       }
       verified = decision.payment;
-      // A valid start in the future (the payer picks it): the window would look longer than any
-      // Hedera transfer's, giving the work the whole request limit for a transfer Hedera then refuses.
-      if (verified.validUntil !== null && verified.validUntil - this.#now() > X402_MAX_PAYMENT_WINDOW_MS) {
-        this.#deps.payments.release(verified);
-        log.info("sealed.refused", { path: request.path, status: 402, reason: "payment starts later" });
-        return this.#deps.payments.paymentRequired(price, "this payment's valid start is in the future (or it lasts longer than Hedera allows): sign a new one");
-      }
-      if (verified.validUntil !== null && verified.validUntil - SETTLEMENT_MARGIN_MS <= this.#now()) {
-        this.#deps.payments.release(verified);
-        log.info("sealed.refused", { path: request.path, status: 402, reason: "payment expires" });
-        // the x402 requirements in the clear, as every 402: the client signs a new payment and retries
-        return this.#deps.payments.paymentRequired(price, "this payment expires before the call could be settled: sign a new one");
-      }
+      const outside = await this.#outsideWindow(verified, price, "sealed.refused", request.path);
+      if (outside !== null) return outside;
       payer = await resolvePayer(verified.payer, this.#deps.payers);
       if (payer === null) {
         this.#deps.payments.release(verified);
@@ -1052,7 +1041,7 @@ export class Machine {
     let amount: bigint;
     let outerHeaders: Record<string, string> = {};
     if (verified) {
-      const settled = await this.#deps.payments.settle(verified, price);
+      const settled = await this.#deps.payments.settle(verified, price, { payerAccount: payer.accountId });
       if (!settled.ok) {
         if (settled.refused) this.#unpaid.add(payer.evmAddress);
         this.#unsettledHook(route, request, "settlement-failed");
@@ -1182,6 +1171,29 @@ export class Machine {
   }
 
   /**
+   * A verified payment whose validity window does not fit this call is given back and answered 402 (with the
+   * x402 requirements in the clear: the client signs a new payment and retries); null when it fits.
+   * - a valid start in the future (the payer picks it): the window would look longer than any Hedera
+   *   transfer's, giving the work the whole request limit for a transfer Hedera then refuses;
+   * - a payment that expires before the call could be settled (`SETTLEMENT_MARGIN_MS`).
+   */
+  async #outsideWindow(verified: VerifiedPayment, price: Price, event: string, path: string | null): Promise<Response | null> {
+    if (verified.validUntil === null) return null;
+    const where = path === null ? {} : { path };
+    if (verified.validUntil - this.#now() > X402_MAX_PAYMENT_WINDOW_MS) {
+      this.#deps.payments.release(verified);
+      this.#deps.log.info(event, { ...where, status: 402, reason: "payment starts later" });
+      return this.#deps.payments.paymentRequired(price, "this payment's valid start is in the future (or it lasts longer than Hedera allows): sign a new one");
+    }
+    if (verified.validUntil - SETTLEMENT_MARGIN_MS <= this.#now()) {
+      this.#deps.payments.release(verified);
+      this.#deps.log.info(event, { ...where, status: 402, reason: "payment expires" });
+      return this.#deps.payments.paymentRequired(price, "this payment expires before the call could be settled: sign a new one");
+    }
+    return null;
+  }
+
+  /**
    * A paid route in the clear (the gateway's `POST /v1/credits`): x402 on the request itself,
    * `run` before the settlement (it may refuse without charging), `finish` after it. A caller gone
    * before the settlement is not charged.
@@ -1209,6 +1221,10 @@ export class Machine {
       return json(503, { error: "payments are unavailable right now" });
     }
     if (decision.kind === "required") return decision.response;
+    // the same window as a sealed call: an expired payment (a settled one presented again, among others) is
+    // refused before any work, and never reaches the settlement (review of the chaos lane, finding 1)
+    const outside = await this.#outsideWindow(decision.payment, price, "paid.refused", null);
+    if (outside !== null) return outside;
     const payer = await resolvePayer(decision.payment.payer, this.#deps.payers);
     if (payer === null) {
       this.#deps.payments.release(decision.payment);
@@ -1252,7 +1268,7 @@ export class Machine {
       log.info("paid.unsettled", { reason: "the caller has gone" });
       return json(503, { error: "the caller has gone: nothing was settled" });
     }
-    const settled = await this.#deps.payments.settle(payment, price);
+    const settled = await this.#deps.payments.settle(payment, price, { payerAccount: payer.accountId });
     if (!settled.ok) {
       // the work was done and the payer's transfer did not go through (red team U3)
       if (settled.refused) this.#unpaid.add(payer.evmAddress);

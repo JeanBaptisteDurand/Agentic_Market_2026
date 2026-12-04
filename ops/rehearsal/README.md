@@ -8,6 +8,7 @@ ops/rehearsal/local-node.sh start          # @hashgraph/hedera-local 2.40.2, ins
 node ops/rehearsal/src/run.ts all          # setup (stand-ins, our deploy scripts, our topics script), then the flows
 node ops/rehearsal/src/run.ts flows fleet  # one flow again: gateway, bridge, skill, x402, fleet, fleet-ai, data-seller, video-cut, trapped, indexer, clients
 node ops/rehearsal/src/run.ts site         # after `all`: the built site behind the Caddyfile's CSP, the local indexer (docs/rehearsal.md § 8)
+node ops/rehearsal/src/run.ts chaos provider facilitator   # after `setup`: the infrastructure fails on purpose (docs/chaos.md)
 node ops/rehearsal/src/run.ts clean        # this run's containers and images (label am.rehearsal=rehearsal2), the chain 298 broadcasts
 ops/rehearsal/local-node.sh stop           # always, even after a failure
 ```
@@ -93,7 +94,7 @@ checks that every container running before (other than its own compose project's
 | `src/fleet.ts` | fleet host, fleet tools: plan, launch, swap, test vault, Sentinel, stop |
 | `src/indexer.ts` | `services/api` on the local mirror node |
 | `src/results.ts` | `out/results.json`, the raw material of `docs/rehearsal.md` |
-| `src/mockProvider.ts` | the model provider stand-in (OpenAI and Anthropic routes, a signed ACI-like attestation, receipts; a `mode` to make it bad) |
+| `src/mockProvider.ts` | the model provider stand-in (OpenAI and Anthropic routes, a signed ACI-like attestation, receipts; a `mode` to make it bad; a `failure` for the chaos run: 5xx, slow, no answer) |
 | `src/aciStandIn.ts` | the gateway's `ProviderVerifier` for that stand-in (nonce, pinned key, id-1 to id-4, expiry, receipts) |
 | `src/gateway.ts` | the gateway machine (`installGateway`), the bridge (`startBridge`), and what must be refused (413, I11, I16, I2) |
 | `src/dataSeller.ts` | the data seller machine, its x402 sales, its AI summaries, its adaptive price |
@@ -101,5 +102,7 @@ checks that every container running before (other than its own compose project's
 | `src/costs.ts` | HBAR paid per payer, read on the mirror node |
 | `src/runbookEnv.ts` | `run.ts runbook-env` and `runbook-deployments`: a throwaway clone's `.env` and deployments file for the literal runbook run (§ 7) |
 | `src/site.ts`, `src/siteRun.ts` | `run.ts site`: the built site served as the Caddyfile serves it (its CSP line read from the Caddyfile, the SPA fallback, the proxies), against the local indexer, for the strict site check (§ 8) |
+| `src/chaos.ts` | `run.ts chaos [provider facilitator relay mirror consensus]`: the provider failing, the facilitator down or losing its answer, the relay, the mirror node's read side and its importer paused, the consensus node restarted; what the user is told, the money, the recovery time (report: [`docs/chaos.md`](../../docs/chaos.md)). One fresh network per group of faults: on this machine the consensus node is OOM-killed after about 20 minutes |
+| `src/faults.ts` | the fault helpers: pause, unpause, restart only the fault targets of THIS lane's network (compose project `hedera-local`, working directory = this checkout's tool, the ids listed at the start; never a database), every paused one unpaused at the end; the facilitator behind a switch (`down`, `settle-down`, `settle-lost`); `waitUntil` for recovery times |
 | `src/preload.ts` | `NODE_OPTIONS=--import`: the local profile for a command a person types (fail-closed outside the local mode) |
 | `src/clients.ts` | the real clients through the bridge (`run.ts flows clients`, never part of `all`): Claude Code's own binary started by `sealcell claude`, OpenCode 1.19.6 (npm) and 2.4.4 (GitHub release, SHA-256 pinned) configured by the real `sealcell init`, each in a temporary HOME behind a refusing proxy; the bridge's local token (401 without it, `{file:…}` in OpenCode's config, the token in no output); report: `docs/rehearsal.md` § 6 and § 6.5 |

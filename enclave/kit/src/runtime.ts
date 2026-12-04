@@ -31,6 +31,7 @@ import { createMachineKeys } from "./keys.ts";
 import type { Logger } from "./log.ts";
 import { Machine, type MachineConfig } from "./machine.ts";
 import { createPayerDirectory } from "./payers.ts";
+import { mirrorSettlementLookup } from "./settlementLookup.ts";
 import { DEFAULT_FACILITATOR_URLS, facilitatorsFromUrls, PaymentGate } from "./x402.ts";
 
 const Address = z.string().regex(/^0x[0-9a-fA-F]{40}$/);
@@ -90,7 +91,9 @@ export async function createMachineFromEnv(
   if (!env.ENCLAVE_REGISTRY) log.error("machine.config", { reason: "ENCLAVE_REGISTRY is not set: never admitted" });
   const mirror = createMirrorNodeClient({ baseUrl: env.MIRROR_NODE_URL });
   let machine: Machine | null = null;
-  const payments = new PaymentGate({ facilitators: facilitatorsFromUrls(env.FACILITATOR_URLS), payTo: () => machine?.payTo ?? null, log });
+  // a lost facilitator answer: the payer's own transaction looked up on the mirror node (docs/chaos.md § 3, C1)
+  const settlementLookup = mirrorSettlementLookup({ mirror: createMirrorNodeClient({ baseUrl: env.MIRROR_NODE_URL, timeoutMs: 4_000 }) });
+  const payments = new PaymentGate({ facilitators: facilitatorsFromUrls(env.FACILITATOR_URLS), payTo: () => machine?.payTo ?? null, log, settlementLookup });
   const rpcUrls = machineRpcUrls(env);
   machine = await Machine.create(
     { ...config, publicUrl: env.PUBLIC_URL ?? null, imageVersion: env.IMAGE_VERSION, enclaveRegistry: env.ENCLAVE_REGISTRY ?? null, operator: env.MACHINE_OPERATOR ?? null },

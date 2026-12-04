@@ -145,7 +145,14 @@ kit bounds it per payer (red team U1 to U3, [`../security-review.md`](../securit
   same two refusals as an outer `429`.
 - **replays**: an x402 payment is known by the Hedera transaction id of its signed transfer, not by
   its JSON: the same transfer re-wrapped (another field next to `transaction`, its base64 written
-  otherwise) is refused as already used, before any work (red team R1).
+  otherwise) is refused as already used, before any work (red team R1). The id is taken in its
+  canonical form (`normalizeTransactionId`: `0.0.x-seconds-nanos`) for the replay memory and the
+  memory of settled transactions alike, whether it comes from the payment, the facilitator's answer
+  or the mirror node look-up: every written form of one id is one payment. A payment whose
+  transaction id carries a `nonce` other than 0 or the `scheduled` flag gets a `402` before
+  `/verify` ("the payment's transaction id carries a nonce or the scheduled flag: sign a plain
+  transfer"): a user's transfer never carries either, and such a twin of a settled payment would
+  otherwise reach the look-up (review of the look-up, 4/12).
 - **billed errors** (since 4/12, red team goal 5, remains 2): an answer of 400 or more whose work
   the machine was still billed for (`InnerResult.billed`: the gateway's provider answered a `5xx`
   or an unreadable answer, or the call timed out after its request was sent) is not charged, but
@@ -260,7 +267,28 @@ id, or `credit:<pack id>-<units>u` for a call served from a pack (the units its 
 Facilitators in order (env `FACILITATOR_URLS`): Blocky402, `https://x402.org/facilitator`,
 `https://testnet.facilitator.launa.dev`; one that fails goes to the end. A settlement that fails
 answers 402 and neither the result nor a receipt. A payment settles once (Hedera refuses a
-duplicate transaction), so it cannot buy two packs.
+duplicate transaction), so it cannot buy two packs. When the facilitator's answer is lost or unclear
+(a network error or time-out, `transaction_failed`, `settlement_pending`, `unexpected_settle_error`),
+the machine first looks up the payer's own transaction id on the mirror node, within the settlement's
+30 s (`mirrorSettlementLookup`, `SETTLEMENT_LOOKUP_MS` 12 s after the failure, at least one look-up): if
+it succeeded and paid the price from the payer to the machine, the call is answered and charged as
+settled (receipt, revenue line); if it is not there, the 402 says nothing was charged; if the mirror
+node does not answer, the 402 names the transaction instead, and the payer is not counted as having
+left a call unpaid (docs/chaos.md § 3, C1). The verdict is the last ask's: a `404`, then no answer
+until the deadline, is "not confirmed" (the 402 names the transaction), not "nothing was charged".
+Only the payer's plain transfer counts: the mirror record must have `nonce` 0 and `scheduled` false,
+and the account debited the price must be the payer's (a payer named by its EVM address is resolved
+to its `0.0.x` account: the machine's `PayerIdentity`, else the mirror node; unresolved, nothing is
+credited). Only a transfer that reached consensus after this settle
+attempt started (5 s of clock allowance, `CONSENSUS_CLOCK_ALLOWANCE_MS`) counts: a payment already
+settled and presented again (after the 15-minute replay memory, or to a restarted machine) finds its
+original transfer on the mirror node, and is refused ("already settled earlier"), never charged or
+served again. Such an `earlier` refusal counts the payer as having left a call unpaid only when this
+machine saw that transaction settle; otherwise it may be the machine's clock running ahead of
+Hedera's, and the log line `x402.settle.replay` carries both clocks (`consensusAt`,
+`attemptStartedAt`). A payment whose validity window ended before the attempt is not looked up at all, and a
+paid route in the clear (`POST /v1/credits`) refuses an expired payment before any work, as a sealed
+call does.
 
 ## Prepaid skill credit (a skill machine, since 4/12)
 

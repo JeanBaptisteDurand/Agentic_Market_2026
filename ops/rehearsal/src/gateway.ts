@@ -34,13 +34,19 @@ export type GatewayContext = {
 export type LocalGateway = LocalMachine & {
   provider: MockProvider;
   guard: InstanceType<Gw["ProviderGuard"]>;
+  /** The gateway's daily provider budget (the chaos run reads what failed calls counted). */
+  budget: InstanceType<Gw["ProviderBudget"]>;
   /** Sealed requests the gateway's front door received (outer), for "nothing was sent" checks. */
   sealedSeen(): number;
 };
 
 export const GATEWAY_GUARD = { refreshMs: 5_000, retryMs: 1_000 } as const;
 
-export async function gatewayFlow(ctx: GatewayContext, ports: { machine: number; provider: number }): Promise<LocalGateway | null> {
+/**
+ * `options.billedErrorCoolDownMs`: the kit's cool-down after a payer's billed errors (shipped: 5 minutes); the chaos
+ * run shortens it to see the payer served again within the run (docs/chaos.md § 5). Nothing else differs.
+ */
+export async function gatewayFlow(ctx: GatewayContext, ports: { machine: number; provider: number }, options: { billedErrorCoolDownMs?: number } = {}): Promise<LocalGateway | null> {
   const flow = "gateway";
   const gw: Gw = await import("../../../enclave/gateway/src/index.ts");
   const k = await kit();
@@ -58,11 +64,12 @@ export async function gatewayFlow(ctx: GatewayContext, ports: { machine: number;
     operator: ctx.accounts.operator,
     facilitators: [ctx.facilitator as never],
     serve: false,
-    config: { ...gw.GATEWAY_MACHINE_LIMITS, maxInFlightPerPayer: 20, requestTimeoutMs: gw.GATEWAY_REQUEST_TIMEOUT_MS, name: "rehearsal private inference gateway", services: [{ name: "x402", endpoint: `${url}/v1/credits` }, { name: "x402-sealed", endpoint: `${url}/sealed/v1` }] },
+    config: { ...gw.GATEWAY_MACHINE_LIMITS, maxInFlightPerPayer: 20, requestTimeoutMs: gw.GATEWAY_REQUEST_TIMEOUT_MS, ...(options.billedErrorCoolDownMs === undefined ? {} : { billedErrorCoolDownMs: options.billedErrorCoolDownMs }), name: "rehearsal private inference gateway", services: [{ name: "x402", endpoint: `${url}/v1/credits` }, { name: "x402-sealed", endpoint: `${url}/sealed/v1` }] },
   });
   const guard = new gw.ProviderGuard({ verifier: createRehearsalAciVerifier(gw, { baseURL: provider.baseURL, signer: provider.signer }), ...GATEWAY_GUARD, log: m.log });
   const credits = new gw.CreditBook({ machine: m.machine.keys.address, signer: m.machine.keys.account, requireProof: true });
-  const front = gw.installGateway({ machine: m.machine, guard, credits, costs: new k.CostMeter(), budget: new gw.ProviderBudget(), log: m.log, upstream: { baseURL: provider.baseURL, apiKey: MOCK_API_KEY }, receiptAudit: "sync" });
+  const budget = new gw.ProviderBudget();
+  const front = gw.installGateway({ machine: m.machine, guard, credits, costs: new k.CostMeter(), budget, log: m.log, upstream: { baseURL: provider.baseURL, apiKey: MOCK_API_KEY }, receiptAudit: "sync" });
   let sealed = 0;
   const server = await serveFetch((request) => {
     if (request.method === "POST" && new URL(request.url).pathname === "/sealed/v1") sealed++;
@@ -71,6 +78,7 @@ export async function gatewayFlow(ctx: GatewayContext, ports: { machine: number;
   const g: LocalGateway = Object.assign(m, {
     provider,
     guard,
+    budget,
     sealedSeen: () => sealed,
     close: () => {
       m.machine.stop();

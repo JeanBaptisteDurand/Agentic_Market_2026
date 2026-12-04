@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * `node ops/rehearsal/src/run.ts setup|flows|all|site|clean|runbook-env|runbook-deployments` (after `ops/rehearsal/local-node.sh start`).
+ * `node ops/rehearsal/src/run.ts setup|flows|all|chaos|site|clean|runbook-env|runbook-deployments` (after `ops/rehearsal/local-node.sh start`).
  * Runs only against the local network (guarded local mode, chain 298, every address on 127.0.0.1).
  */
 import { runSetup } from "./setup.ts";
@@ -38,6 +38,12 @@ if (what === "site") {
     process.once("SIGINT", () => done());
     process.once("SIGTERM", () => done());
   });
+  process.exit(0);
+}
+if (what === "chaos") {
+  // after `setup`: the infrastructure fails on purpose, one fault at a time (docs/chaos.md)
+  const { runChaos } = await import("./chaos.ts");
+  await runChaos(process.argv.slice(3));
   process.exit(0);
 }
 if (what === "setup" || what === "all") await runSetup();
