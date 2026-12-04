@@ -3,20 +3,21 @@
 Spec S5 § 3 and § 5; the contract is [`docs/contracts/skill-machine.md`](../../docs/contracts/skill-machine.md).
 A skill machine is two containers in one compose: the **gate** (this package, on the enclave kit,
 role `skill:<id>`) and the **worker** (the creator's image built by the verifier, plus our
-**supervisor**), with no network (I3), sharing only `/in` and `/out`.
+**supervisor**), with no network (I3), sharing only `/in`, `/out` and `/ctl` (the supervisor's done
+reports, which the creator's command, run as 10001, cannot write).
 
 | Where | What |
 |---|---|
 | `src/gate.ts` | the sealed route `/run`: chain check (I5), inputs before payment, price from `SkillRegistry`, one call at a time, the split hook, `GET /skill` |
 | `src/inputs.ts` | the `/run` body against the manifest; the gate renames every file |
 | `src/worker.ts` | the file channel to the supervisor, safe reads and writes, the worker slot |
-| `worker/supervisor.ts` | the worker's entry point: one command per request, time limit, clean-up between calls (Node built-ins only) |
+| `worker/supervisor.ts` | the worker's entry point (root, three capabilities): one command per request as 10001, time limit, kill and clean-up between calls (`/out`, `/tmp`, shared memory, System V IPC), done report in `/ctl` (Node built-ins only) |
 | `src/drivers/` | `single` (one command) and `video-cut` (analyze, plan purchase, render) |
 | `src/plan.ts` | the gate buys for the worker: sealed x402 call to the gateway, I1, I16, exact price, daily cap |
 | `src/split.ts`, `src/hederaTransfers.ts` | one atomic USDC transfer per settled payment, recipients and parts from the chain, one ledger line |
 | `src/payments.ts` | the kit's `PaymentGate` with a hook after settlement |
 | `src/runtime.ts`, `src/main.ts` | the real wiring (environment, dstack, Hedera, relays, facilitators) |
-| `src/compose.ts`, `src/cli/compose.ts` | the skill machine compose and its worker checks (operator side, `@am/skill-base/compose`) |
+| `src/compose.ts`, `src/cli/compose.ts` | the skill machine compose and its allowlist checks (operator side, `@am/skill-base/compose`) |
 
 ```sh
 pnpm --filter @am/skill-base test                                   # offline
