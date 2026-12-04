@@ -50,13 +50,13 @@ certificate cites the vault (spec S6 § 4, steps 2 to 4).
 |---|---|---|
 | `v` | `1` | |
 | `name` | short name | `dca-1`, unique per owner among the host's live agents |
-| `template` | template id | `smart-dca-plus` or `sentinel` (the recipes of `recipes/`) |
+| `template` | template id | `smart-dca-plus`, `sentinel` or `threshold-order` (the recipes of `recipes/`) |
 | `ownerAccount` | `0.0.x` | the owner's account (public; the certificate's `owner` is read on the vault) |
 | `vault` | address or null | the vault; null for the Sentinel |
 | `vaultId` | `0.0.x`, optional | the vault's id (for links) |
 | `ordersTopic` | `0.0.x` | `orders-<agent>`, created by the owner |
 | `rulesJson` | string or null | the exact text published in `set-rules`; null for the Sentinel |
-| `params` | object, default `{}` | the recipe's bounds, validated by its schema (strict); `{}` = defaults |
+| `params` | object, default `{}` | the recipe's bounds, validated by its schema (strict); `{}` = defaults. The threshold order: `{ "thresholdBps": 100 }` (1 % below the reference; 10 to 5000) |
 | `aiModel` | model id or null | `deepseek/deepseek-v4.1-flash-1017`; ignored for a recipe without AI |
 | `turnSeconds` | 60 to 604800 | the period announced in `born` (3600; shorter in a demo) |
 | `watch` | array, Sentinel only | `{ name, account, vault }` of each watched agent |
@@ -83,7 +83,10 @@ certificate cites the vault (spec S6 § 4, steps 2 to 4).
 3. a free slot (5 at most) and a free name for this owner;
 4. the vault: `agent()` is the zero address, not killed, not past its end date;
 5. **`keccak256(rulesJson)` equals the vault's `policyOf()`** (`rules-mismatch` otherwise); for Smart
-   DCA+, the rules' first token is SaucerSwap USDC `0.0.5449`;
+   DCA+ and the threshold order, the rules' first token is SaucerSwap USDC `0.0.5449`;
+   the threshold order also needs a vault that **never swapped**: nothing spent in its 24 h window
+   (`spentInWindow`) and no `Swapped` log on the mirror node (`vault-not-ready` otherwise, and when
+   the mirror node cannot answer), so a relaunch on the same vault never makes a second execution;
 6. the first message of `orders-<agent>` is `set-rules` with that hash (the host waits up to 30 s
    for the mirror node);
 7. the Sentinel: every watched vault has the same owner.
@@ -187,7 +190,7 @@ of `fleet_launch`); it gives up after 2 hours.
 | `unknown-agent` | 404 | no agent with this address on this host |
 | `slots-full`, `name-taken` | 409 | 5 live agents already; the owner already has a live agent with this name |
 | `rules-mismatch` | 409 | keccak256 of `rulesJson` is not the vault's `policyOf()` |
-| `vault-not-ready` | 409 | the vault cannot be read, already has an agent, or is stopped |
+| `vault-not-ready` | 409 | the vault cannot be read, already has an agent, or is stopped; for a threshold order, it already swapped (or that cannot be confirmed) |
 | `orders-not-ready` | 409 | the orders topic does not start with `set-rules` for these rules (yet) |
 | `not-funded` | 409 | the agent's account has not received its HBAR yet |
 | `wrong-phase` | 409 | e.g. activating an agent that was dropped |
@@ -211,7 +214,23 @@ of `fleet_launch`); it gives up after 2 hours.
   code or instruction words; a failing reason is replaced by "Reason withheld: it failed the host's
   text filter."), with `aiModel` and `aiReceiptHash` when an AI decided; then `action` or `refusal`
   (`refusedBy`: `vault`, `allowance` or `host`). The Sentinel writes on a pause, an alert, a TEST
-  reading, and a heartbeat every `turnSeconds` (it looks every 2 minutes).
+  reading, and a heartbeat every `turnSeconds` (it looks every 2 minutes). The threshold order
+  writes when its status changes, and a heartbeat every `turnSeconds` (1800; it looks every 5
+  minutes).
+- **The threshold order** (`threshold-order`, spec S6 § 2 quater; `recipes/thresholdOrder.ts`): no AI,
+  its only vault function is `swap`. Its first check where Chainlink and Supra are both fresh (3 h)
+  and within 3 % sets the **reference** (a `decision` `watch` with `refPrice`, `triggerPrice`,
+  `thresholdBps` in `data`); the trigger is the reference × (1 − threshold). When the Chainlink price
+  is at or under the trigger and the oracles agree, it sends **one** swap of the rules' per-operation
+  maximum (the order's amount) on the allowed route that gives more WHBAR, minimum output = the
+  quote − 1 % (its slippage bound); the pool is never compared with the oracles. Any swap sent (made,
+  refused by the vault, or of unknown fate) closes the order and stops the agent (`decision` `stop`,
+  "Order filled once: closed."); so does its end date (the vault's `endsAt`). Turns of one agent never
+  overlap, and the order is marked as firing before the first await of the send. While the vault is
+  paused (the Sentinel, the owner) nothing is read or sent. Above the soft limit the swap is sent as
+  `requestLargeSwap` (an `approval-request` line); approved, the host makes exactly that swap once,
+  then closes; dropped unapproved after 1 h, the order watches again (and may ask again).
+- **`born`** carries `ordersTopic` (the agent's `orders-<agent>`), so readers need not guess it.
 - **Ledger:** an `hbar-fee` line per EVM transaction of the agent (registration, swaps, top-ups,
   refused ones too) and a `usdc-cost` line per AI decision bought (with the gateway's receipt hash;
   `receiptHash: null` when the payment settled but the receipt or the answer was refused).

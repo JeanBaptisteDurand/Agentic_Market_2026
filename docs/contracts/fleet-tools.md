@@ -131,6 +131,27 @@ Unknown parameters are refused (strict inputs).
 `endsAt` again from the launch time, so the confirmed rules and hash may differ from the draft's:
 the dialog shows the final values.
 
+**What `fleet_plan` recognizes** (spec S6 § 2 to § 2 quinquies; the draft's fields are the same):
+
+| Sentence (example) | Template | Rules | Host params |
+|---|---|---|---|
+| "buy HBAR every hour when it's cheap, max 2 USDC a day, for a week" | `smart-dca-plus` | SaucerSwap USDC (trading) and Circle USDC (its AI top-up), both routes | `{}` |
+| … "without AI" (or "no AI", "rules only") | `smart-dca-plus`, `aiModel` null | SaucerSwap USDC only, `topUpToken` = it, `topUpDailyCap` 0; `budgetAiUsdc` "0.00" | `{}` |
+| "Buy 1 USDC of HBAR if it drops 1 % below now, until Sunday" (also "… once when HBAR drops 5% below today's price", "for 3 days") | `threshold-order`, `aiModel` null, `turnSeconds` 1800 | SaucerSwap USDC only, `dailyCap` = `maxPerOp` = the order's amount, `topUpDailyCap` 0, no recipient, both routes; `endsAt` = the end of the named day, 24:00 UTC ("until Sunday"), or now + N days (default 7) | `{ "thresholdBps": 100 }` |
+| "Watch my agents …" | `sentinel` | zero-spend rules | `{}` |
+
+- **The threshold order:** `budgetUsdc` is the order's amount (it swaps once), `days` the whole days
+  until its end; a fixed end ("until Sunday") is kept at launch, a duration counts from the launch;
+  a draft whose end is less than 10 minutes away is refused at launch (`draft-expired`). Selling,
+  a stop-loss, a fixed price ("below 0.045") and a threshold outside 0.1 % to 50 % are refused.
+- **The green light** ("Above 1 USDC, ask me first", "ask me before any trade over 0.40 USDC"):
+  `softLimit` of the trading token in the rules (the vault's `softLimitOf`), for Smart DCA+ and the
+  threshold order. At or above the per-operation maximum (the order's amount) it would never
+  trigger: `invalid-input`, "… would never trigger: a trade is at most 0.50 USDC …". The launch
+  dialog then says "Above 1.00 USDC it asks you first …".
+- **The launch** gives an allowance only for the tokens the agent may spend (no Circle USDC
+  allowance without AI), and sends the draft's params to the host (`POST /agents`, `params`).
+
 <!-- schema: FleetPlanOutputSchema -->
 ```json
 {
@@ -215,7 +236,7 @@ the dialog shows the final values.
 | `owner-wallet-missing` | no `owner.json` (the `init` wallet is never used instead) |
 | `insufficient-funds` | not enough HBAR or USDC on the owner account |
 | `agent-stopped` | the agent is stopped (killed or past its end date) |
-| `not-supported` | the piece is not delivered (the Sentinel, the green light) |
+| `not-supported` | the piece is not delivered (selling, a stop-loss, a fixed-price order, an asset other than HBAR) |
 | `network-error`, `host-unreachable`, `timeout` | as named |
 | `chain-error` | a Hedera transaction failed; the message says which, with its link |
 
