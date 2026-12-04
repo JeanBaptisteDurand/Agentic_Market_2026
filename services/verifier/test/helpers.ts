@@ -20,13 +20,26 @@ export async function copySkill(source: string): Promise<string> {
 
 export const REPOSITORY = "registry.example.org/sealcell-skills";
 
-/** A fake builder: the digest is the sha256 of the build context's files (deterministic). */
-export function fakeBuilder(options: { fail?: boolean; pushed?: boolean } = {}): ImageBuilder & { requests: BuildRequest[] } {
+/** What the fake builder saw: the context's files and the Dockerfile it was given. */
+export type SeenBuild = { files: string[]; dockerfile: string; network: string; dockerfileInContext: boolean };
+
+/** A fake builder: the digest is the sha256 of the build context's files and the Dockerfile (deterministic). */
+export function fakeBuilder(options: { fail?: boolean; pushed?: boolean } = {}): ImageBuilder & { requests: BuildRequest[]; seen: SeenBuild[] } {
   const requests: BuildRequest[] = [];
+  const seen: SeenBuild[] = [];
   return {
     requests,
+    seen,
     async build(request) {
       requests.push(request);
+      const listed = (await readdir(request.contextDir, { recursive: true, withFileTypes: true })).filter((e) => e.isFile());
+      const dockerfile = await readFile(request.dockerfile, "utf8");
+      seen.push({
+        files: listed.map((e) => join(e.parentPath, e.name).slice(request.contextDir.length + 1)).sort(),
+        dockerfile,
+        network: request.network,
+        dockerfileInContext: request.dockerfile.startsWith(`${request.contextDir}/`),
+      });
       if (options.fail) {
         const { DockerError } = await import("../src/docker.ts");
         throw new DockerError("the build failed");
@@ -35,6 +48,7 @@ export function fakeBuilder(options: { fail?: boolean; pushed?: boolean } = {}):
       const entries = (await readdir(request.contextDir, { recursive: true, withFileTypes: true })).filter((e) => e.isFile());
       const paths = entries.map((e) => join(e.parentPath, e.name)).sort();
       for (const p of paths) hash.update(p.slice(request.contextDir.length)).update(await readFile(p));
+      hash.update(dockerfile);
       const digest = hash.digest("hex");
       const pushed = options.pushed ?? true;
       return { imageRef: pushed ? `${REPOSITORY}@sha256:${digest}` : `sha256:${digest}`, digest, pushed };

@@ -69,7 +69,8 @@ export type VerifyReport = {
   findings: FindingKind[];
   checks: {
     manifest: CheckResult;
-    template: CheckResult & { dockerfile: "package" | "verifier-template" | "none" };
+    /** `network`: the build's network ("default" only for an allowed apt step), `aptPackages` installed by it. */
+    template: CheckResult & { dockerfile: "package" | "verifier-template" | "none"; network: "none" | "default"; aptPackages: string[] };
     context: CheckResult & { files: number; bytes: number };
     build: { ok: boolean; problems: string[] };
     run: { ok: boolean; skipped: boolean; exitCode: number | null; timedOut: boolean; networkAttempts: number; outputs: RunOutput[]; problems: string[] };

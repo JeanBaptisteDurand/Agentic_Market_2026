@@ -6,19 +6,28 @@
  *   ours (temporary folders we created, a tag we chose, a digest we read back and re-checked).
  *   Nothing from the creator's package reaches the command line.
  * - The build reads our copy of the package (`context.ts`), never the creator's folder, and
- *   never pulls a creator's image: the result is the image built here.
+ *   never pulls a creator's image: the result is the image built here. The Dockerfile it builds
+ *   is the one the verifier regenerated (`template.ts`), kept **outside** the context (so no
+ *   `<Dockerfile>.dockerignore` of the package can apply), and the build's network is `none`
+ *   unless that Dockerfile has an allowed apt step (every other `RUN` says `--network=none`).
  * - The run: `--network none`, read-only root, every capability dropped, no new privileges,
- *   limits on processes, memory, CPU and time; `/in` read-only and `/out` are the only mounts
- *   (two temporary folders of ours). The Docker socket and host folders are never mounted.
+ *   user 10001 whatever the image says, limits on processes, memory, CPU, file size and time;
+ *   `/in` read-only and `/out` are the only mounts (two temporary folders of ours), and `/out`
+ *   is watched while the worker runs: past the cap, the container is killed. The Docker socket
+ *   and host folders are never mounted.
  */
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { lstat, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 export type BuildRequest = {
   /** Our staged copy of the package. */
   contextDir: string;
+  /** The Dockerfile the verifier regenerated, outside `contextDir`. */
+  dockerfile: string;
+  /** The build's network: "default" only for an allowed apt step (`template.ts`). */
+  network: "none" | "default";
   /** A tag of ours: `<prefix>/<skill>:<version>`. */
   tag: string;
   /** Push to this registry repository (`ghcr.io/org/skills`) after the build; null = local only. */
@@ -41,7 +50,24 @@ export type SandboxRequest = {
   timeoutMs: number;
 };
 
-export type SandboxResult = { exitCode: number | null; timedOut: boolean; stdout: string; stderr: string };
+export type SandboxResult = { exitCode: number | null; timedOut: boolean; stdout: string; stderr: string; /** The worker wrote past the cap of /out and was killed. */ outputExceeded?: boolean };
+
+/** The worker's user in the test run (the template's and the skill machine's). */
+export const WORKER_USER = "10001:10001";
+/** What the worker may write to /out in the test run: total, per file, and number of files. */
+export const OUT_LIMITS = { totalBytes: 512 * 1024 * 1024, fileBytes: 256 * 1024 * 1024, files: 1000 } as const;
+
+/** The size and number of files under a folder (links and special files counted as files of size 0). */
+export async function folderUsage(dir: string): Promise<{ bytes: number; files: number }> {
+  let bytes = 0;
+  let files = 0;
+  const entries = await readdir(dir, { recursive: true, withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    files += 1;
+    if (entry.isFile()) bytes += (await lstat(join(entry.parentPath, entry.name)).catch(() => ({ size: 0 }))).size;
+  }
+  return { bytes, files };
+}
 
 export interface SandboxRunner {
   run(request: SandboxRequest): Promise<SandboxResult>;
@@ -71,13 +97,15 @@ export const execCapped: Exec = (file, args, options) =>
   });
 
 /** The Docker CLI. `docker` must be on PATH (or given), with a daemon the verifier owns. */
-export function dockerCli(options: { binary?: string; exec?: Exec; buildTimeoutMs?: number; buildNetwork?: "default" | "none" } = {}): ImageBuilder & SandboxRunner {
+export function dockerCli(options: { binary?: string; exec?: Exec; buildTimeoutMs?: number; watchMs?: number } = {}): ImageBuilder & SandboxRunner {
   const docker = options.binary ?? "docker";
   const exec = options.exec ?? execCapped;
   return {
     async build(request) {
       if (!TAG.test(request.tag)) throw new DockerError("refused: bad image tag");
       if (request.pushRepository !== null && !REPOSITORY.test(request.pushRepository)) throw new DockerError("refused: bad registry repository");
+      if (request.network !== "none" && request.network !== "default") throw new DockerError("refused: bad build network");
+      if (request.dockerfile.startsWith(`${request.contextDir}/`)) throw new DockerError("refused: the Dockerfile must be outside the build context");
       const work = await mkdtemp(join(tmpdir(), "verifier-build-"));
       try {
         const iidFile = join(work, "iid");
@@ -86,7 +114,7 @@ export function dockerCli(options: { binary?: string; exec?: Exec; buildTimeoutM
           "--pull",
           "--no-cache",
           "--network",
-          options.buildNetwork ?? "default",
+          request.network,
           "--iidfile",
           iidFile,
           "--label",
@@ -94,7 +122,7 @@ export function dockerCli(options: { binary?: string; exec?: Exec; buildTimeoutM
           "-t",
           request.tag,
           "-f",
-          join(request.contextDir, "Dockerfile"),
+          request.dockerfile,
           request.contextDir,
         ];
         const built = await exec(docker, args, { timeoutMs: options.buildTimeoutMs ?? 15 * 60_000 });
@@ -142,6 +170,10 @@ export function dockerCli(options: { binary?: string; exec?: Exec; buildTimeoutM
         "2g",
         "--cpus",
         "2",
+        "--user",
+        WORKER_USER,
+        "--ulimit",
+        `fsize=${OUT_LIMITS.fileBytes}`,
         "--tmpfs",
         "/tmp:rw,nosuid,nodev,size=64m",
         "--mount",
@@ -151,9 +183,34 @@ export function dockerCli(options: { binary?: string; exec?: Exec; buildTimeoutM
         request.imageRef,
         ...request.args,
       ];
-      const result = await exec(docker, args, { timeoutMs: request.timeoutMs });
+      // /out is a folder of ours on the host: watch it, and kill the worker past the cap.
+      let outputExceeded = false;
+      let checking = false;
+      const watch = setInterval(() => {
+        if (checking || outputExceeded) return;
+        checking = true;
+        void folderUsage(request.outDir)
+          .then(async (usage) => {
+            if (usage.bytes <= OUT_LIMITS.totalBytes && usage.files <= OUT_LIMITS.files) return;
+            outputExceeded = true;
+            await exec(docker, ["kill", name], { timeoutMs: 30_000 });
+          })
+          .finally(() => {
+            checking = false;
+          });
+      }, options.watchMs ?? 200);
+      let result: SandboxResult;
+      try {
+        result = await exec(docker, args, { timeoutMs: request.timeoutMs });
+      } finally {
+        clearInterval(watch);
+      }
       if (result.timedOut) await exec(docker, ["rm", "--force", name], { timeoutMs: 30_000 });
-      return result;
+      if (!outputExceeded) {
+        const usage = await folderUsage(request.outDir);
+        outputExceeded = usage.bytes > OUT_LIMITS.totalBytes || usage.files > OUT_LIMITS.files;
+      }
+      return outputExceeded ? { ...result, outputExceeded } : result;
     },
   };
 }

@@ -13,7 +13,8 @@
  * The verifier's own failures (Docker unreachable, no test input can be made) are thrown as
  * `VerifierError`: no status is given then, and nothing goes on chain.
  */
-import { lstat, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { mkdir, mkdtemp, open, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BRAND, SkillManifestSchema, canonicalJson, type SkillManifest } from "@am/sdk";
@@ -21,9 +22,9 @@ import { ContextError, stageContext } from "./context.ts";
 import { DockerError, type ImageBuilder, type SandboxRunner } from "./docker.ts";
 import { isIgnored, parseDockerignore } from "./dockerignore.ts";
 import { PACKAGE_FORMAT, machineImageId, manifestHashOf, packageHashOf, reportHashOf, sha256Hex, type MachineTemplate } from "./hashes.ts";
-import { RULES_VERSION, analysePackageJson, analyseText } from "./rules.ts";
+import { RULES_VERSION, analysePackageJson, analyseText, isMediaFile } from "./rules.ts";
 import { isDemoFakeValue, scanSecrets, type SecretScanner } from "./secrets.ts";
-import { checkDockerfile, readTemplate } from "./template.ts";
+import { prepareDockerfile, readTemplate } from "./template.ts";
 import { derivePlan, readPlan, runTestPlan, type TestInputMaker } from "./testRun.ts";
 import type { CheckResult, Finding, FindingKind, Published, SkillStatusVerdict, VerifyReport } from "./types.ts";
 
@@ -83,13 +84,48 @@ export function describeFindings(findings: readonly Finding[]): string[] {
   return phrases;
 }
 
-async function readManifest(dir: string): Promise<Uint8Array> {
-  const path = join(dir, "manifest.json");
-  const info = await lstat(path).catch(() => null);
-  if (info === null || !info.isFile()) throw new ContextError("the package has no manifest.json (a plain file)");
-  if (info.size > MANIFEST_MAX_BYTES) throw new ContextError("manifest.json is larger than 64 KB");
-  return new Uint8Array(await readFile(path));
+/**
+ * The exact bytes of the package's `manifest.json`: a regular file (never a link, a FIFO or a
+ * device: opened with `O_NOFOLLOW | O_NONBLOCK` and checked on the open handle), 64 KB at most.
+ * Everything that reads a package's manifest goes through here (the CLI too).
+ */
+export async function readPackageManifest(dir: string): Promise<Uint8Array> {
+  let handle;
+  try {
+    handle = await open(join(dir, "manifest.json"), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch {
+    throw new ContextError("the package has no manifest.json (a plain file)");
+  }
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) throw new ContextError("the package has no manifest.json (a plain file)");
+    if (info.size > MANIFEST_MAX_BYTES) throw new ContextError("manifest.json is larger than 64 KB");
+    const bytes = new Uint8Array(MANIFEST_MAX_BYTES + 1);
+    const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
+    if (bytesRead > MANIFEST_MAX_BYTES) throw new ContextError("manifest.json is larger than 64 KB");
+    return bytes.slice(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
 }
+
+/** `{name, version}` of a package's manifest (read as above), or null; never echoes the file. */
+export async function readPackageId(dir: string): Promise<{ name: string; version: string } | null> {
+  try {
+    const json = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await readPackageManifest(dir))) as { name?: unknown; version?: unknown } | null;
+    return typeof json?.name === "string" && typeof json.version === "string" ? { name: json.name, version: json.version } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Files of the staged copy that are build or tool settings, never source: removed from the build
+ * context (so no ignore file of the package applies to the build, and no gitleaks setting of the
+ * package applies to the scan).
+ */
+const SETTINGS_FILE = /(?:^|\/)(?:Dockerfile|[^/]*\.dockerignore|\.dockerignore|\.gitleaks\.toml|\.gitleaksignore)$/;
+
 
 function checkManifest(bytes: Uint8Array): { manifest: SkillManifest | null; check: CheckResult } {
   let json: unknown;
@@ -118,7 +154,7 @@ function sortEvidence(findings: Finding[]): Finding[] {
 }
 
 export async function verifySkillPackage(input: VerifyInput, deps: VerifyDeps): Promise<VerifyOutcome> {
-  const manifestBytes = await readManifest(input.packageDir);
+  const manifestBytes = await readPackageManifest(input.packageDir);
   const manifestHash = manifestHashOf(manifestBytes);
   const { manifest, check: manifestCheck } = checkManifest(manifestBytes);
   let packageHash: `0x${string}`;
@@ -142,31 +178,48 @@ export async function verifySkillPackage(input: VerifyInput, deps: VerifyDeps): 
       contextCheck = { ok: false, problems: [error.message], files: 0, bytes: 0 };
     }
 
-    let templateCheck: VerifyReport["checks"]["template"] = { ok: false, problems: ["the package was not copied"], dockerfile: "none" };
+    let templateCheck: VerifyReport["checks"]["template"] = { ok: false, problems: ["the package was not copied"], dockerfile: "none", network: "none", aptPackages: [] };
     let visible: string[] = [];
+    const dockerfileDir = join(work, "dockerfile");
+    const dockerfilePath = join(dockerfileDir, "Dockerfile");
+    let dockerfileText = "";
     if (contextCheck.files > 0) {
+      // The package's Dockerfile and .dockerignore, or our template's.
       const own = await readFile(join(contextDir, "Dockerfile"), "utf8").catch(() => null);
-      if (own === null) {
-        const template = await readTemplate();
-        await writeFile(join(contextDir, "Dockerfile"), template.dockerfile);
-        await writeFile(join(contextDir, ".dockerignore"), template.dockerignore);
-        templateCheck = { ...checkDockerfile(template.dockerfile), dockerfile: "verifier-template" };
-      } else {
-        templateCheck = { ...checkDockerfile(own), dockerfile: "package" };
-      }
-      const ignore = parseDockerignore(await readFile(join(contextDir, ".dockerignore"), "utf8").catch(() => ""));
+      const template = own === null ? await readTemplate() : null;
+      const prepared = prepareDockerfile(own ?? (template as { dockerfile: string }).dockerfile);
+      templateCheck = { ok: prepared.ok, problems: prepared.problems.slice(0, 10), dockerfile: own === null ? "verifier-template" : "package", network: prepared.network, aptPackages: prepared.aptPackages };
+      dockerfileText = prepared.text;
+      await mkdir(dockerfileDir);
+      await writeFile(dockerfilePath, dockerfileText);
+      const ignoreText = template !== null ? template.dockerignore : await readFile(join(contextDir, ".dockerignore"), "utf8").catch(() => "");
+      const ignore = parseDockerignore(ignoreText);
+
+      // The build context is exactly the files the rules analyse: every ignored file and every
+      // settings file is removed from our copy, and no ignore file is left for Docker to read.
       const all = (await readdir(contextDir, { recursive: true, withFileTypes: true })).filter((e) => e.isFile());
-      visible = all
-        .map((e) => join(e.parentPath, e.name).slice(contextDir.length + 1).split("\\").join("/"))
-        .filter((p) => !isIgnored(ignore, p) && p !== "Dockerfile" && p !== ".dockerignore")
-        .sort();
+      for (const entry of all) {
+        const path = join(entry.parentPath, entry.name).slice(contextDir.length + 1).split("\\").join("/");
+        if (isIgnored(ignore, path) || SETTINGS_FILE.test(path)) await rm(join(contextDir, path), { force: true });
+        else visible.push(path);
+      }
+      visible.sort();
     }
 
-    // 2. The rules, on what the build can see (the Dockerfile is checked above).
+    // 2. The rules, on every file of the build context and on the Dockerfile that is built.
     const findings: Finding[] = [];
+    if (dockerfileText !== "") findings.push(...analyseText("Dockerfile", dockerfileText));
     for (const path of visible) {
       const bytes = await readFile(join(contextDir, path));
-      if (bytes.length > TEXT_MAX_BYTES || bytes.includes(0)) continue;
+      if (bytes.length > TEXT_MAX_BYTES) {
+        findings.push({ kind: "obfuscated-code", source: "rules", rule: "too-large-to-analyse", file: path, line: 0, excerpt: `${bytes.length} bytes: larger than the ${TEXT_MAX_BYTES} bytes the rules read` });
+        continue;
+      }
+      // A real media file (extension and magic bytes) holds no code: only the secret scan reads it.
+      if (isMediaFile(path, bytes)) continue;
+      if (bytes.includes(0)) {
+        findings.push({ kind: "obfuscated-code", source: "rules", rule: "binary-content", file: path, line: 0, excerpt: "binary bytes (NUL) in a file that is not a known media file" });
+      }
       const text = bytes.toString("utf8");
       findings.push(...analyseText(path, text), ...analysePackageJson(path, text), ...scanSecrets(path, text).findings);
     }
@@ -189,6 +242,8 @@ export async function verifySkillPackage(input: VerifyInput, deps: VerifyDeps): 
       try {
         const built = await deps.builder.build({
           contextDir,
+          dockerfile: dockerfilePath,
+          network: templateCheck.network,
           tag: `${BRAND.name}-verifier/${manifest.name}:${manifest.version}`,
           pushRepository: deps.pushRepository,
         });

@@ -147,6 +147,7 @@ export async function runTestPlan(options: { plan: TestPlan; imageRef: string; s
       outputs.push({ name: name.slice(0, 64), bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") });
       if (/\.(?:json|txt|log|md)$/i.test(name) && bytes.length <= 256 * 1024) texts.push(bytes.toString("utf8"));
     }
+    if (result.outputExceeded) problems.push("the worker wrote past the limit of /out and was stopped");
     if (result.timedOut) problems.push("the worker did not finish in time");
     else if (result.exitCode !== 0) problems.push(`the worker exited with code ${result.exitCode}`);
     for (const expected of plan.expectOutputs) {

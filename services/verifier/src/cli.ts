@@ -9,7 +9,7 @@
  * `--machine-template <file>`, `--published-image-id 0x…` and `--published-package-hash 0x…`
  * (instead of reading `SkillRegistry`), `--deployments <file>`.
  * Settings (environment, see the README): VERIFIER_PUSH_REPOSITORY, VERIFIER_MACHINE_TEMPLATE,
- * VERIFIER_REPORT_BASE_URL, VERIFIER_DEMO_SKILLS, VERIFIER_DEPLOYMENTS_FILE, VERIFIER_BUILD_NETWORK,
+ * VERIFIER_REPORT_BASE_URL, VERIFIER_DEMO_SKILLS, VERIFIER_DEPLOYMENTS_FILE,
  * HEDERA_JSON_RPC_BACKUP_URL; live only: VERIFIER_ACCOUNT_ID, VERIFIER_PRIVATE_KEY (never printed).
  *
  * Exit codes: 0 a status was given (any status), 1 the verifier failed (nothing set), 2 bad usage.
@@ -25,7 +25,7 @@ import { readPublished } from "./published.ts";
 import { findGitleaks } from "./secrets.ts";
 import { hostInputMaker } from "./testRun.ts";
 import type { Published } from "./types.ts";
-import { VerifierError, verifySkillPackage } from "./verify.ts";
+import { VerifierError, readPackageId, verifySkillPackage } from "./verify.ts";
 
 const USAGE = "usage: verify <skill dir> [--dry-run] [--out <dir>] [--machine-template <file>] [--published-image-id 0x...] [--published-package-hash 0x...] [--deployments <file>]";
 const BYTES32 = /^0x[0-9a-fA-F]{64}$/;
@@ -63,7 +63,7 @@ async function main(): Promise<void> {
     .then((t) => DeploymentsSchema.parse(JSON.parse(t)))
     .catch(() => null);
 
-  const docker = dockerCli({ ...(env.DOCKER_BINARY ? { binary: env.DOCKER_BINARY } : {}), buildNetwork: env.VERIFIER_BUILD_NETWORK === "none" ? "none" : "default" });
+  const docker = dockerCli(env.DOCKER_BINARY ? { binary: env.DOCKER_BINARY } : {});
   const demoSkills = new Set((env.VERIFIER_DEMO_SKILLS ?? "trapped-demo").split(",").map((s) => s.trim()).filter(Boolean));
 
   // The published fingerprints: from the command line, else from SkillRegistry once the manifest is read.
@@ -74,9 +74,10 @@ async function main(): Promise<void> {
     if (!pubImage || !pubPackage || !BYTES32.test(pubImage) || !BYTES32.test(pubPackage)) throw new UsageError("--published-image-id and --published-package-hash go together, each 0x + 64 hex digits");
     published = { imageId: pubImage.toLowerCase() as `0x${string}`, packageHash: pubPackage.toLowerCase() as `0x${string}` };
   } else if (deployments?.contracts.SkillRegistry) {
-    const manifest = JSON.parse(await readFile(join(packageDir, "manifest.json"), "utf8")) as { name?: unknown; version?: unknown };
-    if (typeof manifest.name === "string" && typeof manifest.version === "string") {
-      const entry = await readPublished({ skillRegistry: deployments.contracts.SkillRegistry.address, id: manifest.name, version: manifest.version, backupRelayUrl: env.HEDERA_JSON_RPC_BACKUP_URL ?? null });
+    // The same guarded read as the verification (a plain file, no link, 64 KB at most); never echoed.
+    const id = await readPackageId(packageDir);
+    if (id !== null) {
+      const entry = await readPublished({ skillRegistry: deployments.contracts.SkillRegistry.address, id: id.name, version: id.version, backupRelayUrl: env.HEDERA_JSON_RPC_BACKUP_URL ?? null });
       if (entry !== null) published = { imageId: entry.imageId, packageHash: entry.packageHash };
     }
   }
