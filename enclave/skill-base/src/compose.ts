@@ -3,15 +3,17 @@
  * deploy lane's helpers (`@am/enclave-deploy`: the hardened service template, the app-compose,
  * the I14 checks), with what a skill adds:
  *
- * - **gate** (our image, by digest): dstack's socket, the network, `/in` writable and `/out`
- *   read-only; the gate config and the manifest's exact bytes in its environment (measured);
+ * - **gate** (our image, by digest): dstack's socket, the network, `/in` writable, `/out` and
+ *   `/ctl` read-only; the gate config and the manifest's exact bytes in its environment (measured);
  * - **worker** (the image the verifier built from the creator's source, by digest, I13):
  *   `network_mode: none` (no interface but loopback, so no DNS either), no socket of any kind,
- *   `/in` read-only and `/out` writable and nothing else, read-only root, every capability
- *   dropped, user 10001, Docker's init (so the supervisor may clear the container between calls),
- *   memory, CPU and process limits, no secret in its environment (I3);
- * - the two shared folders are tmpfs volumes (in memory, never on disk), owned by the side that
- *   writes them: `jobs-in` by the gate's user (1000), `jobs-out` by the worker's (10001).
+ *   `/in` read-only, `/out` and `/ctl` writable and nothing else, read-only root, Docker's init.
+ *   The supervisor starts as root with three capabilities only (KILL, SETUID, SETGID: to sweep
+ *   the container and to run the creator's command as 10001, with none); memory, CPU and process
+ *   limits; no secret in its environment (I3);
+ * - the three shared folders are tmpfs volumes (in memory, never on disk), owned by the side that
+ *   writes them: `jobs-in` by the gate's user (1000), `jobs-out` by the command's (10001),
+ *   `jobs-ctl` by the supervisor's (root): the command can never write a done report.
  *
  * `checkSkillCompose` re-reads a compose (ours, or the one a machine serves in `/attestation`) and
  * refuses anything that would let the worker reach a network or the gate's files.
@@ -20,12 +22,22 @@ import { appComposeFor, checkAppCompose, checkDockerCompose, deterministicJson, 
 import { getComposeHash } from "@phala/dstack-sdk/get-compose-hash";
 import type { Hex } from "viem";
 import { parse, stringify } from "yaml";
+import { COMMAND_UID, SUPERVISOR_UID } from "../worker/supervisor.ts";
 import { loadSkill } from "./config.ts";
 
 export const GATE_UID = 1000;
-export const WORKER_UID = 10001;
-export const GATE_VOLUMES = ["/var/run/dstack.sock:/var/run/dstack.sock", "jobs-in:/in", "jobs-out:/out:ro"] as const;
-export const WORKER_VOLUMES = ["jobs-in:/in:ro", "jobs-out:/out"] as const;
+/** The user of the creator's command (the supervisor runs it under this user). */
+export const WORKER_UID = COMMAND_UID;
+export { SUPERVISOR_UID };
+/** The worker container's capabilities: all dropped, then these three for the supervisor only. */
+export const WORKER_CAPS = ["KILL", "SETGID", "SETUID"] as const;
+/**
+ * The shared folders. `nocopy`: Docker never fills a volume from the image's folder at that path,
+ * nor gives the volume that folder's owner (an image with a root-owned `/in` would otherwise take
+ * `/in` from the gate); the tmpfs options alone set each owner.
+ */
+export const GATE_VOLUMES = ["/var/run/dstack.sock:/var/run/dstack.sock", "jobs-in:/in:nocopy", "jobs-out:/out:ro,nocopy", "jobs-ctl:/ctl:ro,nocopy"] as const;
+export const WORKER_VOLUMES = ["jobs-in:/in:ro,nocopy", "jobs-out:/out:nocopy", "jobs-ctl:/ctl:nocopy"] as const;
 
 /** Settings passed encrypted, not measured (the same list as the deploy lane's). */
 const OPTIONAL_SECRETS = ["PUBLIC_URL", "HEDERA_JSON_RPC_BACKUP_URL", "MACHINE_OPERATOR"];
@@ -90,6 +102,7 @@ export function skillMachineCompose(input: SkillMachineComposeInput): BuiltSkill
     SKILL_MANIFEST_B64: Buffer.from(input.manifestBytes).toString("base64"),
     SKILL_IN_DIR: "/in",
     SKILL_OUT_DIR: "/out",
+    SKILL_CTL_DIR: "/ctl",
     ...(input.gatewayUrl ? { GATEWAY_URL: todo("gatewayUrl", input.gatewayUrl) } : {}),
     ...(input.publicUrl ? { PUBLIC_URL: todo("publicUrl", input.publicUrl) } : {}),
     ...(input.facilitatorUrls ? { FACILITATOR_URLS: input.facilitatorUrls.join(",") } : {}),
@@ -111,12 +124,13 @@ export function skillMachineCompose(input: SkillMachineComposeInput): BuiltSkill
     }),
   ) as { services: Record<string, Record<string, unknown>> };
   const worker = base.services["worker"]!;
-  Object.assign(worker, { user: `${WORKER_UID}:${WORKER_UID}`, init: true, mem_limit: limits.memory, memswap_limit: limits.memory, cpus: limits.cpus, pids_limit: limits.pids });
+  Object.assign(worker, { user: `${SUPERVISOR_UID}:${SUPERVISOR_UID}`, cap_add: [...WORKER_CAPS], init: true, mem_limit: limits.memory, memswap_limit: limits.memory, cpus: limits.cpus, pids_limit: limits.pids });
   const doc = {
     services: base.services,
     volumes: {
       "jobs-in": { driver: "local", driver_opts: { type: "tmpfs", device: "tmpfs", o: `size=${limits.inSize},uid=${GATE_UID},gid=${GATE_UID},mode=0755` } },
       "jobs-out": { driver: "local", driver_opts: { type: "tmpfs", device: "tmpfs", o: `size=${limits.outSize},uid=${WORKER_UID},gid=${WORKER_UID},mode=0755` } },
+      "jobs-ctl": { driver: "local", driver_opts: { type: "tmpfs", device: "tmpfs", o: `size=1m,uid=${SUPERVISOR_UID},gid=${SUPERVISOR_UID},mode=0755` } },
     },
   };
   const dockerCompose = stringify(doc, { lineWidth: 0 });
@@ -160,7 +174,7 @@ export function checkSkillCompose(text: string): { ok: boolean; errors: string[]
   const gate = services["gate"];
   if (isObject(worker)) {
     if (worker["network_mode"] !== "none") errors.push("worker: network_mode must be none (I3)");
-    for (const key of ["ports", "expose", "networks", "dns", "dns_search", "extra_hosts", "links", "external_links", "devices", "volumes_from", "secrets", "configs", "env_file", "cap_add", "privileged", "pid", "ipc", "userns_mode", "cgroup_parent", "sysctls"]) {
+    for (const key of ["ports", "expose", "networks", "dns", "dns_search", "extra_hosts", "links", "external_links", "devices", "volumes_from", "secrets", "configs", "env_file", "privileged", "pid", "ipc", "userns_mode", "cgroup_parent", "sysctls"]) {
       if (worker[key] !== undefined) errors.push(`worker: ${key} is not allowed`);
     }
     const volumes = worker["volumes"];
@@ -172,7 +186,9 @@ export function checkSkillCompose(text: string): { ok: boolean; errors: string[]
     if (!Array.isArray(caps) || !caps.includes("ALL")) errors.push("worker: cap_drop must include ALL");
     const sec = worker["security_opt"];
     if (!Array.isArray(sec) || !sec.includes("no-new-privileges:true")) errors.push("worker: no-new-privileges must be set");
-    if (worker["user"] !== `${WORKER_UID}:${WORKER_UID}`) errors.push(`worker: user must be ${WORKER_UID}:${WORKER_UID}`);
+    const added = worker["cap_add"];
+    if (!Array.isArray(added) || [...added].sort().join(",") !== WORKER_CAPS.join(",")) errors.push(`worker: cap_add must be exactly ${WORKER_CAPS.join(", ")} (the supervisor's)`);
+    if (worker["user"] !== `${SUPERVISOR_UID}:${SUPERVISOR_UID}`) errors.push(`worker: user must be ${SUPERVISOR_UID}:${SUPERVISOR_UID} (the supervisor runs the command as ${WORKER_UID})`);
     for (const key of ["mem_limit", "cpus", "pids_limit"]) if (worker[key] === undefined) errors.push(`worker: ${key} must be set`);
     const env = worker["environment"];
     if (env !== undefined && (!isObject(env) || Object.values(env).some((v) => String(v).includes("${")))) errors.push("worker: no secret in its environment");
@@ -197,6 +213,7 @@ export function checkSkillCompose(text: string): { ok: boolean; errors: string[]
   };
   tmpfs("jobs-in", GATE_UID);
   tmpfs("jobs-out", WORKER_UID);
-  if (isObject(volumes) && Object.keys(volumes).sort().join(",") !== "jobs-in,jobs-out") errors.push("only the volumes jobs-in and jobs-out");
+  tmpfs("jobs-ctl", SUPERVISOR_UID);
+  if (isObject(volumes) && Object.keys(volumes).sort().join(",") !== "jobs-ctl,jobs-in,jobs-out") errors.push("only the volumes jobs-in, jobs-out and jobs-ctl");
   return { ok: errors.length === 0, errors };
 }

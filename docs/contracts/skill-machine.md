@@ -14,20 +14,24 @@ read by the indexer and the site (lane B: `GET /skill`, the ledger on HCS). Spec
 | Image | `@am/skill-base`, `enclave/deploy/docker/machine.Dockerfile` with `PACKAGE=@am/skill-base ENTRY=enclave/skill-base/src/main.ts`, by digest | the skill's image plus our supervisor (`skills/<id>/machine/worker.Dockerfile`), by digest |
 | Network | yes (Hedera, facilitators, the gateway) | **none** (`network_mode: none`: only loopback, so no DNS either) |
 | `/in` | writes | reads (`:ro`) |
-| `/out` | reads (`:ro`) | writes |
+| `/out` | reads (`:ro`) | the creator's command writes |
+| `/ctl` | reads (`:ro`) | the supervisor writes (root); the command only reads |
 | Other mounts | dstack's socket | none (no Docker socket, no dstack socket, no other folder) |
-| User | `node` (1000) | 10001, Docker's init as PID 1 |
-| Limits | | `mem_limit`, `cpus`, `pids_limit`, read-only root, every capability dropped, `no-new-privileges`; 120 s per command (the supervisor) |
+| User | `node` (1000) | the supervisor: root with **only** `KILL`, `SETUID`, `SETGID` (`cap_drop: [ALL]`); the creator's command: **10001, no capability**; Docker's init as PID 1 |
+| Limits | | `mem_limit`, `cpus`, `pids_limit`, read-only root, `no-new-privileges`; 120 s per command (the supervisor) |
 
-`jobs-in` and `jobs-out` are tmpfs volumes (in memory), owned by their writer (`uid=1000` and
-`uid=10001`). `checkSkillCompose` (`@am/skill-base/compose`) refuses anything else for the worker
-(ports, networks, `dns`, `extra_hosts`, `cap_add`, devices, a third volume, a secret reference in its
-environment, an unpinned image) and runs on top of the deploy lane's I14 checks. Build it with
+`jobs-in`, `jobs-out` and `jobs-ctl` are tmpfs volumes (in memory), owned by their writer
+(`uid=1000`, `uid=10001`, `uid=0`), mounted with `nocopy` (Docker never gives a volume the owner of
+the image's folder at that path). Why two users in the worker: the command must never be able to
+write the done report nor signal the supervisor; otherwise a hostile command could forge
+"done", get the gate to release the machine while it keeps running, and hand one payer's inputs
+to the next payer. `checkSkillCompose` (`@am/skill-base/compose`) checks the worker service against
+an allowlist (§ 1.1) and runs on top of the deploy lane's I14 checks. Build it with
 `node enclave/skill-base/src/cli/compose.ts --skill <id> --config skills/<id>/machine/compose.json --out out/<id>`.
 
 The gate's environment (measured): the kit's (`readMachineEnv`) plus `SKILL_GATE_CONFIG` (the JSON
 of `skills/<id>/machine/gate.json`), `SKILL_MANIFEST_B64` (the manifest's exact bytes, base64),
-`SKILL_REGISTRY`, `GATEWAY_URL` (video-cut), `SKILL_IN_DIR=/in`, `SKILL_OUT_DIR=/out`.
+`SKILL_REGISTRY`, `GATEWAY_URL` (video-cut), `SKILL_IN_DIR=/in`, `SKILL_OUT_DIR=/out`, `SKILL_CTL_DIR=/ctl`.
 
 ## 2. The worker channel (gate ↔ supervisor)
 
@@ -38,22 +42,31 @@ only), and the two talk through files only.
 1. The gate empties `/in`, writes the call's files under **its own names** (`<input>-<n><ext>`, the
    extension from the media type: the caller's names never reach a disk) and `/in/job.json`.
 2. It writes `/in/.skill-base/run.json` (atomically): `{ "v": 1, "id": "<32 hex>", "mode": "<mode>" }`.
-3. The supervisor (polling every 100 ms) empties `/out`, runs the command of that mode
-   (`SKILL_WORKER_COMMANDS`, an argument array per mode, baked in the worker image; no shell), with a
-   minimal environment (`PATH`, `HOME=/tmp`, `LANG`, `NODE_ENV`, plus `SKILL_WORKER_ENV`), its output
-   discarded, in its own process group, killed at `SKILL_WORKER_TIMEOUT_MS` (120 s).
-4. Then it kills every other process of the container (only when it runs in a container: it is
-   PID 1, or PID 1 is `docker-init`), empties `/tmp`, and writes
-   `/out/.skill-base/done-<id>.json` = `{ "v": 1, "id", "mode", "exitCode", "signal", "timedOut", "ms" }`.
-5. The gate reads that report (never through a link), then the outputs: plain files directly in
-   `/out`, named by the gate config, under their size limit, opened without following links. Exit
-   `0` = done, `2` = refused (inner `422`), anything else = failed (`500`), no report by the time
-   limit plus 15 s = `504`. None of these is charged.
+3. The supervisor (polling every 100 ms) has the **cleaner** (the same file, `--clean`, run as
+   10001) empty `/out`, `/tmp`, `/dev/shm`, `/dev/mqueue` and remove 10001's System V IPC objects;
+   then it runs the command of that mode (`SKILL_WORKER_COMMANDS`, an argument array per mode, baked
+   in the worker image; no shell) **as 10001**, with a minimal environment (`PATH`, `HOME=/tmp`,
+   `LANG`, `NODE_ENV`, plus `SKILL_WORKER_ENV`, whose names may not start with `SKILL_WORKER_`), its
+   output discarded, killed at `SKILL_WORKER_TIMEOUT_MS` (120 s).
+4. Then it kills every other process of the container (`kill(-1)`, one system call), has the
+   cleaner empty `/tmp`, `/dev/shm`, `/dev/mqueue` and the System V objects again (`/out` keeps the
+   outputs), and writes `/ctl/done-<id>.json` = `{ "v": 1, "id", "mode", "exitCode", "signal",
+   "timedOut", "ms" }`. A clean-up that fails stops the supervisor: no report, the container restarts.
+5. The gate reads that report **in `/ctl` only** (never through a link; a report anywhere else is
+   ignored), then the outputs: plain files directly in `/out`, named by the gate config, under their
+   size limit, opened without following links. Exit `0` = done, `2` = refused (inner `422`),
+   anything else = failed (`500`), no report by the time limit plus 15 s = `504`. None of these is
+   charged.
+
+In a container the supervisor takes no folder, user or sweep setting from the environment (only
+the commands, the command's environment and the time limit); outside one (tests) it never sweeps
+nor switches user.
 
 **One call at a time on the machine** (`WorkerSlot`, a queue of `maxWaiting`, beyond which inner
-`503 busy`): `/in` only ever holds one payer's files, and the slot is held until the worker
-finished, even if the caller stopped waiting. With the supervisor's clean-up, nothing of a call (file,
-process, `/tmp`) is there when the next one starts. **One call in flight per payer** (the kit,
+`503 busy`): `/in` only ever holds one payer's files, and the slot is held until the supervisor
+reported, even if the caller stopped waiting. Since the report comes only after the sweep and the
+clean-up, nothing of a call (process, file in `/out`, `/tmp` or shared memory, System V object) is
+there when the next one starts. **One call in flight per payer** (the kit,
 `maxInFlightPerPayer: 1`, inner `429`).
 
 ## 3. `POST /run` (sealed, x402)

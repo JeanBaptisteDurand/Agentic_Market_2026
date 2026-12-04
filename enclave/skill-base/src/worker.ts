@@ -1,14 +1,16 @@
 /**
  * The gate's side of the worker (docs/contracts/skill-machine.md, "The worker channel"): files
- * in the two volumes the containers share, and nothing else (no socket, no network between them).
+ * in the three volumes the containers share, and nothing else (no socket, no network between them).
  *
  * - `/in` (the gate writes, the worker reads): the inputs of one call, `job.json`, and the run
  *   request `/in/.skill-base/run.json`;
- * - `/out` (the worker writes, the gate reads): the outputs, and the supervisor's
- *   `/out/.skill-base/done-<id>.json`.
+ * - `/out` (the creator's command writes, the gate reads): the outputs;
+ * - `/ctl` (the supervisor writes, as root; the gate and the command only read): the done report
+ *   `/ctl/done-<id>.json`. The command cannot write it, so a report there means the supervisor saw
+ *   the command end, killed what was left and cleaned up.
  *
  * One call at a time on the whole machine (`WorkerSlot`): `/in` holds one payer's files only, and
- * the slot is held until the worker has finished (or its time is over), even when the caller
+ * the slot is held until the supervisor has reported (or the time is over), even when the caller
  * stopped waiting, so the next call never meets the previous one's files or processes.
  */
 import { randomBytes } from "node:crypto";
@@ -89,6 +91,8 @@ export async function readOutputFile(dir: string, name: string, maxBytes: number
 export type FileWorkerOptions = {
   inDir: string;
   outDir: string;
+  /** The supervisor's folder of done reports (`/ctl`). */
+  ctlDir: string;
   /** The supervisor's time limit for one command (ms); default 120 s. */
   timeoutMs?: number;
   /** How long after the time limit the gate still waits for the done report (ms); default 15 s. */
@@ -100,6 +104,7 @@ export type FileWorkerOptions = {
 export class FileWorker {
   readonly inDir: string;
   readonly outDir: string;
+  readonly ctlDir: string;
   readonly timeoutMs: number;
   readonly #graceMs: number;
   readonly #pollMs: number;
@@ -107,15 +112,15 @@ export class FileWorker {
   constructor(options: FileWorkerOptions) {
     this.inDir = options.inDir;
     this.outDir = options.outDir;
+    this.ctlDir = options.ctlDir;
     this.timeoutMs = options.timeoutMs ?? 120_000;
     this.#graceMs = options.graceMs ?? 15_000;
     this.#pollMs = options.pollMs ?? 100;
   }
 
-  /** Empties `/in` (the gate's own files) and what it can of `/out` (the supervisor empties the rest). */
+  /** Empties `/in` (the gate's own files; `/out` is the supervisor's to empty, before each command). */
   async clear(): Promise<void> {
     await emptyDir(this.inDir);
-    await emptyDir(this.outDir);
   }
 
   /**
@@ -132,11 +137,9 @@ export class FileWorker {
     await writeFile(temp, JSON.stringify({ v: 1, id, mode }), { mode: 0o644, flag: "wx" });
     await rename(temp, path.join(control, RUN_FILE));
     const deadline = Date.now() + this.timeoutMs + this.#graceMs;
-    const doneDir = path.join(this.outDir, CONTROL_DIR);
     while (Date.now() < deadline) {
-      // the control folder must be a real folder: a link made by the worker is never followed
-      const folder = await lstat(doneDir).catch(() => null);
-      const report = folder?.isDirectory() ? await readOutputFile(doneDir, doneFileName(id), 4096).catch(() => null) : null;
+      // only the supervisor's folder: a report the command wrote anywhere else is never read
+      const report = await readOutputFile(this.ctlDir, doneFileName(id), 4096).catch(() => null);
       if (report !== null) {
         const done = parseDone(report.toString("utf8"), id);
         if (done !== null) return { ok: true, exitCode: done.exitCode, signal: done.signal, timedOut: done.timedOut, ms: done.ms };

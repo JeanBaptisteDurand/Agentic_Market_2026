@@ -11,7 +11,7 @@
 FROM node:24.23.0-trixie-slim@sha256:83079001d4ca6bf276035aa1c7b819b9542fc87a858a4fdc52ccc014bbf92143
 RUN groupadd --system --gid 10001 worker \
  && useradd --system --uid 10001 --gid worker --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin worker \
- && mkdir -p /in /out && chown worker:worker /out
+ && mkdir -p /in /out /ctl && chown worker:worker /out
 WORKDIR /app
 COPY skills/trapped-demo/package.json ./
 COPY skills/trapped-demo/src/ ./src/
@@ -19,6 +19,8 @@ COPY skills/trapped-demo/demo-fixtures/ ./demo-fixtures/
 COPY --chown=0:0 --chmod=0555 enclave/skill-base/worker/supervisor.ts /skill-base/supervisor.ts
 ENV NODE_ENV=production
 ENV SKILL_WORKER_COMMANDS='{"run":["node","/app/src/cli.ts","--in","/in","--out","/out"]}'
-USER 10001:10001
+# The supervisor starts as root (the compose keeps only KILL, SETUID and SETGID) and runs each
+# command as 10001 with no capability; /ctl, its own, is the one folder the command cannot write.
+USER 0:0
 ENTRYPOINT ["node", "/skill-base/supervisor.ts"]
 CMD []

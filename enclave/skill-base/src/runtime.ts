@@ -9,7 +9,7 @@
  * | `SKILL_MANIFEST_B64` | the manifest's exact bytes, base64 (its keccak256 must be on `SkillRegistry`) |
  * | `SKILL_REGISTRY` | `SkillRegistry`'s address |
  * | `GATEWAY_URL` | the inference gateway (video-cut's plan purchase) |
- * | `SKILL_IN_DIR`, `SKILL_OUT_DIR` | the shared folders (`/in`, `/out`) |
+ * | `SKILL_IN_DIR`, `SKILL_OUT_DIR`, `SKILL_CTL_DIR` | the shared folders (`/in`, `/out`, `/ctl`) |
  *
  * `createMachineFromEnv` of the kit builds its own `PaymentGate`; the wiring below is the same,
  * with ours (see the journal's requests: a hook in the kit would remove this copy).
@@ -37,6 +37,7 @@ export const SkillEnvSchema = z.object({
   GATEWAY_URL: z.url({ protocol: /^https?$/ }).optional(),
   SKILL_IN_DIR: z.string().default("/in"),
   SKILL_OUT_DIR: z.string().default("/out"),
+  SKILL_CTL_DIR: z.string().default("/ctl"),
 });
 export type SkillEnv = z.infer<typeof SkillEnvSchema>;
 
@@ -126,7 +127,7 @@ export async function createSkillMachineFromEnv(env: MachineEnv, skillEnv: Skill
       log,
     });
   }
-  const worker = new FileWorker({ inDir: skillEnv.SKILL_IN_DIR, outDir: skillEnv.SKILL_OUT_DIR, timeoutMs: skill.config.worker.timeoutMs });
+  const worker = new FileWorker({ inDir: skillEnv.SKILL_IN_DIR, outDir: skillEnv.SKILL_OUT_DIR, ctlDir: skillEnv.SKILL_CTL_DIR, timeoutMs: skill.config.worker.timeoutMs });
   const gate = new SkillGate({ machine: m, payments, skill, reads, worker, splitter, planBuyer, log });
   return { machine: m, gate, splitter, reads };
 }

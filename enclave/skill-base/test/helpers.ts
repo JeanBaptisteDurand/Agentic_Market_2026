@@ -55,22 +55,23 @@ export async function workerScript(source: string): Promise<string> {
 }
 
 /** The folders of a machine, and the supervisor running on them (in this process, never sweeping). */
-export type WorkerDirs = { inDir: string; outDir: string; tmpDir: string };
+export type WorkerDirs = { inDir: string; outDir: string; ctlDir: string; tmpDir: string };
 export type Commands = Record<string, string[]> | ((dirs: WorkerDirs) => Record<string, string[]>);
 
 export async function startWorker(commands: Commands, options: { timeoutMs?: number; env?: Record<string, string> } = {}) {
   const inDir = await tempDir("skill-base-in-");
   const outDir = await tempDir("skill-base-out-");
+  const ctlDir = await tempDir("skill-base-ctl-");
   const tmpDir = await tempDir("skill-base-tmp-");
   const controller = new AbortController();
-  const resolved = typeof commands === "function" ? commands({ inDir, outDir, tmpDir }) : commands;
-  const done = supervise({ inDir, outDir, tmpDir, commands: resolved, timeoutMs: options.timeoutMs ?? 20_000, pollMs: 20, env: options.env ?? {}, sweep: false, signal: controller.signal });
+  const resolved = typeof commands === "function" ? commands({ inDir, outDir, ctlDir, tmpDir }) : commands;
+  const done = supervise({ inDir, outDir, ctlDir, tmpDir, scratchDirs: [], runAs: null, sysvIpc: false, commands: resolved, timeoutMs: options.timeoutMs ?? 20_000, pollMs: 20, env: options.env ?? {}, sweep: false, signal: controller.signal });
   onCleanup(async () => {
     controller.abort();
-    await done;
+    await done.catch(() => {});
   });
-  const worker = new FileWorker({ inDir, outDir, timeoutMs: options.timeoutMs ?? 20_000, graceMs: 2_000, pollMs: 20 });
-  return { inDir, outDir, tmpDir, worker };
+  const worker = new FileWorker({ inDir, outDir, ctlDir, timeoutMs: options.timeoutMs ?? 20_000, graceMs: 2_000, pollMs: 20 });
+  return { inDir, outDir, ctlDir, tmpDir, worker };
 }
 
 export const MACHINE_ACCOUNT = "0.0.7019029";

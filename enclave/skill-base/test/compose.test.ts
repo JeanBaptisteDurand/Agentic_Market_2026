@@ -44,7 +44,12 @@ describe("the skill machine compose (I3, I13, I14)", () => {
       expect(JSON.stringify(worker)).not.toContain("docker.sock");
       expect(JSON.stringify(worker)).not.toContain("dstack.sock");
       expect(worker!["ports"]).toBeUndefined();
-      expect(worker).toMatchObject({ read_only: true, cap_drop: ["ALL"], security_opt: ["no-new-privileges:true"], user: "10001:10001", init: true });
+      // the supervisor is root with KILL, SETUID and SETGID only; it runs the command as 10001
+      expect(worker).toMatchObject({ read_only: true, cap_drop: ["ALL"], cap_add: ["KILL", "SETGID", "SETUID"], security_opt: ["no-new-privileges:true"], user: "0:0", init: true });
+      // the done reports are on a volume the command cannot write (root's), read-only for the gate
+      const volumes = (parse(built.dockerCompose) as { volumes: Record<string, { driver_opts: { o: string } }> }).volumes;
+      expect(volumes["jobs-ctl"]!.driver_opts.o).toBe("size=1m,uid=0,gid=0,mode=0755");
+      expect(volumes["jobs-out"]!.driver_opts.o).toContain("uid=10001,");
       expect(worker!["mem_limit"]).toBeDefined();
       expect(worker!["pids_limit"]).toBeDefined();
       // the worker cannot read the gate's files: it shares the two folders only, and sees /in read-only
@@ -84,6 +89,10 @@ describe("the skill machine compose (I3, I13, I14)", () => {
     expect(mutate((s) => (s["worker"]!["extra_hosts"] = ["x:1.2.3.4"])).ok).toBe(false);
     expect(mutate((s) => delete s["worker"]!["mem_limit"]).ok).toBe(false);
     expect(mutate((s) => (s["worker"]!["cap_add"] = ["NET_RAW"])).ok).toBe(false);
+    expect(mutate((s) => (s["worker"]!["cap_add"] = ["KILL", "SETGID", "SETUID", "DAC_OVERRIDE"])).ok).toBe(false);
+    expect(mutate((s) => (s["worker"]!["user"] = "10001:10001")).ok).toBe(false);
+    expect(mutate((s) => (s["worker"]!["volumes"] = ["jobs-in:/in:ro", "jobs-out:/out"])).ok).toBe(false);
+    expect(mutate((s) => (s["gate"]!["volumes"] = ["/var/run/dstack.sock:/var/run/dstack.sock", "jobs-in:/in", "jobs-out:/out:ro", "jobs-ctl:/ctl"])).ok).toBe(false);
     expect(mutate((s) => (s["worker"]!["environment"] = { KEY: "${REDPILL_API_KEY}" })).ok).toBe(false);
     expect(mutate((s) => (s["sidecar"] = { image: DIGEST("x") })).ok).toBe(false);
     expect(mutate((s) => (s["gate"]!["volumes"] = [...GATE_VOLUMES, "/:/host"])).ok).toBe(false);
@@ -94,7 +103,8 @@ describe("the skill machine compose (I3, I13, I14)", () => {
     for (const skill of ["video-cut", "trapped-demo"]) {
       const dockerfile = read(`skills/${skill}/machine/worker.Dockerfile`).toString();
       expect(dockerfile).toContain('ENTRYPOINT ["node", "/skill-base/supervisor.ts"]');
-      expect(dockerfile).toContain("USER 10001:10001");
+      expect(dockerfile).toMatch(/^USER 0:0$/m);
+      expect(dockerfile).not.toMatch(/^USER (?!0:0$)/m);
       const commands = /ENV SKILL_WORKER_COMMANDS='([^']+)'/.exec(dockerfile)?.[1];
       expect(commands).toBeDefined();
       const parsed = JSON.parse(commands!) as Record<string, string[]>;
