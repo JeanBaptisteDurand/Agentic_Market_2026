@@ -178,12 +178,16 @@ export type GatewayComposeInput = CommonMachineInput & {
   redpillAcceptedComposeHashes: string[];
   creditProof?: "optional" | "required";
   receiptAudit?: "sync" | "async";
+  /** The gateway's daily provider budget in dollars (`PROVIDER_DAILY_BUDGET_USD`; the image's default is 20). A measured setting. */
+  providerDailyBudgetUsd?: number;
 };
 
 /** The private inference gateway (role `inference`). */
 export function gatewayCompose(input: GatewayComposeInput): BuiltCompose {
   const port = input.port ?? DEFAULT_PORT;
   for (const h of input.redpillAcceptedComposeHashes) if (!/^(0x)?[0-9a-f]{64}$/i.test(h)) throw new ComposeError(`not a compose hash: ${h}`);
+  const budget = input.providerDailyBudgetUsd;
+  if (budget !== undefined && !(Number.isFinite(budget) && budget > 0 && budget <= 10_000)) throw new ComposeError("the provider daily budget must be a number of dollars above 0 and at most 10000");
   const secrets = ["REDPILL_API_KEY", ...OPTIONAL_SECRETS.filter((s) => !(s === "PUBLIC_URL" && input.publicUrl)), ...(input.secrets ?? [])];
   const environment = {
     ...commonEnv(input, port),
@@ -192,6 +196,7 @@ export function gatewayCompose(input: GatewayComposeInput): BuiltCompose {
     // a credit token is bound to its payer (spec S2 § 2): a bare token is refused unless set otherwise
     CREDIT_PROOF: input.creditProof ?? "required",
     RECEIPT_AUDIT: input.receiptAudit ?? "sync",
+    ...(budget !== undefined ? { PROVIDER_DAILY_BUDGET_USD: String(budget) } : {}),
     ...secretRefs(secrets),
   };
   const yaml = dockerComposeYaml({ gateway: { image: input.image, ports: [`${port}:${port}`], environment, dstackSocket: true } });

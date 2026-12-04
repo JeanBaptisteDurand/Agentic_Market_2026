@@ -111,6 +111,17 @@ describe("I14: a compose that is never allowed", () => {
     expect(() => gatewayCompose({ ...common, enclaveRegistry: "TODO: after the platform deploy", name: "x", image: GATEWAY_IMAGE, redpillAcceptedComposeHashes: [] })).toThrow(/TODO/);
   });
 
+  it("sets the gateway's daily provider budget when asked, and refuses a budget that is not a sane number of dollars", () => {
+    const withBudget = gatewayCompose({ ...common, name: "sealcell-gateway", image: GATEWAY_IMAGE, redpillAcceptedComposeHashes: ["c".repeat(64)], providerDailyBudgetUsd: 35 });
+    expect(withBudget.dockerCompose).toContain("PROVIDER_DAILY_BUDGET_USD");
+    expect(withBudget.dockerCompose).toContain("35");
+    const without = gatewayCompose({ ...common, name: "sealcell-gateway", image: GATEWAY_IMAGE, redpillAcceptedComposeHashes: ["c".repeat(64)] });
+    expect(without.dockerCompose).not.toContain("PROVIDER_DAILY_BUDGET_USD");
+    for (const bad of [0, -1, Number.NaN, 20_000]) {
+      expect(() => gatewayCompose({ ...common, name: "x", image: GATEWAY_IMAGE, redpillAcceptedComposeHashes: ["c".repeat(64)], providerDailyBudgetUsd: bad })).toThrow(ComposeError);
+    }
+  });
+
   it("refuses a bash script, and any pre-launch script that the operator did not pin by its sha256", () => {
     const gateway = built()[0]!;
     expect(checkAppCompose({ ...gateway.appCompose, bash_script: "echo hi" }).ok).toBe(false);
