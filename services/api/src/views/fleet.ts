@@ -4,9 +4,10 @@
  *
  * Everything comes from public data on the mirror node:
  * - the vault's state from its own events (the constructor emits every rule: `TokenLimitSet`,
- *   `TopUpSet`, `EndsAtSet`, `GuardianSet`, `RulesHashSet`; then `PausedBy`, `Unpaused`,
- *   `Killed`, `AgentRegistered`, and each spend: `Paid`, `ToppedUp`, `Swapped`). The 24 h
- *   window is the contract's: 25 one-hour buckets, this hour and the 24 before it;
+ *   `TopUpSet`, `SwapRouteSet`, `EndsAtSet`, `GuardianSet`, `RulesHashSet`; then `PausedBy`,
+ *   `Unpaused`, `Killed`, `AgentRegistered`, each spend: `Paid`, `ToppedUp`, `Swapped`, and the
+ *   green light: `LargeRequested`, `LargeSwapRequested`, `LargeApproved`, `LargeExecuted`). The
+ *   24 h window is the contract's: 25 one-hour buckets, this hour and the 24 before it;
  * - the agent's journal (`journal-<agent>`, the topic its first transaction created) and its
  *   owner's orders (`orders-<agent>`, first message `set-rules`);
  * - the owner's HIP-336 allowances to the vault, the agent's HBAR, the host's admission.
@@ -22,11 +23,14 @@ import {
   hashscanTransactionUrl,
   parseRulesJson,
   rulesHashOfText,
+  swapPathTokenIn,
+  swapPathTokenOut,
   templateLabel,
   type AgentDetail,
   type Alert,
   type AlertKind,
   type ApprovalRow,
+  type SwapVenue,
   type FleetAgent,
   type FleetResponse,
   type JournalMessage,
@@ -37,7 +41,7 @@ import {
   type VaultRules,
 } from "@am/sdk";
 import { tsIso, tsSeconds, type TopicMessage } from "../chain.ts";
-import { argAddress, argBigint, argBytes32, argNumber, type ChainEvent } from "../events.ts";
+import { argAddress, argBigint, argBool, argBytes, argBytes32, argNumber, type ChainEvent } from "../events.ts";
 import { HBAR_DECIMALS, fitText, fmtAmount, textAmount, tokenIdOfAddress, unixToIso } from "../format.ts";
 import { decisionModel, journalLine, refusalText, shownReason, type TokenLookup } from "../journalText.ts";
 import type { LedgerRow, Machine, OwnersResponse } from "../schemas.ts";
@@ -104,6 +108,8 @@ export type VaultState = {
   rulesHash: `0x${string}` | null;
   paused: boolean;
   pausedBy: `0x${string}` | null;
+  /** The pause was made by the vault's guardian (the Sentinel) of that moment. */
+  pausedByGuardian: boolean;
   pausedAt: string | null;
   unpausedAt: string | null;
   killed: boolean;
@@ -116,7 +122,22 @@ export type VaultState = {
   requests: Map<string, { action: number; token: `0x${string}`; amount: bigint; requestedAt: number; agent: `0x${string}` | null }>;
   /** `pendingRequestOf(action)`: the latest request of each action, the only one the owner can approve. */
   pendingOf: Map<number, string>;
+  /** The swap each swap request is for (`LargeSwapRequested`): the exact venue, path and minimum output. */
+  swapRequests: Map<string, { venue: SwapVenue; path: `0x${string}`; amountOutMin: bigint }>;
+  /** The routes the vault allows now (`SwapRouteSet`), by route key. */
+  routes: Map<string, { venue: SwapVenue; path: `0x${string}`; minRate: bigint }>;
 };
+
+/** `AgentVault.Venue`, in the contract's order. */
+const VENUES_BY_INDEX: readonly SwapVenue[] = ["V2", "V1"];
+/** `AgentVault.Action`, in the contract's order. */
+const ACTIONS_BY_INDEX = ["pay", "top-up", "swap"] as const;
+
+function venueOf(index: number): SwapVenue {
+  const v = VENUES_BY_INDEX[index];
+  if (!v) throw new Error(`unknown venue ${index}`);
+  return v;
+}
 
 /** `AgentVault.REQUEST_TTL`: how long a request can wait for the owner's approval. */
 export const REQUEST_TTL_SECONDS = 3600;
@@ -132,6 +153,7 @@ export function vaultState(vault: VaultInput): VaultState {
     rulesHash: null,
     paused: false,
     pausedBy: null,
+    pausedByGuardian: false,
     pausedAt: null,
     unpausedAt: null,
     killed: false,
@@ -142,6 +164,8 @@ export function vaultState(vault: VaultInput): VaultState {
     large: new Map(),
     requests: new Map(),
     pendingOf: new Map(),
+    swapRequests: new Map(),
+    routes: new Map(),
   };
   try {
     s.rulesHash = argBytes32(vault.created, "rulesHash");
@@ -176,11 +200,13 @@ export function vaultState(vault: VaultInput): VaultState {
         case "PausedBy":
           s.paused = true;
           s.pausedBy = argAddress(e, "by");
+          s.pausedByGuardian = s.guardian !== null && s.pausedBy === s.guardian;
           s.pausedAt = e.timestamp;
           break;
         case "Unpaused":
           s.paused = false;
           s.pausedBy = null;
+          s.pausedByGuardian = false;
           s.unpausedAt = e.timestamp;
           break;
         case "Killed":
@@ -222,6 +248,18 @@ export function vaultState(vault: VaultInput): VaultState {
             agent: s.agent?.address ?? null,
           });
           s.pendingOf.set(action, id);
+          break;
+        }
+        case "LargeSwapRequested": {
+          const id = argBigint(e, "id").toString();
+          const path = argBytes(e, "path");
+          s.swapRequests.set(id, { venue: venueOf(argNumber(e, "venue")), path, amountOutMin: argBigint(e, "amountOutMin") });
+          break;
+        }
+        case "SwapRouteSet": {
+          const key = argBytes32(e, "routeKey");
+          if (argBool(e, "allowed")) s.routes.set(key, { venue: venueOf(argNumber(e, "venue")), path: argBytes(e, "path"), minRate: argBigint(e, "minRate") });
+          else s.routes.delete(key);
           break;
         }
         case "LargeApproved": {
@@ -495,11 +533,12 @@ function buildAgent(
         ? unixToIso(lastJournalAt + turnSeconds)
         : null;
 
+  // Who paused it: the owner, or the guardian (the Sentinel) the vault had at that moment.
   const pausedBy =
     derived.state === "paused" && state.pausedBy
       ? state.pausedBy === vault.owner
         ? ("owner" as const)
-        : state.guardian && state.pausedBy === state.guardian
+        : state.pausedByGuardian
           ? ("sentinel" as const)
           : null
       : null;
@@ -544,37 +583,14 @@ function buildAgent(
           ]
         : [],
     );
-  // The green light (I18): the vault decides. A request the owner can still approve is the latest of its
-  // action (`pendingRequestOf`), from the current agent, at most `REQUEST_TTL` old (`AgentVault.approve`).
-  const approvals: ApprovalRow[] = entries
-    .flatMap((e) => (e.msg.type === "approval-request" ? [e.msg] : []))
-    .reverse()
-    .slice(0, 20)
-    .map((r) => {
-      const req = state.requests.get(r.id);
-      const tokenId = (req ? tokenIdOfAddress(req.token) : null) ?? r.tokenId;
-      const info = tokens(tokenId);
-      const amount = req ? req.amount : BigInt(r.amount);
-      const vaultSide = state.large.get(r.id);
-      let status: NonNullable<ApprovalRow["status"]>;
-      let expiresAt: number;
-      if (vaultSide?.executed) {
-        status = "executed";
-        expiresAt = vaultSide.approvedUntil ?? r.expiresAt;
-      } else if (vaultSide?.approvedUntil) {
-        status = vaultSide.approvedUntil > now ? "approved" : "expired";
-        expiresAt = vaultSide.approvedUntil;
-      } else if (req) {
-        expiresAt = req.requestedAt + REQUEST_TTL_SECONDS;
-        const approvable = req.agent !== null && req.agent === state.agent?.address && state.pendingOf.get(req.action) === r.id && now <= expiresAt;
-        status = approvable && !state.killed ? "pending" : "expired";
-      } else {
-        // Not (yet) seen on the vault: the journal alone cannot make it approvable.
-        expiresAt = r.expiresAt;
-        status = "expired";
-      }
-      return { id: r.id, amount: fmtAmount(amount, info.decimals), symbol: info.symbol, expiresAt: unixToIso(expiresAt), status, tokenId };
-    });
+  // The green light (I18): the vault decides.
+  const approvals = approvalRows(state, entries, tokens, now);
+
+  // The vault's routes are what it enforces: say so if they differ from the published rules.
+  if (rules?.rules && rules.hash === state.rulesHash && !sameRoutes(rules.rules, state.routes)) {
+    alerts.push({ kind: "other", text: "Its vault's swap routes differ from its published rules", ...(vault.contractId ? { link: hashscanContractUrl(vault.contractId) } : {}) });
+    row.alerts = alerts.slice(0, 16);
+  }
 
   const detail: AgentDetail = {
     ...row,
@@ -597,6 +613,70 @@ function buildAgent(
 
   const ran = entries.some((e) => e.msg.type === "action" && (e.msg.op === "swap" || e.msg.op === "pay" || e.msg.op === "top-up"));
   return { row, detail, ran };
+}
+
+/**
+ * The green light's rows (I18): every request the vault recorded (`LargeRequested`) or the journal
+ * announced, newest first, 20 at most. The vault decides: a request the owner can still approve
+ * is the latest of its action (`pendingRequestOf`), made under the current agent, at most
+ * `REQUEST_TTL` old (`AgentVault.approve`); the vault's amount and token win over the journal's,
+ * and a swap shows the exact route and minimum output the vault recorded (`LargeSwapRequested`).
+ */
+export function approvalRows(state: VaultState, entries: readonly Entry[], tokens: TokenLookup, now: number): ApprovalRow[] {
+  const announced = new Map<string, Extract<JournalMessage, { type: "approval-request" }>>();
+  for (const e of entries) if (e.msg.type === "approval-request") announced.set(e.msg.id, e.msg);
+  const ids = [...new Set([...state.requests.keys(), ...announced.keys()])];
+  const madeAt = (id: string): number => state.requests.get(id)?.requestedAt ?? (announced.get(id)?.expiresAt ?? 0) - REQUEST_TTL_SECONDS;
+  ids.sort((x, y) => madeAt(y) - madeAt(x) || (BigInt(y) > BigInt(x) ? 1 : BigInt(y) < BigInt(x) ? -1 : 0));
+  return ids.slice(0, 20).flatMap((id): ApprovalRow[] => {
+    const req = state.requests.get(id);
+    const said = announced.get(id);
+    const tokenId = (req ? tokenIdOfAddress(req.token) : null) ?? said?.tokenId ?? null;
+    if (!tokenId) return [];
+    const info = tokens(tokenId);
+    const amount = req ? req.amount : BigInt(said!.amount);
+    const vaultSide = state.large.get(id);
+    let status: NonNullable<ApprovalRow["status"]>;
+    let expiresAt: number;
+    if (vaultSide?.executed) {
+      status = "executed";
+      expiresAt = vaultSide.approvedUntil ?? (req ? req.requestedAt + REQUEST_TTL_SECONDS : said!.expiresAt);
+    } else if (vaultSide?.approvedUntil) {
+      status = vaultSide.approvedUntil > now ? "approved" : "expired";
+      expiresAt = vaultSide.approvedUntil;
+    } else if (req) {
+      expiresAt = req.requestedAt + REQUEST_TTL_SECONDS;
+      const approvable = req.agent !== null && req.agent === state.agent?.address && state.pendingOf.get(req.action) === id && now <= expiresAt;
+      status = approvable && !state.killed ? "pending" : "expired";
+    } else {
+      // Not (yet) seen on the vault: the journal alone cannot make it approvable.
+      expiresAt = said!.expiresAt;
+      status = "expired";
+    }
+    const row: ApprovalRow = { id, amount: fmtAmount(amount, info.decimals), symbol: info.symbol, expiresAt: unixToIso(expiresAt), status, tokenId };
+    const action = req ? ACTIONS_BY_INDEX[req.action] : undefined;
+    if (action) row.action = action;
+    const swap = action === "swap" ? state.swapRequests.get(id) : undefined;
+    if (swap) {
+      const tokenIn = tokenIdOfAddress(swapPathTokenIn(swap.path));
+      const tokenOut = tokenIdOfAddress(swapPathTokenOut(swap.path));
+      if (tokenIn && tokenOut) {
+        const out = tokens(tokenOut);
+        row.swap = { venue: swap.venue, path: swap.path, tokenIn, tokenOut, symbolOut: out.symbol.slice(0, 24), minimumOut: fmtAmount(swap.amountOutMin, out.decimals) };
+      }
+    }
+    return [row];
+  });
+}
+
+/** The published rules' routes are exactly the ones the vault allows now (venue, path and floor). */
+export function sameRoutes(rules: VaultRules, routes: VaultState["routes"]): boolean {
+  const have = new Map([...routes.values()].map((r) => [`${r.venue}|${r.path}`, r.minRate]));
+  if (have.size !== rules.swapRoutes.length) return false;
+  return rules.swapRoutes.every((r) => {
+    const floor = have.get(`${r.venue}|${r.path.toLowerCase()}`);
+    return floor !== undefined && floor === BigInt(String(r.minRate ?? 0));
+  });
 }
 
 const HOST_STATUS_WORDS: Record<string, string> = { revoked: "revoked", expired: "expired", "image-withdrawn": "withdrawn: its image is no longer allowed" };

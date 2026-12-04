@@ -19,6 +19,7 @@ import {
   OrderMessageSchema,
   TemplateSchema,
   isEntityId,
+  swapPathTokenOut,
   toLongZeroAddress,
   verifyBirthCertificate,
   type Deployments,
@@ -669,9 +670,10 @@ export class Indexer implements IndexerView {
     const ids = new Set<string>();
     for (const a of agents) {
       for (const e of a.vault.events) {
-        if (e.name !== "TokenLimitSet") continue;
-        const token = typeof e.args.token === "string" ? e.args.token : "";
-        const id = /^0x0{24}/.test(token) ? `0.0.${BigInt(`0x${token.slice(26)}`)}` : null;
+        // A limit's token, and the output token of a swap route or a swap request (its minimum output).
+        const path = (e.name === "SwapRouteSet" || e.name === "LargeSwapRequested") && typeof e.args.path === "string" ? e.args.path : null;
+        const token = e.name === "TokenLimitSet" && typeof e.args.token === "string" ? e.args.token : path && path.length >= 42 ? swapPathTokenOut(path) : "";
+        const id = /^0x0{24}[0-9a-f]{16}$/.test(token) ? `0.0.${BigInt(`0x${token.slice(26)}`)}` : null;
         if (id && !knownToken(id) && !this.tokenCache.has(id)) ids.add(id);
       }
     }
