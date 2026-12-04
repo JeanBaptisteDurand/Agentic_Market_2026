@@ -17,15 +17,15 @@ import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, readdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { CLEAN_TIMEOUT_MS, CONTROL_DIR, doneFileName, POLL_MS, RUN_FILE, type DoneReport } from "../worker/supervisor.ts";
+import { CANCEL_FILE, CLEAN_TIMEOUT_MS, CONTROL_DIR, doneFileName, POLL_MS, RUN_FILE, type DoneReport } from "../worker/supervisor.ts";
 
-export { CONTROL_DIR, RUN_FILE, doneFileName };
+export { CANCEL_FILE, CONTROL_DIR, RUN_FILE, doneFileName };
 
 /** A file name the gate writes or reads: one plain name, no folder, no `..`, no hidden file. */
 export const SAFE_FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 export type WorkerExit =
-  | { ok: true; exitCode: number | null; signal: string | null; timedOut: boolean; ms: number }
+  | { ok: true; exitCode: number | null; signal: string | null; timedOut: boolean; ms: number; cancelled?: boolean }
   | { ok: false; reason: "no-answer" };
 
 export class OutputError extends Error {
@@ -140,27 +140,49 @@ export class FileWorker {
    * Asks the supervisor to run `mode` on what is in `/in` now, and waits for its report. Never
    * throws for the worker's sake: a worker that never answers gives `no-answer` after the time
    * limit and the grace.
+   *
+   * When `signal` aborts (the kit cut the call: its deadline, or its payment's window), the gate
+   * asks the supervisor to stop this run (`/in/.skill-base/cancel.json`): the command's process group
+   * is killed at the supervisor's next poll, and the report comes as for any run, so the slot is
+   * freed as soon as nothing of the call is left (security review 2, goal 6, "What remains": a cut
+   * call's worker ran on to its own time limit and held the machine's only worker).
    */
-  async run(mode: string): Promise<WorkerExit> {
+  async run(mode: string, signal?: AbortSignal): Promise<WorkerExit> {
     const id = randomBytes(16).toString("hex");
     const control = path.join(this.inDir, CONTROL_DIR);
     await mkdir(control, { recursive: true, mode: 0o755 });
-    const temp = path.join(control, `${RUN_FILE}.tmp`);
-    await rm(temp, { force: true });
-    await writeFile(temp, JSON.stringify({ v: 1, id, mode }), { mode: 0o644, flag: "wx" });
-    await rename(temp, path.join(control, RUN_FILE));
-    const deadline = Date.now() + this.timeoutMs + this.graceMs;
-    while (Date.now() < deadline) {
-      // only the supervisor's folder: a report the command wrote anywhere else is never read
-      const report = await readOutputFile(this.ctlDir, doneFileName(id), 4096).catch(() => null);
-      if (report !== null) {
-        const done = parseDone(report.toString("utf8"), id);
-        if (done !== null) return { ok: true, exitCode: done.exitCode, signal: done.signal, timedOut: done.timedOut, ms: done.ms };
+    await writeControlFile(control, RUN_FILE, JSON.stringify({ v: 1, id, mode }));
+    let cancelling: Promise<void> | null = null;
+    const cancel = () => {
+      cancelling ??= writeControlFile(control, CANCEL_FILE, JSON.stringify({ v: 1, id })).catch(() => {});
+    };
+    if (signal?.aborted) cancel();
+    else signal?.addEventListener("abort", cancel, { once: true });
+    try {
+      const deadline = Date.now() + this.timeoutMs + this.graceMs;
+      while (Date.now() < deadline) {
+        // only the supervisor's folder: a report the command wrote anywhere else is never read
+        const report = await readOutputFile(this.ctlDir, doneFileName(id), 4096).catch(() => null);
+        if (report !== null) {
+          const done = parseDone(report.toString("utf8"), id);
+          if (done !== null) return { ok: true, exitCode: done.exitCode, signal: done.signal, timedOut: done.timedOut, ms: done.ms, ...(done.cancelled ? { cancelled: true } : {}) };
+        }
+        await sleep(this.#pollMs);
       }
-      await sleep(this.#pollMs);
+      return { ok: false, reason: "no-answer" };
+    } finally {
+      signal?.removeEventListener("abort", cancel);
+      await cancelling;
     }
-    return { ok: false, reason: "no-answer" };
   }
+}
+
+/** Writes a control file in `/in/.skill-base` atomically (a temporary name, then a rename), readable by the worker. */
+async function writeControlFile(control: string, name: string, text: string): Promise<void> {
+  const temp = path.join(control, `${name}.tmp`);
+  await rm(temp, { force: true });
+  await writeFile(temp, text, { mode: 0o644, flag: "wx" });
+  await rename(temp, path.join(control, name));
 }
 
 function parseDone(text: string, id: string): DoneReport | null {
@@ -175,6 +197,7 @@ function parseDone(text: string, id: string): DoneReport | null {
       signal: typeof json.signal === "string" ? json.signal : null,
       timedOut: json.timedOut === true,
       ms: typeof json.ms === "number" && Number.isFinite(json.ms) ? json.ms : 0,
+      ...(json.cancelled === true ? { cancelled: true } : {}),
     };
   } catch {
     return null;

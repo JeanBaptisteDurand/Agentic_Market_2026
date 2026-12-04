@@ -23,7 +23,7 @@ export const singleDriver: Driver = {
     if (inputs.run !== null) job["run"] = inputs.run;
     await writeJsonFile(worker.inDir, JOB_FILE, job);
     if (signal.aborted) throw new Error("aborted");
-    const exit = await worker.run(config.worker.mode);
+    const exit = await worker.run(config.worker.mode, signal);
     const problem = exitProblem(exit);
     if (problem) return problem;
     try {

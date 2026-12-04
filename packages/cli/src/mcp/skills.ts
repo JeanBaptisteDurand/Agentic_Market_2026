@@ -52,7 +52,7 @@ import type { LeakCounter, ReceiptStore } from "../ledger.ts";
 import { MachineRefusedError, verifyMachine, type VerifiedMachine } from "../machine.ts";
 import { networkText } from "../networkText.ts";
 import { PaymentRefusedError, type PaymentRecord } from "../payments.ts";
-import { ensurePrivateDir, readTextIfExists, writeAtomic } from "../secureFile.ts";
+import { ensurePrivateDir, readTextIfExists, withFileLock, writeAtomic } from "../secureFile.ts";
 import { SEALED_PATH, checkReceipt, openInner, sealInner, type InnerResponse, type SealedMessage } from "../sealed.ts";
 import { creditPackId, creditProofMessage, type PayerHandle } from "../bridge/gateway.ts";
 import type { Confirmer } from "./confirm.ts";
@@ -526,11 +526,50 @@ async function writeCredits(deps: SkillToolDeps, id: string, credits: StoredCred
   await writeAtomic(creditsFile(deps, id), `${JSON.stringify({ version: 1, credits: credits.slice(-50) }, null, 2)}\n`, 0o600);
 }
 
-/** Keeps a credit the machine did not spend (a failed or unknown run) for the next run of this skill on this machine. */
-async function keepCredit(deps: SkillToolDeps, target: RunTarget, credit: HeldCredit, payer: string): Promise<void> {
+/** How long one update of `credits.json` waits for another (a read and a write: milliseconds), and when a lock left by a crash is broken. */
+export const CREDITS_LOCK = { timeoutMs: 5_000, staleMs: 15_000 } as const;
+
+/**
+ * Reads, changes and writes `credits.json` as one step for every `skill_run` of this skill, in this
+ * process or another (security review 2, goal 1, "What remains": two runs at once each read the
+ * file, then each wrote its own copy back, and one kept credit was lost). A lock folder next to the
+ * file (`withFileLock`, as the day's spending), with a bounded wait; the write is still atomic, 0600,
+ * and replaces a link without writing its target. `change` returns the new list, or null to leave
+ * the file as it is. Throws when the lock cannot be had in time (the caller then goes on without the
+ * kept credits, as when the file cannot be read).
+ */
+async function updateCredits<T>(deps: SkillToolDeps, id: string, change: (credits: StoredCredit[]) => { credits: StoredCredit[] | null; result: T }): Promise<T> {
+  await ensurePrivateDir(installDir(deps, id));
+  return withFileLock(`${creditsFile(deps, id)}.lock`, async () => {
+    const { credits, result } = change(await readCredits(deps, id));
+    if (credits !== null) await writeCredits(deps, id, credits);
+    return result;
+  }, CREDITS_LOCK);
+}
+
+/**
+ * Keeps a credit the machine did not spend (a failed or unknown run) for the next run of this skill
+ * on this machine. Exported for its concurrency test.
+ */
+export async function keepCredit(deps: SkillToolDeps, target: Pick<RunTarget, "id" | "version"> & { machine: { address: string } }, credit: Pick<HeldCredit, "token" | "expiresAt">, payer: string): Promise<void> {
   const now = (deps.now ?? Date.now)();
-  const others = (await readCredits(deps, target.id)).filter((c) => c.token !== credit.token && Date.parse(c.expiresAt) > now);
-  await writeCredits(deps, target.id, [...others, { skill: target.id, version: target.version, machine: target.machine.address.toLowerCase(), payer: payer.toLowerCase(), token: credit.token, expiresAt: credit.expiresAt }]).catch(() => undefined);
+  const kept: StoredCredit = { skill: target.id, version: target.version, machine: target.machine.address.toLowerCase(), payer: payer.toLowerCase(), token: credit.token, expiresAt: credit.expiresAt };
+  await updateCredits(deps, target.id, (stored) => ({ credits: [...stored.filter((c) => c.token !== credit.token && Date.parse(c.expiresAt) > now), kept], result: undefined })).catch(() => undefined);
+}
+
+/**
+ * Takes out of `credits.json` one kept credit for this skill version, machine and payer, valid for
+ * at least another minute (expired ones go too): a run never spends a kept credit twice, and two runs
+ * at once never take the same one. Null when there is none. Exported for its concurrency test.
+ */
+export async function takeKeptCredit(deps: SkillToolDeps, target: Pick<RunTarget, "id" | "version"> & { machine: { address: string } }, payer: string): Promise<StoredCredit | null> {
+  const now = (deps.now ?? Date.now)();
+  const machine = target.machine.address.toLowerCase();
+  return updateCredits(deps, target.id, (stored) => {
+    const usable = stored.find((c) => c.version === target.version && c.machine === machine && c.payer === payer.toLowerCase() && Date.parse(c.expiresAt) > now + 60_000) ?? null;
+    const rest = stored.filter((c) => c !== usable && Date.parse(c.expiresAt) > now);
+    return { credits: rest.length !== stored.length ? rest : null, result: usable };
+  }).catch(() => null);
 }
 
 /**
@@ -543,13 +582,10 @@ async function creditFor(deps: SkillToolDeps, handle: PayerHandle, target: RunTa
   const now = (deps.now ?? Date.now)();
   const machine = target.machine.address.toLowerCase();
   if (mayReuse) {
-    const stored = await readCredits(deps, target.id);
-    const usable = stored.find((c) => c.version === target.version && c.machine === machine && c.payer === handle.address.toLowerCase() && Date.parse(c.expiresAt) > now + 60_000);
-    // taken out before use: a run never spends a kept credit twice
-    const rest = stored.filter((c) => c !== usable && Date.parse(c.expiresAt) > now);
-    if (rest.length !== stored.length) await writeCredits(deps, target.id, rest).catch(() => undefined);
-    const id = usable === undefined ? null : creditPackId(usable.token);
-    if (usable !== undefined && id !== null) return { ok: true, credit: { token: usable.token, id, expiresAt: usable.expiresAt, purchase: null, stored: true } };
+    // taken out before use, under the file's lock: a run never spends a kept credit twice
+    const usable = await takeKeptCredit(deps, target, handle.address);
+    const id = usable === null ? null : creditPackId(usable.token);
+    if (usable !== null && id !== null) return { ok: true, credit: { token: usable.token, id, expiresAt: usable.expiresAt, purchase: null, stored: true } };
   }
   let paid: Awaited<ReturnType<PayerHandle["payer"]["fetchPaying"]>>;
   try {

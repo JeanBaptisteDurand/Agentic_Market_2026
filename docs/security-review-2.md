@@ -17,7 +17,9 @@ the real store; a skill call that held the machine's only worker for free; a fau
 fees) and **15 low**. **None is critical or high**: no attack reached a user's funds, a key, or the
 content of a sealed call. The review of the round found two more low defects, in two of the round's
 own fixes, and one gap in this report; all three are fixed below. What is left is written down as
-limits of the design, with the exact fix where there is one.
+limits of the design, each with its exact fix. **Six of those limits were closed after the report**
+(branch `fix/harden-3`, each with a test that fails on the code before its fix): each goal's "What
+remains" now ends with a "Closed after the report" line, and the table below counts what is still open.
 
 ## The attacker goals
 
@@ -81,13 +83,13 @@ The same as the first round ([`security-review.md`, "Method"](security-review.md
 
 | Goal | Attacks | Held | Found and fixed | Open (written up) |
 |---|---|---|---|---|
-| 1. The prepaid skill credit | 25 | 23 | 2 low | none; 7 limits of the design, below |
-| 2. The answer cache, waiters and resends | 20 | 17 | 3 low | none; 3 limits of the design, below |
+| 1. The prepaid skill credit | 25 | 23 | 2 low | none; 6 limits of the design, below (1 more closed after the report) |
+| 2. The answer cache, waiters and resends | 20 | 17 | 3 low | none; 3 limits of the design, below (1 closed after the report, which left a narrower limit, a waiting copy's hang-up) |
 | 3. The settlement audit and the faucet taint | 24 | 17 | 2 medium, 5 low | none; 7 limits of the design, below |
-| 4. Signed launches and the price floor | 22 | 21 | 1 low | none; 4 limits of the design, below (3 already in the first round's) |
-| 5. The bridge's token, the CSP, look-alike ids, token names | 28 | 24 | 1 medium, 3 low | none; 6 limits of the design, below (3 already in the first round's) |
-| 6. Time limits, lanes and the faucet in parallel | 27 | 24 | 2 medium, 1 low | none; 5 limits of the design, below |
-| **All goals** | **146** | **126** | **5 medium, 15 low** | none; 32 limits of the design |
+| 4. Signed launches and the price floor | 22 | 21 | 1 low | none; 3 limits of the design, below (1 more closed after the report) |
+| 5. The bridge's token, the CSP, look-alike ids, token names | 28 | 24 | 1 medium, 3 low | none; 5 limits of the design, below (3 already in the first round's; 1 more closed after the report) |
+| 6. Time limits, lanes and the faucet in parallel | 27 | 24 | 2 medium, 1 low | none; 4 limits of the design, below (2 closed after the report; one of them left a narrower limit, the caller's hang-up) |
+| **All goals** | **146** | **126** | **5 medium, 15 low** | none; 28 limits of the design (32 at the report; 6 closed after it, 2 narrower ones left by them) |
 | Review of the round | (the 20 fixes) | 18 of 20 fixes sound as written | 2 low in two fixes (goal 3), 1 gap in this report (goal 1) | none |
 
 ### Every finding
@@ -214,10 +216,17 @@ Limits of the design, not attacks that worked; each would change what a credit i
 - **A purchase answer lost after its settlement** (the line breaks while the token travels back) is
   paid and lost. Exact fix: keep each issued token by its payment's replay key for a few minutes and
   answer it again for the same `X-PAYMENT`.
-- **Two `skill_run` of the same skill at once** can lose one kept credit (`credits.json` is read,
-  changed and written without a lock): one call's price, by the person's own concurrency.
 - **The outer 402's `X-Credit-Refused`** is in the clear: a network observer learns that a credit was
   used and why it was refused (not the content, which stays sealed).
+
+**Closed after the report:** *two `skill_run` of the same skill at once could lose one kept credit*
+(`credits.json` was read, changed and written without a lock). Every change of the file (keeping a
+credit, taking one out) is now one step under a lock folder next to it (`withFileLock`, the day's
+spending lock: a 5 s bounded wait, a crashed holder's lock broken once 15 s old), in
+`packages/cli/src/mcp/skills.ts` (`updateCredits`, `keepCredit`, `takeKeptCredit`); the write stays
+atomic and 0600 and still replaces a link without writing its target. *Test*:
+`packages/cli/test/creditsConcurrency.test.ts` (before the fix: 12 keeps at once left 1 credit, a take
+and a keep at once lost the kept credit, two takes at once both got the same one).
 
 ## Goal 2: the answer cache, its waiters and the resends
 
@@ -313,10 +322,27 @@ Limits of the design, not attacks that worked:
   about twice the memory the slots were sized for. The gateway's large calls are counted by its pool
   (held, 11 above). Exact fix: drop the opened request while waiting and open the bytes again if the
   copy must be served itself.
-- **The bridge's credit path gives the units back on a resend refused as busy or `409`**, while the
-  first copy may still be charged: the local count of the pack is then too high, and a later call
-  finds the pack spent (`402`, the pack dropped, a new one bought). Reaching it takes a full machine
-  at the resend, or a third party copying the bytes; the loss is at most the pack's last units.
+- **A `409` after the bridge's resend is counted as spent, which holds only while the waiting copy
+  stays connected** (left by the fix below). If that waiting copy hangs up (for example a proxy's
+  retried copy tied to the same broken line), the call it waited for has no caller again and is not
+  charged (W1): the gateway keeps the units the bridge counted as spent, so the local pack stays one
+  call below the gateway's count until it expires (the person's own units, never more than one call's).
+  The gateway's `402` cannot repair this: it refuses only a call larger than the pack's units left, and
+  an undercount never sends one. Exact fix: on a `409`, wait the `Retry-After` and send the bytes once
+  more, which gets the kept answer (charged) or the `400` "already served" (not known).
+
+**Closed after the report:** *the bridge's credit path gave the units back on a resend refused as busy
+or `409`*, while the first copy could still be charged (`packages/cli/src/bridge/gateway.ts`). Decided
+from the gateway's contract: a `409` means another copy of the bytes already waits for the call, and a
+waiting copy is the caller, so the first copy settles when served: its units now stay spent, as at the
+gateway (unless that waiting copy hangs up before the answer: the narrower limit above). A busy resend was not read, so nothing is known (served before the break, still running with
+its caller gone and then not charged, or never arrived): its units stay counted, and the gateway's next
+refusal of that pack ("credit pack has N units left", or "used up") now sets the local count to the
+gateway's (`packUnitsLeft`, the store's `correct`) instead of dropping the pack, so its last units still
+serve a smaller call and nothing is lost on that path. *Test*: `packages/cli/test/bridgeRetry.test.ts`, "the
+bridge's credit pack stays in step with the gateway after a resend refused" (the real kit and gateway;
+before the fix: the local pack one unit above the gateway's after a `409`, and a pack with 2 units left
+dropped after a busy resend).
 
 ## Goal 3: the settlement audit and the faucet taint
 
@@ -521,8 +547,15 @@ Limits of the design, with the exact fix where there is one:
   owner registers the agent), but it holds one of the owner's places until the birth expires. Exact
   fix: read the key again for every launch whose key was read before the owner's last key change
   (`/api/v1/accounts` gives no such time; the mirror node's transactions do).
-- **The ECDSA signature is not checked for a low `s`.** Harmless here (a launch is remembered by its
-  content), but a future use of the signature as an id would need it.
+
+**Closed after the report:** *the ECDSA signature was not checked for a low `s`.* Checked again: the
+Hiero SDK's `verify` (2.x) already refused a high `s`, and its `sign`, which the MCP uses, always gives
+a low one; but the host relied on that. It now refuses a high `s` (or an `s` of zero or past n) itself,
+with its own reason, before the library is asked (`enclave/fleet-host/src/host/launchAuth.ts`,
+`ecdsaHighS`; `fleetHost.ts`, `launch`); ED25519 signatures are not read as ECDSA. *Tests*:
+`enclave/fleet-host/test/hardenLowS.test.ts` (before the fix: the refusal named no high `s`; the host
+had no check of its own) and `packages/cli/test/launchLowS.test.ts` (the MCP's `signLaunch` gives a low
+`s` for 300 launches with 10 fresh keys).
 
 ## Goal 5: the bridge's token, the CSP, look-alike ids and token names
 
@@ -633,14 +666,22 @@ and how to continue. *Testnet*: no. *Demo*: no.
   launcher with the same check and watch, and the runner using `runClaude`'s watch.
 - **The proof is an oracle**: any local process may get the bridge's proof for a nonce of its choice.
   Since P1 it names the port, so it proves only what it should: that the bridge holds that port.
-- **The token file's mode is set at creation only**: a `bridge-token` restored from a backup with
-  another mode is used as it is (as are the wallets). Exact fix: refuse to start when it is readable by
-  the group or others.
 - **Combosquatting** (`video-cut-pro`, `official-video-cut`) is not a look-alike by design, and a
   warning cannot stop a person who confirms (first round). The check compares with verified skills
   only, and an install goes on, saying so, when the store does not answer.
 - **`frame-ancestors` needs the header**: a host that serves the built site without the Caddy block
   applies the meta fallback, which cannot forbid framing (first round, S3).
+
+**Closed after the report:** *the token file's mode was set at creation only.* `readBridgeToken`
+(`packages/cli/src/wallets.ts`), through which the bridge (`up`), the launcher (`claude`), `leaks` and
+the measurement runner read it, now opens it without following a link and refuses
+(`BridgeTokenFileError`, with the reason and the fix) a symbolic link, anything but a plain file, a
+file of another account, and a file the group or others can read or change. Such a file is refused,
+not repaired: its token may already be known (the message says to delete it and run `init` again, or
+`chmod 600` when the person is sure). The bridge does not start, the launcher starts nothing, `leaks`
+says why and still prints its counts. The wallets keep their first-round behaviour (rewritten 0600 at
+their next write). *Test*: `packages/cli/test/bridgeTokenFile.test.ts` (before the fix: every such file
+was read and its token used).
 
 Also seen, outside this goal (not a security finding): the indexer's listing has no machine URL
 (`SkillMachineSchema`), so `skill_run` reaches a skill machine only through `skillMachines` in
@@ -748,16 +789,6 @@ ahead; it now uses one just past. *Testnet*: yes. *Demo*: no.
 
 ### What remains
 
-- **The kit does not race a route against its deadline.** A route that ignored its signal and answered
-  `200` after the window's cut would be settled late (and refused by Hedera, counted against an honest
-  payer). Every route we ship bounds itself (the gateway's upstream call takes the signal, the skill
-  gate races it, the data seller's reads and summary are bounded and its limit is 60 s). Racing in the
-  kit would lose the gateway's `billed` flag of a cut call (HP3) unless it waits a short grace for the
-  route's own answer. Exact fix: that race with a 2 s grace.
-- **A cut call's worker is not stopped.** Since G1 a call paid per call is never cut by its window, but
-  a credit call whose caller hangs up still runs its worker to the end (counted against the payer as
-  unpaid work). Exact fix: a cancel file in the supervisor's control folder, read with the done
-  report.
 - **A valid start a little in the future still passes** (a window under 185 s from now): Hedera then
   refuses the settlement and the payer is counted as leaving work unpaid, as before (5 a day per
   payer). Exact fix: read the valid start too and refuse one later than now plus a small skew.
@@ -769,6 +800,31 @@ ahead; it now uses one just past. *Testnet*: yes. *Demo*: no.
   them with slow order reads (for example many `test-vault` orders, one transaction each) and delay
   other agents' acknowledgements (not the stop itself, which is on chain). Exact fix: one order lane
   share per owner.
+- **A caller that hangs up does not stop its call's work** (the kit does not pass the caller's hang-up
+  to the route: a retry of the same bytes may still come and wait for the answer). A credit call whose
+  caller hangs up runs to its end or its deadline, counted against the payer as unpaid work, and is not
+  charged.
+
+**Closed after the report:**
+
+- *The kit did not race a route against its deadline* (`enclave/kit/src/machine.ts`, `#run`). At the
+  deadline the route's signal aborts and the route has `ROUTE_ABORT_GRACE_MS` (2 s) to answer for
+  itself (the gateway's billed `504`, HP3, is kept); then the kit answers `504` and drops the route's
+  late result. An answer under 400 that comes after the deadline is never charged: no settlement, no
+  receipt, no revenue line. *Test*: `enclave/kit/test/routeDeadline.test.ts` (before the fix: the late
+  `200` was settled, and the kit waited for the route as long as it took). A late answer under 400 that
+  is dropped still did its work (the gateway's provider was paid, with its receipt audit in step): it
+  is a billed error, counted against the payer's daily allowance as a cut upstream call (remains 2), and
+  the route's `unsettled` hook is called with `too-late` (a skill gives back its plan reserve), as for
+  any answer under 400 that was not charged (review of `fix/harden-3`, finding 1).
+- *A cut call's worker was not stopped* (`enclave/skill-base`). When the call's signal aborts (its
+  deadline, or its payment's window), the gate writes `/in/.skill-base/cancel.json` (`{ v: 1, id }`)
+  for the run in progress (`src/worker.ts`, `FileWorker.run(mode, signal)`, passed by both drivers);
+  the supervisor reads it at each poll while the command runs, kills its process group, cleans up as
+  after any run, and reports it `cancelled` (`worker/supervisor.ts`); the slot is freed for the next
+  call. *Test*: `enclave/skill-base/test/cancelWorker.test.ts` (before the fix: the worker's process
+  still ran seconds after the cut, until its own 20 s limit, and the next payer's call was refused
+  busy).
 
 ## The review of the round
 

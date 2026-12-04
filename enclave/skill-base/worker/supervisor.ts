@@ -9,7 +9,10 @@
  * 1. the gate writes the inputs in `/in`, then `/in/.skill-base/run.json` = `{ v: 1, id, mode }`;
  * 2. the supervisor runs the command of that mode (from `SKILL_WORKER_COMMANDS`, baked in the
  *    image) **under its own user** (`COMMAND_UID`, 10001, no capability), with a minimal
- *    environment, its output discarded (never logged), and kills it at the time limit (120 s);
+ *    environment, its output discarded (never logged), and kills it at the time limit (120 s), or
+ *    as soon as the gate gives up on the call: the gate then writes `/in/.skill-base/cancel.json` =
+ *    `{ v: 1, id }`, which the supervisor reads every poll while the command runs (the report then
+ *    says `cancelled: true`);
  * 3. it kills every process left in the container, then a cleaner (this file, `--clean`, under the
  *    command's user) empties `/tmp`, `/dev/shm` and `/dev/mqueue` and removes the System V IPC
  *    objects of that user; then the supervisor writes `/ctl/done-<id>.json` =
@@ -37,13 +40,15 @@ export const COMMAND_UID = 10001;
 /** The supervisor's user inside the worker container (owner of `/ctl`). */
 export const SUPERVISOR_UID = 0;
 export const RUN_FILE = "run.json";
+/** The gate's cancel request, next to the run request: `{ v: 1, id }` of the run to stop now. */
+export const CANCEL_FILE = "cancel.json";
 export const doneFileName = (id: string): string => `done-${id}.json`;
 const RUN_FILE_MAX_BYTES = 1024;
 const ID_PATTERN = /^[0-9a-f]{32}$/;
 const MODE_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
 
 export type RunRequest = { v: 1; id: string; mode: string };
-export type DoneReport = { v: 1; id: string; mode: string; exitCode: number | null; signal: string | null; timedOut: boolean; ms: number; error?: string };
+export type DoneReport = { v: 1; id: string; mode: string; exitCode: number | null; signal: string | null; timedOut: boolean; ms: number; cancelled?: boolean; error?: string };
 
 export type SupervisorOptions = {
   inDir: string;
@@ -107,6 +112,34 @@ export function parseRunRequest(text: string): RunRequest | null {
   const { v, id, mode } = json as Record<string, unknown>;
   if (v !== 1 || typeof id !== "string" || !ID_PATTERN.test(id) || typeof mode !== "string" || !MODE_PATTERN.test(mode)) return null;
   return { v: 1, id, mode };
+}
+
+/** The id of the run the gate asked to stop (`/in/.skill-base/cancel.json`), or null; read as the run request is. */
+export async function readCancelId(inDir: string): Promise<string | null> {
+  const text = await readControlFile(path.join(inDir, CONTROL_DIR, CANCEL_FILE));
+  if (text === null) return null;
+  try {
+    const json = JSON.parse(text) as { v?: unknown; id?: unknown };
+    return json.v === 1 && typeof json.id === "string" && ID_PATTERN.test(json.id) ? json.id : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A control file the gate wrote in `/in/.skill-base`: a plain file (never through a link), 1 KB at most; null otherwise. */
+async function readControlFile(file: string): Promise<string | null> {
+  try {
+    const info = await lstat(file);
+    if (!info.isFile() || info.size > RUN_FILE_MAX_BYTES) return null;
+    const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    try {
+      return await handle.readFile("utf8");
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return null;
+  }
 }
 
 /** Reads `/in/.skill-base/run.json`: a plain file (never through a link), 1 KB at most. */
@@ -257,7 +290,14 @@ async function writeAtomic(file: string, text: string): Promise<void> {
   await rename(temp, file);
 }
 
-function runCommand(argv: string[], options: SupervisorOptions): Promise<{ exitCode: number | null; signal: string | null; timedOut: boolean }> {
+type CommandResult = { exitCode: number | null; signal: string | null; timedOut: boolean; cancelled?: boolean };
+
+/**
+ * Runs one command in its own process group, killed at the time limit, or as soon as `cancelled()`
+ * says the gate gave up on the call (checked every `pollMs`): a call the gate no longer waits for
+ * does not keep the machine's only worker busy (security review 2, goal 6, "What remains").
+ */
+function runCommand(argv: string[], options: SupervisorOptions, cancelled: () => Promise<boolean> = async () => false): Promise<CommandResult> {
   return new Promise((resolve) => {
     const [command, ...args] = argv;
     if (!command) {
@@ -292,14 +332,32 @@ function runCommand(argv: string[], options: SupervisorOptions): Promise<{ exitC
       timedOut = true;
       killGroup();
     }, options.timeoutMs);
-    child.once("error", () => {
+    let stopped = false;
+    let checking = false;
+    const watch = setInterval(() => {
+      if (checking || stopped) return;
+      checking = true;
+      void cancelled()
+        .then((yes) => {
+          if (yes && !stopped) {
+            stopped = true;
+            killGroup();
+          }
+        }, () => {})
+        .finally(() => (checking = false));
+    }, Math.max(10, options.pollMs));
+    const done = () => {
       clearTimeout(timer);
-      resolve({ exitCode: null, signal: null, timedOut });
+      clearInterval(watch);
+    };
+    child.once("error", () => {
+      done();
+      resolve({ exitCode: null, signal: null, timedOut, ...(stopped ? { cancelled: true } : {}) });
     });
     child.once("exit", (code, signal) => {
-      clearTimeout(timer);
+      done();
       killGroup();
-      resolve({ exitCode: code, signal, timedOut });
+      resolve({ exitCode: code, signal, timedOut, ...(stopped ? { cancelled: true } : {}) });
     });
   });
 }
@@ -337,8 +395,11 @@ export async function runOnce(request: RunRequest, options: SupervisorOptions): 
   let report: DoneReport;
   if (argv === undefined) {
     report = { v: 1, id: request.id, mode: request.mode, exitCode: null, signal: null, timedOut: false, ms: 0, error: "unknown mode" };
+  } else if ((await readCancelId(options.inDir)) === request.id) {
+    // the gate gave up on the call before its command started: it is not started
+    report = { v: 1, id: request.id, mode: request.mode, exitCode: null, signal: null, timedOut: false, ms: Date.now() - started, cancelled: true };
   } else {
-    const result = await runCommand(argv, options);
+    const result = await runCommand(argv, options, async () => (await readCancelId(options.inDir)) === request.id);
     report = { v: 1, id: request.id, mode: request.mode, ...result, ms: Date.now() - started };
   }
   sweepContainer(options);

@@ -158,6 +158,21 @@ function createCreditStore(path: string | null, now: () => number) {
         await save();
       }
     },
+    /**
+     * The gateway refused this call's units and said how many the pack has left (`left`, from its
+     * `X-Credit-Refused`): the call's units come back, and the local count follows the gateway's,
+     * never above it (security review 2, goal 2, "What remains": a count left too high made a later
+     * call drop the pack with its last units). A pack left with nothing, and nothing in flight, goes.
+     */
+    async correct(token: string, units: number, left: number): Promise<void> {
+      land(token, units);
+      const list = await load();
+      const entry = list.find((e) => e.token === token);
+      if (!entry) return;
+      entry.remaining = Math.max(0, Math.min(entry.remaining + units, left));
+      if (entry.remaining <= 0 && flying(token) === 0) entries = list.filter((e) => e !== entry);
+      await save();
+    },
     /** The gateway refused this pack (spent or unknown): only this one goes. */
     async drop(token: string): Promise<void> {
       inFlight.delete(token);
@@ -185,6 +200,18 @@ export type PayerHandle = {
   /** EIP-191 signature by the init wallet: the credit token's proof of possession (optional). */
   signMessage?: (message: string) => Promise<`0x${string}`>;
 };
+
+/**
+ * The units a pack has left, as the gateway's refusal says them (`X-Credit-Refused`: "credit pack has
+ * N units left, …" or "credit pack used up", `enclave/gateway/src/credits.ts`); null for any other
+ * refusal (an unknown or expired pack, another payer: the pack is then dropped).
+ */
+export function packUnitsLeft(refusal: string | null): number | null {
+  if (refusal === null) return null;
+  if (/^credit pack used up\b/.test(refusal)) return 0;
+  const match = /^credit pack has (\d{1,6}) units? left\b/.exec(refusal);
+  return match ? Number(match[1]) : null;
+}
 
 /** The pack id inside a credit token (`<base64url of canonical JSON>.<signature>`); null when it is not readable. */
 export function creditPackId(token: string): string | null {
@@ -499,9 +526,13 @@ export function createGatewayClient(deps: GatewayDeps): GatewayClient {
           }
         }
         if (response.status === 402) {
-          // The pack is spent, too small for this call, or refused: drop it and try once more (one new pack at most).
-          await credits.drop(credit.token);
+          // The pack is spent, too small for this call, or refused: try once more (one new pack at
+          // most). A pack the gateway says still has units keeps them, at the gateway's count, for
+          // smaller calls; any other refused pack is dropped.
           const reason = response.headers.get("x-credit-refused");
+          const left = packUnitsLeft(reason);
+          if (left === null) await credits.drop(credit.token);
+          else await credits.correct(credit.token, units, left);
           // never after a resend: what was sent again is never paid again (no new pack, no new bytes)
           if (resend.done) throw new BridgeError(402, "credit-refused", `the gateway refused the credit pack when the same sealed request was sent again after a network error${reason ? ` (${reason})` : ""}; nothing more is paid; retry`);
           refused += 1;
@@ -517,6 +548,24 @@ export function createGatewayClient(deps: GatewayDeps): GatewayClient {
             await credits.used(credit.token, units);
             throw new BridgeError(502, "answer-lost", "the gateway answered this request, then the line broke, and it no longer keeps that answer (a charged answer is kept a few minutes): its units stay spent; nothing more was paid; retry");
           }
+          if (resend.done && response.status === 409) {
+            // The gateway's contract (docs/contracts/enclave-api.md, outer 409): these bytes are being
+            // served now and another copy already waits for the answer. A waiting copy is the caller,
+            // so the first copy settles when it is served: its units are spent at the gateway, and so
+            // here (security review 2, goal 2, "What remains": they were given back, and the local
+            // count of the pack ran ahead of the gateway's). One exception, accepted: if that waiting
+            // copy hangs up before the answer (a proxy's retried copy on the same broken line), the
+            // call has no caller again and is not charged (the kit's W1 rule), so the local pack stays
+            // one call below the gateway's count until it expires; a later 402 cannot repair it (the
+            // gateway refuses only a call larger than the units left). docs/security-review-2.md, goal 2.
+            await response.body?.cancel().catch(() => {});
+            await credits.used(credit.token, units);
+            throw new BridgeError(502, "answer-lost", "the line broke, and the gateway is still serving this very request for another copy of it: it is charged once there, its units stay spent here; nothing more was paid; retry");
+          }
+          // Busy, or any other refusal of the envelope: the resend was not read. Whether the first
+          // copy was served is not known (served before the line broke, or still running with its
+          // caller gone and then not charged, or never arrived): its units are counted as left, and
+          // the gateway's next refusal of this pack says how many it has (`correct`), so nothing is lost.
           await credits.giveBack(credit.token, units);
           throw await outerError(response);
         }

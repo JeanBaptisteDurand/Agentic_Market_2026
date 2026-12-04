@@ -9,7 +9,8 @@
  *   validity;
  * - the key: the one the mirror node shows for `ownerAccount` (a single ECDSA secp256k1 or ED25519
  *   key; a key list is refused), read once and cached for one minute (read again once when a signature fails against a key older than 30 s); Hiero's `PublicKey.verify`
- *   (ECDSA over keccak256 of the bytes, as the Hiero SDK signs);
+ *   (ECDSA over keccak256 of the bytes, as the Hiero SDK signs), an ECDSA signature with a low `s`
+ *   only (`ecdsaHighS`: one signature per message and key);
  * - every check that needs no read runs first (shape, host, validity, the owner allowlist, a message
  *   already used), so a refused launch costs at most one mirror-node read per unknown account,
  *   itself bounded per minute.
@@ -59,9 +60,26 @@ export function ownerKeyFromMirror(json: unknown): OwnerAccountKey | null {
   return { keyType: "other", publicKey: null, evmAddress };
 }
 
-/** True when `signature` is the account key's signature of `message`. */
+/** The order of secp256k1: an ECDSA `s` is low when it is at most half of it. */
+export const SECP256K1_N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+
+/**
+ * True when a 64-byte ECDSA signature `r ‖ s` has a high `s` (over n / 2), or an `s` of zero or
+ * past n. For every valid signature, `(r, n − s)` is valid too: refusing the high one leaves one
+ * signature per message and key (no malleability), as Ethereum (EIP-2) and Bitcoin (BIP-62) do. The
+ * Hiero SDK signs with a low `s` and its `verify` refuses a high one today; this check does not
+ * depend on that (red team 2, goal 4, "What remains").
+ */
+export function ecdsaHighS(signature: Hex): boolean {
+  if (!/^0x[0-9a-fA-F]{128}$/.test(signature)) return true;
+  const s = BigInt(`0x${signature.slice(66)}`);
+  return s === 0n || s > SECP256K1_N >> 1n;
+}
+
+/** True when `signature` is the account key's signature of `message` (an ECDSA one with a low `s` only). */
 export function verifyOwnerSignature(key: OwnerAccountKey, message: Uint8Array, signature: Hex): boolean {
   if (key.publicKey === null || key.keyType === "other") return false;
+  if (key.keyType === "ecdsa" && ecdsaHighS(signature)) return false;
   try {
     const publicKey = key.keyType === "ecdsa" ? PublicKey.fromStringECDSA(key.publicKey) : PublicKey.fromStringED25519(key.publicKey);
     return publicKey.verify(message, hexToBytes(signature));
