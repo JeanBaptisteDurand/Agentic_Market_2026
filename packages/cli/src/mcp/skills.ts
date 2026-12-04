@@ -75,6 +75,8 @@ export type SkillToolDeps = {
   timestampOfEvmTx?: (hash: Hex) => Promise<string | null>;
   /** Where `skill_run` writes outputs when no folder is given (the project). */
   cwd: string;
+  /** How long `skill_run` waits for a skill's answer (ms); default `SKILL_RUN_TIMEOUT_MS`. */
+  skillRunTimeoutMs?: number;
   now?: () => number;
 };
 
@@ -277,7 +279,85 @@ const RunOutputSchema = z.object({
   ),
 });
 
-export async function skillRun(deps: SkillToolDeps, input: { id: string; files?: string[]; instruction?: string; outputDir?: string }): Promise<ToolResult> {
+/** What `skill_run` takes: `files` and `instruction` fill the manifest's first files and text inputs; `inputs` names any input. */
+export type SkillRunInput = { id: string; files?: string[]; instruction?: string; inputs?: Record<string, string | string[]>; outputDir?: string };
+
+/**
+ * The longest `skill_run` waits for a sealed skill's answer (the 402, the paid call and its
+ * upload): video-cut's gate allows a call 300 s, plus the time to send ≈ 42 MB twice.
+ * (Node's fetch also stops waiting for response headers after 300 s.)
+ */
+export const SKILL_RUN_TIMEOUT_MS = 330_000;
+
+type EncodedFile = { name: string; mediaType: string; size: number; data: string };
+
+/**
+ * Every input the manifest declares, by name, read and checked before anything leaves the
+ * workstation: a files input from paths (never from the config folder, media types, counts, sizes
+ * per input and in total), a text input under its length. The first files input may come from
+ * `files` and the first text input from `instruction` (as before); any input from `inputs`.
+ */
+async function collectRunInputs(
+  deps: SkillToolDeps,
+  manifest: Extract<SkillManifest, { runtime: "sealed" }>,
+  id: string,
+  input: SkillRunInput,
+): Promise<{ ok: true; inputs: Record<string, unknown> } | { ok: false; failure: ToolResult }> {
+  const bad = (message: string) => ({ ok: false as const, failure: failure("invalid-input", message) });
+  const declared = manifest.tool.inputs;
+  const named = input.inputs ?? {};
+  for (const key of Object.keys(named)) if (!declared.some((d) => d.name === key)) return bad(`${id} has no input ${key.slice(0, 32)} (its inputs: ${declared.map((d) => d.name).join(", ")})`);
+  const firstFiles = declared.find((i) => i.type === "files");
+  const firstText = declared.find((i) => i.type === "text");
+  if (input.files !== undefined && input.files.length > 0 && !firstFiles) return bad(`${id} takes no files`);
+  if (input.files !== undefined && firstFiles && named[firstFiles.name] !== undefined) return bad(`give ${firstFiles.name} once: in files or in inputs`);
+  if (input.instruction !== undefined && firstText && named[firstText.name] !== undefined) return bad(`give ${firstText.name} once: in instruction or in inputs`);
+
+  const configReal = await realpath(deps.config.configDir).catch(() => deps.config.configDir);
+  const inputs: Record<string, unknown> = {};
+  let total = 0;
+  for (const spec of declared) {
+    if (spec.type === "files") {
+      const value = spec === firstFiles && input.files !== undefined ? input.files : named[spec.name];
+      if (value !== undefined && (!Array.isArray(value) || !value.every((v) => typeof v === "string"))) return bad(`${spec.name} takes a list of file paths`);
+      const paths = (value as string[] | undefined) ?? [];
+      if (spec === firstFiles && paths.length === 0) return bad(`${id} needs files (${spec.mediaTypes.join(", ")})`);
+      if (paths.length === 0) continue;
+      if (paths.length > spec.maxCount) return bad(`${spec.name} takes ${spec.maxCount} file${spec.maxCount === 1 ? "" : "s"} at most`);
+      let inputBytes = 0;
+      const encoded: EncodedFile[] = [];
+      for (const file of paths) {
+        const path = isAbsolute(file) ? file : resolve(deps.cwd, file);
+        // Never send anything from the config folder (the wallets' keys live there), even through a link.
+        const real = await realpath(path).catch(() => path);
+        if (real === configReal || real.startsWith(`${configReal}${sep}`) || path.startsWith(`${deps.config.configDir}${sep}`)) {
+          return bad("files of the config folder (wallets, keys) are never sent");
+        }
+        const mediaType = MEDIA_TYPES[extname(path).toLowerCase()];
+        if (mediaType === undefined || !mediaTypeAllowed(mediaType, spec.mediaTypes)) return bad(`${basename(path)} is not one of ${spec.mediaTypes.join(", ")} (${spec.name})`);
+        const info = await stat(path).catch(() => null);
+        if (info === null || !info.isFile()) return bad(`${basename(path)} is not a readable file`);
+        inputBytes += info.size;
+        total += info.size;
+        if (inputBytes > spec.maxTotalBytes) return bad(`${spec.name} is larger than the skill accepts (${spec.maxTotalBytes} bytes)`);
+        if (total > manifest.permissions.maxInputBytes) return bad(`the inputs are larger than the skill accepts (${manifest.permissions.maxInputBytes} bytes)`);
+        encoded.push({ name: basename(path), mediaType, size: info.size, data: (await readFile(path)).toString("base64") });
+      }
+      inputs[spec.name] = encoded;
+      continue;
+    }
+    const value = spec === firstText && input.instruction !== undefined ? input.instruction : named[spec.name];
+    if (value !== undefined && typeof value !== "string") return bad(`${spec.name} takes a text`);
+    // the first text input is always sent (empty when not given), as before; the others only when given
+    const text = (value as string | undefined) ?? (spec === firstText ? "" : undefined);
+    if (text === undefined) continue;
+    if (Array.from(text).length > spec.maxLength) return bad(`${spec === firstText && input.instruction !== undefined ? "the instruction" : spec.name} is longer than ${spec.maxLength} characters`);
+    inputs[spec.name] = text;
+  }
+  return { ok: true, inputs };
+}
+
+export async function skillRun(deps: SkillToolDeps, input: SkillRunInput): Promise<ToolResult> {
   const id = SkillIdSchema.safeParse(input.id);
   if (!id.success) return failure("invalid-input", "id must be a skill id like video-cut");
   const installed = await readInstall(deps, id.data);
@@ -300,40 +380,9 @@ export async function skillRun(deps: SkillToolDeps, input: { id: string; files?:
   if (manifest.runtime !== "sealed") return failure("not-supported", "only sealed skills run");
 
   // The inputs, checked against the manifest before anything leaves the machine.
-  const filesInput = manifest.tool.inputs.find((i) => i.type === "files");
-  const textInput = manifest.tool.inputs.find((i) => i.type === "text");
-  const files = input.files ?? [];
-  const inputs: Record<string, unknown> = {};
-  if (filesInput && filesInput.type === "files") {
-    if (files.length === 0) return failure("invalid-input", `${id.data} needs files (${filesInput.mediaTypes.join(", ")})`);
-    if (files.length > filesInput.maxCount) return failure("invalid-input", `${id.data} takes ${filesInput.maxCount} files at most`);
-    let total = 0;
-    const encoded: Array<{ name: string; mediaType: string; size: number; data: string }> = [];
-    for (const file of files) {
-      const path = isAbsolute(file) ? file : resolve(deps.cwd, file);
-      // Never send anything from the config folder (the wallets' keys live there), even through a link.
-      const real = await realpath(path).catch(() => path);
-      const configReal = await realpath(deps.config.configDir).catch(() => deps.config.configDir);
-      if (real === configReal || real.startsWith(`${configReal}${sep}`) || path.startsWith(`${deps.config.configDir}${sep}`)) {
-        return failure("invalid-input", "files of the config folder (wallets, keys) are never sent");
-      }
-      const mediaType = MEDIA_TYPES[extname(path).toLowerCase()];
-      if (mediaType === undefined || !mediaTypeAllowed(mediaType, filesInput.mediaTypes)) return failure("invalid-input", `${basename(path)} is not one of ${filesInput.mediaTypes.join(", ")}`);
-      const info = await stat(path).catch(() => null);
-      if (info === null || !info.isFile()) return failure("invalid-input", `${basename(path)} is not a readable file`);
-      total += info.size;
-      if (total > filesInput.maxTotalBytes || total > manifest.permissions.maxInputBytes) return failure("invalid-input", `the files are larger than the skill accepts (${Math.min(filesInput.maxTotalBytes, manifest.permissions.maxInputBytes)} bytes)`);
-      encoded.push({ name: basename(path), mediaType, size: info.size, data: (await readFile(path)).toString("base64") });
-    }
-    inputs[filesInput.name] = encoded;
-  } else if (files.length > 0) {
-    return failure("invalid-input", `${id.data} takes no files`);
-  }
-  if (textInput && textInput.type === "text") {
-    const text = input.instruction ?? "";
-    if (Array.from(text).length > textInput.maxLength) return failure("invalid-input", `the instruction is longer than ${textInput.maxLength} characters`);
-    inputs[textInput.name] = text;
-  }
+  const collected = await collectRunInputs(deps, manifest, id.data, input);
+  if (!collected.ok) return collected.failure;
+  const { inputs } = collected;
 
   if (skill.status === "flagged") {
     const declined = await confirmFlagged(deps, id.data, skill, "run");
@@ -371,14 +420,17 @@ export async function skillRun(deps: SkillToolDeps, input: { id: string; files?:
   const message = await sealInner(machine.hpkePublicKey, { v: 1, method: "POST", path: "/run", headers: {}, body });
   await deps.leaks.recordEncrypted(machine, message.plaintext.length);
   let paid;
+  const timeoutMs = deps.skillRunTimeoutMs ?? SKILL_RUN_TIMEOUT_MS;
+  const deadline = AbortSignal.timeout(timeoutMs);
   try {
     paid = await handle.payer.fetchPaying(
       `${machineUrl}${SEALED_PATH}`,
-      { method: "POST", headers: { "content-type": "application/octet-stream" }, body: message.sealed.message },
+      { method: "POST", headers: { "content-type": "application/octet-stream" }, body: message.sealed.message, signal: deadline },
       { role, agentId: machine.agentId, exactAmount: skill.price },
     );
   } catch (error) {
-    if (error instanceof PaymentRefusedError) return failure(error.code, error.message);
+    if (error instanceof PaymentRefusedError) return failure(error.code, deadline.aborted ? `${error.message} (no answer within ${Math.round(timeoutMs / 1000)} s)` : error.message);
+    if (deadline.aborted) return failure("machine-timeout", `the skill's machine did not answer within ${Math.round(timeoutMs / 1000)} s`);
     return failure("machine-unreachable", `the skill's machine did not answer: ${error instanceof Error ? error.message : "network error"}`);
   }
   if (paid.response.status !== 200) {

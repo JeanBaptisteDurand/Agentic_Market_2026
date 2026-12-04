@@ -105,6 +105,9 @@ Inner request (COMMON.md sealed format), body as `skill_run` sends it:
   "run": "0123456789abcdef0123456789abcdef" }
 ```
 
+- `skill_run` sends **every input the manifest declares, by name** (its `files` and `instruction`
+  fill the first files and text inputs, its `inputs` any one: `{"subtitles": ["subs.srt"],
+  "seconds": "30"}`), checked on the workstation first, and waits up to 330 s for the answer.
 - `inputs` keys are the manifest's input names; a files input is a list of
   `{ name, mediaType, size, data }`, a text input a string. Counts, media types, the declared size
   (= the decoded size), the per-input `maxTotalBytes` and the manifest's `permissions.maxInputBytes`

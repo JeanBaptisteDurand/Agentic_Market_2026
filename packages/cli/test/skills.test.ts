@@ -310,6 +310,129 @@ describe("skill_run", () => {
   });
 });
 
+describe("skill_run: every declared input by name, and the wait", () => {
+  /** video-cut's real inputs: clips, instruction, subtitles, seconds. */
+  const fullVideoCut = {
+    ...videoCut,
+    tool: {
+      ...videoCut.tool,
+      inputs: [
+        { name: "clips", type: "files", mediaTypes: ["video/mp4", "video/quicktime"], maxCount: 5, maxTotalBytes: 31_457_280 },
+        { name: "instruction", type: "text", maxLength: 300 },
+        { name: "subtitles", type: "files", mediaTypes: ["application/x-subrip"], maxCount: 1, maxTotalBytes: 16_384 },
+        { name: "seconds", type: "text", maxLength: 2 },
+      ],
+    },
+    permissions: { network: "none", files: "in/out", maxInputBytes: 31_522_816 },
+  };
+
+  it("passes several named inputs: the clips and the instruction, then subtitles and seconds by name (I11, I16 and the receipt as before)", async () => {
+    const t = await installed({ manifest: fullVideoCut });
+    const second = join(t.home, "b.mov");
+    await writeFile(second, "second clip");
+    const subs = join(t.home, "subs.srt");
+    await writeFile(subs, "1\n00:00:00,000 --> 00:00:01,000\nHello\n");
+    const result = await call(t.session.client, "skill_run", { id: "video-cut", files: [t.clip, second], instruction: "upbeat", inputs: { subtitles: [subs], seconds: "30" } });
+    expect(result.structured.ok).toBe(true);
+    const body = t.gate.log.sealedCalls[0]?.body as { inputs: Record<string, unknown> };
+    expect(Object.keys(body.inputs).sort()).toEqual(["clips", "instruction", "seconds", "subtitles"]);
+    expect((body.inputs["clips"] as Array<{ name: string; mediaType: string }>).map((f) => [f.name, f.mediaType])).toEqual([["clip.mp4", "video/mp4"], ["b.mov", "video/quicktime"]]);
+    expect(body.inputs["subtitles"]).toEqual([{ name: "subs.srt", mediaType: "application/x-subrip", size: 38, data: Buffer.from("1\n00:00:00,000 --> 00:00:01,000\nHello\n").toString("base64") }]);
+    expect(body.inputs["seconds"]).toBe("30");
+    expect(body.inputs["instruction"]).toBe("upbeat");
+    expect(t.sign).toHaveBeenCalledTimes(1);
+    expect(await t.guard.spentToday()).toBe(parseUsdc("0.05"));
+    expect(result.structured.receipt).toMatchObject({ checked: true });
+    await t.session.close();
+  });
+
+  it("takes every input from inputs alone, and leaves out an optional one not given", async () => {
+    const t = await installed({ manifest: fullVideoCut });
+    const result = await call(t.session.client, "skill_run", { id: "video-cut", inputs: { clips: [t.clip], instruction: "calm", seconds: "15" } });
+    expect(result.structured.ok).toBe(true);
+    const body = t.gate.log.sealedCalls[0]?.body as { inputs: Record<string, unknown> };
+    expect(Object.keys(body.inputs).sort()).toEqual(["clips", "instruction", "seconds"]);
+    await t.session.close();
+  });
+
+  it("refuses an unknown input, an input given twice, a wrong kind, a wrong media type or too long a text, before contacting anything", async () => {
+    const t = await installed({ manifest: fullVideoCut });
+    const subs = join(t.home, "subs.srt");
+    await writeFile(subs, "1\n");
+    const cases: Array<Record<string, unknown>> = [
+      { files: [t.clip], inputs: { music: [t.clip] } },
+      { files: [t.clip], inputs: { clips: [t.clip] } },
+      { files: [t.clip], instruction: "a", inputs: { instruction: "b" } },
+      { files: [t.clip], inputs: { subtitles: "subs.srt" } },
+      { files: [t.clip], inputs: { seconds: ["30"] } },
+      { files: [t.clip], inputs: { subtitles: [t.clip] } },
+      { files: [t.clip], inputs: { subtitles: [subs, subs] } },
+      { files: [t.clip], inputs: { seconds: "120" } },
+      { inputs: { subtitles: [subs] } },
+    ];
+    for (const extra of cases) {
+      const result = await call(t.session.client, "skill_run", { id: "video-cut", ...extra });
+      expect(result.structured.error?.code, JSON.stringify(extra)).toBe("invalid-input");
+    }
+    // a subtitles file from the config folder is never sent either
+    const inConfig = join(t.config.configDir, "subs.srt");
+    await writeFile(inConfig, "1\n");
+    expect((await call(t.session.client, "skill_run", { id: "video-cut", files: [t.clip], inputs: { subtitles: [inConfig] } })).structured.error?.message).toMatch(/config folder/);
+    expect(t.gate.log.requests).toEqual([]);
+    expect(t.sign).not.toHaveBeenCalled();
+    await t.session.close();
+  });
+
+  it("waits up to 330 s for the answer (the sealed call carries a deadline), and says so when the machine stays silent", async () => {
+    const { SKILL_RUN_TIMEOUT_MS } = await import("../src/mcp/skills.ts");
+    expect(SKILL_RUN_TIMEOUT_MS).toBeGreaterThanOrEqual(300_000);
+    const t = await setup();
+    const signals: Array<AbortSignal | null | undefined> = [];
+    const base = t.deps.fetch;
+    let hang = false;
+    const watching = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.endsWith("/sealed/v1")) {
+        // the x402 wrapper may pass a Request: its signal is the one we gave
+        const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+        signals.push(signal);
+        if (hang) {
+          return new Promise<Response>((_, reject) => {
+            signal?.addEventListener("abort", () => reject(signal.reason ?? new Error("aborted")));
+          });
+        }
+      }
+      return base(input, init);
+    }) as typeof globalThis.fetch;
+    const original = t.deps.getPayer;
+    const deps = {
+      ...t.deps,
+      fetch: watching,
+      getPayer: async () => {
+        const handle = await original();
+        const { createX402Payer } = await import("../src/payments.ts");
+        const { fakeSigner: makeSigner } = await import("./fakes.ts");
+        return { ...handle, payer: createX402Payer({ signer: makeSigner().signer, guard: t.guard, payToReads: t.deps.reads, fetch: watching }) };
+      },
+    };
+    const session = await connect(deps, null);
+    expect((await call(session.client, "skill_add", { id: "video-cut" })).structured.ok).toBe(true);
+    const clip = join(t.home, "clip.mp4");
+    await writeFile(clip, "not really a video");
+    expect((await call(session.client, "skill_run", { id: "video-cut", files: [clip] })).structured.ok).toBe(true);
+    expect(signals.length).toBeGreaterThan(0);
+    expect(signals.every((s) => s instanceof AbortSignal && !s.aborted)).toBe(true);
+    await session.close();
+
+    hang = true;
+    const quick = await connect({ ...deps, skillRunTimeoutMs: 50 } as typeof deps, null);
+    const result = await call(quick.client, "skill_run", { id: "video-cut", files: [clip] });
+    expect(result.structured.error?.code).toBe("machine-timeout");
+    expect(result.structured.error?.message).toMatch(/did not answer within/);
+    await quick.close();
+  });
+});
+
 describe("skill_rate and skill_search", () => {
   it("votes once with an unused receipt of ours", async () => {
     const t = await installed();
