@@ -23,6 +23,7 @@ import {
   LedgerLineKindSchema,
   LowercaseAddressSchema,
   MachineRoleSchema,
+  PublicMachineUrlSchema,
   SemverSchema,
   ServiceChangeEventSchema,
   ServiceChangeReasonSchema,
@@ -154,6 +155,13 @@ export const MachineSchema = z.object({
   /** Its `ledger-<agent>` topic (its first created topic), for a sealed agent. */
   ledgerTopic: EntityIdSchema.nullable(),
   hbarBalance: TokenAmountSchema.nullable(),
+  /**
+   * The machine's public URL (its `PUBLIC_URL`), as its newest proof message on the `machines`
+   * topic gives it, validated (https, a host name, no user, query or fragment); null when that
+   * message has none. Shown and used to build its routes (`<url>/v1/snapshot` for the data
+   * seller); the indexer never fetches it. Optional for older readers.
+   */
+  publicUrl: PublicMachineUrlSchema.nullable().optional(),
 });
 export type Machine = z.infer<typeof MachineSchema>;
 

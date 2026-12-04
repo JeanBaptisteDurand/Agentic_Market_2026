@@ -17,6 +17,7 @@ import {
   formatUsdc,
   formatUnits,
   keccak256CanonicalJson,
+  BornReferenceSchema,
   OrderMessageSchema,
   parseRulesJson,
   parseUnits,
@@ -479,9 +480,13 @@ export function createFleetHost(options: FleetHostOptions) {
     // The threshold order's reference: the price at launch, when both oracles are fresh and agree
     // now (the same guards as every check); it goes in `born` and in the decision line after it.
     const reference = record.order !== null ? await launchReference(record) : null;
+    const refPrice = reference?.decision.data.refPrice;
+    const triggerPrice = reference?.decision.data.triggerPrice;
+    // Typed too (sdk `born.reference`), so readers need not parse the text.
+    const bornReference = BornReferenceSchema.safeParse({ price: refPrice, triggerPrice }).data ?? null;
     const bornText =
-      reference !== null && typeof reference.decision.data.refPrice === "string" && typeof reference.decision.data.triggerPrice === "string"
-        ? `Born; reference ${reference.decision.data.refPrice} USD, buys at ${reference.decision.data.triggerPrice} USD or under.`
+      bornReference !== null
+        ? `Born; reference ${bornReference.price} USD, buys at ${bornReference.triggerPrice} USD or under.`
         : `Born in the fleet host${record.erc8004AgentId === null ? "" : `, ERC-8004 identity ${record.erc8004AgentId}`}.`;
 
     // 4. `born`, always the first journal message.
@@ -495,6 +500,7 @@ export function createFleetHost(options: FleetHostOptions) {
       certificate: record.certificate,
       erc8004AgentId: record.erc8004AgentId,
       ordersTopic: record.ordersTopic,
+      ...(bornReference !== null ? { reference: bornReference } : {}),
       text: storedText(bornText),
     });
     record.lastJournalAt = nowS();

@@ -72,6 +72,45 @@ export const HashscanUrlSchema = z.string().refine(isHashscanUrl, "expected a ht
 /** An https URL (pages of our site, ERC-8004 services). */
 export const HttpsUrlSchema = z.url({ protocol: /^https$/ });
 
+/**
+ * Special-use and private names (RFC 6761, RFC 6762, RFC 8375, ICANN `.internal`): a resolver may
+ * send them to loopback or to a local network, so no outside buyer can reach them.
+ */
+const SPECIAL_USE_HOST = /(?:^|\.)(?:localhost|local|internal|invalid|test|example|home\.arpa)$/;
+
+/**
+ * A machine's public URL as it publishes it (its `PUBLIC_URL`: the machine-proof message, its
+ * ERC-8004 `agentURI`): https, a public DNS host name (no IP literal, no special-use name such as
+ * `localhost`, `.local`, `.internal`, `.test`, `.example`, `.invalid`, `.home.arpa`), no user or
+ * password, no query, no fragment, no `@` anywhere, no trailing slash, 200 characters at most.
+ * Readers show it and build its routes from it (`<url>/v1/snapshot`); the indexer never fetches it.
+ */
+export function publicMachineUrl(value: unknown): string | null {
+  if (typeof value !== "string" || value.length === 0 || value.length > 200 || value.includes("@") || /\s/.test(value)) return null;
+  // The text itself, before any normalizing: plain path segments only (no `%`, no `.` or `..` segment).
+  if (!/^https:\/\/[A-Za-z0-9.:-]+(?:\/[A-Za-z0-9._~-]+)*\/?$/.test(value) || /\/\.{1,2}(?:\/|$)/.test(value)) return null;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" || url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "") return null;
+  if (value.includes("?") || value.includes("#")) return null;
+  const host = url.hostname;
+  if (!/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host)) return null;
+  if (SPECIAL_USE_HOST.test(host)) return null;
+  const path = url.pathname.replace(/\/+$/, "");
+  if (!/^(?:\/[A-Za-z0-9._~-]+)*$/.test(path)) return null;
+  return `https://${url.host}${path}`;
+}
+
+/** A machine's public URL, in the form `publicMachineUrl` returns (the exact text, already normalized). */
+export const PublicMachineUrlSchema = z.string().refine((v) => publicMachineUrl(v) === v, "expected an https URL with a host name, no user, query, fragment, @ or trailing slash");
+
+/** A price in USD as the fleet host formats it (`0.05036552`): a decimal string, no sign. */
+export const UsdPriceSchema = z.string().regex(/^\d{1,12}(?:\.\d{1,18})?$/, "expected a decimal USD price like 0.05036552");
+
 /** The short name of an agent, unique per owner (`dca-1`). */
 export const AgentNameSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/, "expected a short lowercase name like dca-1");
 

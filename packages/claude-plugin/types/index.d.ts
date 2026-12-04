@@ -220,6 +220,17 @@ export type AgentDetail = {
   refusals: AgentRefusal[]
   approvals: AgentApproval[]
   links: AgentLinks
+  /** A threshold order's reference (`GET /api/agents/:id`, `reference`): USD prices as decimal text, and its HashScan link. */
+  reference?: AgentReference
+}
+
+/** The price at a threshold order's start and the price at or under which it buys. */
+export type AgentReference = {
+  price: string
+  triggerPrice: string
+  /** Where the host wrote it: in `born` at activation, or in its first `watch` line. */
+  source: 'born' | 'watch'
+  link: string
 }
 
 /** One agent template that really runs (`GET /api/templates`). */
@@ -227,6 +238,8 @@ export type AgentTemplate = {
   name: string
   /** The sentence to type in the chat. */
   sentence: string
+  /** The template id (`smart-dca-plus`, `data-seller`), when the API gave a plain one. */
+  id?: string
 }
 
 /** Where the pane's numbers come from (S7 § 1, rule 5). */

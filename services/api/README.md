@@ -18,7 +18,7 @@ unknown or repeated one is a `400`. Errors are `{ error, message, missing?, retr
 | Route | Answer (schema) |
 |---|---|
 | `/api/health` | the indexer's state, the deployment it read, the components, the issues (`HealthSchema`); always `200` |
-| `/api/machines` | each machine admitted by `EnclaveRegistry`: role, status, admission link, expiry, compose hash, system image, its proof on HCS, its ERC-8004 verdict (`MachinesResponseSchema`) |
+| `/api/machines` | each machine admitted by `EnclaveRegistry`: role, status, admission link, expiry, compose hash, system image, its proof on HCS, its ERC-8004 verdict, its public URL (`publicUrl`: from its newest `machine-proof` message, validated, never fetched; null without one) (`MachinesResponseSchema`) |
 | `/api/skills` | the store: status (`flagged` included), price, split, receipts, votes, cost of a fake review, the creator and its earnings (`SkillsResponseSchema`) |
 | `/api/skills/<id>` | one skill: fingerprints published and measured (I13), the manifest, the machine, the newest receipts (`SkillDetailSchema`) |
 | `/api/skills/<id>/manifest[?version=]` | **the exact manifest bytes** whose keccak256 is the hash in `SkillRegistry` (I5), else `404`; header `x-manifest-hash` |
@@ -66,6 +66,10 @@ last snapshot (its `updatedAt` ages) and `/api/health` says `degraded`.
 - **Data seller in `/api/templates`:** listed once one of its machines has a `revenue` line, with
   the price it asks now; `liveAgentUrl` is `<API_SITE_URL>/data-seller` while one of its machines
   is verified and not stopped.
+- **A threshold order's reference** (`/api/agents/<name>`, `reference`): from `born.reference` when
+  the host set it at activation, else from the first `watch` decision that set it (`data.refPrice`,
+  `data.triggerPrice`), with that message's time and HashScan link; null while none is set; absent for
+  other templates.
 - **Threshold order's last action:** its host's own words (the `text` of its decisions, the
   `reason` of its final `stop`), filtered again and cut to 60 characters; it uses no AI. Every
   other agent's lines are written by the indexer from the structured fields.

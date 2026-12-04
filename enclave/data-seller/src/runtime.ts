@@ -14,7 +14,7 @@ import {
   type MachineEnv,
 } from "@am/enclave-kit";
 import { tokenBalanceReader, type Address, type EthCall } from "@am/fleet-host";
-import { createJsonRpcClient, createMirrorNodeClient, HEDERA_TESTNET_EXTERNAL, payToReadsFromChain, type JsonRpcClient, type MirrorNodeClient } from "@am/sdk";
+import { createJsonRpcClient, createMirrorNodeClient, HEDERA_TESTNET_EXTERNAL, payToReadsFromChain, publicMachineUrl, type JsonRpcClient, type MirrorNodeClient } from "@am/sdk";
 import { DailySpend, ENCLAVE_REGISTRY_ABI, PlanBuyer, type GateChainReads } from "@am/skill-base";
 import { createClientHederaSigner, PrivateKey } from "@x402/hedera";
 import { ExactHederaScheme } from "@x402/hedera/exact/client";
@@ -50,11 +50,40 @@ export function summaryChainReads(options: { rpc: JsonRpcClient; mirror: MirrorN
   };
 }
 
+/** Its page on our site (how to buy a snapshot), named in its ERC-8004 file as `web`. */
+export const DATA_SELLER_SITE_PAGE = "/data-seller";
+
+/**
+ * The services of its ERC-8004 registration file (`/.well-known/agent-registration.json`): its
+ * public URL's paid route (`x402`: `GET <PUBLIC_URL>/v1/snapshot`), its sealed route, its proof,
+ * and its page on our site. The agentURI it registers is `<PUBLIC_URL>/.well-known/agent-registration.json`,
+ * so the URL is on chain too (the kit's ERC-8004 step).
+ */
+export function dataSellerServices(publicUrl: string | null, siteUrl: string | null): Array<{ name: string; endpoint: string }> {
+  const machine = publicUrl?.replace(/\/+$/, "") || null;
+  const site = siteUrl?.replace(/\/+$/, "") || null;
+  return [
+    ...(machine
+      ? [
+          { name: "x402", endpoint: `${machine}${SNAPSHOT_PATH}` },
+          { name: "x402-sealed", endpoint: `${machine}/sealed/v1` },
+          { name: "tee-attestation", endpoint: `${machine}/attestation` },
+        ]
+      : []),
+    ...(site ? [{ name: "web", endpoint: `${site}${DATA_SELLER_SITE_PAGE}` }] : []),
+  ];
+}
+
 export type DataSellerMachine = { machine: Machine; seller: DataSeller; pricing: AdaptivePrice; summary: SummaryService; costs: { stop(): void } };
 
 export async function createDataSellerFromEnv(env: MachineEnv, ds: DataSellerEnv, log: Logger): Promise<DataSellerMachine> {
   if (!env.ENCLAVE_REGISTRY) throw new Error("ENCLAVE_REGISTRY is not set: the data seller is never admitted without it");
-  const publicUrl = env.PUBLIC_URL?.replace(/\/+$/, "");
+  const publicUrl = env.PUBLIC_URL?.replace(/\/+$/, "") ?? null;
+  // Discovery reads it from its machine-proof message and its ERC-8004 agentURI: only a public
+  // https URL (sdk `publicMachineUrl`) is listed by the indexer and the discovery files.
+  if (publicUrl !== null && publicMachineUrl(publicUrl) === null) {
+    log.warn("data-seller.config", { reason: "PUBLIC_URL is not a public https URL: the indexer and the discovery files will not list it" });
+  }
   const machine = await createMachineFromEnv(
     {
       role: DATA_SELLER_ROLE,
@@ -62,16 +91,7 @@ export async function createDataSellerFromEnv(env: MachineEnv, ds: DataSellerEnv
         name: "Hedera DeFi snapshot (data seller)",
         description:
           "Sells a signed Hedera testnet DeFi snapshot to other agents in x402 (Circle USDC): Chainlink and Supra HBAR/USD with their age, SaucerSwap V1 and V2 quotes, the pool-vs-market and V1-V2 gaps. Runs in an Intel TDX machine admitted on Hedera, pays for its own AI summaries, and writes every sale and cost on its HCS ledger. Data, not advice.",
-        services: [
-          ...(publicUrl
-            ? [
-                { name: "x402", endpoint: `${publicUrl}${SNAPSHOT_PATH}` },
-                { name: "x402-sealed", endpoint: `${publicUrl}/sealed/v1` },
-                { name: "tee-attestation", endpoint: `${publicUrl}/attestation` },
-              ]
-            : []),
-          ...(ds.SITE_URL ? [{ name: "web", endpoint: `${ds.SITE_URL.replace(/\/+$/, "")}/machines` }] : []),
-        ],
+        services: dataSellerServices(publicUrl, ds.SITE_URL ?? null),
       },
       maxInFlightPerPayer: 5,
       requestTimeoutMs: 60_000,

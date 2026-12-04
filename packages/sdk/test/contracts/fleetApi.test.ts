@@ -88,6 +88,14 @@ describe("GET /api/agents/<name>?owner=<0.0.x>", () => {
   it("refuses rules that are not in the vault's format", () => {
     expect(AgentDetailSchema.safeParse({ ...agentDetail, rules: { ...agentDetail.rules, tokens: [] } }).success).toBe(false);
   });
+
+  it("takes an optional threshold order reference with its source and link", () => {
+    const reference = { price: "0.05036552", triggerPrice: "0.04986186", source: "born", at: "2026-12-04T10:00:00Z", link: "https://hashscan.io/testnet/transaction/1796464800.000000001" };
+    expect(AgentDetailSchema.parse({ ...agentDetail, reference }).reference).toEqual(reference);
+    expect(AgentDetailSchema.safeParse({ ...agentDetail, reference: null }).success).toBe(true);
+    expect(AgentDetailSchema.safeParse({ ...agentDetail, reference: { ...reference, source: "guess" } }).success).toBe(false);
+    expect(AgentDetailSchema.safeParse({ ...agentDetail, reference: { ...reference, link: "https://example.org/x" } }).success).toBe(false);
+  });
 });
 
 describe("approvals[] (P2, the green light)", () => {

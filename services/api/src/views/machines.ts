@@ -9,7 +9,7 @@
  * admission (`EnclaveAdmitted.sender`) gets no right over the key and is not shown. A verdict
  * withdrawn (`ValidationWithdrawn`) after its last answer is not shown.
  */
-import { MachinesTopicMessageSchema, hashscanContractUrl, hashscanTransactionUrl, isEntityId } from "@am/sdk";
+import { MachinesTopicMessageSchema, hashscanContractUrl, hashscanTransactionUrl, isEntityId, publicMachineUrl } from "@am/sdk";
 import { tsIso, type AccountInfo, type TopicMessage } from "../chain.ts";
 import type { ReadyContract } from "../deployments.ts";
 import { argAddress, argBigint, argBytes32, argNumber, argObject, argString, byChainOrder, type ChainEvent } from "../events.ts";
@@ -174,7 +174,9 @@ export function buildMachines(input: MachinesInput): MachinesResponse {
   }
 
   // The newest proof published on the machines topic for each (address, role).
-  const proofs = new Map<string, { sequence: number; timestamp: string; osImage: string; vmSize: string }>();
+  // Its public URL comes from that newest proof only (a later proof without one clears it): validated
+  // again, shown, never fetched.
+  const proofs = new Map<string, { sequence: number; timestamp: string; osImage: string; vmSize: string; publicUrl: string | null }>();
   for (const m of input.machinesMessages) {
     const parsed = MachinesTopicMessageSchema.safeParse(m.json);
     if (!parsed.success || parsed.data.type !== "machine-proof") continue;
@@ -183,6 +185,7 @@ export function buildMachines(input: MachinesInput): MachinesResponse {
       timestamp: m.consensusTimestamp,
       osImage: parsed.data.osImage,
       vmSize: parsed.data.vmSize,
+      publicUrl: publicMachineUrl(parsed.data.publicUrl) ?? null,
     });
   }
 
@@ -242,6 +245,7 @@ export function buildMachines(input: MachinesInput): MachinesResponse {
       erc8004,
       ledgerTopic: input.ledgerTopics.get(latest.key) ?? null,
       hbarBalance: balance === undefined ? null : fmtAmount(balance, HBAR_DECIMALS),
+      publicUrl: proof?.publicUrl ?? null,
     });
   }
 

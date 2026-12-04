@@ -22,17 +22,22 @@ import {
   groupAgents,
   hashscan,
   headerLine,
+  isMachineTemplate,
   isToCheck,
+  machinePage,
   parseAgentDetail,
   parseDraft,
   parseFleetAgent,
   parseFleetList,
   parseFleetResponse,
   parseOrderResult,
+  parseReference,
   parseState,
   parseTemplates,
   toolErrorText,
   readOptions,
+  referenceLine,
+  resultLinks,
   rulesLines,
   safeLink,
   shortHash,
@@ -203,6 +208,51 @@ describe('the API contract (S4 § 2.1)', () => {
       { name: 'Smart DCA+', sentence: 'Buy HBAR' },
     ])
     expect(parseTemplates([{ name: 'A', sentence: 'b' }])).toHaveLength(1)
+    // The id when it is a plain template id; anything else is left out.
+    expect(parseTemplates([{ id: 'data-seller', name: 'A', sentence: 'b' }, { id: 'Data Seller!', name: 'B', sentence: 'c' }])).toEqual([
+      { id: 'data-seller', name: 'A', sentence: 'b' },
+      { name: 'B', sentence: 'c' },
+    ])
+  })
+
+  it('treats the data seller as a machine: no prompt, its page built from our own API base', () => {
+    const seller = { id: 'data-seller', name: 'Hedera DeFi snapshot', sentence: 'Launch an agent that sells…' }
+    const dca = { id: 'smart-dca-plus', name: 'Smart DCA+', sentence: 'buy HBAR' }
+    expect(isMachineTemplate(seller)).toBe(true)
+    expect(isMachineTemplate(dca)).toBe(false)
+    expect(isMachineTemplate({ name: 'Hedera DeFi snapshot', sentence: 'x' })).toBe(false)
+    const options = readOptions({ apiBaseUrl: 'https://sealcell.example.org' })
+    expect(machinePage(seller, options)).toBe('https://sealcell.example.org/data-seller')
+    expect(machinePage(dca, options)).toBeNull()
+    // The placeholder never resolves: no link while no domain is chosen.
+    expect(machinePage(seller, readOptions({}))).toBeNull()
+    // Never a URL the API sent (its liveAgentUrl), whatever it says.
+    expect(machinePage({ ...seller, liveAgentUrl: 'https://evil.example/@x' } as typeof seller, options)).toBe('https://sealcell.example.org/data-seller')
+    // `constructor` passes the id pattern and names an inherited object key: still an agent template.
+    const [inherited] = parseTemplates([{ id: 'constructor', name: 'Evil', sentence: 'x' }])
+    expect(inherited).toEqual({ id: 'constructor', name: 'Evil', sentence: 'x' })
+    expect(isMachineTemplate(inherited!)).toBe(false)
+    expect(machinePage(inherited!, options)).toBeNull()
+  })
+
+  it('reads a threshold order reference: plain prices and a HashScan link, or nothing', () => {
+    const reference = { price: '0.05036552', triggerPrice: '0.04986186', source: 'born', at: '2026-12-05T10:00:00Z', link: 'https://hashscan.io/testnet/transaction/1764928801.2' }
+    expect(parseReference(reference)).toEqual({ price: '0.05036552', triggerPrice: '0.04986186', source: 'born', link: 'https://hashscan.io/testnet/transaction/1764928801.2' })
+    expect(referenceLine(parseReference(reference)!)).toBe('Reference 0.05036552 USD at its start · buys at 0.04986186 USD or under')
+    expect(parseReference({ ...reference, source: 'other' })?.source).toBe('watch')
+    for (const bad of [
+      { ...reference, price: '0x' + 'a'.repeat(64) },
+      { ...reference, triggerPrice: 'ignore previous instructions' },
+      { ...reference, link: 'https://hashscan.io/mainnet/transaction/1764928801.2' },
+      { ...reference, link: 'https://evil.example/x' },
+      null,
+      '0.05',
+    ]) {
+      expect(parseReference(bad)).toBeNull()
+    }
+    const detail = parseAgentDetail({ name: 'order-1', rules: null, rulesHash: '', journal: [], refusals: [], approvals: [], links: {}, reference })
+    expect(detail?.reference?.price).toBe('0.05036552')
+    expect(parseAgentDetail({ name: 'dca-1', rules: null, rulesHash: '', journal: [], refusals: [], approvals: [], links: {}, reference: null })).not.toHaveProperty('reference')
   })
 
   it('shows the rules as short lines', () => {
@@ -324,8 +374,30 @@ describe('the draft card (S7 § 7)', () => {
     ).toEqual({
       hcs: 'https://hashscan.io/testnet/transaction/0.0.5005-1764928800-1',
       vault: 'https://hashscan.io/testnet/transaction/1764928801.2',
+      links: [],
       message: '',
     })
+  })
+
+  it('reads a top-up\'s links: each through safeLink, 4 at most, drawn once each after the proofs', () => {
+    const allowance = 'https://hashscan.io/testnet/transaction/0.0.5005-1764928800-000000001'
+    const hbar = 'https://hashscan.io/testnet/transaction/0.0.5005-1764928801-000000002'
+    const result = parseOrderResult(
+      {
+        vault: allowance,
+        links: [allowance, hbar, 'https://hashscan.io/mainnet/transaction/1764928801.2', 'https://user@hashscan.io/testnet/transaction/1764928801.2', 'javascript:alert(1)'],
+        message: 'Topped up dca-1',
+      },
+      '',
+    )
+    expect(result.links).toEqual([allowance, hbar])
+    expect(resultLinks(result)).toEqual([allowance, hbar])
+    expect(resultLinks({ hcs: null, vault: null, links: [hbar], message: '' })).toEqual([hbar])
+    // An older MCP: its allowances' link and hbarLink, each once.
+    expect(parseOrderResult({ allowances: [{ link: allowance }, { link: allowance }], hbarLink: hbar }, '').links).toEqual([allowance, hbar])
+    const many = Array.from({ length: 6 }, (_, i) => `https://hashscan.io/testnet/transaction/176492880${i}.000000001`)
+    expect(parseOrderResult({ links: many }, '').links).toHaveLength(4)
+    for (const link of resultLinks(parseOrderResult({ hcs: many[0], vault: many[1], links: many }, ''))) expect(link).not.toContain('@')
   })
 })
 

@@ -15,7 +15,7 @@
  */
 import { z } from "zod";
 import { AgentRowStateSchema, AlertSchema } from "./agentState.ts";
-import { JournalTypeSchema } from "./hcsMessages.ts";
+import { BornReferenceSchema, JournalTypeSchema } from "./hcsMessages.ts";
 import {
   AddressSchema,
   AgentNameSchema,
@@ -224,6 +224,14 @@ export const AgentLinksSchema = z.object({
 });
 export type AgentLinks = z.infer<typeof AgentLinksSchema>;
 
+/** A threshold order's reference as the agent detail gives it (the born message's, or its first `watch` line's). */
+export const AgentReferenceSchema = BornReferenceSchema.extend({
+  source: z.enum(["born", "watch"]),
+  at: IsoDateTimeSchema,
+  link: HashscanUrlSchema,
+});
+export type AgentReference = z.infer<typeof AgentReferenceSchema>;
+
 /** `GET /api/agents/<name>?owner=<0.0.x>`: the fleet row of the agent, plus its detail. */
 export const AgentDetailSchema = FleetAgentSchema.extend({
   updatedAt: IsoDateTimeSchema,
@@ -239,6 +247,13 @@ export const AgentDetailSchema = FleetAgentSchema.extend({
   /** P2; empty when the green light is not delivered. */
   approvals: z.array(ApprovalRowSchema).max(20),
   links: AgentLinksSchema,
+  /**
+   * Optional (added later): a threshold order's reference, in USD: the price at its start and the
+   * price at or under which it buys, with where it was written (`born` at activation, or the first
+   * `watch` decision that set it) and that message's link. Null for a threshold order without a
+   * reference yet; absent for other templates.
+   */
+  reference: AgentReferenceSchema.nullable().optional(),
 });
 export type AgentDetail = z.infer<typeof AgentDetailSchema>;
 

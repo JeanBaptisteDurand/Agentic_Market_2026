@@ -80,7 +80,29 @@ export type PlanContext = {
   hostAiModel?: string | null;
   /** The host's price of one decision at most (its `/health`), base units; absent or null: the model's own. */
   hostAiPrice?: bigint | null;
+  /** Our site's https origin (the MCP's API base), to point at a page; absent or null: the page's path only. */
+  siteUrl?: string | null;
 };
+
+/** The data seller's page on our site (spec S6 § 2 ter): how to buy its snapshot. */
+export const DATA_SELLER_PAGE = "/data-seller";
+
+/**
+ * The data seller's sentence ("Launch an agent that sells a Hedera price snapshot to other agents
+ * for 0.02 USDC a call…", the template list): it is a machine of its own (role `data-seller`), not
+ * an agent of the fleet host, so `fleet_plan` cannot launch it.
+ */
+export function asksForDataSeller(text: string): boolean {
+  return /\bdata[- ]seller\b/i.test(text) || (/\bsells?\b|\bselling\b/i.test(text) && /\bsnapshots?\b|\bprice\s+feeds?\b|\bmarket\s+data\b/i.test(text));
+}
+
+function dataSellerRefusal(siteUrl: string | null | undefined): PlanError {
+  const page = siteUrl && /^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(siteUrl) && !/\.invalid(?::\d+)?$/i.test(siteUrl) ? `${siteUrl}${DATA_SELLER_PAGE}` : `our site's ${DATA_SELLER_PAGE} page`;
+  return {
+    code: "not-supported",
+    message: `The data seller is a machine of its own, not an agent this tool launches. To buy its snapshot (x402, Circle USDC on Hedera testnet), see ${page}.`,
+  };
+}
 
 const RECOMMENDATION =
   /\b(?:what|which)\b[^.?!]*\b(?:should|to|do you)\b[^.?!]*\b(?:buy|sell|invest|hold)\b|\brecommend|\badvi[cs]e\b|\bbest\s+(?:coin|token|asset|investment|crypto|trade)s?\b|\bshould\s+i\s+(?:buy|sell|invest|hold)\b/i;
@@ -344,6 +366,7 @@ export function transcribe(instruction: string, ctx: PlanContext): { ok: true; s
   if (RECOMMENDATION.test(text)) {
     return { ok: false, error: { code: "no-recommendation", message: "We do not recommend anything; we transcribe your rule. Say what to buy, how much at most and for how long." } };
   }
+  if (asksForDataSeller(text)) return { ok: false, error: dataSellerRefusal(ctx.siteUrl) };
   const now = Math.floor(ctx.nowMs / 1000);
   const days = readDays(text);
   const turnSeconds = readPeriod(text);

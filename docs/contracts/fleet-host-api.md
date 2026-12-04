@@ -125,7 +125,9 @@ After the owner sent the agent's HBAR to `address` (a hollow account, spec S6 §
    identity and its `agentWallet` is its own address); `agentURI` is a `data:application/json;base64`
    card pointing to its journal (the certificate is its first message), orders, ledger, vault and
    host; `supportedTrust: ["reputation"]` (an agent key is not an admitted machine);
-4. writes `born` (always the first journal message) with the certificate and the identity id.
+4. writes `born` (always the first journal message) with the certificate and the identity id; for a
+   threshold order whose oracles are fresh and agree at activation, also its typed `reference`
+   (`{ price, triggerPrice }`, USD, hcs-messages.md) and the same numbers in its text.
 
 Idempotent: a second call returns the same answer.
 

@@ -268,7 +268,11 @@ export function apiTemplates(ids: readonly string[]): Agent {
   const all: { [id: string]: Agent } = {
     'smart-dca-plus': { id: 'smart-dca-plus', name: 'Smart DCA+', sentence: "Launch an agent that buys HBAR every hour when it's cheap, max 2 USDC a day" },
     sentinel: { id: 'sentinel', name: 'Sentinel', sentence: 'Watch my agents and pause any of them if the oracles disagree or it spends too fast' },
-    'data-seller': { id: 'data-seller', name: 'Hedera DeFi snapshot', sentence: 'Run an agent that sells a Hedera DeFi snapshot to other agents for USDC' },
+    'data-seller': {
+      id: 'data-seller',
+      name: 'Hedera DeFi snapshot',
+      sentence: 'Launch an agent that sells a Hedera price snapshot to other agents for 0.02 USDC a call, and pays for its own AI',
+    },
     'threshold-order': { id: 'threshold-order', name: 'Threshold order', sentence: 'Buy 1 USDC of HBAR if it drops 1 % below now, until Sunday' },
     'green-light': {
       id: 'green-light',

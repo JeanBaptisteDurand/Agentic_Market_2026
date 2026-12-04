@@ -9,6 +9,7 @@ import {
   FleetStopOutputSchema,
   FleetTestVaultOutputSchema,
   FleetTopupInputSchema,
+  FleetTopupOutputSchema,
   isFleetSpendTool,
 } from "../../src/contracts/fleetTools.ts";
 import { HCS_LINK, VAULT_LINK, agentsJsonAgent, fleetAgent, journalRows, ruleset } from "../fixtures.ts";
@@ -133,5 +134,30 @@ describe("outputs", () => {
   it("fleet_status and fleet_logs reuse the API shapes", () => {
     expect(FLEET_TOOLS.fleet_status.output.safeParse({ ok: true, agent: fleetAgent }).success).toBe(true);
     expect(FLEET_TOOLS.fleet_logs.output.safeParse({ ok: true, agent: "dca-1", lines: journalRows }).success).toBe(true);
+  });
+});
+
+describe("fleet_topup's output", () => {
+  const base = {
+    ok: true,
+    agent: "dca-1",
+    allowances: [{ tokenId: "0.0.5449", previous: "1.00", current: "3.00", link: VAULT_LINK }],
+    hbarSent: "10",
+    hbarLink: HCS_LINK,
+    message: "Topped up dca-1: 2 changes signed · allowances ✓ · HBAR ✓",
+  };
+
+  it("still accepts an output without vault and links (older MCPs)", () => {
+    expect(FleetTopupOutputSchema.safeParse(base).success).toBe(true);
+  });
+
+  it("keeps vault and links: HashScan testnet links without @, 4 at most", () => {
+    const parsed = FleetTopupOutputSchema.parse({ ...base, vault: VAULT_LINK, links: [VAULT_LINK, HCS_LINK] });
+    expect(parsed.ok && parsed.vault).toBe(VAULT_LINK);
+    expect(parsed.ok && parsed.links).toEqual([VAULT_LINK, HCS_LINK]);
+    expect(FleetTopupOutputSchema.safeParse({ ...base, vault: null, links: [] }).success).toBe(true);
+    expect(FleetTopupOutputSchema.safeParse({ ...base, vault: "https://hashscan.io/mainnet/transaction/1640084590.665216882" }).success).toBe(false);
+    expect(FleetTopupOutputSchema.safeParse({ ...base, links: ["https://hashscan.io/testnet/transaction/0.0.88@1640084590.665216882"] }).success).toBe(false);
+    expect(FleetTopupOutputSchema.safeParse({ ...base, links: Array.from({ length: 5 }, () => VAULT_LINK) }).success).toBe(false);
   });
 });

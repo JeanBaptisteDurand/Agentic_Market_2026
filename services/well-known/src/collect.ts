@@ -6,7 +6,7 @@
  */
 import { keccak256 } from "viem";
 import { readPublished } from "@am/verifier";
-import type { Deployments, FetchLike } from "@am/sdk";
+import { publicMachineUrl, type Deployments, type FetchLike } from "@am/sdk";
 import type { PublishedSkill } from "./generate.ts";
 
 const MANIFEST_MAX_BYTES = 64 * 1024;
@@ -69,4 +69,28 @@ export async function collectSkills(options: { apiBaseUrl: string; deployments: 
     skills.push({ manifestBytes: bytes, status });
   }
   return { skills, problems };
+}
+
+/**
+ * The data seller's public URL, as our API serves it (`GET /api/machines`: the URL its newest
+ * machine-proof message published): the first verified `data-seller` machine whose URL is a public
+ * https URL. Null when there is none or the API does not answer. The URL itself is never fetched.
+ */
+export async function collectDataSellerUrl(options: { apiBaseUrl: string; fetch?: FetchLike }): Promise<{ url: string | null; problems: string[] }> {
+  const fetchFn: FetchLike = options.fetch ?? ((url, init) => fetch(url, init));
+  const api = options.apiBaseUrl.replace(/\/+$/, "");
+  try {
+    const response = await fetchFn(`${api}/api/machines`, { headers: { accept: "application/json" } });
+    if (!response.ok) return { url: null, problems: [`the API answered HTTP ${response.status} on /api/machines`] };
+    const body = (await response.json()) as { machines?: unknown };
+    for (const m of Array.isArray(body.machines) ? body.machines : []) {
+      const machine = m as { role?: unknown; verified?: unknown; publicUrl?: unknown };
+      if (machine.role !== "data-seller" || machine.verified !== true) continue;
+      const url = publicMachineUrl(machine.publicUrl);
+      if (url !== null) return { url, problems: [] };
+    }
+    return { url: null, problems: [] };
+  } catch {
+    return { url: null, problems: ["the API did not answer on /api/machines"] };
+  }
 }
