@@ -191,6 +191,22 @@ describe("vps-env", () => {
     expect(isLocalBind("10.0.0.5", ["172.17.0.1"])).toBe(false);
   });
 
+  it("--dry-run lists the names, writes nothing and prints no value", async () => {
+    const dir = setup();
+    const io = capture();
+    expect(await vpsEnvCli(["--dotenv", join(dir, "server.env"), "--out", dir, "--dry-run"], io, DOCKER)).toBe(0);
+    expect(() => statSync(join(dir, "env"))).toThrow();
+    expect(() => statSync(join(dir, "compose.env"))).toThrow();
+    const text = io.text();
+    expect(text).toContain("env/faucet.env: FAUCET_ACCOUNT_ID, FAUCET_PRIVATE_KEY");
+    expect(text).toContain("env/demo-runner.env: DEMO_RUNNER_ACCOUNT_ID, DEMO_RUNNER_PRIVATE_KEY");
+    expect(text).toContain("compose.env: SITE_DOMAIN, SEALCELL_EDGE_BIND");
+    expect(text).toContain("dry run: nothing written");
+    for (const key of [FAUCET_KEY, DEMO_KEY, `0x${"5e".repeat(32)}`]) for (const form of keyForms(key)) expect(text).not.toContain(form);
+    expect(text).not.toContain("FAKEAPIKEY");
+    expect(text).not.toContain("0.0.700");
+  });
+
   it("names what a service still needs", async () => {
     const dir = setup("SITE_DOMAIN=site.example\n");
     const io = capture();
