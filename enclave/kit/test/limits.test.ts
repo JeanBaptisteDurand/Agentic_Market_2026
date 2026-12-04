@@ -159,13 +159,15 @@ describe("the least pace of a sealed body (a trickling sender cannot hold a slot
   });
 
   it("a machine answers 408 to a trickling body and frees its slot for the next caller", async () => {
-    const t = await createTestMachine({ role: "skill:video-cut", config: { skillVersion: "1.0.0", maxSealedBytes: 8 * 1024 * 1024, maxConcurrentSealed: 1, sealedBodyPace: { graceMs: 50, minBytesPerSecond: 1000 } } });
+    // A wide grace (400 ms) and the next call sealed BEFORE the trickler starts: the busy answer
+    // is checked well inside the trickler's window even on a loaded machine (it was flaky in CI).
+    const t = await createTestMachine({ role: "skill:video-cut", config: { skillVersion: "1.0.0", maxSealedBytes: 8 * 1024 * 1024, maxConcurrentSealed: 1, sealedBodyPace: { graceMs: 400, minBytesPerSecond: 1000 } } });
     machines.push(t.machine);
     t.machine.sealedRoute("/run", { async handle() { return { status: 200, body: { ok: true } }; } });
+    const call = await sealInnerRequest(t.machine.keys.hpke.publicKey, { path: "/run", body: { n: 1 } });
     const slow = trickle(new Uint8Array(10));
     const held = t.machine.app.request("/sealed/v1", { method: "POST", body: slow.body, headers: { "content-type": "application/octet-stream" }, duplex: "half" } as RequestInit);
-    await new Promise((r) => setTimeout(r, 10));
-    const call = await sealInnerRequest(t.machine.keys.hpke.publicKey, { path: "/run", body: { n: 1 } });
+    await new Promise((r) => setTimeout(r, 30));
     // while the trickler holds the only slot, the next caller is told the machine is busy
     expect((await post(t.machine, call.message)).status).toBe(503);
     const cut = await held;
