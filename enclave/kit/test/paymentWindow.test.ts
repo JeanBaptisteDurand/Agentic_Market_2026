@@ -58,8 +58,12 @@ describe("paymentValidUntil", () => {
 });
 
 describe("a paid sealed call never works past its payment's window", () => {
+  // The machine's clock is the test's (it stands still): a payment's window is measured against
+  // it, so the time a slow runner takes to sign, seal and verify never eats into the window.
+  const NOW = Date.UTC(2026, 11, 4, 12, 0, 0);
+
   async function machineWith(route: SealedRoute, requestTimeoutMs = 60_000) {
-    const t = await createTestMachine({ role: "skill:video-cut", config: { skillVersion: "1.0.0", requestTimeoutMs } });
+    const t = await createTestMachine({ role: "skill:video-cut", config: { skillVersion: "1.0.0", requestTimeoutMs }, now: () => NOW });
     machines.push(t.machine);
     t.machine.sealedRoute("/run", route);
     await t.boot();
@@ -91,7 +95,7 @@ describe("a paid sealed call never works past its payment's window", () => {
         }),
     };
     const t = await machineWith(route);
-    const { response, sealed } = await paidCall(t.machine, Date.now() + SETTLEMENT_MARGIN_MS + 300);
+    const { response, sealed } = await paidCall(t.machine, NOW + SETTLEMENT_MARGIN_MS + 300);
     expect(response.status).toBe(200);
     const inner = await sealed.openResponse(new Uint8Array(await response.arrayBuffer()));
     expect(aborted).toBe(true);
@@ -107,7 +111,7 @@ describe("a paid sealed call never works past its payment's window", () => {
       ran++;
       return { status: 200, body: { ok: true } };
     } });
-    const { response } = await paidCall(t.machine, Date.now() + SETTLEMENT_MARGIN_MS - 1_000);
+    const { response } = await paidCall(t.machine, NOW + SETTLEMENT_MARGIN_MS - 1_000);
     expect(response.status).toBe(402);
     // an x402 402, as every other: the requirements in the clear, so the client can sign a new payment and retry
     const header = response.headers.get("payment-required");
@@ -124,7 +128,7 @@ describe("a paid sealed call never works past its payment's window", () => {
     const t = await machineWith({ price: () => PRICE, async handle() {
       return { status: 200, body: { ok: true } };
     } });
-    const { response, sealed } = await paidCall(t.machine, Date.now() + 110_000);
+    const { response, sealed } = await paidCall(t.machine, NOW + 110_000);
     const inner = await sealed.openResponse(new Uint8Array(await response.arrayBuffer()));
     expect(inner.status).toBe(200);
     expect(inner.receipt).not.toBeNull();
@@ -135,12 +139,15 @@ describe("a paid sealed call never works past its payment's window", () => {
 
 describe("a sealed call's time limit counts from the body's receipt", () => {
   it("the payment's verification is inside the request limit: the work gets what is left, and the route sees it", async () => {
-    const t = await createTestMachine({ role: "skill:video-cut", config: { skillVersion: "1.0.0", requestTimeoutMs: 5_000 } });
+    // the machine's clock is the test's: the verification takes exactly 400 ms of it, whatever
+    // the runner's speed (a real 400 ms timer may read as 399 ms on the wall clock, or as seconds)
+    let now = Date.UTC(2026, 11, 4, 12, 0, 0);
+    const t = await createTestMachine({ role: "skill:video-cut", config: { skillVersion: "1.0.0", requestTimeoutMs: 5_000 }, now: () => now });
     machines.push(t.machine);
     // a facilitator that takes 400 ms to verify
     const verify = t.facilitator.verify.bind(t.facilitator);
     t.facilitator.verify = async (payload, requirements) => {
-      await new Promise((resolve) => setTimeout(resolve, 400));
+      now += 400;
       return verify(payload, requirements);
     };
     let left = -1;
@@ -156,7 +163,6 @@ describe("a sealed call's time limit counts from the body's receipt", () => {
     const response = await post({ "payment-signature": header });
     const inner = await sealed.openResponse(new Uint8Array(await response.arrayBuffer()));
     expect(inner.status).toBe(200);
-    expect(left).toBeGreaterThan(0);
-    expect(left).toBeLessThanOrEqual(5_000 - 400);
+    expect(left).toBe(5_000 - 400);
   });
 });

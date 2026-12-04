@@ -640,6 +640,14 @@ export class Machine {
     return this.#answers?.size ?? 0;
   }
 
+  /**
+   * Retries of the same sealed bytes waiting now for a call in flight (one per message at most).
+   * Read only: a test waits for it instead of a delay (a retry is waiting, holding no slot).
+   */
+  get retriesWaiting(): number {
+    return this.#waiting.size;
+  }
+
   /** Holds one of the payer's x402 slots until its payment is settled or released; false when they are all taken. */
   #claimX402(payer: PayerIdentity): boolean {
     const limit = this.config.maxX402InFlightPerPayer ?? DEFAULT_X402_IN_FLIGHT_PER_PAYER;

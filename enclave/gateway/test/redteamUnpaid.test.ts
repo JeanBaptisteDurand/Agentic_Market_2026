@@ -32,6 +32,13 @@ type SettleResponse = Awaited<ReturnType<Facilitator["settle"]>>;
 const machines: Machine[] = [];
 afterEach(() => stopAll(machines));
 
+/**
+ * The tests below make 20 to 30 sealed calls each (seal, open, sign, settle): CPU work that took
+ * more than the 5 s default under a heavy load (load average 228 on 10 cores, 4/12). The limit
+ * bounds that work; no test here waits for a delay.
+ */
+const MANY_CALLS_TIMEOUT_MS = 30_000;
+
 const FLASH = "deepseek/deepseek-v4.1-flash-1017";
 const chat = (text: string) => ({ model: FLASH, messages: [{ role: "user", content: text }] });
 
@@ -140,12 +147,14 @@ describe("red team goal 5: the provider's work, unpaid", () => {
     const other = await buyPackAs(g, "0.0.8002");
     const served = await sealedCall(g, "hello", { headers: { "x-credit-token": other.token } });
     expect(served.inner?.status).toBe(200);
-  });
+  }, MANY_CALLS_TIMEOUT_MS);
 
   it("U1 on the wire: a client that closes its socket while the provider answers is not charged, and counts as unpaid work", async () => {
     const g = await bootedGateway();
     const pack = await buyPack(g);
-    const server = serve({ fetch: g.front.fetch, hostname: "127.0.0.1", port: 0 });
+    // the requests as the server hands them to the gateway: their signal is the server's view of the socket
+    const received: Request[] = [];
+    const server = serve({ fetch: (request: Request, env: unknown) => (received.push(request), g.front.fetch(request, env)), hostname: "127.0.0.1", port: 0 });
     await new Promise<void>((resolve) => server.once("listening", () => resolve()));
     const { port } = server.address() as AddressInfo;
     try {
@@ -164,9 +173,10 @@ describe("red team goal 5: the provider's work, unpaid", () => {
       while (g.provider.calls.length === 0) await new Promise((r) => setTimeout(r, 5));
       (socket as Socket | null)?.destroy();
       await closed;
-      await new Promise((r) => setTimeout(r, 50));
+      // the provider answers only once the server has seen the hang-up (not after a delay a slow runner may not keep)
+      while (!received[0]?.signal.aborted) await new Promise((r) => setTimeout(r, 2));
       g.provider.release();
-      for (let i = 0; i < 100 && g.machine.unpaidCount({ accountId: "0.0.8001", evmAddress: "0x5b38da6a701c568545dcfcb03fcb875f56beddc4" }) === 0; i++) await new Promise((r) => setTimeout(r, 10));
+      while (g.machine.unpaidCount({ accountId: "0.0.8001", evmAddress: "0x5b38da6a701c568545dcfcb03fcb875f56beddc4" }) === 0) await new Promise((r) => setTimeout(r, 2));
       expect(g.provider.calls).toHaveLength(1);
       expect(g.machine.unpaidCount({ accountId: "0.0.8001", evmAddress: "0x5b38da6a701c568545dcfcb03fcb875f56beddc4" })).toBe(1);
       const fields = JSON.parse(Buffer.from(pack.token.split(".")[0]!, "base64url").toString("utf8")) as { id: string };
@@ -174,7 +184,7 @@ describe("red team goal 5: the provider's work, unpaid", () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
-  });
+  }, MANY_CALLS_TIMEOUT_MS);
 
   it("U2: one call's balance, 20 payments signed at once: the provider works 20 times, one is paid", async () => {
     const g = await bootedGateway();
@@ -183,16 +193,18 @@ describe("red team goal 5: the provider's work, unpaid", () => {
     const required = (await sealedCall(g, "price?", {})).outer;
     expect(required.status).toBe(402);
     g.provider.hold = true;
-    const calls = Array.from({ length: 20 }, (_, i) => sealedCall(g, `q${i}`, { payment: payFor(required).header }));
-    // let every call that can reach the provider reach it
-    for (let i = 0; i < 50 && g.provider.calls.length < 20; i++) await new Promise((r) => setTimeout(r, 5));
+    let answered = 0;
+    const calls = Array.from({ length: 20 }, (_, i) => sealedCall(g, `q${i}`, { payment: payFor(required).header }).finally(() => answered++));
+    // every call has either reached the provider (held there) or been answered: only then is the
+    // first one let go (a call still on its way could otherwise take the payer's freed slot)
+    while (g.provider.calls.length + answered < 20) await new Promise((r) => setTimeout(r, 2));
     g.provider.release();
     const done = await Promise.all(calls);
     expect(settled).toHaveLength(1);
     expect(done.filter((d) => d.inner?.status === 200)).toHaveLength(1);
     // Before the fix: 20 forwarded. After: one x402 payment of a payer in flight at a time.
     expect(g.provider.calls.length).toBe(1);
-  });
+  }, MANY_CALLS_TIMEOUT_MS);
 
   it("U3: a payer who empties its account between /verify and /settle, call after call, is cut off", async () => {
     const g = await bootedGateway();
@@ -212,5 +224,5 @@ describe("red team goal 5: the provider's work, unpaid", () => {
     expect(answers.every((status) => status === 402 || status === 429)).toBe(true);
     // Before the fix: 20 forwarded, none paid.
     expect(g.provider.calls.length).toBeLessThanOrEqual(g.machine.unpaidAllowance);
-  });
+  }, MANY_CALLS_TIMEOUT_MS);
 });

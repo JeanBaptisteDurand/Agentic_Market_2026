@@ -3,7 +3,7 @@
  * of a sealed route (`SealedRoute.settled`).
  */
 import { verifyReceipt } from "@am/sdk";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { BodyTooSlowError, readBodyLimited } from "../src/body.ts";
 import type { Machine, SealedRoute, SettledPayment } from "../src/machine.ts";
 import { MAX_SEALED_BYTES, MAX_SEALED_BYTES_CEILING, openSealedRequest, sealInnerRequest } from "../src/sealed.ts";
@@ -180,19 +180,31 @@ describe("the least pace of a sealed body (a trickling sender cannot hold a slot
   });
 
   it("a machine answers 408 to a trickling body and frees its slot for the next caller", async () => {
-    // A wide grace (400 ms) and the next call sealed BEFORE the trickler starts: the busy answer
-    // is checked well inside the trickler's window even on a loaded machine (it was flaky in CI).
+    // The pace's clock is the test's (fake timers): the trickler is cut only when the test moves
+    // the clock past its grace, so the busy answer is checked while it holds the slot however slow
+    // the runner (a real 400 ms grace was flaky in CI, then under load).
     const t = await createTestMachine({ role: "skill:video-cut", config: { skillVersion: "1.0.0", maxSealedBytes: 8 * 1024 * 1024, maxConcurrentSealed: 1, sealedBodyPace: { graceMs: 400, minBytesPerSecond: 1000 } } });
     machines.push(t.machine);
     t.machine.sealedRoute("/run", { async handle() { return { status: 200, body: { ok: true } }; } });
     const call = await sealInnerRequest(t.machine.keys.hpke.publicKey, { path: "/run", body: { n: 1 } });
-    const slow = trickle(new Uint8Array(10));
-    const held = t.machine.app.request("/sealed/v1", { method: "POST", body: slow.body, headers: { "content-type": "application/octet-stream" }, duplex: "half" } as RequestInit);
-    await slow.reading;
-    // while the trickler holds the only slot, the next caller is told the machine is busy
-    expect((await post(t.machine, call.message)).status).toBe(503);
-    const cut = await held;
-    expect(cut.status).toBe(408);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const slow = trickle(new Uint8Array(10));
+      let ended = false;
+      const held = Promise.resolve(t.machine.app.request("/sealed/v1", { method: "POST", body: slow.body, headers: { "content-type": "application/octet-stream" }, duplex: "half" } as RequestInit)).finally(() => (ended = true));
+      await slow.reading;
+      // while the trickler holds the only slot, the next caller is told the machine is busy
+      expect((await post(t.machine, call.message)).status).toBe(503);
+      // just before its due time (grace + 10 bytes at 1 000 B/s) it still holds the slot; then it is cut
+      await vi.advanceTimersByTimeAsync(409);
+      expect(ended).toBe(false);
+      expect((await post(t.machine, call.message)).status).toBe(503);
+      await vi.advanceTimersByTimeAsync(1);
+      const cut = await held;
+      expect(cut.status).toBe(408);
+    } finally {
+      vi.useRealTimers();
+    }
     // its slot is free again: the same message is now read and served
     expect((await post(t.machine, call.message)).status).toBe(200);
   });
