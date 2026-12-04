@@ -1,7 +1,7 @@
 # `@am/enclave-deploy`: putting a sealed machine on Hedera
 
 The operator side of spec S2 (§ 3 and § 4): build a machine's compose and check it (I14), build its
-image, deploy it at Phala on dstack 0.6.6 only, then admit it on `EnclaveRegistry` (route A or C).
+image, deploy it at Phala on dstack 0.6.6 only, then admit it on `EnclaveRegistry` (route C, the route in use; route A also works if test S2 passes).
 Nothing here runs against the network in tests. **Keys come from the environment only**; no script
 prints one, and none takes a key on its command line.
 

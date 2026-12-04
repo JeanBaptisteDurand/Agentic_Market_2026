@@ -63,7 +63,7 @@ accounts the day before: the platform's ≈ 300 HBAR come from one of them.
 | skill creator: publishes our two skills | `SKILL_CREATOR_ACCOUNT_ID`, `SKILL_CREATOR_PRIVATE_KEY` | ≈ 10 | yes (creator part) | 8 |
 | faucet (the demo credit) | `FAUCET_ACCOUNT_ID`, `FAUCET_PRIVATE_KEY` | ≈ 45 a day | yes, ≈ 20 USDC a day | 10 |
 | demo runner (the site's "Try it", 2 USDC at most) | `DEMO_RUNNER_ACCOUNT_ID`, `DEMO_RUNNER_PRIVATE_KEY` | ≈ 5 | yes, ≤ 2 USDC | 10 |
-| demo owner (the person's wallet at the demo; its key stays on that workstation) | `API_DEMO_OWNER` (public id only) | ≈ 40 | yes, ≥ 3 USDC; and SaucerSwap USDC `0.0.5449`, WHBAR `0.0.15058` | 11, 12 |
+| demo owner (the person's wallet at the demo; **a new dedicated account, never a personal one** (JB, 4/12); its key stays on that workstation) | `API_DEMO_OWNER` (public id only) | ≈ 40 | yes, ≥ 3 USDC; and SaucerSwap USDC `0.0.5449`, WHBAR `0.0.15058` | 11, 12 |
 
 The operator runs 5 machines: the gateway, the fleet host, `video-cut`, `trapped-demo` and the
 data seller. Each gets 25 HBAR at its admission (`MACHINE_FUNDING_TINYBARS`): 5 × 25 = 125 HBAR.
@@ -502,6 +502,8 @@ curl -sI https://<site domain>/verify-reports/trapped-demo-1.0.0.json | head -1 
 ```
 
 ## 12. The demo owner and the demo agent
+
+The demo owner is a new account made for the demo, never a personal one (JB's decision of December 4): it is the account filmed, and its key lives only on the demo workstation.
 
 On the demo workstation, from the repository root (never `npx sealcell …` while the npm name is not
 ours: whoever publishes it first would run on this machine; once it is published, only at an exact

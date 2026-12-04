@@ -1,6 +1,6 @@
 # How it's made
 
-How the team builds this project at ETHGlobal Agentic Markets with coding agents, from specs written before the event. Every number below comes from the git history or from the agents' journals in [`ai/journal/`](ai/journal/README.md); the place is named next to it. Last update: Friday, December 4, 2026, about 18:00 Paris, on `main` at `5b6ce65` (PR #80).
+How the team builds this project at ETHGlobal Agentic Markets with coding agents, from specs written before the event. Every number below comes from the git history or from the agents' journals in [`ai/journal/`](ai/journal/README.md); the place is named next to it. Last update: Friday, December 4, 2026, about 22:45 Paris, on `main` at `272d746` (PR #84).
 
 ## Timeline
 
@@ -23,9 +23,13 @@ How the team builds this project at ETHGlobal Agentic Markets with coding agents
 | Dec 4, 16:11 to 16:44 | The judges' documents after a simulated jury (v3); the README's judge commands typed on a fresh public clone | PRs #76 and #77 |
 | Dec 4, 17:01 | The last full regression on a local Hedera network before testnet: 170 steps, none failed; the real clients with the bridge's token; the site under its Content-Security-Policy | PR #78 |
 | Dec 4, 17:25 to 17:32 | A second red team on the code added since the first (146 attacks, 20 found and fixed); a control case that makes the sealed side's Docker test able to fail on Linux, and the payment-window test run on the machine's clock | PRs #79 and #80 |
-| Next | Going live on Hedera testnet (waits for the name, then the team's accounts), then measurement, video and submission | [`status.md`](status.md) |
+| Dec 4, 17:58 to 18:09 | The judges' documents v4; six limits of the second red team closed in code (a locked credits file, a checked token file, low-`s` launch signatures, late answers dropped, cut workers stopped) | PRs #81 and #82 |
+| Dec 4, 20:25 | Mutation testing of the security guards: 213 mutants over 63 guards, each survivor killed by a new test or shown equivalent | PR #83 |
+| Dec 4, 22:35 | The infrastructure made to fail on purpose on a local network: a lost settlement answer checked on the mirror node, a swap of unknown outcome never resent | PR #84 |
+| Dec 4, about 22:40 | JB's decisions: the name stays `sealcell`, the data seller is the Most Profitable Agent entry, route C now (route A later if test S2 passes quickly), the demo agent's owner is a new dedicated account | [`decisions.md`](decisions.md) |
+| Next | Going live on Hedera testnet (waits for the team's accounts), then measurement, video and submission | [`status.md`](status.md) |
 
-At this point: 80 pull requests merged, 542 commits (436 without merges), all with a team member as author (`git log main`). The event ends on Sunday, December 6, 18:00 Paris.
+At this point: 84 pull requests merged, 550 commits (440 without merges), all with a team member as author (`git log main`). The event ends on Sunday, December 6, 18:00 Paris.
 
 ## The method
 
@@ -202,10 +206,10 @@ Exact versions, from the `package.json` files, `contracts/foundry.toml`, `contra
 ## What is not done
 
 - **Nothing on Hedera testnet yet:** contracts, topics, machines, skills, the site on the server, the directory listing and the demo agent wait for the team's accounts ([`runbook-testnet.md`](runbook-testnet.md)).
-- **Thursday tests still open:** S2 (DCAP on Hedera: route A or C), S3 (a fresh Phala VM on dstack 0.6.6), S4's model provider half (its clients half passed on the local network), S5 (x402 on Hedera), S8 (the pane in a real session); S1 and S7 have only their read-only parts ([`spikes.md`](spikes.md)).
+- **Thursday tests still open:** S2 (route A on Hedera; route C is the route in use), S3 (a fresh Phala VM on dstack 0.6.6), S4's model provider half (its clients half passed on the local network), S5 (x402 on Hedera), S8 (the pane in a real session); S1 and S7 have only their read-only parts ([`spikes.md`](spikes.md)).
 - **The measurement** ("before and after" on public repositories): the tooling is merged (`demo/measurement/`, PR #33, [`measurement.md`](measurement.md)); no run yet, and its repositories, task and model wait for the team's confirmation (measure journal).
 - **`store_publish`** answers `not-supported`; skills are published by the team's script (`ops/scripts/publish-skill.ts`, which now has a creator-only mode). No outside creator's skill yet.
 - **The OpenCode 2 plugin** for the pane (P2), chunked uploads for large skill inputs, and the pane's line for the bridge's counters (it must read the bridge's token first).
 - **Open after the two red teams:** 3 low side channels of a sealed skill (its run's duration, its answer's size, numbers sent to the admitted gateway), the items of each goal's "What remains" ([`security-review.md`](security-review.md)), and the second round's 32 limits of the design, most with an exact fix, 6 of them already in the first round's (for example, about 500 funded accounts can still fill a skill machine's credit cap for a day; the faucet's taint is followed 3 hops and Circle USDC only) ([`security-review-2.md`](security-review-2.md)).
-- **The product name, domain and npm package.**
+- **The domain and the npm package** (the name `sealcell` is decided).
 - The full list of limits: [`limits.md`](limits.md).
