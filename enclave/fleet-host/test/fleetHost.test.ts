@@ -17,10 +17,10 @@ import {
 } from "@am/sdk";
 import { concat, encodeAbiParameters, keccak256, recoverAddress, toBytes, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { deriveHpkeKeyPair } from "@am/sdk";
 import { agentKeyFromAccount, type AgentKey } from "../src/host/agentKey.ts";
-import type { AiDecider } from "../src/host/ai.ts";
+import type { AiDecider, AiDecisionResult } from "../src/host/ai.ts";
 import { executeAction, NotAllowedError } from "../src/host/executor.ts";
 import { createFleetHost, HostError, type FleetHost } from "../src/host/fleetHost.ts";
 import { HOST_WITHHELD_REASON } from "../src/host/journal.ts";
@@ -505,6 +505,45 @@ describe("fleet host", () => {
       const decision = journalOf(world, second.active.agent.journalTopic).find((m) => m.type === "decision") as Extract<JournalMessage, { type: "decision" }>;
       expect(decision.decision).toBe("skip");
       expect(decision.reason).toMatch(/No AI decision this turn/);
+    });
+  });
+
+  describe("the AI model the owner chose", () => {
+    it("an agent launched without AI never calls the decider, so it tops up and pays nothing", async () => {
+      const decide = vi.fn(async (): Promise<AiDecisionResult> => ({ ok: false, reason: "must not be called" }));
+      host = newHost({ ai: { model: AI_MODEL, decide } });
+      world.publishOrder(world.ordersTopic, { v: 1, type: "set-rules", rulesJson: world.rulesJson, rulesHash: rulesHash(world.rules) });
+      const born = await host.launch(launchRequest({ aiModel: null }));
+      world.fund(born.agent.address, 25n * HBAR, "0.0.7019501");
+      await host.activate(born.agent.address);
+      await register(born.agent.address);
+      await turn();
+      expect(decide).not.toHaveBeenCalled();
+      expect(world.sent.filter((s) => s.fn === "topUp")).toEqual([]);
+      expect(world.sent.filter((s) => s.fn === "swap")).toHaveLength(1);
+    });
+
+    it("refuses at launch a model this host does not buy", async () => {
+      host = newHost({ ai: { model: AI_MODEL, decide: async () => ({ ok: false, reason: "unused" }) } });
+      world.publishOrder(world.ordersTopic, { v: 1, type: "set-rules", rulesJson: world.rulesJson, rulesHash: rulesHash(world.rules) });
+      await expect(host.launch(launchRequest({ aiModel: "qwen/qwen3-max" }))).rejects.toMatchObject({ code: "bad-request" });
+    });
+
+    it("passes the vault's top-up cap to the decider as the agent's AI day cap", async () => {
+      const caps: (bigint | undefined)[] = [];
+      host = newHost({
+        ai: {
+          model: AI_MODEL,
+          async decide(_request, agent) {
+            caps.push(agent.dailyCap);
+            return { ok: false, reason: "test" };
+          },
+        },
+      });
+      const { address } = await activate();
+      await register(address);
+      await turn();
+      expect(caps).toEqual([BigInt(world.rules.topUpDailyCap)]);
     });
   });
 

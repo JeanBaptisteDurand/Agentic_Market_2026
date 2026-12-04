@@ -235,6 +235,11 @@ export function createFleetHost(options: FleetHostOptions) {
     const req = parsed.data;
     const recipe = getRecipe(req.template);
     if (recipe === null) throw new HostError("unknown-template", `no recipe for template ${req.template}`, 400);
+    // The model the owner chose is the one the agent pays for: this host buys decisions of one model only.
+    const decider = options.ai ?? null;
+    if (recipe.usesAi && req.aiModel !== null && decider !== null && req.aiModel !== decider.model) {
+      throw new HostError("bad-request", `this host buys AI decisions from ${decider.model} only, not ${req.aiModel}`, 400);
+    }
     if (!(await isAdmittedNow())) throw new HostError("not-admitted", "this fleet host is not admitted on EnclaveRegistry now", 503);
     expire();
     if (liveAgents().length >= maxAgents) throw new HostError("slots-full", `all ${maxAgents} agent slots are taken`, 409);
@@ -806,7 +811,8 @@ export function createFleetHost(options: FleetHostOptions) {
     } else {
       decision = finishBuy(plan, await readQuotes(plan.amount, now, record), params, tradingToken, record.poolHistory, now);
       const ai = options.ai ?? null;
-      if (decision.verb === "buy" && ai !== null) {
+      // No AI for an agent launched without one: it decides by its rule alone, and pays nothing.
+      if (decision.verb === "buy" && ai !== null && record.aiModel !== null) {
         const result = await ai
           .decide(
             { templateId: record.templateId, proposal: decision.reason, facts: decision.data, bounds: { maxAmount: plan.amount, minAmount: BigInt(params.minAmount) } },
