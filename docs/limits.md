@@ -41,6 +41,7 @@ One line per limit. Where a limit comes from an agent's journal, the journal is 
 - **The leak counter is per workstation:** it counts what this bridge sent, per destination; it sees nothing another tool sends (local journal).
 - **The measurement has not run:** its tooling is merged (`demo/measurement/`), the repositories, task and model are proposals to confirm, and the "before" and "after" runs use different models, so their byte totals are not the same conversation (measure journal, decision 2).
 - **Long coding sessions:** the bridge's AI routes and the gateway take up to 12 MB per request (1 MB on every other route); a session whose history grows past that gets 413. Calls are priced by size (one unit per started 1 MB + 16 KiB), but a call of dense tokens can still cost the provider about 20 times what it paid: the gateway's daily provider budget and the provider's own spend limit bound the total (sizeprice journal).
+- **The daily provider budget can be passed by the last calls of the day:** `ProviderBudget.settle(actual)` books what the provider billed, so if it bills more than the call's size estimate (one token per sealed byte, 1 M at most, plus 8 192 out), the day's spending ends above the budget; never seen with a realistic provider double (load journal, request 4).
 
 ## Skills
 

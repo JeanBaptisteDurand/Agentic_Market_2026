@@ -13,6 +13,12 @@
  *
  * A snapshot whose every fact is missing (the relays are down) is not sold: 503, nothing charged.
  * When the adaptive price has stopped the sales: 503 with the reason, before any payment.
+ *
+ * Buyers served at the same moment share one snapshot in flight (its 4 relay reads, its summary and
+ * its signature): 50 buyers at once make 4 relay reads, not 200. Only a call whose own payment was
+ * verified asks for it (the kit's `paidClear` and sealed route run the work after the verification),
+ * each sale settles its own payment and gets its own receipt and revenue line; a snapshot is never
+ * kept once it has been served: the next call after it reads the chain again.
  */
 import { BRAND, formatUsdc, hashBody, HEDERA_TESTNET, ledgerLineFromReceipt, type SignedReceipt } from "@am/sdk";
 import { responseHashOf, signDocument, signMachineReceipt, type InnerResult, type Logger, type Machine, type Price } from "@am/enclave-kit";
@@ -88,7 +94,7 @@ export function decodeReceiptHeader(value: string): SignedReceipt {
 }
 
 export type DataSeller = {
-  /** One signed snapshot (what a paid call returns), or null when nothing could be read. */
+  /** One signed snapshot (what a paid call returns), or null when nothing could be read; calls at the same moment share one. */
   snapshot(): Promise<SnapshotDocument | null>;
   sales: number;
 };
@@ -124,7 +130,22 @@ export function installDataSeller(options: DataSellerOptions): DataSeller {
     return stopped === null ? { ok: true } : { ok: false, reason: stopped };
   };
 
-  async function snapshot(): Promise<SnapshotDocument | null> {
+  // The snapshot being taken now, shared by the paid calls that ask for it meanwhile; dropped once settled.
+  let inFlight: Promise<SnapshotDocument | null> | null = null;
+
+  function snapshot(): Promise<SnapshotDocument | null> {
+    if (inFlight === null) {
+      const taking = takeSigned();
+      inFlight = taking;
+      const clear = () => {
+        if (inFlight === taking) inFlight = null;
+      };
+      taking.then(clear, clear);
+    }
+    return inFlight;
+  }
+
+  async function takeSigned(): Promise<SnapshotDocument | null> {
     const taken = await takeSnapshot(options.ethCall, { ...(options.sources ? { sources: options.sources } : {}), ...(options.limits ? { limits: options.limits } : {}), now });
     if (nothingRead(taken.facts)) {
       log.warn("snapshot.empty");

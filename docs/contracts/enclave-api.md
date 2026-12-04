@@ -203,7 +203,7 @@ gives back its plan reserve); it never changes the answer either.
     payments unavailable, or busy (`MachineConfig.maxConcurrentSealed`: more
     sealed requests held at once than it allows, refused before the body is read, `Retry-After: 5`;
     a skill machine with a limit above 1 MB allows its worker's queue plus 3; a 1 MB one, no bound;
-    the gateway has no bound on calls of 1 MB or less and holds 12 larger ones at once, in its own
+    the gateway has no bound on calls of 1 MB or less and holds 8 larger ones at once, in its own
     pool, see "Request size"). A client tells "busy" from I2 by the `Retry-After` header and the
     body (`"this machine is busy: try again shortly"`).
 - No streaming through the seal in v1: the bridge asks for a complete answer and re-emits SSE.
@@ -368,9 +368,9 @@ spent: no pack is sold that could not be served). Answer, once the payment settl
 - RedPill's receipt (`x-receipt-id`) is verified before answering (`RECEIPT_AUDIT=sync`); a
   receipt missing or not verified gives `502`, nothing charged, and the provider is verified again
   before the next call.
-- 20 paid calls in flight per payer (`429` beyond), of which 4 at most over 1 MB (`429` with
+- 20 paid calls in flight per payer (`429` beyond), of which 3 at most over 1 MB (`429` with
   `Retry-After: 5`, not charged), and one x402 payment at a time (above: calls in parallel go on a
-  credit pack); 12 calls over 1 MB held by the gateway at once, all payers
+  credit pack); 8 calls over 1 MB held by the gateway at once, all payers
   together (outer `503` with `Retry-After: 5` beyond, before the body is read); **90 s per call**
   (`504`; `GATEWAY_REQUEST_TIMEOUT_MS` = the kit's `X402_PAID_CALL_LIMIT_MS`, since 4/12; the kit's
   default is 120 s), counted from the body's receipt (the payment's verification is inside it;
@@ -416,22 +416,23 @@ repository, a long session passes 1 MB within a few dozen turns. The AI routes t
 | total, rounded up | **12 MB** |
 
 It stays under the request limit Anthropic documents for its Messages API (32 MB), and
-the gateway's memory holds it: a 12 MB call keeps about 60 MB of the gateway while it waits for the
-model (a test with 8 such calls held at once, client, gateway and fake provider in one process: + 1 056
-MB of RSS, 378 MB of buffers, 279 MB of heap; about half of it is the client's and the fake
-provider's copies).
+the gateway's memory holds it: a held 12 MB call takes about 90 to 105 MB of the gateway's process
+while it waits for the model (MEASURED, [`docs/load.md`](../load.md) § 2 and § 6, the gateway in its
+own process: 8 such calls held at once = 0.86 to 1.00 GB of RSS, 12 = 1.2 to 1.5 GB), hence the pool of 8
+below.
 
 **Large calls wait in their own pool** (`GATEWAY_LARGE_CALLS` in `enclave/gateway/src/gateway.ts`,
 the front door `main.ts` serves before the kit's app). A sealed body declared over 1 MB + 16 KiB
 (`MAX_SEALED_BYTES`, the limit every call had before 4/12), or sent without a declared size
-(chunked), takes one of **12** slots for its whole call (read, opened, served); the 13th gets an
-outer `503` with `Retry-After: 5` before its body is read. 12 such calls stay near 720 MB of a
-tdx.small's 2 GB. A body declared at 1 MB or less never waits there: as before 4/12, those calls
-are bounded per payer only. A body declared past 12 MB gets its `413` at once, pool full or not.
-One payer has **4** large calls served at once at most (an inner `429`, not charged, beyond), so a
-single payer holds a third of the pool at most while the model answers.
+(chunked), takes one of **8** slots for its whole call (read, opened, served); the 9th gets an
+outer `503` with `Retry-After: 5` before its body is read. 8 such calls stayed at 0.86 to 1.00 GB
+of a tdx.small's 2 GB, which leaves room for the kit's other work and dstack (12 reached 1.5 GB).
+A body declared at 1 MB or less never waits there: as before 4/12, those calls are bounded per
+payer only. A body declared past 12 MB gets its `413` at once, pool full or not.
+One payer has **3** large calls served at once at most (an inner `429`, not charged, beyond), so a
+single payer holds less than half of the pool (3 of 8) while the model answers.
 The body's least pace stays the kit's default (10 s of grace, then 256 KiB/s): a 12 MB body may
-take 56 s to arrive. **What is left:** anyone may hold the 12 large slots without paying, by
+take 56 s to arrive. **What is left:** anyone may hold the 8 large slots without paying, by
 sending large bodies at that least pace (about 1 to 3 MiB/s in all, COMPUTED) and garbage at the end (`400` at
 the open): long coding sessions then wait (`503`, retry), the usual calls do not.
 

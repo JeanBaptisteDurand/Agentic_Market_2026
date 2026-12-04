@@ -3,6 +3,8 @@
   "image": "TODO: <registry>/sealcell-fleet-host@sha256:<digest>",
   "imageVersion": "0.1.0",
   "enclaveRegistry": "TODO: EnclaveRegistry address from deployments/hedera-testnet.json",
+  "ownerAllowlist": ["TODO: the team's demo owner accounts (0.0.x), one string each; remove the field to let any signed owner launch"],
+  "maxAgentsPerOwner": 3,
   "extraEnv": {
     "GATEWAY_URL": "TODO: https://<the gateway's public URL>"
   }

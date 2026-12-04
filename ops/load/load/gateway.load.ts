@@ -7,7 +7,7 @@
 import { AI_SEALED_MAX_BYTES } from "@am/sdk";
 import { sealInnerRequest } from "@am/enclave-kit";
 import { payFor } from "@am/enclave-kit/testing";
-import { estimateCallMicroUsd, findModel } from "@am/gateway";
+import { estimateCallMicroUsd, findModel, GATEWAY_LARGE_CALLS } from "@am/gateway";
 import { afterEach, describe, expect, it } from "vitest";
 import { FLASH, gatewayWorld, payerAccount, sealedCaller, type GatewayWorld } from "../src/gatewayWorld.ts";
 import { startGatewayChild } from "../src/gatewayProcess.ts";
@@ -15,6 +15,8 @@ import { burst, countOf, fetchOutcome, summary } from "../src/harness.ts";
 import { BURST_MS, LOAD, record } from "../src/report.ts";
 import { slowloris, trickle } from "../src/sockets.ts";
 
+/** The large calls held at once (`GATEWAY_LARGE_CALLS.maxConcurrent`, 8). */
+const POOL = GATEWAY_LARGE_CALLS.maxConcurrent;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const chat = (text: string) => ({ model: FLASH, messages: [{ role: "user", content: text }] });
 const worlds: GatewayWorld[] = [];
@@ -77,9 +79,9 @@ describe.skipIf(!LOAD)("the AI gateway under load", () => {
     expect(result.errors).toEqual({});
   });
 
-  it("12 MB bodies, 24 senders at once: the large-call pool holds 12, the rest are refused before their body is read, memory stays bounded", async () => {
+  it("12 MB bodies, 24 senders at once: the large-call pool holds 8, the rest are refused before their body is read, memory stays bounded", async () => {
     // The gateway in its own process: its memory is measured without the clients' 24 copies of 12 MB.
-    const child = await startGatewayChild({ payers: 13 });
+    const child = await startGatewayChild({ payers: 9 });
     try {
       const call = sealedCaller(child.origin, child.hpkePublicKey);
       const big = "x".repeat(AI_SEALED_MAX_BYTES - 200_000);
@@ -97,20 +99,20 @@ describe.skipIf(!LOAD)("the AI gateway under load", () => {
       expect(countOf(unpaid, 402) + countOf(unpaid, 503)).toBe(unpaid.requests);
       expect(afterUnpaid.largeHeld).toBe(0);
 
-      // paid and held by the model: 12 large calls in the pool, the 13th refused at the door,
+      // paid and held by the model: 8 large calls in the pool (GATEWAY_LARGE_CALLS), the 9th refused at the door,
       // a small call still served
       await child.command("hold");
       // one payer each: the gateway serves one verified x402 payment per payer at once (red team U2)
-      const held = Array.from({ length: 12 }, (_, i) => call({ payer: i, body: chat(`${i}held${big}`) }));
+      const held = Array.from({ length: POOL }, (_, i) => call({ payer: i, body: chat(`${i}held${big}`) }));
       let stats = await child.command("stats");
-      for (let k = 0; k < 400 && (stats.largeHeld < 12 || stats.providerCalls < 12); k++) {
+      for (let k = 0; k < 400 && (stats.largeHeld < POOL || stats.providerCalls < POOL); k++) {
         await sleep(25);
         stats = await child.command("stats");
       }
       const door = await fetch(`${child.origin}/sealed/v1`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: messages[0]!.message });
       await door.arrayBuffer();
-      const small = call({ payer: 12, body: chat("small, while the pool is full") });
-      for (let k = 0; k < 200 && stats.providerCalls < 13; k++) {
+      const small = call({ payer: POOL, body: chat("small, while the pool is full") });
+      for (let k = 0; k < 200 && stats.providerCalls < POOL + 1; k++) {
         await sleep(25);
         stats = await child.command("stats");
       }
@@ -120,14 +122,15 @@ describe.skipIf(!LOAD)("the AI gateway under load", () => {
       const smallOutcome = await small;
       const after = await child.command("gc");
       record("gateway.large-held", { heldNow: whileHeld.largeHeld, providerCallsWhileHeld: whileHeld.providerCalls, door: door.status, small: smallOutcome, outcomes: outcomes.map((o) => o.inner ?? o.outer), server: { rssWhileHeldMb: whileHeld.memory.rssMb, peakRssMb: whileHeld.peakRssMb, heapWhileHeldMb: whileHeld.memory.heapUsedMb, externalWhileHeldMb: whileHeld.memory.externalMb, after: after.memory } });
-      expect(whileHeld.largeHeld).toBe(12);
+      expect(whileHeld.largeHeld).toBe(POOL);
       expect(door.status).toBe(503);
-      expect(whileHeld.providerCalls).toBe(13);
+      expect(whileHeld.providerCalls).toBe(POOL + 1);
       expect(smallOutcome.inner).toBe(200);
-      expect(outcomes.filter((o) => o.inner === 200)).toHaveLength(12);
-      // the tdx.small has 2 GB: the gateway under its worst legal load stays under it (measured
-      // 1.2 to 1.5 GB from run to run on the laptop: request 1 of the journal, 8 large calls or a VM test)
-      expect(Math.max(duringUnpaid.peakRssMb, whileHeld.peakRssMb)).toBeLessThan(1_800);
+      expect(outcomes.filter((o) => o.inner === 200)).toHaveLength(POOL);
+      // the tdx.small has 2 GB, shared with the kit's other work and dstack: the gateway under its
+      // worst legal load keeps room (12 held calls measured 1.2 to 1.5 GB on the laptop, hence the
+      // pool of 8: 0.86 to 1.00 GB; docs/load.md § 2)
+      expect(Math.max(duringUnpaid.peakRssMb, whileHeld.peakRssMb)).toBeLessThan(1_400);
       expect(after.memory.heapUsedMb).toBeLessThan(before.memory.heapUsedMb + 50);
     } finally {
       await child.stop();
@@ -162,7 +165,7 @@ describe.skipIf(!LOAD)("the AI gateway under load", () => {
     const cut = await Promise.all(trickles);
     record("gateway.slow-bodies", { trickled: cut.map((c) => ({ status: c.status, ms: c.ms, bytes: c.bodyBytesWritten })), during: summary("small paid calls while 14 bodies trickle", during) }, summary("gateway, small paid calls during 14 trickled 2 MB bodies", during));
     expect(cut.every((c) => c.status === 408 || c.status === 503)).toBe(true);
-    expect(cut.filter((c) => c.status === 408).length).toBe(12);
+    expect(cut.filter((c) => c.status === 408).length).toBe(POOL);
     expect(Math.max(...cut.map((c) => c.ms))).toBeLessThan(20_000);
     expect(countOf(during, 200)).toBe(during.requests);
     expect(w.front.largeHeld()).toBe(0);
