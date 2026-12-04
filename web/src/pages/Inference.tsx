@@ -111,9 +111,9 @@ export function InferencePage() {
         <Block text={CLAUDE_ENV} label="Copy the variables" name="The variables for Claude Code" />
       </Section>
 
-      <Section title="What the bridge checks, every time">
+      <Section title="What the bridge checks">
         <ul className="max-w-[70ch] list-disc space-y-2 pl-5">
-          <li>The gateway's key is admitted now on Hedera for inference. If not, nothing is sent.</li>
+          <li>The gateway's key is admitted on Hedera for inference, read from the chain at the first call and again at least every 10 minutes. If not, nothing is sent.</li>
           <li>The gateway's own check of the GPU provider is valid. If not, the gateway sends nothing on.</li>
           <li>The address it is asked to pay is the gateway's own account, admitted on Hedera. A swapped address is refused before anything is signed.</li>
           <li>Each answer comes with a receipt signed by the admitted key; each receipt is a line on the gateway's books on Hedera.</li>

@@ -1,4 +1,4 @@
-import { Component, useEffect, useState, type ReactNode } from "react";
+import { Component, useContext, useEffect, useState, type ReactNode } from "react";
 import type { ApiClient } from "./api/client.ts";
 import { Badge } from "./components/ui.tsx";
 import { SITE, leaveDemoMode } from "./config.ts";
@@ -236,6 +236,8 @@ function ProofStrip() {
 }
 
 function Footer() {
+  // with the example data of demo mode, nothing is read from the mirror node and nothing links to HashScan
+  const demo = useContext(ApiContext)?.demo === true;
   return (
     <footer className="border-t border-rule">
       <div className="mx-auto grid max-w-[72rem] gap-4 px-4 py-8 text-sm text-muted sm:grid-cols-2 sm:px-6">
@@ -244,7 +246,11 @@ function Footer() {
           <p>An online agent executes the rules its owner wrote, within caps the chain enforces. It recommends nothing. Our reading of the rules on automated agents is an EU analysis only, not legal advice.</p>
         </div>
         <div>
-          <p>Every figure here is read from the Hedera mirror node by our indexer, and links to its proof on HashScan. The proofs say what a machine runs, not that its code has no bug.</p>
+          {demo ? (
+            <p>These figures are examples: nothing has run on Hedera testnet yet. The proofs say what a machine runs, not that its code has no bug.</p>
+          ) : (
+            <p>Every figure here is read from the Hedera mirror node by our indexer, and links to its proof on HashScan. The proofs say what a machine runs, not that its code has no bug.</p>
+          )}
           <p className="mt-2">
             <a href={SITE.repoUrl} target="_blank" rel="noopener noreferrer">
               The code, the specs and how we used AI

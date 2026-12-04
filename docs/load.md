@@ -13,7 +13,7 @@ measures **our code** under load: limits, caps, memory, latency of our routes. I
 Hedera, the Hashio relay, the public mirror node, Phala, RedPill or Caddy, nor the network between
 them. Numbers are COMPUTED from these runs (December 4, 2026).
 
-- **Machine:** Apple M5 (10 cores), 24 GB, macOS 26.2, Node 25.2.1 (production images run Node 22).
+- **Machine:** Apple M5 (10 cores), 24 GB, macOS 26.2, Node 25.2.1 (the production images run Node 24.23.0, pinned by digest).
 - **How:** each service is built as its `main.ts` builds it and served by the same Node HTTP server
   (`@hono/node-server`), on 127.0.0.1; the clients are `fetch` (undici, keep-alive) or raw sockets
   for the abuse cases. Behind our reverse proxy each client has its own address: the tests send a
@@ -157,7 +157,7 @@ read on each pass, even while its turn waits for a lane (the test fails above 15
 ## 7. Not covered
 
 Hedera, Hashio and the public mirror node's own limits (their rate limits are not published to us);
-Caddy in front of the VPS services; Phala's gateway in front of the machines; Node 22 (we ran 25);
+Caddy in front of the VPS services; Phala's gateway in front of the machines; Node 24.23.0 in the images (we ran 25);
 a real 2 GB VM (the gateway's memory was measured on the laptop); the skill machines' real workers
 (`video-cut`'s ffmpeg): the load used a 50 ms echo worker.
 

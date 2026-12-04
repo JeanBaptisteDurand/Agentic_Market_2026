@@ -22,7 +22,10 @@ export function HomePage() {
   const fleet = usePolled(() => (demoOwner ? api.fleet(demoOwner) : Promise.resolve({ kind: "pending" as const, message: "no demo fleet set" })), `home-fleet-${demoOwner}`);
 
   const m = machines.data;
-  const routeC = m !== null && m.routes.C > 0 && m.routes.A === 0;
+  // The route A sentence ("the chain checked") only when every admitted machine came in by route A;
+  // with none, with route C only, or with a mix of both, the route C sentence (our verifier checked,
+  // Hedera published), which is true of both routes.
+  const routeA = (m?.routes.A ?? 0) > 0 && (m?.routes.C ?? 0) === 0;
   const verified = m?.machines.filter((x) => x.verified) ?? [];
   const sealed = verified.find((x) => x.role === "inference") ?? verified[0] ?? null;
   const paidSkill = skills.data?.skills.find((s) => s.receipts.count > 0) ?? skills.data?.skills[0] ?? null;
@@ -33,10 +36,11 @@ export function HomePage() {
     <div>
       <section className="grid items-center gap-10 md:grid-cols-[minmax(0,1fr)_auto]">
         <div>
-          <h1 className="max-w-[24ch] text-[2rem] leading-[1.12] font-bold tracking-[-0.015em] sm:text-[2.7rem]">{ruleSentence(routeC)}</h1>
+          <h1 className="max-w-[24ch] text-[2rem] leading-[1.12] font-bold tracking-[-0.015em] sm:text-[2.7rem]">{ruleSentence(!routeA)}</h1>
           <p className="mt-5 max-w-[60ch] text-lg text-muted">
-            Install agent skills and run online agents without trusting them. Each one runs in a sealed machine that Hedera admits only after checking what it runs; you pay it in USDC, and every
-            receipt, decision and refusal is on Hedera.
+            Install agent skills and run online agents without trusting them. Each one runs in a sealed machine admitted on Hedera before you pay it, once its Intel quote was checked (by a
+            Hedera contract, or by our published verifier whose signature Hedera checks). You pay it in USDC, and every receipt (as a hash), every agent decision and every refused vault spend
+            is on Hedera.
           </p>
           <div className="mt-7 flex flex-wrap items-center gap-3">
             <code className="rounded border border-rule bg-surface px-3 py-2 font-mono text-[1.02rem]">{cliCommand("init")}</code>

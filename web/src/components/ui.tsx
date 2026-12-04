@@ -3,18 +3,30 @@
  * rendered as text (React escapes it); a link is drawn only when it is a HashScan testnet link
  * without `@`, or an https URL we check.
  */
-import { useState, type ReactNode } from "react";
+import { useContext, useState, type ReactNode } from "react";
 import { isHashscanUrl, type AgentRowState } from "@am/sdk";
 import type { Loaded } from "../api/client.ts";
 import type { Polled } from "../hooks.ts";
-import { useNow } from "../hooks.ts";
+import { ApiContext, useNow } from "../hooks.ts";
 import { hashGroups, relative, shortHash, utc } from "../lib/format.ts";
 
 // ---------------------------------------------------------------- links
 
-/** A HashScan link, or plain text when the link is not an allowed HashScan testnet link. */
+/**
+ * A HashScan link, or plain text when the link is not an allowed HashScan testnet link. With the
+ * example data of demo mode, plain text marked "(example)": its ids are invented, and a link would
+ * open a real HashScan page of someone else's account or transaction.
+ */
 export function HashscanLink({ href, children, className }: { href: string | null | undefined; children: ReactNode; className?: string }) {
+  const api = useContext(ApiContext);
   if (!href || !isHashscanUrl(href)) return <span className={className}>{children}</span>;
+  if (api?.demo) {
+    return (
+      <span className={className} data-example="">
+        {children} <span className="text-muted">(example)</span>
+      </span>
+    );
+  }
   return (
     <a href={href} target="_blank" rel="noopener noreferrer" className={className ?? "text-ink"} data-hashscan="">
       {children}

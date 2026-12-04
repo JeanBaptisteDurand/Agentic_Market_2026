@@ -1,7 +1,10 @@
 /**
- * The local bridge's read-only status JSON, served on `http://127.0.0.1:<port>` (spec S3 § 4)
- * and read by the panel's band every 15 s (spec S7 § 8): the leak counter and today's
- * spending of the `init` wallet. No key, no request content.
+ * The local bridge's read-only status JSON, served on `http://127.0.0.1:<port>` (spec S3 § 4),
+ * meant for the panel's band (spec S7 § 8): the leak counter and today's spending of the `init`
+ * wallet. No request content. Since PR #73 it needs the bridge's local token
+ * (`authorization: Bearer <token>` or `x-api-key: <token>`, read from the 0600 `bridge-token` file
+ * in the config folder); without it the bridge answers 401. No panel code reads it on `main` yet:
+ * whoever builds the band reads the token file first.
  */
 import { z } from "zod";
 import { TokenAmountSchema } from "./fleetApi.ts";

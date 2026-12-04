@@ -195,7 +195,7 @@ function BooksFigures({ agent: a }: { agent: LedgerAgent }) {
           ["Paid in USDC on Hedera", <span className="tabular">{a.costs.usdc} USDC (its AI summaries)</span>],
           ["Network fees", <span className="tabular">{a.costs.hbar} HBAR</span>],
           ["Paid off chain, declared", <span className="tabular">{a.costs.offchainUsd} USD (its machine)</span>],
-          ["Net", <span className={`tabular font-semibold ${a.netUsdc.startsWith("-") ? "text-refused" : ""}`}>{a.netUsdc} USDC</span>],
+          ["Net, all payers, USDC costs only", <span className={`tabular font-semibold ${a.netUsdc.startsWith("-") ? "text-refused" : ""}`}>{a.netUsdc} USDC</span>],
           [
             "Its books",
             <>

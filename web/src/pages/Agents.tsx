@@ -259,7 +259,7 @@ export function LedgerView({ ledger }: { ledger: LedgerResponse }) {
               <th className="py-2 pr-4 font-semibold">USDC costs</th>
               <th className="py-2 pr-4 font-semibold">HBAR fees</th>
               <th className="py-2 pr-4 font-semibold">Off chain, declared</th>
-              <th className="py-2 pr-4 font-semibold">Net USDC</th>
+              <th className="py-2 pr-4 font-semibold">Net USDC (all payers, USDC costs only)</th>
             </tr>
           </thead>
           <tbody>
