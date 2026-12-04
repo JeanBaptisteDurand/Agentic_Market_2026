@@ -8,8 +8,9 @@
  * - `GET /served`: the served list (address, account, amounts, transaction), public;
  * - `GET /health`.
  *
- * Grants are made one at a time, under the limits, and reserved before the transfer: three fast
- * requests give one grant. The served list is written for every grant (I12: an address the faucet
+ * Grants are checked and reserved one at a time, under the limits, before the transfer (three fast
+ * requests give one grant); the transfers themselves go out side by side (8 at most). The served
+ * list is written for every grant (I12: an address the faucet
  * served never counts as external revenue, up to what it was given).
  */
 import { formatHbar, formatUsdc } from "@am/sdk";
@@ -65,6 +66,31 @@ function serial(): <T>(task: () => Promise<T>) => Promise<T> {
   };
 }
 
+/**
+ * Grants being sent at once, at most. Each was reserved under the limits first; a Hedera transfer
+ * takes seconds, so one at a time made a visitor wait for every grant asked before theirs
+ * (docs/load.md: 40 grants queued behind 4 s transfers = 160 s for the last).
+ */
+export const MAX_PARALLEL_TRANSFERS = 8;
+
+/** Runs at most `max` tasks at once; the others wait their turn. */
+function limited(max: number): <T>(task: () => Promise<T>) => Promise<T> {
+  let running = 0;
+  const waiting: Array<() => void> = [];
+  return async (task) => {
+    // a slot is handed straight to the next waiter, so a newcomer never takes it in between
+    if (running >= max) await new Promise<void>((resolve) => waiting.push(resolve));
+    else running++;
+    try {
+      return await task();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else running--;
+    }
+  };
+}
+
 const utcDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
 function secondsUntilUtcMidnight(now: number): number {
@@ -78,6 +104,7 @@ export function createFaucetApp(deps: FaucetAppDeps): Hono {
   const now = deps.now ?? (() => Date.now());
   const clientAddress = deps.clientAddress ?? socketAddress;
   const lock = serial();
+  const sending = limited(MAX_PARALLEL_TRANSFERS);
   const app = new Hono();
 
   // Never echo a request, a body or an error message (an error could carry a setting).
@@ -112,7 +139,10 @@ export function createFaucetApp(deps: FaucetAppDeps): Hono {
     const client = limitKeyOf(remote);
     const network = networkKeyOf(remote);
 
-    return lock(async () => {
+    // Check and reserve under the lock (one short step: a 429 or a 503 never waits for a transfer),
+    // then send outside it: grants already reserved go out side by side (`MAX_PARALLEL_TRANSFERS`),
+    // and the limits can never be passed since each grant was counted before it was sent.
+    const reserved = await lock(async (): Promise<Response | { t: number; day: string; keys: string[]; networkKey: string }> => {
       const t = now();
       const limits = await deps.store.limits();
       const keys = [await deps.store.hashKey("client", client), await deps.store.hashKey("address", to), ...(typeof deviceRaw === "string" ? [await deps.store.hashKey("device", deviceRaw)] : [])];
@@ -136,34 +166,45 @@ export function createFaucetApp(deps: FaucetAppDeps): Hono {
         c.header("Retry-After", String(secondsUntilUtcMidnight(t)));
         return c.json({ error: "today's demo credit is used up: try again after 00:00 UTC, or use the Hedera and Circle faucets" }, 503);
       }
-
       // Reserve before sending: a crash or an unknown outcome never gives a second grant.
       for (const k of keys) limits.last[k] = t;
       limits.networks = { ...limits.networks, [networkKey]: [...networkGrants, t] };
       limits.days[day] = { grants: today.grants + 1, usdc: (BigInt(today.usdc) + options.usdc).toString() };
       await deps.store.saveLimits(t, options.windowMs);
-
-      let result;
-      try {
-        result = await transfer.send({ to, tinybars: options.tinybars, usdc: options.usdc });
-      } catch (error) {
-        if (error instanceof TransferError && error.sent === "no") {
-          for (const k of keys) delete limits.last[k];
-          limits.networks = { ...limits.networks, [networkKey]: networkGrants };
-          limits.days[day] = today;
-          await deps.store.saveLimits(t, options.windowMs);
-          return c.json({ error: "the transfer did not go through; nothing was sent, try again later" }, 502);
-        }
-        // Unknown: it may have gone through. Written down (I12) as pending, under its transaction id.
-        const txId = error instanceof TransferError && error.txId !== null ? error.txId : "unknown";
-        await deps.store.appendServed({ address: to, account: null, hbar: formatHbar(options.tinybars), usdc: formatUsdc(options.usdc, { minFractionDigits: 2 }), usdcBaseUnits: options.usdc.toString(), txId, funder: transfer.funder, at: new Date(t).toISOString(), status: "pending" });
-        return c.json({ error: "the transfer's outcome is unknown; it is counted, check your balance in a minute" }, 502);
-      }
-      const hbar = formatHbar(options.tinybars);
-      const usdc = formatUsdc(options.usdc, { minFractionDigits: 2 });
-      await deps.store.appendServed({ address: to, account: result.account, hbar, usdc, usdcBaseUnits: options.usdc.toString(), txId: result.txId, funder: transfer.funder, at: new Date(t).toISOString(), status: "sent" });
-      return c.json({ ...(result.account ? { account: result.account } : {}), funder: transfer.funder, hbar, usdc, transaction: result.txId, note: "demo credit: funded by us, never counted as external revenue" });
+      return { t, day, keys, networkKey };
     });
+    if (reserved instanceof Response) return reserved;
+    const { t, day, keys, networkKey } = reserved;
+
+    let result;
+    try {
+      result = await sending(() => transfer.send({ to, tinybars: options.tinybars, usdc: options.usdc }));
+    } catch (error) {
+      if (error instanceof TransferError && error.sent === "no") {
+        // Nothing left: this grant's reservation is given back (other grants may have been counted since).
+        await lock(async () => {
+          const limits = await deps.store.limits();
+          for (const k of keys) if (limits.last[k] === t) delete limits.last[k];
+          const grants = limits.networks?.[networkKey];
+          if (grants) {
+            const i = grants.indexOf(t);
+            if (i >= 0) limits.networks = { ...limits.networks, [networkKey]: grants.filter((_, j) => j !== i) };
+          }
+          const counted = limits.days[day];
+          if (counted) limits.days[day] = { grants: Math.max(0, counted.grants - 1), usdc: (BigInt(counted.usdc) > options.usdc ? BigInt(counted.usdc) - options.usdc : 0n).toString() };
+          await deps.store.saveLimits(now(), options.windowMs);
+        });
+        return c.json({ error: "the transfer did not go through; nothing was sent, try again later" }, 502);
+      }
+      // Unknown: it may have gone through. Written down (I12) as pending, under its transaction id.
+      const txId = error instanceof TransferError && error.txId !== null ? error.txId : "unknown";
+      await deps.store.appendServed({ address: to, account: null, hbar: formatHbar(options.tinybars), usdc: formatUsdc(options.usdc, { minFractionDigits: 2 }), usdcBaseUnits: options.usdc.toString(), txId, funder: transfer.funder, at: new Date(t).toISOString(), status: "pending" });
+      return c.json({ error: "the transfer's outcome is unknown; it is counted, check your balance in a minute" }, 502);
+    }
+    const hbar = formatHbar(options.tinybars);
+    const usdc = formatUsdc(options.usdc, { minFractionDigits: 2 });
+    await deps.store.appendServed({ address: to, account: result.account, hbar, usdc, usdcBaseUnits: options.usdc.toString(), txId: result.txId, funder: transfer.funder, at: new Date(t).toISOString(), status: "sent" });
+    return c.json({ ...(result.account ? { account: result.account } : {}), funder: transfer.funder, hbar, usdc, transaction: result.txId, note: "demo credit: funded by us, never counted as external revenue" });
   });
 
   return app;

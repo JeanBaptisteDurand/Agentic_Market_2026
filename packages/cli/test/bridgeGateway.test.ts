@@ -4,7 +4,7 @@
  * (`installGateway` on the kit's `Machine`, built with `GATEWAY_MACHINE_LIMITS` as in production),
  * with a fake model provider, a mock facilitator and fake chain reads. Nothing touches a network.
  */
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { AI_REQUEST_MAX_BYTES, aiSizeUnits, BridgeStatusSchema, sealedBytesOf, type BridgeStatus } from "@am/sdk";
 import { CostMeter, createLogger, createMachineKeys, createMockAttester, Machine, PaymentGate } from "@am/enclave-kit";
@@ -145,8 +145,8 @@ async function world(options: { budget?: ProviderBudget; env?: Record<string, st
     getPayer: async () => ({ payer: createX402Payer({ signer, guard, payToReads: reads, fetch: fetchFn }), address: payerAddress, accountId: PAYER_ACCOUNT, signMessage: proofs }),
   });
   const host = `127.0.0.1:${config.bridgePort}`;
-  const post = (path: string, text: string, headers: Record<string, string> = {}) =>
-    runtime.app.request(path, { method: "POST", headers: { host, "content-type": "application/json", "anthropic-version": "2023-06-01", ...headers }, body: text });
+  const post = (path: string, text: string, headers: Record<string, string> = {}, signal?: AbortSignal) =>
+    runtime.app.request(path, { method: "POST", headers: { host, "content-type": "application/json", "anthropic-version": "2023-06-01", ...headers }, body: text, ...(signal ? { signal } : {}) });
   const status = async (): Promise<BridgeStatus> => BridgeStatusSchema.parse(await (await runtime.app.request("/local/status", { headers: { host } })).json());
   const packs = async (): Promise<number[]> => {
     const text = await readFile(configPath(configDir, "credits"), "utf8").catch(() => null);
@@ -154,7 +154,7 @@ async function world(options: { budget?: ProviderBudget; env?: Record<string, st
   };
   // receipts checked by the bridge (signer, payer, request, and the amount of the call's size)
   const receipts = () => ({ checked: runtime.gateway.status().receiptsChecked, problems: runtime.gateway.status().receiptProblems });
-  return { gateway, provider, facilitator, requests, sign, proofs, post, status, packs, receipts };
+  return { gateway, provider, facilitator, requests, sign, proofs, post, status, packs, receipts, configDir };
 }
 
 /** A /v1/messages request of about `bytes` bytes of JSON (one long message). */
@@ -330,6 +330,42 @@ describe("price by size, the same at the bridge and at the gateway", () => {
     // neither failed call was paid: both packs whole
     expect((await w.packs()).sort((a, b) => a - b)).toEqual([10, 10]);
     expect(w.sign).toHaveBeenCalledTimes(2);
+  }, 60_000);
+
+  it("a client that hangs up mid-answer pays nothing: the gateway sees its caller gone and the credit unit comes back (docs/load.md)", async () => {
+    const w = await world();
+    expect((await w.post("/v1/messages", sized(1000))).status).toBe(200);
+    expect(await w.packs()).toEqual([9]);
+    w.provider.held = [];
+    const client = new AbortController();
+    const call = Promise.resolve(w.post("/v1/messages", sized(1000), {}, client.signal)).catch(() => null);
+    while (w.provider.calls.length < 2) await new Promise((r) => setTimeout(r, 5));
+    client.abort();
+    w.provider.release();
+    await call;
+    await new Promise((r) => setTimeout(r, 50));
+    // the abandoned answer took no unit (9 left, not 8) and the gateway settled only the pack
+    expect(await w.packs()).toEqual([9]);
+    expect(w.facilitator.settled).toHaveLength(1);
+    expect((await w.post("/v1/messages", sized(1000))).status).toBe(200);
+    expect(await w.packs()).toEqual([8]);
+  }, 60_000);
+
+  it("a call that fails before it is sent (the leak counter cannot write) gives its credit units back (docs/load.md)", async () => {
+    const w = await world();
+    expect((await w.post("/v1/messages", sized(1000))).status).toBe(200);
+    expect(await w.packs()).toEqual([9]);
+    // the leak counter's file cannot be read: the call stops before anything is sent
+    const leaks = configPath(w.configDir, "leaks");
+    await rm(leaks, { force: true });
+    await mkdir(leaks);
+    const failed = await w.post("/v1/messages", sized(1000));
+    expect(failed.status).toBe(502);
+    expect(w.provider.calls).toHaveLength(1);
+    expect(await w.packs()).toEqual([9]);
+    await rm(leaks, { recursive: true, force: true });
+    expect((await w.post("/v1/messages", sized(1000))).status).toBe(200);
+    expect(await w.packs()).toEqual([8]);
   }, 60_000);
 
   it("a gateway that refuses every pack: one call buys two packs at most, then a clear error", async () => {

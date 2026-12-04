@@ -127,7 +127,8 @@ export function createBridgeApp(deps: BridgeAppDeps): Hono {
     }
     let result;
     try {
-      result = await deps.gateway.complete(path, body, headers);
+      // the client's own request signal: a client that hangs up cuts the sealed call (nobody pays for it)
+      result = await deps.gateway.complete(path, body, headers, c.req.raw.signal);
     } catch (error) {
       if (error instanceof BridgeError) return fail(c, error.status, error.code, error.message);
       return fail(c, 502, "bridge-error", error instanceof Error ? error.message : "unexpected error");

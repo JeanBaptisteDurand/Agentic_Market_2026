@@ -113,7 +113,7 @@ last snapshot (its `updatedAt` ages) and `/api/health` says `degraded`.
   not start with `set-rules` and matches every `order-ack` it journaled. Its state follows its
   journal and the `pause`, `resume`, `stop` orders it acknowledged.
   Allowances and HBAR are read every 4th refresh. Anyone can create a vault, so a refresh reads at
-  most 64 vaults with an agent (or of a team or demo owner) and 8 empty ones, in rotation; a
+  most 64 vaults with an agent (or of a team or demo owner, those first) and 8 empty ones, in rotation; a
   transient failure on one vault or agent keeps its last read and is listed in `issues`.
 
 ## Settings

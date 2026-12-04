@@ -56,7 +56,21 @@ export function createChainlinkHistory(options: ChainlinkHistoryOptions) {
     return r;
   }
 
-  async function refresh(now: number): Promise<HistoryRefresh> {
+  /**
+   * One refresh at a time: agents of one host share this history and turn side by side
+   * (`TURN_LANES`); a refresh asked while one runs gets that one's result (its `now` at most a
+   * turn's length older), instead of a second walk over the same uncached rounds: with a cold
+   * cache, 8 agents at once made 8 × 48 relay reads (docs/load.md § 4).
+   */
+  let inflight: Promise<HistoryRefresh> | null = null;
+  function refresh(now: number): Promise<HistoryRefresh> {
+    inflight ??= walk(now).finally(() => {
+      inflight = null;
+    });
+    return inflight;
+  }
+
+  async function walk(now: number): Promise<HistoryRefresh> {
     const latest = await readChainlinkLatest(options.ethCall, options.aggregator, options.decimals);
     cache.set(latest.roundId, latest);
     const budget = { reads: 0 };

@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { FleetResponseSchema, createMirrorNodeClient, toLongZeroAddress } from "@am/sdk";
+import { FleetResponseSchema, createMirrorNodeClient, templateHash, toLongZeroAddress } from "@am/sdk";
 import { createApp } from "../src/app.ts";
 import { ABIS } from "../src/events.ts";
-import { Indexer, VAULTS_IDLE_PER_REFRESH } from "../src/indexer.ts";
+import { Indexer, VAULTS_ACTIVE_MAX, VAULTS_IDLE_PER_REFRESH } from "../src/indexer.ts";
 import { ApiErrorSchema, HealthSchema } from "../src/schemas.ts";
 import { start } from "./helpers.ts";
-import { ID, NOW, RULES_HASH, VAULT_ADDRESS, buildWorld, ts } from "./world.ts";
+import { ID, KEYS, NOW, RULES_HASH, VAULT_ADDRESS, buildWorld, ts } from "./world.ts";
 
 describe("when the mirror node fails", () => {
   it("keeps serving the last good snapshot and says so in /api/health", async () => {
@@ -70,6 +70,25 @@ describe("vaults anyone can create", () => {
     }
     // In rotation: after 5 refreshes, every one of the 40 empty vaults was read once.
     expect(read.size).toBe(40);
+  });
+
+  it("always reads the demo and team owners' vaults, however many vaults with an agent others register (docs/load.md)", async () => {
+    const s = await start();
+    const factory = { id: ID.factory, address: toLongZeroAddress(ID.factory) };
+    // more vaults with an agent than a refresh reads (the cap and three idle batches more), all newer than the demo agent's, of other owners
+    for (let i = 0; i < VAULTS_ACTIVE_MAX + 3 * VAULTS_IDLE_PER_REFRESH; i++) {
+      const vault = { id: `0.0.${7_600_000 + i}`, address: spam(i) };
+      s.world.mirror.addContract(vault.id, vault.address);
+      s.world.mirror.addEvent(factory, ABIS.AgentVaultFactory, "VaultCreated", { owner: spam(1000 + i), vault: vault.address, rulesHash: RULES_HASH }, ts(NOW - 3000 + i));
+      s.world.mirror.addEvent(vault, ABIS.AgentVault, "AgentRegistered", { agent: spam(2000 + i), host: KEYS.host.address, templateHash: templateHash("smart-dca-plus"), rulesHash: RULES_HASH, bornAt: BigInt(NOW - 3000 + i) }, ts(NOW - 2900 + i));
+    }
+    // every refresh, once those vaults are known to have an agent, still serves the demo fleet
+    for (let round = 0; round < 20; round++) {
+      s.setNow(NOW + 8 * (round + 1));
+      await s.indexer.refresh();
+      expect((await s.get(`/api/agents/dca-1?owner=${ID.owner}`)).status).toBe(200);
+      expect(FleetResponseSchema.parse((await s.get(`/api/fleet?owner=${ID.owner}`)).json).agents.map((a) => a.name)).toEqual(["dca-1"]);
+    }
   });
 
   it("keeps an agent's last read when only its vault fails, and goes on with the rest", async () => {
