@@ -85,5 +85,7 @@ describe("skill summary (invariant I4)", () => {
   it("reports every issue kind", () => {
     expect(detectUnsafeText("plain words")).toEqual([]);
     expect(detectUnsafeText("a\u0007b")).toEqual(["control"]);
+    expect(detectUnsafeText("sh\u0436ll")).toEqual(["lookalike"]);
+    expect(checkSummary("sh\u0436ll")).toEqual(["summary contains a word that mixes Latin letters with look-alike letters of another script"]);
   });
 });

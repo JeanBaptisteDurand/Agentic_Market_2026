@@ -134,23 +134,29 @@ export type ReceiptVerification =
 /**
  * Checks a signed receipt: its shape, its signature (recovered signer = `signer`), and,
  * when given, that the signer is the expected machine key (the key admitted on Hedera
- * for the role; reading the admission is the caller's job).
+ * for the role; reading the admission is the caller's job). Never throws: any input it
+ * cannot check gives `{ ok: false }`.
  */
 export async function verifyReceipt(
   signed: unknown,
   options: { expectedSigner?: string } = {},
 ): Promise<ReceiptVerification> {
-  const parsed = SignedReceiptSchema.safeParse(signed);
-  if (!parsed.success) return { ok: false, reason: `malformed receipt: ${parsed.error.issues[0]?.message ?? "invalid"}` };
-  const { receipt, signer, signature } = parsed.data;
-  const digest = receiptHash(receipt);
-  const recovered = await recoverDigestSigner(digest, signature);
-  if (!recovered.ok) return { ok: false, reason: recovered.reason };
-  if (recovered.signer !== signer) return { ok: false, reason: "the signature was not made by the stated signer" };
-  if (options.expectedSigner !== undefined && options.expectedSigner.toLowerCase() !== signer) {
-    return { ok: false, reason: "the receipt is not signed by the expected machine key" };
+  // A second guard behind the schema: whatever a machine sends, verifying refuses, never throws.
+  try {
+    const parsed = SignedReceiptSchema.safeParse(signed);
+    if (!parsed.success) return { ok: false, reason: `malformed receipt: ${parsed.error.issues[0]?.message ?? "invalid"}` };
+    const { receipt, signer, signature } = parsed.data;
+    const digest = receiptHash(receipt);
+    const recovered = await recoverDigestSigner(digest, signature);
+    if (!recovered.ok) return { ok: false, reason: recovered.reason };
+    if (recovered.signer !== signer) return { ok: false, reason: "the signature was not made by the stated signer" };
+    if (options.expectedSigner !== undefined && String(options.expectedSigner).toLowerCase() !== signer) {
+      return { ok: false, reason: "the receipt is not signed by the expected machine key" };
+    }
+    return { ok: true, receiptHash: digest, signer, receipt };
+  } catch {
+    return { ok: false, reason: "the receipt cannot be hashed or its signature cannot be read" };
   }
-  return { ok: true, receiptHash: digest, signer, receipt };
 }
 
 /** One line of `receipts.jsonl`: the canonical JSON of a signed receipt. */
