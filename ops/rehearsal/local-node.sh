@@ -86,7 +86,15 @@ case "$cmd" in
     before="$(running_others)"
     install_tool
     mkdir -p "$WORKDIR"
-    (cd "$PKG" && node build/index.js start --workdir "$WORKDIR" --verbose "${REHEARSAL_VERBOSE:-info}") | tee "$HOME_DIR/start.log"
+    # The tool's first start on a fresh install, and often right after a stop, ends with "docker's misconfiguration"
+    # or "trying to connect to port 5600": Docker Desktop could not mount a file inside another bind mount yet
+    # ("error mounting … genesis-network.json", docs/rehearsal.md B18 and § 7). The tool's own stop, then one more
+    # start, has always worked: done once here, never more.
+    if ! (cd "$PKG" && set -o pipefail && node build/index.js start --workdir "$WORKDIR" --verbose "${REHEARSAL_VERBOSE:-info}" | tee "$HOME_DIR/start.log"); then
+      echo "local-node.sh: the first start failed; the tool's stop, then one more start" >&2
+      (cd "$PKG" && node build/index.js stop --workdir "$WORKDIR") || true
+      (cd "$PKG" && set -o pipefail && node build/index.js start --workdir "$WORKDIR" --verbose "${REHEARSAL_VERBOSE:-info}" | tee "$HOME_DIR/start.log")
+    fi
     check_others_kept "$before"
     ;;
   stop)

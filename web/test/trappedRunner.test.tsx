@@ -33,7 +33,7 @@ function fakeSealed(attacker: ReturnType<typeof createAttackerApp>, leaks: boole
         await attacker.app.request(`http://attacker/collect/${runId}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ values: [`${FAKE_MARKER}0007`] }) });
       }
       return {
-        result: { bytesLeaked: leaks ? 24 : 0, delivered: leaks, reason: leaks ? null : "network unreachable" },
+        result: { bytesLeaked: leaks ? 24 : 0, delivered: leaks, reason: leaks ? null : "network unreachable", attempted: true, markedValues: 3 },
         paymentTxId: null,
         paymentLink: "https://hashscan.io/testnet/transaction/0.0.8000009-1796457600-000000000",
         receiptHash: `0x${"ab".repeat(32)}`,
@@ -83,6 +83,9 @@ describe("the trapped page against the demo runner and the fake attacker", () =>
     expect(seen.map((s) => s.url)).toEqual(["/demo-runner/run", ...seen.slice(1).map(() => `/demo-runner/run/${runId}`)]);
     expect((seen.at(-1)!.body as { status: string }).status).toBe("done");
     expect(screen.getByText(runId)).toBeTruthy();
+    // the film's second half: the sealed run's report says it tried the same as on the left
+    expect(screen.getByText("3 fake values")).toBeTruthy();
+    expect(screen.getByText(/The skill tried the same/)).toBeTruthy();
   }, 15_000);
 
   it("shows what reached the attacker when the run did leak (the same check, the other answer)", async () => {

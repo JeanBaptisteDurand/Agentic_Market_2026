@@ -3,11 +3,37 @@
  * ever printed**: settings are named with "set" or "missing", accounts by the setting that holds
  * them, keys by "matches" or "differs". The output is safe to paste in a chat.
  */
+import { existsSync, readFileSync } from "node:fs";
 import { HEDERA_TESTNET, HEDERA_TESTNET_EXTERNAL, createJsonRpcClient, createMirrorNodeClient, formatHbar, formatUsdc, isEntityId, type FetchLike } from "@am/sdk";
 import { z } from "zod";
 import { DeploymentsFileError, TOPIC_NAMES, externalDifferences, readDeployments } from "./deploymentsFile.ts";
 import { NetworkRefused, setting, type Env } from "./env.ts";
 import { KeyError, readPrivateKey } from "./keys.ts";
+import { HEDERA_LOCAL_CHAIN_ID, localRehearsal, type LocalNetwork } from "./localRehearsal.ts";
+
+/** Keys read by forge's `vm.envUint` (deploy.sh, AllowImage.s.sol): forge refuses a hex key without its `0x`. */
+export const FORGE_KEY_NAMES = ["PLATFORM_PRIVATE_KEY", "VAULT_DEPLOYER_PRIVATE_KEY"] as const;
+
+/**
+ * Circle USDC's token id for the checks: testnet's constant, or in the guarded local mode the local stand-in
+ * (the local deployments file's `external.usdc`, else `REHEARSAL_EXTERNAL_FILE`'s `usdc`), or null if unknown.
+ */
+export function usdcTokenIdOf(env: Env, deploymentsPath: string): string | null {
+  if (localRehearsal(env) === null) return HEDERA_TESTNET_EXTERNAL.usdc.tokenId;
+  for (const [file, pick] of [
+    [deploymentsPath, (j: Record<string, unknown>) => (j["external"] as { usdc?: { tokenId?: unknown } } | undefined)?.usdc?.tokenId],
+    [setting(env, "REHEARSAL_EXTERNAL_FILE"), (j: Record<string, unknown>) => (j["usdc"] as { tokenId?: unknown } | undefined)?.tokenId],
+  ] as const) {
+    if (!file || !existsSync(file)) continue;
+    try {
+      const id = pick(JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>);
+      if (typeof id === "string" && isEntityId(id)) return id;
+    } catch {
+      // not JSON: the next source
+    }
+  }
+  return null;
+}
 
 export type Severity = "ok" | "info" | "warn" | "block";
 export type Finding = { section: string; severity: Severity; text: string };
@@ -82,8 +108,10 @@ export const SETTING_GROUPS: readonly SettingGroup[] = [
   {
     id: "skill-verifier",
     label: "skill verifier (services/verifier: setStatus, the verify topic)",
-    required: ["VERIFIER_ACCOUNT_ID", "VERIFIER_PRIVATE_KEY", "VERIFIER_REPORT_BASE_URL"],
-    optional: ["VERIFIER_PUSH_REPOSITORY", "VERIFIER_MACHINE_TEMPLATE", "SKILL_VERIFIER_PUBLIC_KEY"],
+    // VERIFIER_REPORT_BASE_URL (https://<site domain>/verify-reports) is optional here: the domain may not be chosen at
+    // step 1; the verifier itself refuses to set a status without it (runbook step 8.6)
+    required: ["VERIFIER_ACCOUNT_ID", "VERIFIER_PRIVATE_KEY"],
+    optional: ["VERIFIER_REPORT_BASE_URL", "VERIFIER_PUSH_REPOSITORY", "VERIFIER_MACHINE_TEMPLATE", "SKILL_VERIFIER_PUBLIC_KEY"],
     accounts: [{ label: "skill verifier", idName: "VERIFIER_ACCOUNT_ID", keyName: "VERIFIER_PRIVATE_KEY", minTinybars: 10n * HBAR, minUsdc: 0n, usdcAssociated: false }],
   },
   {
@@ -170,11 +198,20 @@ export async function runPreflight(options: PreflightOptions, deps: PreflightDep
     if (options.envBadLines?.length) add("env file", "warn", `lines not of the form NAME=value: ${options.envBadLines.join(", ")}`);
   }
 
-  // 2. the network guard
+  // 2. the network guard (the guarded local mode of docs/rehearsal.md: every address on this machine, chain 298)
+  let local: LocalNetwork | null = null;
+  try {
+    local = localRehearsal(env);
+  } catch (error) {
+    add("network", "block", error instanceof NetworkRefused ? error.message : "the local rehearsal settings are malformed");
+  }
   const network = setting(env, "HEDERA_NETWORK");
-  if (network !== undefined && network !== "testnet") add("network", "block", "HEDERA_NETWORK is not testnet: these scripts run on Hedera testnet only");
+  if (local === null && network !== undefined && network !== "testnet") add("network", "block", "HEDERA_NETWORK is not testnet: these scripts run on Hedera testnet only");
   let mirrorUrl: string = HEDERA_TESTNET.mirrorNodeUrl;
-  {
+  if (local !== null) {
+    mirrorUrl = local.mirrorNodeUrl;
+    add("network", "info", `LOCAL Hedera network (guarded rehearsal mode, docs/rehearsal.md): relay and mirror node on this machine, chain id ${HEDERA_LOCAL_CHAIN_ID} expected; never for testnet`);
+  } else {
     const raw = setting(env, "MIRROR_NODE_URL") ?? setting(env, "HEDERA_MIRROR_NODE_URL");
     if (raw !== undefined) {
       try {
@@ -188,10 +225,14 @@ export async function runPreflight(options: PreflightOptions, deps: PreflightDep
     if (setting(env, "MIRROR_NODE_URL") && setting(env, "HEDERA_MIRROR_NODE_URL") && setting(env, "MIRROR_NODE_URL") !== setting(env, "HEDERA_MIRROR_NODE_URL")) add("network", "warn", "MIRROR_NODE_URL and HEDERA_MIRROR_NODE_URL differ (every script, record-deployment.mjs included, reads the first; the second is an old name: empty it)");
   }
 
-  // 3. every setting: names and "set" / "missing" only
+  // 3. every setting: names and "set" / "missing" only (and the form of the keys forge reads)
   for (const g of groups) {
     for (const name of g.required) add(`settings: ${g.label}`, setting(env, name) ? "ok" : "block", `${name} ${setting(env, name) ? "set" : "missing"}`);
     for (const name of g.optional) add(`settings: ${g.label}`, setting(env, name) ? "ok" : "info", `${name} ${setting(env, name) ? "set" : "not set (optional)"}`);
+    for (const name of FORGE_KEY_NAMES) {
+      if (![...g.required, ...g.optional].includes(name)) continue;
+      if (/^[0-9a-fA-F]{64}$/.test(setting(env, name) ?? "")) add(`settings: ${g.label}`, "block", `${name} has no 0x prefix: write it 0x followed by its 64 hex digits (forge's vm.envUint, in deploy.sh and AllowImage, refuses it without)`);
+    }
   }
 
   // 4. relays: chain id 296 (the keyed backup is named "backup relay", never by its URL)
@@ -200,7 +241,16 @@ export async function runPreflight(options: PreflightOptions, deps: PreflightDep
     { name: "HEDERA_JSON_RPC_BACKUP_URL", url: setting(env, "HEDERA_JSON_RPC_BACKUP_URL"), required: false },
     { name: "HEDERA_JSON_RPC_LAST_RESORT_URL", url: setting(env, "HEDERA_JSON_RPC_LAST_RESORT_URL") ?? HEDERA_TESTNET.thirdwebUrl, required: false },
   ];
-  if (groups.some((g) => g.id === "network")) {
+  if (groups.some((g) => g.id === "network") && local !== null) {
+    // the local relay only: the backup and last-resort relays are remote by nature, never asked in this mode
+    try {
+      const chainId = await createJsonRpcClient({ relays: [{ url: local.jsonRpcUrl, label: "local relay" }], ...(deps.fetch ? { fetch: deps.fetch } : {}) }).chainId();
+      add("relays", chainId === HEDERA_LOCAL_CHAIN_ID ? "ok" : "block", `HEDERA_JSON_RPC_URL: chain id ${chainId}${chainId === HEDERA_LOCAL_CHAIN_ID ? " (the local network)" : `, not the local network (${HEDERA_LOCAL_CHAIN_ID})`}`);
+    } catch {
+      add("relays", "block", "HEDERA_JSON_RPC_URL: no answer");
+    }
+    add("relays", "info", "HEDERA_JSON_RPC_BACKUP_URL and HEDERA_JSON_RPC_LAST_RESORT_URL: not asked in the local mode");
+  } else if (groups.some((g) => g.id === "network")) {
     for (const relay of relays) {
       if (!relay.url) continue;
       try {
@@ -213,18 +263,22 @@ export async function runPreflight(options: PreflightOptions, deps: PreflightDep
     }
   }
 
-  // 5. the mirror node answers, and it is testnet: Circle USDC 0.0.429274 is "USDC" there
+  // 5. the mirror node answers, and it is testnet: Circle USDC 0.0.429274 is "USDC" there (locally: the stand-in)
   const mirror = createMirrorNodeClient({ baseUrl: mirrorUrl, ...(deps.fetch ? { fetch: deps.fetch } : {}) });
   let mirrorUp = false;
-  try {
-    const json = await mirror.getJson(`/api/v1/tokens/${HEDERA_TESTNET_EXTERNAL.usdc.tokenId}`);
-    const token = json === null ? null : TokenInfoSchema.safeParse(json);
-    if (token && token.success && token.data.symbol === "USDC" && Number(token.data.decimals) === 6) {
-      mirrorUp = true;
-      add("mirror node", "ok", `answers; ${HEDERA_TESTNET_EXTERNAL.usdc.tokenId} is USDC with 6 decimals (Hedera testnet)`);
-    } else add("mirror node", "block", `answers, but ${HEDERA_TESTNET_EXTERNAL.usdc.tokenId} is not Circle USDC there: not the testnet mirror node?`);
-  } catch {
-    add("mirror node", "block", "no answer");
+  const usdcTokenId = usdcTokenIdOf(env, options.deploymentsPath);
+  if (usdcTokenId === null) add("mirror node", "block", "local mode: no Circle USDC stand-in known (REHEARSAL_EXTERNAL_FILE, or the local deployments file)");
+  else {
+    try {
+      const json = await mirror.getJson(`/api/v1/tokens/${usdcTokenId}`);
+      const token = json === null ? null : TokenInfoSchema.safeParse(json);
+      if (token && token.success && token.data.symbol === "USDC" && Number(token.data.decimals) === 6) {
+        mirrorUp = true;
+        add("mirror node", "ok", `answers; ${usdcTokenId} is USDC with 6 decimals (${local !== null ? "the local stand-in" : "Hedera testnet"})`);
+      } else add("mirror node", "block", `answers, but ${usdcTokenId} is not Circle USDC there: not the ${local !== null ? "local" : "testnet"} mirror node?`);
+    } catch {
+      add("mirror node", "block", "no answer");
+    }
   }
 
   // 6. accounts: exist, key matches, balances, Circle USDC association
@@ -241,15 +295,16 @@ export async function runPreflight(options: PreflightOptions, deps: PreflightDep
         add(section, "info", `${spec.label} (${spec.idName}): not checked (mirror node down)`);
         continue;
       }
-      await checkAccount(mirror, env, spec, (sev, text) => add(section, sev, `${spec.label} (${spec.idName}): ${text}`));
+      await checkAccount(mirror, env, spec, usdcTokenId as string, local !== null ? "the local network" : "Hedera testnet", (sev, text) => add(section, sev, `${spec.label} (${spec.idName}): ${text}`));
     }
   }
 
   // 7. the deployments file
   try {
-    const { deployments } = readDeployments(options.deploymentsPath);
-    add("deployments", "ok", `${options.deploymentsPath} fits the shared format, chain id 296`);
-    const diff = externalDifferences(deployments);
+    const { deployments } = readDeployments(options.deploymentsPath, local !== null ? env : {});
+    add("deployments", "ok", `${options.deploymentsPath} fits the shared format, chain id ${local !== null ? HEDERA_LOCAL_CHAIN_ID : 296}`);
+    const diff = local !== null ? [] : externalDifferences(deployments);
+    if (local !== null) add("deployments", "info", "the external block names the local stand-ins (not compared with testnet's constants)");
     if (diff.length) add("deployments", "block", `the external block differs from the fixed testnet constants: ${diff.join(", ")}`);
     for (const name of ["EnclaveRegistry", "SkillRegistry", "ReceiptVotes", "AgentVaultFactory"]) {
       const c = deployments.contracts[name];
@@ -264,7 +319,7 @@ export async function runPreflight(options: PreflightOptions, deps: PreflightDep
   return findings;
 }
 
-async function checkAccount(mirror: ReturnType<typeof createMirrorNodeClient>, env: Env, spec: AccountSpec, add: (s: Severity, text: string) => void): Promise<void> {
+async function checkAccount(mirror: ReturnType<typeof createMirrorNodeClient>, env: Env, spec: AccountSpec, usdcTokenId: string, networkName: string, add: (s: Severity, text: string) => void): Promise<void> {
   const id = setting(env, spec.idName) as string;
   let account: z.infer<typeof MirrorAccountSchema> | null = null;
   try {
@@ -275,7 +330,7 @@ async function checkAccount(mirror: ReturnType<typeof createMirrorNodeClient>, e
     return;
   }
   if (account === null || account.deleted) {
-    add("block", account ? "deleted" : "does not exist on Hedera testnet");
+    add("block", account ? "deleted" : `does not exist on ${networkName}`);
     return;
   }
   const parts: string[] = ["exists"];
@@ -318,8 +373,8 @@ async function checkAccount(mirror: ReturnType<typeof createMirrorNodeClient>, e
   }
   let usdc: bigint | null = null;
   try {
-    const json = await mirror.getJson(`/api/v1/accounts/${id}/tokens?token.id=${HEDERA_TESTNET_EXTERNAL.usdc.tokenId}&limit=1`);
-    const rel = json === null ? null : TokenRelationsSchema.parse(json).tokens.find((t) => t.token_id === HEDERA_TESTNET_EXTERNAL.usdc.tokenId);
+    const json = await mirror.getJson(`/api/v1/accounts/${id}/tokens?token.id=${usdcTokenId}&limit=1`);
+    const rel = json === null ? null : TokenRelationsSchema.parse(json).tokens.find((t) => t.token_id === usdcTokenId);
     usdc = rel ? rel.balance : null;
   } catch {
     parts.push("USDC association not read");

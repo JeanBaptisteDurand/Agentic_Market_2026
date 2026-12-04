@@ -93,12 +93,12 @@ describe("the threshold order in the fleet host", () => {
   });
 
   /** Launch, fund, activate and register the order (the owner's `registerAgent`). */
-  async function start(overrides: Record<string, unknown> = {}) {
+  async function start(overrides: Record<string, unknown> = {}, opts: { register?: boolean } = {}) {
     world.publishOrder(world.ordersTopic, { v: 1, type: "set-rules", rulesJson: world.rulesJson, rulesHash: rulesHash(world.rules) });
     const born = await host.launch(request(overrides));
     world.fund(born.agent.address, 25n * HBAR, "0.0.7019501");
     const active = await host.activate(born.agent.address);
-    world.vault.agent = born.agent.address.toLowerCase() as `0x${string}`;
+    if (opts.register !== false) world.vault.agent = born.agent.address.toLowerCase() as `0x${string}`;
     return { address: born.agent.address.toLowerCase() as `0x${string}`, journal: () => journalOf(world, active.agent.journalTopic) };
   }
 
@@ -115,6 +115,16 @@ describe("the threshold order in the fleet host", () => {
 
   beforeEach(async () => {
     await setup(orderRules());
+  });
+
+  it("checks again within seconds when the first check does not see the registration yet (the relay's lag), not a cadence later", async () => {
+    const { address } = await start({}, { register: false });
+    drop();
+    await host.tick(); // the first check, at activation: the vault does not show the agent yet
+    expect(swaps()).toEqual([]);
+    world.vault.agent = address; // registerAgent becomes visible through the relay a few seconds later
+    await check(15);
+    expect(swaps()).toHaveLength(1);
   });
 
   it("records the reference at launch, then buys once when the price drops 1 % with both oracles agreeing, and closes", async () => {

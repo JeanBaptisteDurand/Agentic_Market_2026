@@ -56,6 +56,8 @@ describe("the fleet host's image", () => {
     const dockerfile = await readFile(here("../deploy/fleet-host.Dockerfile"), "utf8");
     expect(dockerfile).toMatch(/pnpm install --frozen-lockfile --prod --filter "@am\/fleet-host\.\.\."/);
     expect(dockerfile).toMatch(/test -f deployments\/hedera-testnet\.json/);
+    // the build log says why it stops (the literal runbook run saw only "exit code: 1")
+    expect(dockerfile).toMatch(/deployments\/hedera-testnet\.json is missing: build the fleet host image after runbook steps 2 and 3/);
     const removed = /rm -rf ([^\n]*\\\n[^\n]*)/.exec(dockerfile)?.[1] ?? "";
     expect(removed).not.toMatch(/packages\/cli/);
     expect(removed).not.toMatch(/deployments/);

@@ -204,3 +204,78 @@ describe("preflight", () => {
     expect(out).not.toContain("FAKEAPIKEY");
   });
 });
+
+describe("preflight, what the literal runbook run found (docs/rehearsal.md § 7)", () => {
+  it("a forge-read key without 0x blocks (vm.envUint refuses it); other keys are accepted in either form", async () => {
+    const bare = { ...ENV, PLATFORM_PRIVATE_KEY: FAKE_PLATFORM_KEY.slice(2), OPERATOR_KEY: FAKE_OPERATOR_KEY.slice(2) };
+    const { code, text } = await run(bare, {}, ["--only", "network,platform,operator"]);
+    expect(code).toBe(1);
+    expect(text).toContain("BLOCK PLATFORM_PRIVATE_KEY has no 0x prefix");
+    expect(text).not.toContain("OPERATOR_KEY has no 0x prefix");
+    expect(text).toContain("machine operator (OPERATOR_ID): exists, OPERATOR_KEY matches its key");
+    expectNoValue(text);
+  });
+
+  it("step 1 passes before the site domain is chosen: VERIFIER_REPORT_BASE_URL is optional here (the verifier refuses without it at step 8)", async () => {
+    const env = { ...ENV };
+    delete env.VERIFIER_REPORT_BASE_URL;
+    const { code, text } = await run(env, {}, ["--only", "network,platform,vault-deployer,operator,machine-verifier,skill-verifier,creator"]);
+    expect(code, text).toBe(0);
+    expect(text).toContain("info  VERIFIER_REPORT_BASE_URL not set (optional)");
+  });
+
+  it("the guarded local mode: the local relay only (298), the local USDC stand-in, the local deployments file; never a remote URL", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ops-preflight-local-"));
+    const external = join(dir, "external.json");
+    writeFileSync(external, JSON.stringify({ usdc: { tokenId: "0.0.1038", address: "0x000000000000000000000000000000000000040e", decimals: 6 } }));
+    const local = tempDeployments((doc) => {
+      doc.network = "hedera-local";
+      doc.chainId = 298;
+      doc.external.usdc = { tokenId: "0.0.1038", address: "0x000000000000000000000000000000000000040e", decimals: 6 };
+    });
+    const asked: string[] = [];
+    const fetchLocal = async (url: string, init?: RequestInit): Promise<Response> => {
+      asked.push(url);
+      const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+      if (init?.method === "POST") return json({ jsonrpc: "2.0", id: (JSON.parse(String(init.body)) as { id: number }).id, result: "0x12a" });
+      if (url.endsWith("/api/v1/tokens/0.0.1038")) return json({ token_id: "0.0.1038", symbol: "USDC", decimals: "6" });
+      const acc = /\/api\/v1\/accounts\/(0\.0\.\d+)(\/tokens)?/.exec(url);
+      if (acc?.[2]) return json({ tokens: [{ token_id: "0.0.1038", balance: 1_000_000 }] });
+      if (acc) {
+        const loaded = readPrivateKey({ K: FAKE_PLATFORM_KEY }, "K")!;
+        return json({ account: acc[1], key: { _type: "ECDSA_SECP256K1", key: loaded.publicKey }, evm_address: loaded.evmAddress, balance: { balance: 1000e8 } });
+      }
+      return new Response("{}", { status: 404 });
+    };
+    const env = {
+      HEDERA_LOCAL_REHEARSAL: "1",
+      HEDERA_NETWORK: "local",
+      HEDERA_JSON_RPC_URL: "http://127.0.0.1:7546",
+      HEDERA_JSON_RPC_LAST_RESORT_URL: "https://last.example/",
+      MIRROR_NODE_URL: "http://127.0.0.1:5551",
+      REHEARSAL_EXTERNAL_FILE: external,
+      PLATFORM_ACCOUNT_ID: "0.0.1012",
+      PLATFORM_PRIVATE_KEY: FAKE_PLATFORM_KEY,
+    };
+    for (const deployments of [local.path, join(dir, "not-yet.json")]) {
+      const io = capture();
+      const code = await preflightCli(["--deployments", deployments, "--only", "network,platform"], { env, ...io }, { fetch: fetchLocal, gitStatusOf: () => "ignored", modeOf: () => 0o600 });
+      const text = io.text();
+      expect(code, text).toBe(0);
+      expect(text).toContain("preflight (LOCAL Hedera network, rehearsal)");
+      expect(text).toContain("HEDERA_JSON_RPC_URL: chain id 298 (the local network)");
+      expect(text).toContain("answers; 0.0.1038 is USDC with 6 decimals (the local stand-in)");
+      expect(text).toContain("platform (PLATFORM_ACCOUNT_ID): exists, PLATFORM_PRIVATE_KEY matches its key, EVM address is its key's, 1000 HBAR, 1 USDC (associated)");
+    }
+    expect(asked.every((u) => u.startsWith("http://127.0.0.1:"))).toBe(true);
+    // a testnet deployments file is refused in the local mode
+    const io = capture();
+    expect(await preflightCli(["--deployments", tempDeployments().path, "--only", "network"], { env, ...io }, { fetch: fetchLocal, gitStatusOf: () => "ignored", modeOf: () => 0o600 })).toBe(1);
+    expect(io.text()).toContain("not for the local network");
+    // the local relay answering testnet's chain id (a tunnel) blocks
+    const io2 = capture();
+    const tunnel = async (url: string, init?: RequestInit) => (init?.method === "POST" ? new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x128" })) : fetchLocal(url, init));
+    expect(await preflightCli(["--deployments", local.path, "--only", "network"], { env, ...io2 }, { fetch: tunnel, gitStatusOf: () => "ignored", modeOf: () => 0o600 })).toBe(1);
+    expect(io2.text()).toContain("chain id 296, not the local network (298)");
+  });
+});

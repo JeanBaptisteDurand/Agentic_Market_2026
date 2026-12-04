@@ -5,6 +5,12 @@ Before the team goes to testnet, the product's real code ran against a **local H
 real HTS and HCS, EVM chain id 298). Every flow of the brief ran end to end; the bugs that only a real
 network shows are listed in § 2 with their fix. How to run it: [`ops/rehearsal/README.md`](../ops/rehearsal/README.md).
 
+**The runbook, command by command** (§ 7, lane `rehearsal3`): steps 0 to 13 typed as written in a fresh clone, on the
+local network; fourteen things that would have stopped or misled the team on testnet (keys without `0x` refused by forge,
+`linux/arm64` images on a Mac, Phala CLI 1.2.9 that does not start, Phala's default pre-launch script, a skill
+admission without `--expected-compose`, a preflight blocker at step 1, …) fixed and run again; the demo's moments
+timed; the first AI turn lost to the relay's lag (an hour late at the default cadence) fixed in the fleet host.
+
 **Real clients** (§ 6, lane `clients`): Claude Code 2.1.335, OpenCode 1.19.6 and OpenCode 2.4.4 ran end to end through
 the bridge (one shot, second turn, tool round trip, streamed): 16 calls, 16 verified receipts, 0 B in clear; no fix
 needed in the bridge or `init`; the MCP command `init` writes names an npm package that does not exist yet (C1).
@@ -87,13 +93,15 @@ Measured, worth knowing (not bugs):
 - `ops/src/localRehearsal.ts`: on only with `HEDERA_LOCAL_REHEARSAL=1` (exactly), `HEDERA_NETWORK` unset or
   `local`, and the relay, the mirror node (both names), the consensus node and its mirror gRPC all on
   `127.0.0.1` / `localhost` / `[::1]` (no credentials, no look-alike host); a backup relay is refused.
-- **Only two scripts know this mode**, `create-topics` and `publish-skill` (`assertNetwork` in
-  `ops/src/env.ts`; local relay only, no remote fallback; the Hedera SDK client is the local node through
-  `networkClient`). Before either signs anything, `assertLocalNetworkLive` (`ops/src/localLive.ts`) asks the
-  relay for its chain id (298 only: a localhost tunnel to testnet answers 296 and is refused) and the mirror
-  node for its nodes (the local `0.0.3` must be listed). **Every other script refuses the mode outright**
-  (`assertTestnet`): `associate-usdc` signs with a testnet client, so with the mode on it would have read the
-  local mirror node and then sent a real testnet association (review, 4/12; now refused before any read).
+- **Four scripts know this mode**, `create-topics`, `publish-skill`, `associate-usdc` (since § 7) and the
+  read-only `preflight` (§ 7) (`assertNetwork` in `ops/src/env.ts`; local relay only, no remote fallback; the
+  Hedera SDK client is the local node through `networkClient`). Before any of the three that sign reads or
+  signs anything, `assertLocalNetworkLive` (`ops/src/localLive.ts`) asks the relay for its chain id (298 only: a
+  localhost tunnel to testnet answers 296 and is refused) and the mirror node for its nodes (the local `0.0.3`
+  must be listed); `preflight` blocks on the same chain id and never asks the backup or last-resort relays
+  there. **Every other script refuses the mode outright** (`assertTestnet`). Until § 7, `associate-usdc` refused
+  it because it signed with a testnet client (review, 4/12); it now signs with `networkClient` (the local node
+  in this mode, never a testnet client), after the live check, on the local USDC stand-in.
 - **Not checked:** that the consensus node's gRPC port on 127.0.0.1 is the local node and not a port
   forward to a real node set up on purpose. The free query that could show it (an account's balance on the
   consensus node, compared with the local mirror node) was removed from the consensus node: the Hedera SDK
@@ -524,3 +532,144 @@ those of § 5.4). "outside requests" are what the refusing proxy saw during that
 | count_tokens: did a client call POST /v1/messages/count_tokens (answered by the bridge itself, never sent)? | ok | 0 call(s) |
 | cleanup: no client process left (each client's process group, then by path), every temporary folder (HOMEs, config folders, tools) removed | ok | 15 process group(s) started, 0 with a process left; 0 process(es) left by path; folder removed |
 | the real client folders (OpenCode's data, cache, state and config; the coding assistant's project entry for the work folder and its extension folder), stat before and after the run: nothing created, removed or modified | ok | 45 paths watched (3 absent), none changed |
+
+## 7. The runbook, command by command (4/12, lane `rehearsal3`)
+
+The earlier runs drove our code through the harness. This one follows [`docs/runbook-testnet.md`](runbook-testnet.md)
+as a person types it, from step 0, in a **fresh clone of `main`** in a temporary folder (`d601235`, PR 63), on a local
+network (journal [`2026-12-04-rehearsal3`](ai/journal/2026-12-04-rehearsal3.md)). Only what a reader must substitute was
+substituted: the network settings of the local mode, the stand-ins (`run.ts runbook-env`: Circle USDC, SaucerSwap,
+the feeds, the ERC-8004 registries, three more accounts with an EVM alias, and a `.env` written from `.env.example`
+with the local network's public development keys), a local image registry for `<registry>`, local processes for the
+machines and the indexer (Phala and the VPS), and `deployments/hedera-testnet.json` of the clone written from the
+local file (`run.ts runbook-deployments`, the stand-in of "commit it on `main`"). Every other `node` command ran
+with the local profile (`NODE_OPTIONS=--import ./ops/rehearsal/src/preload.ts`, fail-closed outside the local mode).
+
+**Result.** Fourteen things in the runbook's commands would have stopped the team or misled it on testnet, and two
+more in the demo's moments (§ 7.3); each is fixed (in the runbook, in `.env.example` or in the code, with a test) and
+the step ran again as written, except the Phala-only ones, which are checks for the first real deploy. What cannot run locally is listed in
+§ 7.2: it is everything that needs a real TDX quote (the admissions, so steps 6 and 7's real runs and 8.8), Phala
+itself, and the public edge (Caddy and TLS). The harness's flows (§ 4, § 5) cover the admissions with the kit's mock
+TEE; their regression on this branch is § 7.4.
+
+### 7.1 Step by step
+
+| Step | Command (as written) | What happened | Fix | Testnet too? |
+|---|---|---|---|---|
+| 0 | `pnpm install --frozen-lockfile`, `pnpm typecheck && pnpm test`, `forge soldeer install && forge test` | ok: 5 s, 92 s (every package green), 129 s (254 forge tests) | — | — |
+| 0 | `cp -n .env.example .env && chmod 600 .env` | **exit 1** when `.env` exists (macOS `cp -n` fails on a skipped file; GNU coreutils 9.2+ too): `chmod` never runs, and the runbook says every step is safe to run again | `[ -f .env ] \|\| cp .env.example .env; chmod 600 .env` | **yes** |
+| 0, 1, 2 | `node ops/scripts/preflight.ts --dotenv .env --only network` | refused the local network as designed; with the mode on but its URLs refused, it **asked the public testnet mirror node** (the default) | preflight knows the guarded local mode (read-only): the local relay only (298), the local USDC stand-in, the local deployments file; backup and last-resort relays never asked there; tests | no (local only) |
+| 1 | `node ops/scripts/addresses.ts --dotenv .env` | ok (the 8 addresses; the HOL key is not listed: it needs none) | — | — |
+| 1 | `associate-usdc --dry-run`, then for real | refused (no local mode) | local mode: `assertNetwork`, then `assertLocalNetworkLive` before any read or send, `networkClient` (the local node, never a testnet client), the local USDC stand-in; tests (a tunnel to 296, 295 or a mirror node without `0.0.3`: nothing read, nothing sent) | no |
+| 1 | `preflight --only network,platform,vault-deployer,operator,machine-verifier,skill-verifier,creator` | **BLOCK `VERIFIER_REPORT_BASE_URL missing`**: it is `https://<site domain>/verify-reports`, and the domain is not chosen at step 1 | optional in preflight (the verifier refuses without it at step 8.6); test | **yes** |
+| 2 | `script/deploy.sh platform` | **forge refused the key**: `vm.envUint: missing hex prefix ("0x")`. `.env.example` said "its key is 64 hex digits" | `.env.example`: keys are `0x` + 64 hex digits; preflight blocks `PLATFORM_PRIVATE_KEY` or `VAULT_DEPLOYER_PRIVATE_KEY` without the `0x` (every other reader takes both, checked); runbook step 1; test | **yes**, at the first contract |
+| 2 | `script/deploy.sh factory` | `vm.readFile: deployments/hedera-testnet.json: No such file` (local mode records into `ops/rehearsal/out`) | `contracts/script/Deployments.sol` reads the local file in the guarded local mode (AllowImage, the factory, CreateVault); forge `fs_permissions` read-only on `ops/rehearsal/out`; forge test | no (local only) |
+| 2 | the `cast code`, `owner()`, `verifier()` checks | ok (the platform's and the skill verifier's addresses) | — | — |
+| 2 | `pnpm --filter @am/sdk test   # the file parses` | passes, but **proves nothing**: the test parses an example, not `deployments/hedera-testnet.json` | the runbook points at preflight's `deployments` lines (the sdk's schema on the real file, and the `external` block compared) | **yes** (a check that cannot fail) |
+| 3 | `create-topics --dry-run`, then for real | ok: 3 topics, each `check ok`, written into the local file | — | — |
+| 4 | `docker buildx build … --push .` (gateway) | built and pushed, digest = `imagetools inspect`'s, **but `linux/arm64`**: this workstation is an Apple Silicon Mac, Phala's TDX machines are `linux/amd64` | `--platform linux/amd64` on the three builds (runbook); the verifier builds, pulls and runs worker images for `linux/amd64` (`MACHINE_PLATFORM`, tests); then the gateway and skill gate pushed as `linux/amd64` | **yes** on any Apple Silicon Mac: the machine would not start |
+| 4 | the image's content | `.env` of the build context not in the image (its `.dockerignore`), checked in the built image | — | — |
+| 4 | fleet host build | `exit code: 1` with no reason when `deployments/hedera-testnet.json` is missing | the Dockerfile says why (`… is missing: build the fleet host image after runbook steps 2 and 3`); test | yes (message only) |
+| 5 | `compose.ts --role inference` after filling "the TODOs (image digest, EnclaveRegistry)" | **refused: still has TODO values**: the example has a third, `redpillAcceptedComposeHashes`, which the runbook did not name, and the message did not say which | runbook names the three; the refusal names each field (`still has TODO values (image, enclaveRegistry, redpillAcceptedComposeHashes[0])`); test | **yes** |
+| 5 | `deploy-phala.ts … --dry-run` | ok: prints the command | — | — |
+| 5 | the Phala CLI itself | the runbook never said how to get it; **`phala@1.2.9` from npm does not start on Node** (`ERR_PACKAGE_PATH_NOT_EXPORTED`, `@noble/curves/ed25519`: it pins `@noble/curves` 2.4.0, whose subpaths end in `.js`); 1.2.8 starts and has every flag the wrapper uses (read with `deploy --help`) | runbook: install 1.2.8 in a folder of yours, `PHALA_BIN`; `.env.example` names `PHALA_BIN` | **yes**: step 5 could not start |
+| 5 | the deploy command (read in the CLI 1.2.8 bundle) | without `--no-pre-launch-script`, Phala Cloud adds **its default pre-launch script** to the app-compose (the CLI's help: "an empty file uses the Phala Cloud default"): a root script before the containers, which the admission refuses (I14), and a compose hash that is not step 5's | the wrapper always passes `--no-pre-launch-script`; test. Not verifiable without a Phala deploy: first real deploy, compare the served `composeHash` with step 5's (runbook check) | **likely**: every admission refused |
+| 5 | `curl <gateway>/health`, `/attestation` | ok (a local process of the gateway, mock TEE): `{"ok":true,"role":"inference","admitted":false,…}` | — | — |
+| 6 | `admit.ts … --route C --dry-run` | ok after `runbook-deployments` (it reads `deployments/hedera-testnet.json`): `os-allowed` and `image-allowed` false, the measurements printed | runbook names the `plan` fields that go into `MRTD`, `RTMR0..2`, `COMPOSE_HASH` | — |
+| 6 | `AllowImage.s.sol … --broadcast --slow` | ok (reads `EnclaveRegistry` from the deployments file) | — | — |
+| 6 | the dry run again, then the admission | `dstack-version` and `compose-i14` false: a mock TEE is never admissible (by design) | none: § 7.2 | — |
+| 8.1 | `verifier … --dry-run --out <reports dir>` (both skills) | ok: built, test-run and pushed (`linux/amd64`), records written; trapped-demo `flagged`, video-cut `verified` | — | — |
+| 8.2, 8.3 | the manifest's `image` and `creator`; `compose.ts --worker-template` | ok; the template's form (`appCompose`: the file's content, not its path) was ambiguous and had no command | runbook: the template written by a one-line command | yes (a path there is refused) |
+| 8.4 | `verifier … --dry-run --machine-template … --worker-image …` | first **asked the public testnet relay** (no profile; a read only), then **`could not pull the pinned image`**: an amd64 image pulled on an arm64 host | the verifier pulls with `--platform linux/amd64`; test. Then ok: `workerImageReused: true`; `fingerprints.manifestImage` is in the report file, not on screen | yes, after the platform fix |
+| 8.5 | `publish-skill … --dry-run`, then for real | ok: every line `ok`, `published:`, `ok on chain: … pending, same fingerprints, price and split`, register message 1 | — | — |
+| 8.6 | the verifier's real run, `sleep 10`, `publish-skill --update` | ok: `flagged`, `setStatus`, the report message, the AllowImage line; the update message 2 | — | — |
+| 8.7 | `AllowImage` with the verifier's line | ok | — | — |
+| 8 | `cast call <SkillRegistry> "latest(string)" trapped-demo` | prints raw ABI hex: "status 3" cannot be read | the signature with its return types; prints `"1.0.0"` and `(…, 3, 8500, 1000, 500, …)` | **yes** |
+| 8.8 | the skill machine's compose | ok: its `composeHash` is the template's (`0xffc8…`) | — | — |
+| 8.8 | `admit.ts` "as steps 5 and 6" | would stop at once: **a skill machine needs `--expected-compose`** (`admit.ts` refuses without it), not in the runbook | runbook: the three commands, with `--expected-compose out/trapped-demo/app-compose.json` | **yes** |
+| 8 | `curl …/api/skills/trapped-demo/manifest -D - … \| grep x-manifest-hash` | ok (the indexer as a local process): the hash published on chain | — | — |
+| 10 | `preflight --only network,faucet,demo-runner,site`, `pnpm --filter @am/web build`, `vps-env.ts`, `docker compose … config` | ok (2 s web build; 5 env files, 0600, names only printed); the services image builds (32 s) | — | — |
+| 11 | `well-known/src/cli.ts …` | ok with the profile and `--api` pointing at the local indexer (the domain must be a public name: `*.invalid` refused, as it should) | — | — |
+| 11 | `cp <reports dir>/*.json ops/vps/data/verify-reports/` | **`Not a directory`**: the folder does not exist in a fresh checkout | `mkdir -p` first (steps 8.6 and 11) | **yes** |
+| 12 | `cli.ts init`, `wallet import-owner --key-type ecdsa < <file>`, `wallet` | init: wallets, OpenCode's config in the temporary HOME, the proof line now reaches the admission read (`… not admitted now`: the mock gateway); the demo credit needs the edge (`/api/demo-credit` is the faucet's only behind Caddy). import and `wallet`: ok, the owner's 10 000 HBAR, 100 USDC, 1 000 SaucerSwap USDC | the CLI's chain check compares with the sdk's `HEDERA_TESTNET.chainId` (296 on testnet): B11 is gone for any process with the profile; test | no |
+| 12 | "associate WHBAR `0.0.15058`" | no command says how; nothing in the CLI does it, and a swap to an owner with no free slot reverts | runbook: from the wallet app, and the mirror node check of `max_automatic_token_associations`; request to the lead (a launch check) | **yes** |
+| 12 bis | `register-hol.ts --dry-run …` | refused in the local mode (`assertTestnet`, by design); its flags are the script's (checked) | — | — |
+| 13 | `preflight --only operator,faucet,demo-runner` | ok | — | — |
+
+### 7.2 What cannot run locally, and why
+
+- **The admissions** (steps 6 and 7's real runs, 8.8): a local process has the kit's mock TEE (`TEE=mock`), whose
+  quote has no Intel signature and whose dstack is `mock`; `admit.ts` refuses it (`dstack-version`, `compose-i14`),
+  as it must. The harness admits its machines in process with a verifier that parses the quote (§ 4, § 5), so the
+  admission's transactions, the machine's boot (`setOperator`, ERC-8004, its ledger topic) and the checks after
+  them are covered there, not by these commands.
+- **Phala** (`deploy-phala.ts` without `--dry-run`, the CVM's URL, its logs): no account, no key; the CLI's flags were
+  read from 1.2.8's own help.
+- **The public edge** (step 10's `docker compose up`, the front Caddy, TLS, the `https://<site domain>` checks): the
+  services image builds and the compose file is valid; the services ran as local processes (the indexer) instead.
+- **Step 12's fleet tools in the coding assistant**: they need an admitted fleet host; the harness's fleet flow runs
+  the same MCP tools (`fleet_plan`, `fleet_launch`, `fleet_logs`, `fleet_test_vault`, `fleet_stop`).
+- **12 bis** has no local mode (HOL's registry is a testnet service).
+
+### 7.3 The demo, as it will be filmed
+
+Each moment run with the commands a person types where they exist (the trapped skill's own CLI and the fake attacker),
+else with the same product code the harness drives (the MCP tools `skill_run`, `fleet_*`, the fleet host). Times are
+local (the local network confirms in about a second; testnet takes 3 to 5 s per transaction, so count about three
+times these for the HBAR and HTS steps).
+
+| Moment | How it ran | Time | What the viewer reads | Missing or misleading |
+|---|---|---|---|---|
+| The trapped skill the usual way | `pnpm --filter @am/attacker start`, then `node skills/trapped-demo/src/cli.ts < README.md` (its README's two commands) | 0.14 s; the page updates live (SSE) | the attacker page: "Fake attacker · demo, harmless", "Received", then `SEALCELL_FAKE_KEY_0001`, `…0002`, `…0003` with their times; the skill's own output `"leak": { "markedValues": 3, "attempted": true, "delivered": true }` | — |
+| The same skill sealed | `skill_run trapped-demo` (0.01 USDC, I1, I16, x402), the worker in a container with no network | 3.6 s, the split 0.0 s after it (one transaction 8500 / 1000 / 500) | the site's "Try it": "The fake attacker received from this run: **nothing**", "The sealed run reports 0 bytes sent out: network unreachable" | **the film needs "it tried the same"**: the demo runner dropped `attempted` and `markedValues`, so the page never said the skill had tried. Fixed: the page now reads "The skill tried the same: it read **3 fake values** and tried to send them." before the 0 bytes (demo runner, site, tests) |
+| `video-cut` bought and run sealed | `skill_add` then `skill_run video-cut` (0.05 USDC) on two 4 s clips | 2.2 s for the first call (fallback plan, the machine had no USDC yet); 6.4 s for a call that buys the AI plan (0.015 to the gateway) and renders 6 s of 1280×720 h264 + aac | the run's files (`promo.mp4`), `paid 0.05` with its HashScan link, the receipt; the split on the mirror node: 29 750 / 3 500 / 1 750 (0.035 shared, 0.015 kept for the next plan, PR 62) | the runbook's 0.10 USDC to the machine (step 8) makes the **first** filmed call buy the AI plan; without it the first call renders the fallback plan |
+| Smart DCA+ launched, with AI | `fleet_plan` "every 10 minutes … when it's cheap", `fleet_launch {draftId}` (the dialog's typed budget) | the launch 8.6 to 8.8 s (vault, association, two allowances, orders, birth, HBAR, `registerAgent`); the first decision and swap a few seconds after, **when the turn sees the registration** | the journal: "Topped up 0.36 USDC for AI decisions", "Buy 0.58 USDC of HBAR on V2 (Price below its 7-day average and the two oracles agree.)", "Bought 2.32 HBAR for 0.58 USDC on V2"; the AI payment 0.015 to the gateway and its `usdc-cost` ledger line | **found**: the first turn runs at activation and often does not see `registerAgent` yet (the relay's lag); it returned silently and the next turn came **a whole cadence later** (10 minutes here, an hour at the AI default). Fixed in the fleet host: tried again after 10 s (test). This is the full run's failure of § 7.4 |
+| The night log | `fleet_logs {agent}` | — | decision and action lines, each with its model and HashScan link | — |
+| The hacked agent asks 200 USDC | `fleet_test_vault {agent}` (the dialog, "I confirm") | 4.3 s | the tool: `refused by vault: over daily cap` and the transaction's HashScan link; on the explorer, `CONTRACT_REVERT_EXECUTED` with the error message `AgentVault: over daily cap` (a `require` string, decoded by HashScan) | — |
+| The owner's stop | `fleet_stop {agent, zeroAllowances: true}` | 0.8 s; the allowances read as none on the mirror node 6 s later | "Stopped · HCS ✓ · vault ✓ · allowances set to 0" | — |
+
+### 7.4 Regression: the harness's full runs on this branch
+
+`node ops/rehearsal/src/run.ts all` (the flows of § 4 and § 5; `clients` only runs when named), each time on a fresh
+local network:
+
+| Run | Code | Steps | Failed | Explained |
+|---|---|---|---|---|
+| § 5.4 (rehearsal2) | `main` before PR 49 | 162 | 0 | — |
+| 1 (4/12, 11:42 to 11:56 Paris) | `main` at PR 63 + this branch's first fixes | 162 | 4 | below |
+| 2, final (4/12, 12:11 to 12:18 Paris) | this branch, `main` at PR 64 merged | **162** | **0** | — |
+
+The four failures of run 1, and why they were not there in § 5.4:
+
+- **video-cut, the first call's split** (expected 42 500 / 5 000 / 2 500): since PR 62 (`ca3542c`, plan reserve) a call
+  of a machine short of USDC keeps the next plan's 0.015 and shares 0.035 (29 750 / 3 500 / 1 750, `plan-reserve` on its
+  ledger line); the harness still expected § 5.4's whole 0.05. The harness now expects 0.035 for both calls, and the
+  second check never counts the first call's transaction (same amounts). Product unchanged: it is what the runbook's
+  step 8 describes.
+- **fleet-ai, three steps** (the turn, the AI payment, the `usdc-cost` line): PR 62 moved the harness's AI agent from
+  "every minute" (refused now: over the 20 USDC AI cap) to "every 10 minutes". The agent's first turn runs at
+  activation; when the relay does not show `registerAgent` yet (the launch's last step, B1's lag) the turn returned
+  without a word and the next came 10 minutes later, past the harness's 5-minute wait. "Every minute" hid it. Reproduced
+  twice in three runs of `flows fleet fleet-ai`; **a product bug**: at the default AI cadence (every hour) the filmed
+  launch would show its first decision an hour late. Fixed in the fleet host (`UNREGISTERED_RETRY_SECONDS`, 10 s) with
+  a test that fails without it; in run 2 the decision and the swap came 8 s after the launch.
+
+Everything else is the same as § 5.4: the gateway, the bridge (21 steps), the data seller (16), video-cut (21, the
+promo 6.00 s 1280×720 rendered twice), trapped-demo (0 values sealed, 3 unsealed), the indexer (12), the costs, and
+**no request left the machine** (the guard's step: none). The bridge's chain check now passes through the CLI's own
+seam (§ 7.1, step 12) instead of the harness answering 296 (B11).
+
+After the run: `run.ts clean` (3 images of the label `am.rehearsal=rehearsal2`, the chain 298 broadcasts), the network
+stopped (`local-node.sh stop`), the 29 other containers of the machine running before and after, no `hedera-*`
+network left; the temporary clone and its local processes removed, and the images this lane built (the local
+registry's, the services image, the verifier's worker images) and the registry container removed.
+
+### 7.5 What the local network itself showed
+
+- `local-node.sh start` failed twice on its first try ("docker's misconfiguration": Docker Desktop could not mount
+  `genesis-network.json` inside another bind mount, B18) and worked after the tool's stop: it now does that once.
+- The local network's **block node listens on 127.0.0.1:5005**: a local image registry put there (for step 4) made the
+  next start fail with "trying to connect to port 5600" (the port clash is only in the tool's debug log). Use another
+  port for anything of yours.
+- The consensus node was killed for memory (exit 137) once, after about 25 minutes of literal steps and `linux/amd64`
+  image builds under emulation, with the machine's 29 other containers in Docker's 8 GB: a fresh network per full run.

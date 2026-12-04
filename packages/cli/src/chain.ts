@@ -9,7 +9,7 @@
 import {
   ENCLAVE_REGISTRY_READ_ABI,
   ERC8004_IDENTITY_READ_ABI,
-  HEDERA_TESTNET_CHAIN_ID,
+  HEDERA_TESTNET,
   SKILL_STATUSES,
   createJsonRpcClient,
   createMirrorNodeClient,
@@ -200,10 +200,16 @@ export function chainReadsFromConfig(config: ResolvedConfig, fetchFn?: FetchLike
   return { reads: chainReadsFrom({ rpc, mirror, contracts: config.contracts, identityRegistry: config.identityRegistry }), rpc, mirror };
 }
 
-/** Refuses any network other than Hedera testnet (chain 296). */
+/**
+ * Refuses any network other than Hedera testnet (chain 296). The expected id is the sdk's network object
+ * (`HEDERA_TESTNET.chainId`, 296), the one seam the local rehearsal's profile points at its network (298) in its
+ * own process (docs/rehearsal.md B11 and § 7): the CLI then runs the runbook's commands on the local network
+ * unchanged. Nothing else ever changes that object; on testnet this is the same check as before.
+ */
 export async function assertTestnet(reads: Pick<ChainReads, "chainId">): Promise<void> {
   const id = await reads.chainId();
-  if (id !== HEDERA_TESTNET_CHAIN_ID) throw new Error(`the JSON-RPC relay answers chain ${id}, not Hedera testnet (${HEDERA_TESTNET_CHAIN_ID}): refused`);
+  const expected = HEDERA_TESTNET.chainId;
+  if (id !== expected) throw new Error(`the JSON-RPC relay answers chain ${id}, not Hedera testnet (${expected}): refused`);
 }
 
 /** The sdk's read ABIs, re-exported for the ABI check test. */

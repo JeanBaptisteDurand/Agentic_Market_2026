@@ -237,6 +237,8 @@ describe("Docker behind the interface", () => {
     expect(calls[0]?.[0]).toBe("build");
     expect(calls[0]).toContain("--no-cache");
     const args = calls[0] as string[];
+    // the skill machines are Intel TDX (linux/amd64): never the workstation's own platform
+    expect(args.slice(args.indexOf("--platform"), args.indexOf("--platform") + 2)).toEqual(["--platform", "linux/amd64"]);
     expect(args.slice(args.indexOf("--network"), args.indexOf("--network") + 2)).toEqual(["--network", "none"]);
     expect(args.slice(args.indexOf("-f"), args.indexOf("-f") + 2)).toEqual(["-f", dockerfile]);
     expect(calls.some((c) => c[0] === "pull")).toBe(false);

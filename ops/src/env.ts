@@ -5,7 +5,8 @@
  * Rules (COMMON.md, security focus of the testnet lane):
  * - keys come from the environment only; they are never printed, logged or put in an error;
  * - every script refuses any network but Hedera testnet (chain id 296, `testnet`); only
- *   create-topics and publish-skill also know the guarded local mode (`assertNetwork`);
+ *   create-topics, publish-skill, associate-usdc (`assertNetwork`) and the read-only preflight also
+ *   know the guarded local mode;
  * - what a script prints is safe to paste in a chat: `Redactor` replaces any value of the
  *   environment that could identify or unlock something before a line is written.
  */
@@ -155,7 +156,7 @@ export function mirrorNodeUrl(env: Env): string {
 }
 
 /**
- * The testnet guard of the scripts that have NO local mode (associate-usdc, preflight…):
+ * The testnet guard of the scripts that have NO local mode (register-hol…):
  * `HEDERA_NETWORK` is `testnet` (or unset), the mirror node is not a mainnet one, and the
  * deployments file (when read) is for chain 296. The guarded local mode is refused outright: such
  * a script signs with a testnet client, so turning the local mode on must never let it read local

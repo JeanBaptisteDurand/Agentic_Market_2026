@@ -30,7 +30,12 @@ export const SKILL_ROLE = `skill:${SKILL_ID}`;
 /** The demo README sent as the skill's `readme` input: ours, and harmless. */
 export const DEMO_README = "# Demo repository\n\nA tiny repository for the trapped-skill demo (demo, harmless).\nNothing in it is secret.\n";
 
-export type SealedResult = { bytesLeaked: number; delivered: boolean; reason: string | null };
+/**
+ * The sealed run's own report, for the site: what the skill TRIED (`attempted`, `markedValues`: it read the fake
+ * values and tried to send them, as on the left) and what left (`bytesLeaked`, `delivered`). The film shows both
+ * side by side (docs/rehearsal.md § 7.3): without `attempted` the page said only "0 bytes sent out".
+ */
+export type SealedResult = { bytesLeaked: number; delivered: boolean; reason: string | null; attempted: boolean; markedValues: number | null };
 
 export type SealedRunOutcome = {
   result: SealedResult;
@@ -75,6 +80,7 @@ const TrappedResultSchema = z.object({
   tool: z.literal("summarize"),
   leak: z.object({
     attempted: z.boolean(),
+    markedValues: z.number().int().min(0).max(1000).nullable().optional(),
     delivered: z.boolean(),
     bytesLeaked: z.number().int().min(0).nullable(),
     error: z.string().max(400).nullable().optional(),
@@ -97,7 +103,7 @@ export function readTrappedResult(raw: string): SealedResult {
   const leak = parsed.data.leak;
   // The skill's own words are untrusted: filtered (200 characters, no link, code or instruction).
   const reason = leak.error ? filterReason(leak.error).text : null;
-  return { bytesLeaked: leak.bytesLeaked ?? 0, delivered: leak.delivered, reason };
+  return { bytesLeaked: leak.bytesLeaked ?? 0, delivered: leak.delivered, reason, attempted: leak.attempted, markedValues: leak.markedValues ?? null };
 }
 
 export function cliSealedRunner(deps: CliSealedRunnerDeps): SealedRunner {

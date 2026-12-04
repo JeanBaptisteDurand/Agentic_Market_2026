@@ -271,6 +271,15 @@ describe("fleet host", () => {
       expect(world.sent.filter((s) => s.fn === "swap")).toEqual([]);
     });
 
+    it("tries again within seconds when the first turn does not see the registration yet (the relay's lag), not a cadence later", async () => {
+      const { address } = await activate();
+      await host.tick(); // the first turn, at activation: the vault does not show the agent yet
+      expect(world.sent.filter((s) => s.fn === "swap")).toEqual([]);
+      await register(address); // registerAgent becomes visible through the relay a few seconds later
+      await turn(15);
+      expect(world.sent.filter((s) => s.fn === "swap")).toHaveLength(1);
+    });
+
     it("buys on the better venue through the vault, and journals the decision, the action and its fee", async () => {
       const { active, address } = await activate();
       await register(address);

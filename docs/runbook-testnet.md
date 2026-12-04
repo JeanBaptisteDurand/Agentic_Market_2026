@@ -9,7 +9,9 @@ or from a decision not taken yet (the domain). HashScan links are written withou
 Rules for every step:
 
 - Keys come from the environment only: `set -a; . ./.env; set +a` in your shell, or
-  `--dotenv .env` for the `ops/` scripts. Never a key on a command line, in a chat, a log or a
+  `--dotenv .env` for the `ops/` scripts. Only the `ops/` scripts read `--dotenv`: `deploy.sh`,
+  the forge scripts, `admit.ts`, the verifier and the CLI read the shell, so load `.env` in every
+  new shell before them. Never a key on a command line, in a chat, a log or a
   commit. A secret a machine needs goes in its Phala secrets env file (encrypted by the Phala CLI),
   outside the repository.
 - Hedera testnet only: every script refuses another network (296 is checked first).
@@ -34,7 +36,7 @@ git checkout main && git pull
 pnpm install --frozen-lockfile
 pnpm typecheck && pnpm test                                   # all green
 (cd contracts && ~/.foundry/bin/forge soldeer install && ~/.foundry/bin/forge test)   # all green
-cp -n .env.example .env && chmod 600 .env                     # then fill it (names below)
+[ -f .env ] || cp .env.example .env; chmod 600 .env          # then fill it (names below); an existing .env is kept
 node ops/scripts/preflight.ts --dotenv .env --only network    # relays 296, mirror node is testnet's
 ```
 
@@ -45,7 +47,9 @@ needs them (`--only <group>`); all at once: `node ops/scripts/preflight.ts --dot
 
 Create each account at the Hedera portal (ECDSA, testnet, **with an EVM alias**, i.e. the
 account's EVM address is its key's: contracts record `msg.sender`, which is the long-zero address
-for an account without an alias), put its id and key in `.env`, fund it from the portal faucet
+for an account without an alias), put its id and key in `.env` (the key written `0x` followed by
+its 64 hex digits: forge's `vm.envUint`, in `deploy.sh` and `AllowImage.s.sol`, refuses a key
+without the `0x`, and preflight blocks it), fund it from the portal faucet
 (HBAR) and the Circle faucet (testnet USDC, Hedera). Two or three portal
 accounts the day before: the platform's ≈ 300 HBAR come from one of them.
 
@@ -77,7 +81,8 @@ node ops/scripts/preflight.ts --dotenv .env --only network,platform,vault-deploy
 ```
 
 Checks: every account `exists`, `<KEY> matches its key`, `EVM address is its key's`, HBAR above the line, `USDC (associated)`
-where the table says yes; `preflight: 0 blocker(s)`. HashScan:
+where the table says yes; `preflight: 0 blocker(s)`. `VERIFIER_REPORT_BASE_URL` may stay empty until
+the domain is chosen (`info … not set (optional)`): the verifier needs it at step 8. HashScan:
 `https://hashscan.io/testnet/account/<0.0.x>` for each.
 
 ## 2. Contracts
@@ -100,8 +105,12 @@ node ops/scripts/preflight.ts --dotenv .env --only network     # deployments: 4 
 cast code <EnclaveRegistry address> --rpc-url "$RPC" | head -c 20          # not 0x
 cast call <EnclaveRegistry address> "owner()(address)" --rpc-url "$RPC"    # the platform's address
 cast call <SkillRegistry address> "verifier()(address)" --rpc-url "$RPC"   # SKILL_VERIFIER_ADDRESS
-pnpm --filter @am/sdk test                                                  # the file parses
 ```
+
+The preflight lines of `deployments` are the check that the file parses: they read
+`deployments/hedera-testnet.json` with the sdk's schema (`fits the shared format, chain id 296`) and
+compare its `external` block with the fixed testnet constants. (`pnpm --filter @am/sdk test` does not
+read that file: it checks the schema on an example.)
 
 - A `contractId` still `""`: the mirror node lagged; run `node contracts/script/record-deployment.mjs
   platform` (or `factory`) again.
@@ -126,31 +135,54 @@ Commit the file on `main`. A topic already in the file is kept, never created tw
 
 ## 4. Images (pinned by digest)
 
+The machines are Intel TDX virtual machines: **`--platform linux/amd64` always**. Without it, a
+build on an Apple Silicon Mac pushes a `linux/arm64` image that the machine cannot run (measured on
+the local rehearsal, `docs/rehearsal.md` § 7). The build context is the repository root; the
+`.dockerignore` next to each Dockerfile keeps `.env` and the keys out of it (checked: no `.env` in
+the image).
+
 ```sh
-docker buildx build -f enclave/deploy/docker/machine.Dockerfile \
+docker buildx build --platform linux/amd64 -f enclave/deploy/docker/machine.Dockerfile \
   --build-arg PACKAGE=@am/gateway --build-arg ENTRY=enclave/gateway/src/main.ts \
   -t <registry>/sealcell-gateway:<version> --push .
-docker buildx build -f enclave/deploy/docker/machine.Dockerfile \
+docker buildx build --platform linux/amd64 -f enclave/deploy/docker/machine.Dockerfile \
   --build-arg PACKAGE=@am/skill-base --build-arg ENTRY=enclave/skill-base/src/main.ts \
   -t <registry>/sealcell-skill-gate:<version> --push .
-# the fleet host after step 2 is committed (its image carries deployments/hedera-testnet.json)
-docker buildx build -f enclave/fleet-host/deploy/fleet-host.Dockerfile \
+# the fleet host after steps 2 and 3 are committed (its image carries deployments/hedera-testnet.json;
+# without it the build stops with "deployments/hedera-testnet.json is missing")
+docker buildx build --platform linux/amd64 -f enclave/fleet-host/deploy/fleet-host.Dockerfile \
   -t <registry>/sealcell-fleet-host:<version> --push .
 ```
 
-Check: each push prints `sha256:<digest>`; `docker buildx imagetools inspect
-<registry>/<name>:<version>` shows the same digest. The skills' worker images are built by the
+Check: each push prints `pushing manifest for <registry>/<name>:<version>@sha256:<digest>`; `docker
+buildx imagetools inspect <registry>/<name>:<version>` shows the same `Digest:` and a manifest with
+`Platform: linux/amd64` (the `unknown/unknown` one is the build's attestation). That digest is the
+`image` of the configs below (`<registry>/<name>@sha256:<digest>`). The skills' worker images are built by the
 verifier (step 8), never by us by hand (I13).
 
 ## 5. The gateway machine (Phala, dstack 0.6.6 only)
 
 ```sh
-cp enclave/deploy/config/inference.example.json enclave/deploy/config/inference.json   # fill the TODOs (image digest, EnclaveRegistry)
+cp enclave/deploy/config/inference.example.json enclave/deploy/config/inference.json
+# fill the three TODOs: image (step 4's digest), enclaveRegistry (step 2), redpillAcceptedComposeHashes:
+# RedPill's gateway compose hash if you pin one (64 hex digits), else [] (measured, not pinned)
 node enclave/deploy/src/cli/compose.ts --role inference --config enclave/deploy/config/inference.json --out out/inference
 ```
 
 Check: `"check": { "ok": true, "errors": [] }` and a `composeHash`; exit code 0. (`out/` and the
-filled configs are never committed.)
+filled configs are never committed.) A TODO left stops it with the fields named
+(`still has TODO values (image, …)`).
+
+The Phala CLI: `deploy-phala.ts` runs `phala` (or `PHALA_BIN`). **Phala Cloud CLI 1.2.9 from npm does
+not start on Node** (`ERR_PACKAGE_PATH_NOT_EXPORTED` on `@noble/curves/ed25519`: it pins
+`@noble/curves` 2.4.0, measured 4/12); 1.2.8 starts and has every flag the wrapper uses. In a
+folder of your own, outside the repository: `npm install phala@1.2.8`, then
+`export PHALA_BIN=<that folder>/node_modules/.bin/phala` and `"$PHALA_BIN" --version`
+(`v1.2.8+…`). No login needed: the CLI reads `PHALA_CLOUD_API_KEY` from the loaded `.env`. Never pass
+the key as an argument (`phala login <key>` puts it in the shell history and the process list); if you
+must log in, use the device flow (`phala login` with no argument). The wrapper
+always passes `--no-pre-launch-script`: without it Phala Cloud adds its default pre-launch script
+(root, before the containers), which the admission refuses (I14) and which changes the compose hash.
 
 The gateway's secrets env file, outside the repository: `REDPILL_API_KEY`, `MACHINE_OPERATOR`
 (the operator's address, from `addresses.ts`), optionally `PUBLIC_URL`,
@@ -169,6 +201,8 @@ Checks:
 ```sh
 curl -s <gateway URL>/health                 # {"ok":true,"role":"inference","admitted":false,…}
 curl -s <gateway URL>/attestation | head -c 400   # role, address, hpkePublicKey, quote, composeHash = step 5's
+# a different composeHash: the app-compose Phala measured is not out/inference/app-compose.json
+# (compare the two); never allow an image you did not build
 ```
 
 ## 6. Allow the system image and the gateway's image, then admit it
@@ -180,7 +214,8 @@ node enclave/deploy/src/cli/admit.ts --machine <gateway URL> --role inference --
 ```
 
 Then the platform allows them (once per role and per VM size; `AllowImage` also allows the system
-image):
+image), with the values of the dry run's `plan`: `MRTD` = `measurements.mrTd`, `RTMR0` to `RTMR2` =
+`measurements.rtMr0` to `rtMr2`, `COMPOSE_HASH` = `machine.composeHash`:
 
 ```sh
 cd contracts
@@ -226,7 +261,7 @@ and the `machine-proof` and `machine-verdict` messages on
 ## 7. The fleet host machine
 
 ```sh
-cp enclave/fleet-host/deploy/fleet-host.example.json enclave/fleet-host/deploy/fleet-host.json   # fill: image digest, GATEWAY_URL = <gateway URL>
+cp enclave/fleet-host/deploy/fleet-host.example.json enclave/fleet-host/deploy/fleet-host.json   # fill: image digest, enclaveRegistry, GATEWAY_URL = <gateway URL>
 node enclave/deploy/src/cli/compose.ts --role fleet-host --config enclave/fleet-host/deploy/fleet-host.json --out out/fleet-host
 node enclave/deploy/src/cli/deploy-phala.ts --name sealcell-fleet --compose out/fleet-host/docker-compose.yml \
   --instance-type tdx.small --env-file <fleet host secrets file> --role fleet-host      # MACHINE_OPERATOR inside
@@ -255,7 +290,8 @@ refused unless the dry run's record (`<reports dir>/<id>-<version>.worker-image.
 image with the same build inputs as the package now (Dockerfile, files, supervisor), and the image
 carries the same hash in our label: keep the same `--out` for every run of a skill, and change no
 file of the skill after 1 except `manifest.json` (2) and `machine/` (3), which are never in the
-image. The order below is the one the scripts support.
+image. The order below is the one the scripts support. Run it in a shell where `.env` is loaded
+(`set -a; . ./.env; set +a`): the verifier reads the shell's environment, not `--dotenv`.
 
 1. **The worker image**, built and pushed by the verifier (on a machine of ours whose Docker serves
    nothing else; `VERIFIER_PUSH_REPOSITORY` set):
@@ -280,7 +316,10 @@ image. The order below is the one the scripts support.
    # fill: EnclaveRegistry, SkillRegistry, gate image digest (step 4), worker image (1),
    # workerEnv.TRAPPED_DEMO_ATTACKER_ORIGIN = https://<site domain> (a bare origin: step 10 routes /collect/ to the attacker)
    node enclave/skill-base/src/cli/compose.ts --skill trapped-demo --config skills/trapped-demo/machine/compose.json --out out/trapped-demo --worker-template
-   # writes app-compose.template.json (worker image written {{WORKER_IMAGE}}); template = { mrtd, rtmr0, rtmr1, rtmr2, appCompose: that file }
+   # writes app-compose.template.json (worker image written {{WORKER_IMAGE}})
+   # the template: { mrtd, rtmr0, rtmr1, rtmr2, appCompose: the CONTENT of that file (an object, not its path) }
+   node -e 'const f=require("fs"); const [o,a,m,r0,r1,r2]=process.argv.slice(1); f.writeFileSync(o, JSON.stringify({mrtd:m,rtmr0:r0,rtmr1:r1,rtmr2:r2,appCompose:JSON.parse(f.readFileSync(a,"utf8"))},null,2)+"\n")' \
+     <template> out/trapped-demo/app-compose.template.json <mrtd> <rtmr0> <rtmr1> <rtmr2>
    ```
 
 4. **The verifier's dry run with the template**: the report has `measured.imageId` and
@@ -289,7 +328,8 @@ image. The order below is the one the scripts support.
    ```sh
    node services/verifier/src/cli.ts skills/trapped-demo --dry-run --machine-template <template> --out <reports dir> \
      --worker-image <worker image>
-   # "workerImageReused": true; measured.workerImage = <worker image>; fingerprints.manifestImage "matches"
+   # "workerImageReused": true; measured.workerImage = <worker image>; and in the report file
+   # (<reports dir>/trapped-demo-1.0.0.json): checks.fingerprints.manifestImage "matches"
    ```
 
    A refusal (`refused to reuse --worker-image: …`, exit 1) names what changed since 1: put the
@@ -324,7 +364,8 @@ image. The order below is the one the scripts support.
    simulates on the mirror node's state, which lags consensus by a few seconds, so an `--update` sent
    at once still reads `pending`. If it does, wait and run it again; nothing was sent.
 
-   Copy the report to the VPS (`ops/vps/data/verify-reports/`, step 10) so its `reportUrl` answers.
+   Copy the report to the VPS (`mkdir -p ops/vps/data/verify-reports`, then into it; step 10) so its
+   `reportUrl` answers.
 
 7. **Allow the skill's image** (platform; reverts unless the image is the verified or flagged one,
    I13), with the line the verifier printed:
@@ -336,7 +377,19 @@ image. The order below is the one the scripts support.
 
 8. **The skill's machine**: the compose of 3 (with the real worker image; its `composeHash` must be
    the one in the template), deployed and admitted as steps 5 and 6 with `--role skill:trapped-demo`
-   (its secrets file: `MACHINE_OPERATOR`).
+   (its secrets file: `MACHINE_OPERATOR`). `admit.ts` refuses a skill machine without the app-compose
+   it must be running (`--expected-compose`):
+
+   ```sh
+   node enclave/skill-base/src/cli/compose.ts --skill trapped-demo --config skills/trapped-demo/machine/compose.json --out out/trapped-demo
+   # composeHash = the verifier's measured composeHash (allowImage.composeHash of 6)
+   node enclave/deploy/src/cli/deploy-phala.ts --name sealcell-trapped-demo --compose out/trapped-demo/docker-compose.yml \
+     --instance-type tdx.small --env-file <skill machine secrets file> --role skill:trapped-demo
+   node enclave/deploy/src/cli/admit.ts --machine <skill machine URL> --role skill:trapped-demo --vm-size tdx.small \
+     --route C --expected-compose out/trapped-demo/app-compose.json --dry-run      # every check ok (the image is allowed at 7)
+   node enclave/deploy/src/cli/admit.ts --machine <skill machine URL> --role skill:trapped-demo --vm-size tdx.small \
+     --route C --expected-compose out/trapped-demo/app-compose.json --wait-identity
+   ```
 
    At boot, after its 25 HBAR and its ledger topic, every machine paid in x402 (the gateway, the
    skills, the data seller; not the fleet host, which receives no payment) associates Circle USDC
@@ -362,7 +415,8 @@ image. The order below is the one the scripts support.
 Checks:
 
 ```sh
-cast call <SkillRegistry> "latest(string)" trapped-demo --rpc-url "$RPC"    # the version, status 3 (flagged); video-cut: 2 (verified)
+cast call <SkillRegistry> "latest(string)(string,(address,uint64,uint8,uint16,uint16,uint16,uint64,uint64,bytes32,bytes32,bytes32,bytes32,bytes32,bytes32))" \
+  trapped-demo --rpc-url "$RPC"    # "1.0.0", then (creator, price, status, …): status 3 (flagged); video-cut: 2 (verified)
 cast call <EnclaveRegistry> "isAdmitted(address,string)(bool)" <key> skill:trapped-demo --rpc-url "$RPC"   # true
 curl -s <skill machine URL>/skill            # registry.status, price, split, account, ledgerTopic
 curl -s https://<site domain>/api/skills/trapped-demo/manifest -D - -o /dev/null | grep -i x-manifest-hash   # = the hash on chain (I5), after step 10
@@ -420,7 +474,7 @@ node services/well-known/src/cli.ts --out /tmp/well-known --domain <site domain>
   --mcp-url https://<site domain>/docs/mcp --machine video-cut=<machine URL> --machine trapped-demo=<machine URL> \
   --gateway-url <gateway URL>
 node web/scripts/well-known.ts /tmp/well-known      # into web/dist/.well-known/ (byte for byte, checked)
-cp <reports dir>/*.json ops/vps/data/verify-reports/
+mkdir -p ops/vps/data/verify-reports && cp <reports dir>/*.json ops/vps/data/verify-reports/
 ```
 
 Checks:
@@ -447,7 +501,10 @@ node packages/cli/src/cli.ts wallet                  # both accounts, no key sho
 
 Fund the owner: HBAR (portal faucet, ≈ 40: 25 for the agent and the launch fees), Circle USDC (≥ 3
 for the AI budget), SaucerSwap test USDC `0.0.5449` (the SaucerSwap testnet app: the trading budget,
-14 for the demo draft), and associate WHBAR `0.0.15058` (the swaps' output).
+14 for the demo draft), and associate WHBAR `0.0.15058` (the swaps' output) from the owner's wallet
+app (nothing in the CLI does it). An account with free automatic association slots takes WHBAR at the
+first swap without it: `curl -s "$MIRROR/api/v1/accounts/<owner 0.0.x>" | grep -o '"max_automatic_token_associations":[-0-9]*'`
+(`-1` or a slot left); `0` with WHBAR not associated makes every swap revert.
 
 Plan the agent's HBAR by its swaps (measured in the local rehearsal of 4/12, `docs/rehearsal.md`
 § 2): a Smart DCA+ swap costs the agent ≈ 0.67 HBAR, mostly the vault's HTS `approve(router)` before

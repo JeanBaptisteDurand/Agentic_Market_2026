@@ -164,6 +164,8 @@ describe("the docker side of the reuse", () => {
     });
     expect(await dockerCli({ exec: remote.exec }).readPinned(pinned)).toEqual({ labels: {} });
     expect(remote.calls.map((c) => c[0])).toEqual(["image", "pull", "image"]);
+    // pulled for the machine's platform (linux/amd64), whatever the host's (docs/rehearsal.md § 7)
+    expect(remote.calls[1]).toEqual(["pull", "--platform", "linux/amd64", pinned]);
   });
 
   it("refuses a reference that is not pinned in a registry, and an image it cannot pull", async () => {

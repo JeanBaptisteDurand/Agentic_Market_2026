@@ -1,3 +1,6 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { associateUsdcCli } from "../src/cli/associateUsdc.ts";
 import { createTopicsCli } from "../src/cli/createTopics.ts";
@@ -112,23 +115,48 @@ describe("guarded local mode (rehearsal)", () => {
     expect(() => assertTestnet({})).not.toThrow();
   });
 
-  it("associate-usdc refuses HEDERA_LOCAL_REHEARSAL=1 before any read or send (it would send to testnet)", async () => {
+  it("associate-usdc in local mode: refuses before any read or send unless the relay answers 298, then uses the local USDC stand-in (never testnet's 0.0.429274)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ops-assoc-local-"));
+    const external = join(dir, "external.json");
+    writeFileSync(external, JSON.stringify({ usdc: { tokenId: "0.0.1038", address: "0x000000000000000000000000000000000000040e", decimals: 6 } }));
+    const env = { ...LOCAL, REHEARSAL_EXTERNAL_FILE: external, PLATFORM_ACCOUNT_ID: "0.0.1002", PLATFORM_PRIVATE_KEY: FAKE_PLATFORM_KEY };
+    for (const tunnel of [fakeLocalNetwork({ chainId: "0x128" }), fakeLocalNetwork({ chainId: "0x127" }), fakeLocalNetwork({ nodes: ["0.0.4"] })]) {
+      const io = capture();
+      const touched: string[] = [];
+      const code = await associateUsdcCli(["--only", "platform"], { env, ...io }, {
+        usdcBalance: async () => {
+          touched.push("read");
+          return null;
+        },
+        associate: async () => {
+          touched.push("send");
+          return { txId: "0.0.1002-1796380000-000000001" };
+        },
+        live: tunnel,
+        delayMs: 0,
+      });
+      expect(code).toBe(1);
+      expect(touched).toEqual([]);
+    }
     const io = capture();
-    const touched: string[] = [];
-    const code = await associateUsdcCli([], { env: { ...LOCAL, PLATFORM_ACCOUNT_ID: "0.0.1002", PLATFORM_PRIVATE_KEY: FAKE_PLATFORM_KEY }, ...io }, {
-      usdcBalance: async () => {
-        touched.push("read");
-        return null;
+    const tokens: string[] = [];
+    let associated = false;
+    const code = await associateUsdcCli(["--only", "platform"], { env, ...io }, {
+      usdcBalance: async (_e, _id, tokenId) => {
+        tokens.push(tokenId);
+        return associated ? 0n : null;
       },
-      associate: async () => {
-        touched.push("send");
+      associate: async (_e, _spec, tokenId) => {
+        tokens.push(tokenId);
+        associated = true;
         return { txId: "0.0.1002-1796380000-000000001" };
       },
+      live: fakeLocalNetwork(),
       delayMs: 0,
     });
-    expect(code).toBe(1);
-    expect(touched).toEqual([]);
-    expect(io.text()).toContain("no local mode");
+    expect(code, io.text()).toBe(0);
+    expect(new Set(tokens)).toEqual(new Set(["0.0.1038"]));
+    expect(io.text()).toContain("LOCAL Hedera network (rehearsal): Circle USDC stand-in 0.0.1038");
   });
 
   it("the Hedera SDK client is the local node only in local mode (no connection is opened here)", () => {

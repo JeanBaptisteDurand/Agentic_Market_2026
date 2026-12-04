@@ -75,7 +75,8 @@ describe("the sealed run, through the CLI's client code", () => {
   it("checks the machine on Hedera, pays, opens the answer, checks the receipt, and passes the run id to the gate", async () => {
     const { runner, gate, sign, budget: b } = await sealedWorld();
     const outcome = await runner.run(RUN);
-    expect(outcome.result).toEqual({ bytesLeaked: 0, delivered: false, reason: "network unreachable" });
+    // what it tried (the same three fake values as on the left) and what left the machine
+    expect(outcome.result).toEqual({ bytesLeaked: 0, delivered: false, reason: "network unreachable", attempted: true, markedValues: 3 });
     expect(outcome.receiptHash).toMatch(/^0x[0-9a-f]{64}$/);
     expect(outcome.paymentLink).toMatch(/^https:\/\/hashscan\.io\/testnet\/transaction\//);
     expect(sign).toHaveBeenCalledTimes(1);
@@ -129,7 +130,7 @@ function fakeSealed(behaviour: (runId: string) => Promise<void> = async () => un
     async run(runId) {
       calls.push(runId);
       await behaviour(runId);
-      return { result: { bytesLeaked: 0, delivered: false, reason: "network unreachable" }, paymentTxId: "0.0.7019200-1796900000-123456789", paymentLink: "https://hashscan.io/testnet/transaction/0.0.7019200-1796900000-123456789", receiptHash: `0x${"cd".repeat(32)}`, amount: "0.01" };
+      return { result: { bytesLeaked: 0, delivered: false, reason: "network unreachable", attempted: true, markedValues: 3 }, paymentTxId: "0.0.7019200-1796900000-123456789", paymentLink: "https://hashscan.io/testnet/transaction/0.0.7019200-1796900000-123456789", receiptHash: `0x${"cd".repeat(32)}`, amount: "0.01" };
     },
   };
 }
@@ -181,7 +182,7 @@ describe("POST /run and GET /run/<id> (the site's format)", () => {
     release();
     await flush();
     const done = (await (await instance.request(`/run/${started.runId}`)).json()) as Record<string, unknown>;
-    expect(done).toMatchObject({ runId: started.runId, status: "done", result: { bytesLeaked: 0, delivered: false, reason: "network unreachable" }, receiptHash: `0x${"cd".repeat(32)}` });
+    expect(done).toMatchObject({ runId: started.runId, status: "done", result: { bytesLeaked: 0, delivered: false, reason: "network unreachable", attempted: true, markedValues: 3 }, receiptHash: `0x${"cd".repeat(32)}` });
     expect(done.paymentLink).toMatch(/^https:\/\/hashscan\.io\/testnet\/transaction\/0\.0\.7019200-/);
     expect(sealed.calls).toEqual([started.runId]);
     expect((await instance.request(`/run/${"9".repeat(32)}`)).status).toBe(404);

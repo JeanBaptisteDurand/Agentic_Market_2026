@@ -41,9 +41,9 @@ export const localRelays = [{ url: REHEARSAL_ENV.HEDERA_JSON_RPC_URL, label: "lo
 
 /**
  * The workstation's chain reads (`chainReadsFrom` of `packages/cli`) on the local relay. Our clients
- * refuse any chain but 296 (`assertTestnet` compares with the primitive `HEDERA_TESTNET_CHAIN_ID`,
- * which the profile cannot point elsewhere): here `chainId()` asks the relay, refuses anything but
- * the local 298, and then answers 296. Every other read is the real one. Docs: rehearsal.md B11.
+ * refuse any chain but the sdk's `HEDERA_TESTNET.chainId` (296 on testnet; the profile points it at 298):
+ * `chainId()` asks the relay and refuses anything but the local 298. Every other read is the real one.
+ * Docs: rehearsal.md B11 (the primitive compared until § 7, when this answered 296).
  */
 export async function localChainReads(contracts: { enclaveRegistry: string; skillRegistry: string | null; receiptVotes: string | null }): Promise<import("../../../packages/cli/src/chain.ts").ChainReads> {
   const cli = await import("../../../packages/cli/src/chain.ts");
@@ -51,10 +51,12 @@ export async function localChainReads(contracts: { enclaveRegistry: string; skil
   const reads = cli.chainReadsFrom({ rpc: localRpc(), mirror: localMirror(), contracts, identityRegistry: sdk.HEDERA_TESTNET_EXTERNAL.erc8004.identity });
   return {
     ...reads,
+    // B11, removed in § 7: the CLI's check now compares with the sdk's network object, which the profile points at
+    // 298, so the relay's real answer goes through (refused here if it is not the local network's)
     async chainId() {
       const id = await reads.chainId();
       if (id !== 298) throw new Error(`the local relay answers chain ${id}, not 298: refused`);
-      return sdk.HEDERA_TESTNET_CHAIN_ID;
+      return id;
     },
   };
 }

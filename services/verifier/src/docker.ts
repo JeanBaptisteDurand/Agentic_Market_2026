@@ -113,6 +113,12 @@ export const execCapped: Exec = (file, args, options) =>
 
 /** The one line the CLI prints (exit 2, no report, nothing on chain) when Docker cannot build here. */
 export const DOCKER_MISSING = "Docker 23+ with buildx not found";
+/**
+ * The platform of every worker image: the skill machines are Intel TDX virtual machines (linux/amd64). Without it,
+ * a verifier run on an Apple Silicon workstation builds and measures a linux/arm64 image that the machine cannot run
+ * (found by the literal runbook run, docs/rehearsal.md § 7); on an amd64 host it changes nothing.
+ */
+export const MACHINE_PLATFORM = "linux/amd64";
 /** The oldest Docker Engine the build accepts: BuildKit by default, `--build-context` through buildx. */
 export const MIN_DOCKER_MAJOR = 23;
 
@@ -159,6 +165,8 @@ export function dockerCli(options: { binary?: string; exec?: Exec; buildTimeoutM
         const iidFile = join(work, "iid");
         const args = [
           "build",
+          "--platform",
+          MACHINE_PLATFORM,
           ...(options.pull === false ? [] : ["--pull"]),
           "--no-cache",
           "--network",
@@ -199,7 +207,8 @@ export function dockerCli(options: { binary?: string; exec?: Exec; buildTimeoutM
       const inspect = () => exec(docker, ["image", "inspect", "--format", "{{json .Config.Labels}}", imageRef], { timeoutMs: 60_000 });
       let inspected = await inspect();
       if (inspected.exitCode !== 0) {
-        if ((await exec(docker, ["pull", imageRef], { timeoutMs: 10 * 60_000 })).exitCode !== 0) throw new DockerError("could not pull the pinned image");
+        // the machine's platform: on an Apple Silicon host a plain pull looks for linux/arm64 and finds nothing
+        if ((await exec(docker, ["pull", "--platform", MACHINE_PLATFORM, imageRef], { timeoutMs: 10 * 60_000 })).exitCode !== 0) throw new DockerError("could not pull the pinned image");
         inspected = await inspect();
         if (inspected.exitCode !== 0) throw new DockerError("could not inspect the pinned image");
       }
@@ -225,6 +234,8 @@ export function dockerCli(options: { binary?: string; exec?: Exec; buildTimeoutM
       const args = [
         "run",
         "--rm",
+        "--platform",
+        MACHINE_PLATFORM,
         "--name",
         name,
         "--network",

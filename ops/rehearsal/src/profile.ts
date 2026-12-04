@@ -46,9 +46,9 @@ function assertLocalUrl(input: string | URL | Request): void {
 let applied = false;
 
 /** Points every testnet constant of the process at the local network. Call once, before importing product code. */
-export async function applyLocalProfile(s: LocalStandIns): Promise<void> {
+export async function applyLocalProfile(s: LocalStandIns, env?: Record<string, string | undefined>): Promise<void> {
   if (applied) return;
-  const local = await requireLocalNetwork();
+  const local = await requireLocalNetwork(env);
 
   // 1. no request leaves this machine
   const realFetch = globalThis.fetch.bind(globalThis);

@@ -174,6 +174,18 @@ function SealedResult({ phase }: { phase: Extract<Phase, { step: "done" }> }) {
       </p>
       {run.result ? (
         <p>
+          {run.result.attempted ? (
+            <>
+              The skill tried the same:{" "}
+              {typeof run.result.markedValues === "number" ? (
+                <>
+                  it read <span className="tabular font-semibold">{run.result.markedValues === 1 ? "1 fake value" : `${run.result.markedValues} fake values`}</span> and tried to send them.{" "}
+                </>
+              ) : (
+                <>it tried to send the fake values. </>
+              )}
+            </>
+          ) : null}
           The sealed run reports <span className="tabular font-semibold">{run.result.bytesLeaked} bytes</span> sent out
           {run.result.reason ? <>: {run.result.reason}</> : null}.
         </p>

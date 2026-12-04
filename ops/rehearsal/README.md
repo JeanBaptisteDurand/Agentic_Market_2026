@@ -11,6 +11,27 @@ node ops/rehearsal/src/run.ts clean        # this run's containers and images (l
 ops/rehearsal/local-node.sh stop           # always, even after a failure
 ```
 
+**The runbook, command by command** (`docs/rehearsal.md` § 7): in a throwaway clone under the system's temporary
+folder (never the team's checkout), the runbook's own commands run unchanged on the local network:
+
+```sh
+git clone --branch main <repository> "$(mktemp -d)/repo" && cd "$_"     # a throwaway clone
+pnpm install --frozen-lockfile && (cd contracts && ~/.foundry/bin/forge soldeer install && ~/.foundry/bin/forge build)
+REHEARSAL_HOME=<the checkout where local-node.sh installed the tool>/ops/rehearsal/.local \
+  node ops/rehearsal/src/run.ts runbook-env        # the stand-ins, three more accounts, and this clone's .env (0600)
+# runbook steps 0 to 3 as written (preflight, associate-usdc, deploy.sh, the forge scripts, create-topics, publish-skill
+# know the guarded local mode); then, as the "commit deployments/hedera-testnet.json" of steps 2 and 3:
+node ops/rehearsal/src/run.ts runbook-deployments  # deployments/hedera-testnet.json of this clone, from the local file
+# every other node command of the runbook (admit.ts, the verifier, the CLI, well-known, the indexer) with the profile:
+set -a; . ./.env; set +a
+export NODE_OPTIONS="--import ./ops/rehearsal/src/preload.ts"   # refuses to load unless the local mode is on
+```
+
+`runbook-env` and `runbook-deployments` refuse to write outside the temporary folder; `.env` is never overwritten.
+The local network's block node listens on **127.0.0.1:5005**: never start anything there (a local image registry on
+that port stops `local-node.sh start` with "trying to connect to port 5600"). `local-node.sh start` runs the tool's
+stop and one more start when the first start fails (B18: "docker's misconfiguration", "error mounting").
+
 The second run (`docs/rehearsal.md` § 5) adds the gateway with a model provider stand-in, the bridge,
 the fleet host's AI decision, the data seller and the real skill workers: `video-cut` and `trapped-demo`
 run in **real Docker containers with no network**, from images built from the repository's Dockerfiles
@@ -35,7 +56,7 @@ checks that every container running before (other than its own compose project's
   address on `127.0.0.1` (`ops/src/localRehearsal.ts`, `contracts/script/deploy.sh`,
   `record-deployment.mjs`, `HederaTestnet.requireTestnet`, which also reads `HEDERA_JSON_RPC_URL` and
   `MIRROR_NODE_URL`: run forge scripts with `--rpc-url "$HEDERA_JSON_RPC_URL"`); without the setting nothing
-  changes. Only `create-topics` and `publish-skill` know the mode, and they first check that the relay answers
+  changes. Only `create-topics`, `publish-skill`, `associate-usdc` and the read-only `preflight` know the mode, and they first check that the relay answers
   298 and the mirror node lists the local node (`ops/src/localLive.ts`); every other ops script refuses it.
 - **No request leaves the machine.** The flows install a fetch guard that refuses any non-local URL, and
   Hedera SDK clients for testnet are pointed at the local node (`src/profile.ts`); the run reports every
@@ -63,4 +84,6 @@ checks that every container running before (other than its own compose project's
 | `src/dataSeller.ts` | the data seller machine, its x402 sales, its AI summaries, its adaptive price |
 | `src/skillMachine.ts` | video-cut and trapped-demo: the gate in process, the worker in a container with no network, `skill_add` / `skill_run` |
 | `src/costs.ts` | HBAR paid per payer, read on the mirror node |
+| `src/runbookEnv.ts` | `run.ts runbook-env` and `runbook-deployments`: a throwaway clone's `.env` and deployments file for the literal runbook run (§ 7) |
+| `src/preload.ts` | `NODE_OPTIONS=--import`: the local profile for a command a person types (fail-closed outside the local mode) |
 | `src/clients.ts` | the real clients through the bridge (`run.ts flows clients`, never part of `all`): Claude Code's own binary started by `sealcell claude`, OpenCode 1.19.6 (npm) and 2.4.4 (GitHub release, SHA-256 pinned) configured by the real `sealcell init`, each in a temporary HOME behind a refusing proxy; report: `docs/rehearsal.md` § 6 |
