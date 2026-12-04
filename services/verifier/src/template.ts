@@ -17,9 +17,23 @@
  *   `apt-get update`, `apt-get install` of packages of `ALLOWED_APT_PACKAGES` (from the base's
  *   own Debian sources), `rm -rf /var/lib/apt/lists/*` and simple user and folder set-up;
  * - a non-root user at the end.
+ *
+ * And the worker's **final stage** (the image the skill machine runs, under our supervisor, I13)
+ * must leave our supervisor and the `node` that runs it untouched (the creator's code runs as
+ * 10001, the supervisor as root; skill-machine.md § 2):
+ * - it starts directly `FROM` an allowed base (not from another stage of the file);
+ * - its only `RUN` is the system step (apt of allowed packages, user and folder set-up): anything
+ *   else is built in an earlier stage and copied in with `COPY --from`;
+ * - `COPY` and `WORKDIR` stay under `/app` (no `$` in them): nothing lands on the system's paths;
+ * - `ENV` only `NODE_ENV`, `LANG`, `LC_ALL`, `TZ` (no `NODE_OPTIONS`, `LD_PRELOAD`, `PATH`…);
+ * - stage names starting with `<brand>-` are ours.
+ * Then the verifier appends **its own last stage** (`workerWrapperStage`): `USER 0:0`, `/ctl`, our
+ * supervisor (from a build context of ours) as the entry point, the commands per mode. That final
+ * image is the one measured, pushed and pinned.
  */
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, posix } from "node:path";
+import { BRAND } from "@am/sdk";
 import type { CheckResult } from "./types.ts";
 
 const TEMPLATE_DIR = join(import.meta.dirname, "..", "template");
@@ -103,6 +117,25 @@ const APT_PACKAGE = /^([a-z0-9][a-z0-9.+-]*)(?:=[A-Za-z0-9.+:~-]+)?$/;
 const SETUP_SEGMENT = /^(?:groupadd|useradd|mkdir|chown|chmod)(?: [A-Za-z0-9_./:=,+-]+)*$/;
 
 /**
+ * True when a `RUN` command is the "system step" only: `apt-get update`, `apt-get install` (its
+ * packages are checked apart), `rm -rf /var/lib/apt/lists/*` and simple user and folder set-up.
+ */
+export function isSystemStep(command: string): boolean {
+  if (command.startsWith("[")) return false;
+  return command
+    .split("&&")
+    .map((s) => s.trim().replace(/\s+/g, " "))
+    .every((segment) => segment === "apt-get update" || segment === "rm -rf /var/lib/apt/lists/*" || SETUP_SEGMENT.test(segment) || /^apt-get install(?: [A-Za-z0-9.+:=~-]+)+$/.test(segment));
+}
+
+/** Environment names the worker's final stage may set (the supervisor's `node` reads none of them). */
+export const ALLOWED_FINAL_ENV: ReadonlySet<string> = new Set(["NODE_ENV", "LANG", "LC_ALL", "TZ"]);
+/** Stage names reserved for the verifier's own stages. */
+export const RESERVED_STAGE_PREFIX = `${BRAND.name}-`;
+/** Where the creator's files go in the worker image. */
+export const APP_DIR = "/app";
+
+/**
  * The packages of an "apt step" (the only `RUN` that may have network), or null when the
  * command is not exactly that form. Shell form only; segments joined by `&&`.
  */
@@ -134,7 +167,43 @@ export type PreparedDockerfile = CheckResult & {
   /** "default" only when an allowed apt step needs it; every other `RUN` has no network. */
   network: "none" | "default";
   aptPackages: string[];
+  /** The name of the last stage in `text` (the creator's worker), for the verifier's wrapper stage. */
+  finalStage: string;
+  /** The final stage's exec-form `ENTRYPOINT` and `CMD` (null when absent or in shell form). */
+  entrypoint: string[] | null;
+  cmd: string[] | null;
 };
+
+/** An exec-form instruction argument (`["a", "b"]`), or null. */
+function execForm(args: string): string[] | null {
+  if (!args.startsWith("[")) return null;
+  try {
+    const parsed = JSON.parse(args) as unknown;
+    return Array.isArray(parsed) && parsed.every((a) => typeof a === "string") ? (parsed as string[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The destination of a `COPY` (shell or JSON form), after its options. */
+function copyDestination(rest: string): string | null {
+  const json = execForm(rest);
+  if (json !== null) return json.length >= 2 ? (json.at(-1) as string) : null;
+  const words = rest.split(/\s+/).filter(Boolean);
+  return words.length >= 2 ? (words.at(-1) as string) : null;
+}
+
+/** True when `path` (resolved) is `/app` or under it. */
+function underApp(path: string): boolean {
+  return path === APP_DIR || path.startsWith(`${APP_DIR}/`);
+}
+
+/** The names an `ENV` instruction sets (`ENV A=1 B="x y"` or the legacy `ENV A value`). */
+function envNames(args: string): string[] {
+  const first = args.split(/\s+/)[0] ?? "";
+  if (!first.includes("=")) return [first];
+  return [...args.matchAll(/(?:^|\s)([^\s=]+)=/g)].map((m) => m[1] as string);
+}
 
 const DIRECTIVE = /^\s*#\s*[A-Za-z][A-Za-z0-9_-]*\s*=/;
 
@@ -151,6 +220,13 @@ export function prepareDockerfile(source: string): PreparedDockerfile {
   const aptPackages: string[] = [];
   let froms = 0;
   let lastUser: string | null = null;
+  // The final stage's facts (reset at each FROM; what is left at the end is the last stage's).
+  let finalName = "";
+  let finalFromBase = false;
+  let workdir = "/";
+  let entrypoint: string[] | null = null;
+  let cmd: string[] | null = null;
+  let finalProblems: string[] = [];
   // Instructions since the current FROM, and whether that FROM is an allowed base.
   let sinceFrom = 0;
   let fromAllowedBase = false;
@@ -204,9 +280,16 @@ export function prepareDockerfile(source: string): PreparedDockerfile {
       }
       if (parts.length === 3) stages.push((parts[2] as string).toLowerCase());
       else stages.push(`#${froms - 1}`);
+      if (parts.length === 3 && (parts[2] as string).toLowerCase().startsWith(RESERVED_STAGE_PREFIX)) problems.push(`${at}: stage names starting with ${RESERVED_STAGE_PREFIX} are the verifier's`);
       lastUser = null;
       sinceFrom = 0;
-      out.push(`FROM ${args}`);
+      finalName = parts.length === 3 ? (parts[2] as string).toLowerCase() : `${RESERVED_STAGE_PREFIX}package`;
+      finalFromBase = fromAllowedBase;
+      workdir = "/";
+      entrypoint = null;
+      cmd = null;
+      finalProblems = [];
+      out.push(parts.length === 3 ? `FROM ${args}` : `FROM ${args} AS ${finalName}`);
       continue;
     }
 
@@ -223,6 +306,7 @@ export function prepareDockerfile(source: string): PreparedDockerfile {
         else problems.push(`${at}: RUN option not allowed: ${option.split("=")[0]}`);
       }
       if (refused) continue;
+      if (!isSystemStep(rest)) finalProblems.push(`${at}: the worker's final stage may RUN only the system step (apt-get of allowed packages, user and folder set-up): build in an earlier stage and COPY --from it into ${APP_DIR}`);
       const packages = options.length === 0 && sinceFrom === 1 && fromAllowedBase ? aptStepPackages(rest) : null;
       if (packages !== null) {
         const outside = packages.filter((p) => !ALLOWED_APT_PACKAGES.has(p));
@@ -256,14 +340,86 @@ export function prepareDockerfile(source: string): PreparedDockerfile {
         problems.push(`${at}: COPY option not allowed: ${name}`);
       }
     }
+    if (instruction === "COPY") {
+      const dest = copyDestination(splitOptions(args).rest);
+      if (dest === null || dest.includes("$")) finalProblems.push(`${at}: COPY needs a plain destination (no variable) in the worker's final stage`);
+      else if (!underApp(posix.resolve(workdir, dest))) finalProblems.push(`${at}: the worker's final stage copies only under ${APP_DIR}`);
+    }
+    if (instruction === "WORKDIR") {
+      if (args.includes("$")) finalProblems.push(`${at}: WORKDIR takes no variable in the worker's final stage`);
+      else {
+        workdir = posix.resolve(workdir, args.trim());
+        if (!underApp(workdir)) finalProblems.push(`${at}: the worker's WORKDIR must be ${APP_DIR} or under it`);
+      }
+    }
+    if (instruction === "ENV") {
+      for (const name of envNames(args)) if (!ALLOWED_FINAL_ENV.has(name)) finalProblems.push(`${at}: ENV ${name.slice(0, 40)} is not allowed in the worker's final stage (only ${[...ALLOWED_FINAL_ENV].join(", ")})`);
+    }
+    if (instruction === "ENTRYPOINT") entrypoint = execForm(args);
+    if (instruction === "CMD") cmd = execForm(args);
     if (instruction === "USER") lastUser = args.split(/\s+/)[0] ?? "";
     out.push(`${instruction} ${args}`);
   }
 
   if (froms === 0) problems.push("no FROM instruction");
   if (lastUser === null || /^(root|0)(:.*)?$/.test(lastUser)) problems.push("the worker must run as a non-root USER");
+  if (froms > 0 && !finalFromBase) problems.push("the worker's final stage must start FROM an allowed base image (not from another stage)");
+  problems.push(...finalProblems);
   const ok = problems.length === 0;
-  return { ok, problems, text: ok ? `${out.join("\n")}\n` : "", network: ok && aptPackages.length > 0 ? "default" : "none", aptPackages: ok ? aptPackages : [] };
+  return {
+    ok,
+    problems,
+    text: ok ? `${out.join("\n")}\n` : "",
+    network: ok && aptPackages.length > 0 ? "default" : "none",
+    aptPackages: ok ? aptPackages : [],
+    finalStage: finalName,
+    entrypoint,
+    cmd,
+  };
+}
+
+/** The build context name of the verifier's supervisor (`--build-context`). */
+export const SUPERVISOR_CONTEXT = `${RESERVED_STAGE_PREFIX}supervisor`;
+/** Where the supervisor goes in the worker image, and the `node` that runs it (the base image's). */
+export const SUPERVISOR_PATH = "/skill-base/supervisor.ts";
+export const SUPERVISOR_NODE = "/usr/local/bin/node";
+const MODE = /^[a-z][a-z0-9-]{0,31}$/;
+const COMMAND_ARG = /^[A-Za-z0-9_./=:-]{1,200}$/;
+
+/** The commands per mode, checked: names like `analyze`, argument arrays of plain words. */
+export function checkWorkerCommands(commands: Record<string, string[]>): string[] {
+  const problems: string[] = [];
+  const modes = Object.keys(commands);
+  if (modes.length === 0 || modes.length > 8) problems.push("the worker needs 1 to 8 modes");
+  for (const [mode, argv] of Object.entries(commands)) {
+    if (!MODE.test(mode)) problems.push(`bad mode name ${mode.slice(0, 32)}`);
+    if (!Array.isArray(argv) || argv.length === 0 || argv.length > 32 || !argv.every((a) => typeof a === "string" && COMMAND_ARG.test(a)) || String(argv[0]).startsWith("-")) problems.push(`mode ${mode.slice(0, 32)}: the command must be 1 to 32 plain words`);
+  }
+  return problems;
+}
+
+/**
+ * The verifier's own last stage: the creator's worker under our supervisor (the skill machine's
+ * worker image, docs/contracts/skill-machine.md § 2). The supervisor comes from our build context
+ * (`SUPERVISOR_CONTEXT`, the file alone), runs as root (the compose keeps KILL, SETUID, SETGID) with
+ * the base image's `node`, and runs each mode's command as 10001; `/ctl` is its own folder.
+ */
+export function workerWrapperStage(finalStage: string, commands: Record<string, string[]>): string {
+  const problems = checkWorkerCommands(commands);
+  if (problems.length > 0) throw new Error(problems[0]);
+  if (!/^[a-z0-9][a-z0-9_.-]{0,63}$/.test(finalStage)) throw new Error("bad stage name");
+  return [
+    `FROM ${finalStage} AS ${RESERVED_STAGE_PREFIX}worker`,
+    "USER 0:0",
+    "WORKDIR /",
+    "RUN --network=none mkdir -p /ctl",
+    `COPY --from=${SUPERVISOR_CONTEXT} --chown=0:0 --chmod=0444 supervisor.ts ${SUPERVISOR_PATH}`,
+    `ENV SKILL_WORKER_COMMANDS='${JSON.stringify(commands)}'`,
+    "STOPSIGNAL SIGTERM",
+    `ENTRYPOINT ["${SUPERVISOR_NODE}", "${SUPERVISOR_PATH}"]`,
+    "CMD []",
+    "",
+  ].join("\n");
 }
 
 /** The rules of our template for a Dockerfile. An empty problem list means the Dockerfile is accepted. */

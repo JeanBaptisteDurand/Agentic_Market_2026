@@ -13,8 +13,10 @@
  * The verifier's own failures (Docker unreachable, no test input can be made) are thrown as
  * `VerifierError`: no status is given then, and nothing goes on chain.
  */
+import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { mkdir, mkdtemp, open, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BRAND, SkillManifestSchema, canonicalJson, type SkillManifest } from "@am/sdk";
@@ -24,8 +26,8 @@ import { isIgnored, parseDockerignore } from "./dockerignore.ts";
 import { PACKAGE_FORMAT, machineImageId, manifestHashOf, packageHashOf, reportHashOf, sha256Hex, type MachineTemplate } from "./hashes.ts";
 import { RULES_VERSION, analysePackageJson, analyseText, isMediaFile } from "./rules.ts";
 import { isDemoFakeValue, scanSecrets, type SecretScanner } from "./secrets.ts";
-import { prepareDockerfile, readTemplate } from "./template.ts";
-import { derivePlan, readPlan, runTestPlan, type TestInputMaker } from "./testRun.ts";
+import { checkWorkerCommands, prepareDockerfile, readTemplate, SUPERVISOR_CONTEXT, workerWrapperStage } from "./template.ts";
+import { derivePlan, readPlan, runTestPlan, type TestInputMaker, type TestPlan } from "./testRun.ts";
 import type { CheckResult, Finding, FindingKind, Published, SkillStatusVerdict, VerifyReport } from "./types.ts";
 
 export const VERIFIER_VERSION = "0.1.0";
@@ -51,7 +53,14 @@ export type VerifyDeps = {
   demoSkills: ReadonlySet<string>;
   plansDir?: string;
   runTimeoutMs?: number;
+  /** The skill base's supervisor (`@am/skill-base/worker/supervisor`): the worker image's entry point. */
+  supervisorPath?: string;
 };
+
+/** The supervisor file of the skill base, as the skill machine's worker runs it. */
+export function defaultSupervisorPath(): string {
+  return createRequire(import.meta.url).resolve("@am/skill-base/worker/supervisor");
+}
 
 export type VerifyInput = {
   packageDir: string;
@@ -178,7 +187,11 @@ export async function verifySkillPackage(input: VerifyInput, deps: VerifyDeps): 
       contextCheck = { ok: false, problems: [error.message], files: 0, bytes: 0 };
     }
 
-    let templateCheck: VerifyReport["checks"]["template"] = { ok: false, problems: ["the package was not copied"], dockerfile: "none", network: "none", aptPackages: [] };
+    let templateCheck: VerifyReport["checks"]["template"] = { ok: false, problems: ["the package was not copied"], dockerfile: "none", network: "none", aptPackages: [], modes: {} };
+    // Our test plan, and the worker's commands per mode (ours when the plan names them).
+    const plan: TestPlan | null = manifest === null ? null : ((await readPlan(manifest.name, deps.plansDir)) ?? derivePlan(manifest));
+    const supervisor = await readFile(deps.supervisorPath ?? defaultSupervisorPath());
+    const supervisorSha256 = createHash("sha256").update(supervisor).digest("hex");
     let visible: string[] = [];
     const dockerfileDir = join(work, "dockerfile");
     const dockerfilePath = join(dockerfileDir, "Dockerfile");
@@ -188,10 +201,17 @@ export async function verifySkillPackage(input: VerifyInput, deps: VerifyDeps): 
       const own = await readFile(join(contextDir, "Dockerfile"), "utf8").catch(() => null);
       const template = own === null ? await readTemplate() : null;
       const prepared = prepareDockerfile(own ?? (template as { dockerfile: string }).dockerfile);
-      templateCheck = { ok: prepared.ok, problems: prepared.problems.slice(0, 10), dockerfile: own === null ? "verifier-template" : "package", network: prepared.network, aptPackages: prepared.aptPackages };
+      // The commands the supervisor runs per mode: our plan's, else the package's exec-form ENTRYPOINT + CMD as `run`.
+      const fromImage = [...(prepared.entrypoint ?? []), ...(prepared.cmd ?? [])];
+      const modes: Record<string, string[]> = plan?.modes ?? (fromImage.length > 0 ? { run: fromImage } : {});
+      const problems = [...prepared.problems];
+      if (prepared.ok) problems.push(...checkWorkerCommands(modes).map((p) => `worker command: ${p}`));
+      if (prepared.ok && plan !== null && !Object.hasOwn(modes, plan.mode)) problems.push(`worker command: the test mode ${plan.mode} has no command`);
+      templateCheck = { ok: problems.length === 0, problems: problems.slice(0, 10), dockerfile: own === null ? "verifier-template" : "package", network: prepared.network, aptPackages: prepared.aptPackages, modes };
       dockerfileText = prepared.text;
       await mkdir(dockerfileDir);
-      await writeFile(dockerfilePath, dockerfileText);
+      // The image built = the creator's checked stages, then our wrapper stage (the supervisor as entry point).
+      await writeFile(dockerfilePath, templateCheck.ok ? `${dockerfileText}${workerWrapperStage(prepared.finalStage, modes)}` : dockerfileText);
       const ignoreText = template !== null ? template.dockerignore : await readFile(join(contextDir, ".dockerignore"), "utf8").catch(() => "");
       const ignore = parseDockerignore(ignoreText);
 
@@ -239,6 +259,10 @@ export async function verifySkillPackage(input: VerifyInput, deps: VerifyDeps): 
     let pushed = false;
     const canBuild = manifestCheck.ok && templateCheck.ok && contextCheck.ok && manifest !== null;
     if (canBuild) {
+      // The supervisor alone in a build context of ours (never in the creator's context).
+      const supervisorDir = join(work, "supervisor");
+      await mkdir(supervisorDir);
+      await writeFile(join(supervisorDir, "supervisor.ts"), supervisor);
       try {
         const built = await deps.builder.build({
           contextDir,
@@ -246,6 +270,7 @@ export async function verifySkillPackage(input: VerifyInput, deps: VerifyDeps): 
           network: templateCheck.network,
           tag: `${BRAND.name}-verifier/${manifest.name}:${manifest.version}`,
           pushRepository: deps.pushRepository,
+          contexts: { [SUPERVISOR_CONTEXT]: supervisorDir },
         });
         workerImage = built.imageRef;
         workerDigest = built.digest;
@@ -261,13 +286,13 @@ export async function verifySkillPackage(input: VerifyInput, deps: VerifyDeps): 
     // 4. The network-less run of the image built here.
     let run: VerifyReport["checks"]["run"] = { ok: false, skipped: true, exitCode: null, timedOut: false, networkAttempts: 0, outputs: [], problems: ["not run: no image"] };
     if (workerImage !== null && manifest !== null) {
-      const plan = (await readPlan(manifest.name, deps.plansDir)) ?? derivePlan(manifest);
-      if (plan === null) {
+      const command = plan === null ? undefined : templateCheck.modes[plan.mode];
+      if (plan === null || command === undefined) {
         run = { ...run, problems: ["no test input can be made for this tool's inputs"] };
       } else {
         let outcome;
         try {
-          outcome = await runTestPlan({ plan, imageRef: workerImage, sandbox: deps.sandbox, inputs: deps.inputs, ...(deps.runTimeoutMs ? { timeoutMs: deps.runTimeoutMs } : {}) });
+          outcome = await runTestPlan({ plan, command, imageRef: workerImage, sandbox: deps.sandbox, inputs: deps.inputs, ...(deps.runTimeoutMs ? { timeoutMs: deps.runTimeoutMs } : {}) });
         } catch (error) {
           if (error instanceof DockerError) {
             outcome = { ok: false, exitCode: null, timedOut: false, outputs: [], networkAttempts: 0, problems: [error.message] };
@@ -334,7 +359,7 @@ export async function verifySkillPackage(input: VerifyInput, deps: VerifyDeps): 
         run,
         fingerprints: { compared: published !== null, imageIdMatches, packageHashMatches, manifestImage, problems: fingerprintProblems },
       },
-      measured: { workerImage, workerDigest, composeHash, imageId, packageHash },
+      measured: { workerImage, workerDigest, composeHash, imageId, packageHash, supervisorSha256 },
       published,
       evidence: evidence.slice(0, MAX_EVIDENCE),
       evidenceOmitted: Math.max(0, evidence.length - MAX_EVIDENCE),

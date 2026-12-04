@@ -41,13 +41,27 @@ node services/verifier/src/cli.ts skills/video-cut --dry-run
    config `[extend] useDefault = true` and our empty ignore folder). Files with no known data
    extension (`.md`, `.txt`, `.json`…) are read as code. The demo's marked fake values
    (`SEALCELL_FAKE_KEY_` and four digits) are not secrets. A secret is never copied into the report.
-6. **The build from source** (`src/docker.ts`): `docker build --pull --no-cache --network <none
-   unless the apt step> -f <the regenerated Dockerfile>` on our copy, with a tag of ours; then, if
-   `VERIFIER_PUSH_REPOSITORY` is set, a push and the pinned `repo@sha256:…` read back. **This image
-   is the one that runs** (I13); a creator's prebuilt image is never pulled or run. Needs BuildKit
-   (the default builder of Docker 23 and later) for `RUN --network=none`.
+   **The worker's final stage** must leave our supervisor and its `node` untouched: it starts
+   directly `FROM` an allowed base, its only `RUN` is the system step (apt of allowed packages, user
+   and folder set-up; anything else is built in an earlier stage and copied in), `COPY` and
+   `WORKDIR` stay under `/app`, `ENV` only `NODE_ENV`, `LANG`, `LC_ALL`, `TZ`; stage names
+   `sealcell-*` are ours.
+6. **The build from source, as the skill machine runs it** (`src/docker.ts`, I13): the regenerated
+   Dockerfile, then **our wrapper stage** (`workerWrapperStage`): `FROM <the creator's final stage>`,
+   `USER 0:0`, `/ctl`, the skill base's supervisor (`@am/skill-base/worker/supervisor`, from a build
+   context of ours holding that file alone, `--build-context sealcell-supervisor=…`) as entry point
+   with the base image's `/usr/local/bin/node`, and `SKILL_WORKER_COMMANDS` = the commands per mode
+   (ours: `plans/<id>.json` `modes`; else the package's exec-form `ENTRYPOINT` + `CMD` as mode `run`).
+   The supervisor runs each command as 10001. `docker build --pull --no-cache --network <none unless
+   the apt step>` on our copy, with a tag of ours; then, if `VERIFIER_PUSH_REPOSITORY` is set, a push
+   and the pinned `repo@sha256:…` read back. **This final image is the one that runs**: the skill
+   compose pins it (`workerImage`) and the manifest's `image` names it; the CLI writes it to
+   `<out>/<id>-<version>.worker-image.json` (with its compose hash and `imageId`). A creator's
+   prebuilt image is never pulled or run. Needs BuildKit (Docker 23 and later) for
+   `RUN --network=none` and `--build-context`.
 7. **The run without network** (`src/testRun.ts`): our own test inputs (`plans/<skill>.json`, or
-   derived from the manifest's tool), `docker run --network none --read-only --cap-drop ALL
+   derived from the manifest's tool), the test mode's command run directly in the final image
+   (`--entrypoint`, as the supervisor would run it), `docker run --network none --read-only --cap-drop ALL
    --security-opt no-new-privileges --user 10001:10001 --ulimit fsize=256 MB`, limits on processes,
    memory, CPU and time, `/in` read-only and `/out` as the only mounts; `/out` is watched during the
    run and the container is killed past 512 MB or 1 000 files. Connection attempts are read from the
@@ -90,10 +104,12 @@ Run it on a machine of ours whose Docker daemon serves nothing else: only the al
 the build has network (Debian packages of the allow-list, from the base image's own sources); no
 other build step and no run ever does.
 
-**Not yet the skill machine's image** (review, 4/12): the skill machine runs the worker image with
-the skill base's supervisor as its entry point (`enclave/skill-base`, branch `feat/skill-base`).
-Until the lead fixes one recipe for both, the image measured here is the package's own worker
-image; see the journal, "Still open".
+**The machine template** (`VERIFIER_MACHINE_TEMPLATE`): `{ mrtd, rtmr0, rtmr1, rtmr2, appCompose }`,
+where `appCompose` is what `node enclave/skill-base/src/cli/compose.ts --skill <id> --config
+skills/<id>/machine/compose.json --out <dir> --worker-template` writes (`app-compose.template.json`:
+the skill machine's app-compose with the worker image written `{{WORKER_IMAGE}}`), and the registers
+are the VM size's (the admission dry run prints them). The compose hash measured with the image
+built here is then exactly the one the operator's compose gives (tested).
 
 ## Tests
 

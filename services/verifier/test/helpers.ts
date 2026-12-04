@@ -21,7 +21,7 @@ export async function copySkill(source: string): Promise<string> {
 export const REPOSITORY = "registry.example.org/sealcell-skills";
 
 /** What the fake builder saw: the context's files and the Dockerfile it was given. */
-export type SeenBuild = { files: string[]; dockerfile: string; network: string; dockerfileInContext: boolean };
+export type SeenBuild = { files: string[]; dockerfile: string; network: string; dockerfileInContext: boolean; contexts: Record<string, Record<string, string>> };
 
 /** A fake builder: the digest is the sha256 of the build context's files and the Dockerfile (deterministic). */
 export function fakeBuilder(options: { fail?: boolean; pushed?: boolean } = {}): ImageBuilder & { requests: BuildRequest[]; seen: SeenBuild[] } {
@@ -34,11 +34,21 @@ export function fakeBuilder(options: { fail?: boolean; pushed?: boolean } = {}):
       requests.push(request);
       const listed = (await readdir(request.contextDir, { recursive: true, withFileTypes: true })).filter((e) => e.isFile());
       const dockerfile = await readFile(request.dockerfile, "utf8");
+      // the named contexts (the supervisor's): each file's sha256
+      const contexts: Record<string, Record<string, string>> = {};
+      for (const [name, dir] of Object.entries(request.contexts ?? {})) {
+        contexts[name] = {};
+        for (const e of (await readdir(dir, { recursive: true, withFileTypes: true })).filter((x) => x.isFile())) {
+          const path = join(e.parentPath, e.name);
+          contexts[name]![path.slice(dir.length + 1)] = createHash("sha256").update(await readFile(path)).digest("hex");
+        }
+      }
       seen.push({
         files: listed.map((e) => join(e.parentPath, e.name).slice(request.contextDir.length + 1)).sort(),
         dockerfile,
         network: request.network,
         dockerfileInContext: request.dockerfile.startsWith(`${request.contextDir}/`),
+        contexts,
       });
       if (options.fail) {
         const { DockerError } = await import("../src/docker.ts");
