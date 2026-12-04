@@ -167,6 +167,8 @@ type AgentRecord = {
  */
 type ThresholdOrderState = {
   reference: OrderReference | null;
+  /** Without a reference at launch: the order closes if none is set by then (its first registered check + 1 h). */
+  referenceBy: number | null;
   state: "watching" | "firing" | "asked" | "closed";
   lastStatus: OrderStatus | null;
 };
@@ -175,6 +177,8 @@ type ThresholdOrderState = {
 const SWAPPED_TOPIC0 = encodeEventTopics({ abi: AGENT_VAULT_ABI, eventName: "Swapped" })[0] as Hex;
 
 const UNREGISTERED_GIVE_UP_SECONDS = 2 * 3600;
+/** A threshold order without a reference at launch must set one within this of its first registered check. */
+const REFERENCE_WITHIN_SECONDS = 3600;
 const ERROR_TEXT = (e: unknown): string => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").slice(0, 160);
 
 export function createFleetHost(options: FleetHostOptions) {
@@ -383,7 +387,7 @@ export function createFleetHost(options: FleetHostOptions) {
       spendSamples: new Map(),
       pendingTest: null,
       pendingSwap: null,
-      order: recipe.id === THRESHOLD_ORDER_ID ? { reference: null, state: "watching", lastStatus: null } : null,
+      order: recipe.id === THRESHOLD_ORDER_ID ? { reference: null, referenceBy: null, state: "watching", lastStatus: null } : null,
       busy: false,
     };
     agents.set(key.address, record);
@@ -472,6 +476,14 @@ export function createFleetHost(options: FleetHostOptions) {
       log("erc8004-failed", { reason: ERROR_TEXT(e).slice(0, 80) });
     }
 
+    // The threshold order's reference: the price at launch, when both oracles are fresh and agree
+    // now (the same guards as every check); it goes in `born` and in the decision line after it.
+    const reference = record.order !== null ? await launchReference(record) : null;
+    const bornText =
+      reference !== null && typeof reference.decision.data.refPrice === "string" && typeof reference.decision.data.triggerPrice === "string"
+        ? `Born; reference ${reference.decision.data.refPrice} USD, buys at ${reference.decision.data.triggerPrice} USD or under.`
+        : `Born in the fleet host${record.erc8004AgentId === null ? "" : `, ERC-8004 identity ${record.erc8004AgentId}`}.`;
+
     // 4. `born`, always the first journal message.
     await writers.journal({
       v: 1,
@@ -483,9 +495,14 @@ export function createFleetHost(options: FleetHostOptions) {
       certificate: record.certificate,
       erc8004AgentId: record.erc8004AgentId,
       ordersTopic: record.ordersTopic,
-      text: storedText(`Born in the fleet host${record.erc8004AgentId === null ? "" : `, ERC-8004 identity ${record.erc8004AgentId}`}.`),
+      text: storedText(bornText),
     });
     record.lastJournalAt = nowS();
+    if (reference !== null && record.order !== null) {
+      record.order.reference = reference.reference;
+      await writeDecision(record, reference.decision, { model: null, receiptHash: null });
+      record.order.lastStatus = "watching";
+    }
     record.phase = "active";
     record.nextTurnAt = nowS();
     record.activation = {
@@ -503,6 +520,20 @@ export function createFleetHost(options: FleetHostOptions) {
     };
     log("agent-active", { template: record.templateId, identity: record.erc8004AgentId !== null });
     return record.activation;
+  }
+
+  /** The threshold order's reference at launch (both oracles fresh and agreeing now), or null. */
+  async function launchReference(record: AgentRecord): Promise<OrderHold | null> {
+    const rules = record.rules;
+    if (rules === null) return null;
+    const [chainlink, supra] = await Promise.all([
+      readOracle<OraclePrice>(() => readChainlinkLatest(reads.ethCall, deployments.chainlinkHbarUsd)),
+      readOracle<OraclePrice>(() => readSupra(reads.ethCall, deployments.supraPush)),
+    ]);
+    const amount = BigInt(rules.tokens[0]!.maxPerOp);
+    const trading = { token: lower(rules.tokens[0]!.token), tokenId: deployments.saucerUsdc.tokenId, tokenOut: WHBAR_ADDRESS, amount, remaining: amount };
+    const check = checkOrder({ now: nowS(), endsAt: rules.endsAt, chainlink, supra, reference: null, trading }, record.params as ThresholdOrderParams);
+    return check.kind === "hold" && check.status === "reference-set" && check.reference !== null ? check : null;
   }
 
   // ------------------------------------------------------------------ status
@@ -1061,6 +1092,13 @@ export function createFleetHost(options: FleetHostOptions) {
     if (check.kind === "hold") {
       order.reference = check.reference;
       if (check.status === "ended") return closeOrder(record, check.decision.reason);
+      // "Below now" must stay near the price at launch: no reference within the bound, no order.
+      if (order.reference === null) {
+        order.referenceBy ??= now + REFERENCE_WITHIN_SECONDS;
+        if (now >= order.referenceBy) {
+          return closeOrder(record, "No price both oracles agreed on within 1 h of the start: the order closes without buying; launch it again.");
+        }
+      }
       return journalHold(record, check);
     }
     const finished = finishOrder(check, await readQuotes(trading.amount, now, record), params, trading);

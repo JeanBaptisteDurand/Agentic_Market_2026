@@ -360,7 +360,7 @@ export function createFleetTools(deps: FleetDeps) {
         ]
       : isOrder
         ? [
-            `Launch the threshold order "${name}": it buys ${stored.draft.maxPerOperation} USDC of HBAR with SaucerSwap test USDC once, when HBAR drops ${(thresholdBps / 100).toFixed(2)} % below the price the agent reads first (both oracles agreeing), until ${endsAt}; then it stops.`,
+            `Launch the threshold order "${name}": it buys ${stored.draft.maxPerOperation} USDC of HBAR with SaucerSwap test USDC once, when HBAR drops ${(thresholdBps / 100).toFixed(2)} % below the price at its start (both oracles agreeing; without such a price within 1 h, it closes), until ${endsAt}; then it stops.`,
             `Total budget: ${total} (an allowance of the order's amount to its vault, and HBAR for its fees). No AI.`,
             ...askLine,
             `Rules hash ${rulesHash}.`,

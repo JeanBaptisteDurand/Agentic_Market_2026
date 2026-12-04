@@ -117,8 +117,11 @@ describe("the threshold order in the fleet host", () => {
     await setup(orderRules());
   });
 
-  it("records the reference at its first check, then buys once when the price drops 1 % with both oracles agreeing, and closes", async () => {
+  it("records the reference at launch, then buys once when the price drops 1 % with both oracles agreeing, and closes", async () => {
     const { address, journal } = await start();
+    // The price at launch is in `born` and in the decision line right after it, before any check.
+    expect(journal()[0]).toMatchObject({ type: "born", text: "Born; reference 0.05036552 USD, buys at 0.04986186 USD or under." });
+    expect(journal()[1]).toMatchObject({ type: "decision", decision: "watch", data: { refPrice: "0.05036552" } });
     await host.tick();
     const reference = journal().find((m) => m.type === "decision");
     expect(reference).toMatchObject({ decision: "watch", aiModel: null, data: { refPrice: "0.05036552", triggerPrice: "0.04986186", thresholdBps: "100" } });
@@ -152,6 +155,36 @@ describe("the threshold order in the fleet host", () => {
     expect(swaps()).toHaveLength(1);
     expect(world.sent.filter((s) => s.fn === "requestLargeSwap")).toEqual([]);
     expect(host.slots().used).toBe(0);
+  });
+
+  it("oracles that disagree at launch: no reference in born; the first check where they agree sets it", async () => {
+    world.setSupra(52_000_000_000_000_000n); // 3.2 % above Chainlink
+    const { journal } = await start();
+    expect(journal()[0]).toMatchObject({ type: "born", text: expect.stringMatching(/^Born in the fleet host/) });
+    expect(journal().filter((m) => m.type === "decision")).toEqual([]);
+    await host.tick();
+    expect(journal().at(-1)).toMatchObject({ decision: "skip", reason: expect.stringMatching(/oracles differ/) });
+    world.setSupra(50_360_000_000_000_000n);
+    await check();
+    expect(journal().at(-1)).toMatchObject({ decision: "watch", data: { refPrice: "0.05036552", triggerPrice: "0.04986186" } });
+    drop();
+    await check();
+    expect(swaps()).toHaveLength(1);
+  });
+
+  it("no price both oracles agree on within 1 h of its first check: the order closes without buying", async () => {
+    world.setSupra(52_000_000_000_000_000n);
+    const { address, journal } = await start();
+    await host.tick();
+    for (let i = 0; i < 11; i++) await check(); // 55 minutes: still waiting for a reference
+    expect(host.status(address).phase).toBe("active");
+    await check(); // 1 hour
+    expect(host.status(address).phase).toBe("stopped");
+    expect(journal().at(-1)).toMatchObject({ decision: "stop", reason: expect.stringMatching(/within 1 h of the start: the order closes without buying/) });
+    // A later agreement at a lower price buys nothing.
+    drop();
+    await check();
+    expect(swaps()).toEqual([]);
   });
 
   it("concurrent ticks still send one swap", async () => {

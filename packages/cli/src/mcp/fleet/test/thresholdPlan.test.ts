@@ -119,7 +119,7 @@ describe("fleet_launch: the threshold order", () => {
     expect(launched).toMatchObject({ ok: true, agent: { id: "order-1", template: "Threshold order", templateId: "threshold-order", aiModel: null } });
     const dialog = f.confirmRequests[0]!;
     expect(dialog.requiredField).toEqual({ kind: "type-exact", name: "totalBudget", title: "Type the total budget to confirm (1.5)", mustEqual: "1.5" });
-    expect(dialog.message).toMatch(/buys 1\.50 USDC of HBAR with SaucerSwap test USDC once, when HBAR drops 1\.00 % below the price the agent reads first \(both oracles agreeing\), until 2026-12-07T00:00:00Z; then it stops\./);
+    expect(dialog.message).toMatch(/buys 1\.50 USDC of HBAR with SaucerSwap test USDC once, when HBAR drops 1\.00 % below the price at its start \(both oracles agreeing; without such a price within 1 h, it closes\), until 2026-12-07T00:00:00Z; then it stops\./);
     expect(dialog.message).toMatch(/Total budget: 1\.5 USDC \+ 25 HBAR/);
     expect(dialog.message).toMatch(/Above 1\.00 USDC it asks you first/);
     // One allowance: SaucerSwap USDC, the order's amount. No Circle USDC (no AI).

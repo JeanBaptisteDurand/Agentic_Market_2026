@@ -218,9 +218,13 @@ of `fleet_launch`); it gives up after 2 hours.
   writes when its status changes, and a heartbeat every `turnSeconds` (1800; it looks every 5
   minutes).
 - **The threshold order** (`threshold-order`, spec S6 § 2 quater; `recipes/thresholdOrder.ts`): no AI,
-  its only vault function is `swap`. Its first check where Chainlink and Supra are both fresh (3 h)
-  and within 3 % sets the **reference** (a `decision` `watch` with `refPrice`, `triggerPrice`,
-  `thresholdBps` in `data`); the trigger is the reference × (1 − threshold). When the Chainlink price
+  its only vault function is `swap`. The **reference** is the Chainlink price at its activation when
+  Chainlink and Supra are both fresh (3 h) and within 3 % then: it is in the `born` text ("Born;
+  reference … USD, buys at … USD or under.") and in a `decision` `watch` right after `born` (with
+  `refPrice`, `triggerPrice`, `thresholdBps` in `data`). Otherwise the first check where they are
+  sets it (the same `decision` line), and with no such check within 1 h of its first registered
+  check the order closes without buying. The trigger is the reference × (1 − threshold); every
+  heartbeat says "Watching: buys … USDC of HBAR at … USD or under". When the Chainlink price
   is at or under the trigger and the oracles agree, it sends **one** swap of the rules' per-operation
   maximum (the order's amount) on the allowed route that gives more WHBAR, minimum output = the
   quote − 1 % (its slippage bound); the pool is never compared with the oracles. Any swap sent (made,
@@ -229,7 +233,10 @@ of `fleet_launch`); it gives up after 2 hours.
   overlap, and the order is marked as firing before the first await of the send. While the vault is
   paused (the Sentinel, the owner) nothing is read or sent. Above the soft limit the swap is sent as
   `requestLargeSwap` (an `approval-request` line); approved, the host makes exactly that swap once,
-  then closes; dropped unapproved after 1 h, the order watches again (and may ask again).
+  then closes; dropped unapproved after 1 h, the order watches again (and may ask again). Paused
+  between its check and the approved swap, it sends nothing and keeps the approval for after the
+  resume (the vault's 30 minutes). A request whose id is not in the receipt is read back from the
+  vault (`pendingRequestOf`, this agent's, unused, same amount); if it cannot be, the order closes.
 - **`born`** carries `ordersTopic` (the agent's `orders-<agent>`), so readers need not guess it.
 - **Ledger:** an `hbar-fee` line per EVM transaction of the agent (registration, swaps, top-ups,
   refused ones too) and a `usdc-cost` line per AI decision bought (with the gateway's receipt hash;

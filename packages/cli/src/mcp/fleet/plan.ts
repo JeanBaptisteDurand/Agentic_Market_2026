@@ -11,7 +11,7 @@
  *   decisions, or without ("… without AI": `aiModel` null, no top-up);
  * - the threshold order ("Buy 1 USDC of HBAR if it drops 1 % below now, until Sunday", spec S6
  *   § 2 quater): one swap, no AI; its amount is both caps of the rules, its end date `endsAt`, its
- *   threshold a param of the fleet host's recipe (relative to the price the host reads first);
+ *   threshold a param of the fleet host's recipe (relative to the price at its start, read by the host);
  * - the Sentinel ("watch my agents …").
  * The green light ("Above 1 USDC, ask me first", § 2 quinquies) is a soft limit added to the first
  * two (`softLimit` of the trading token); it must be under the per-operation maximum, or it would
