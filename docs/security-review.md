@@ -15,11 +15,17 @@ fixes found 4 more low weaknesses that the fixes had left or created; all 4 are 
 **Since then** (branch `fix/harden-fleet`, see [goal 6](#goal-6-the-fleet-host-and-the-vault-from-the-network)):
 the medium is closed (the vault now holds a price floor on every route, set at launch), and so are
 goal 6's two other gaps (a pool quote at every turn; launches signed by the vault's owner). 3 low
-side channels remain open. **And** (branch `fix/harden-local`, see [goal 1](#goal-1-a-web-page-against-the-users-local-services)
+side channels remain open. **Also** (branch `fix/harden-payments`, see [goal 5](#goal-5-getting-paid-without-delivering-or-making-the-platform-pay)):
+the six items goal 5 had left open are closed (HP1 to HP6: a prepaid credit for long skill calls,
+billed errors counted, a charged answer served again to the same bytes, settlements audited on the
+mirror node, faucet money followed), and the bridge now resends a lost answer once without paying
+twice (branch `fix/polish-7`). **And** (branch `fix/harden-local`, see [goal 1](#goal-1-a-web-page-against-the-users-local-services)
 and [goal 2](#goal-2-stored-injection-on-the-site)): the bridge requires its local token on every route
 (T1), the site sends a Content-Security-Policy (S3), an unknown token shows its id next to its symbol
 (S4), and a skill id that looks like a verified one asks first (S5); the real clients were run again
-through the bridge with the token.
+through the bridge with the token. **Since then**, goal 8's CI item is closed too: every GitHub
+Action is pinned by commit SHA (PR #71) and the gitleaks download is checked against its release's
+SHA-256 (PR #72); and the token and look-alike rules live once, in the sdk (PR #75).
 No attack reached a person's funds past their caps, and no attack read a person's sealed content. Each
 goal's "What remains" also lists the gaps that are not attacks we could run offline (for example, the
 coding assistant's own shell can read the person's key files).
@@ -79,10 +85,10 @@ that goal's fixes (all fixed, see [Review of the fixes](#review-of-the-fixes)).
 | 2. Stored injection on the site | 1 medium (S1), 1 low (S2); after the report S3 (a CSP), S4 (an unknown token's id next to its symbol), S5 (look-alike skill ids) | script and HTML (React text only), `javascript:`/`data:` links, shell syntax in copied commands, Unicode in names and ids, forged topic messages | the site trusts the indexer; a look-alike warning cannot stop a person who confirms |
 | 3. Prompt injection into the coding assistant | 1 medium (P1), 4 low (P2 to P5) | every fleet spend's dialog, the dialog's mandatory field, strict tool inputs, filtered reasons and summaries, neutral skill names, outputs as files, forged journals | the assistant's own shell can read the 0600 wallets; a word list cannot stop every sentence; `fleet_stop` stays one call; the MCP trusts the indexer's display strings |
 | 4. Exfiltration through a sealed skill's side doors | 1 medium (R4-1), 1 low (R4-2) | undeclared output files, the worker's stdout, stderr and errors, logs, ledger lines, the gateway's logs, text in the AI plan request, state carried from one call to the next | the run's duration is public (about 4 bits per paid call); the answer's size is seen by the operator; numbers of the analysis can carry the file to the admitted gateway |
-| 5. Getting paid without delivering, or making the platform pay | 1 medium (U1), 4 low (U2, U3, R1, F1); 4/12: HP1 to HP6 (long skill calls prepaid, honest buyers never counted, billed errors counted, a lost answer served again, settlements audited on the mirror node, faucet money followed) | x402 replay of one payload, `payTo` and amount checks before signing (I16, I11), receipts only after settlement, credit packs bound to their payer, units held per call, the provider budget under concurrent calls, the demo runner's caps, the adaptive price, the split's sums | a few sybil payers can still spend the day's provider budget (bounded per payer); credit packs bought with the faucet's own USDC; an honest payer facing a failing provider is paused 5 minutes after ten billed errors; a gateway credit pack bought in the clear and lost on the way is not served again; the bridge does not retry yet |
+| 5. Getting paid without delivering, or making the platform pay | 1 medium (U1), 4 low (U2, U3, R1, F1); 4/12: HP1 to HP6 (long skill calls prepaid, honest buyers never counted, billed errors counted, a lost answer served again, settlements audited on the mirror node, faucet money followed) | x402 replay of one payload, `payTo` and amount checks before signing (I16, I11), receipts only after settlement, credit packs bound to their payer, units held per call, the provider budget under concurrent calls, the demo runner's caps, the adaptive price, the split's sums | a few sybil payers can still spend the day's provider budget (bounded per payer); credit packs bought with the faucet's own USDC; an honest payer facing a failing provider is paused 5 minutes after ten billed errors; a gateway credit pack bought in the clear and lost on the way is not served again; the bridge resends a lost answer once (PR #72), but a signed payment whose answer is lost twice still counts in the day's spending |
 | 6. The fleet host and the vault from the network | 3 medium (P1, P2, P5), 2 low (P3, P4); after the report H1 (the vault's price floor), H2 (a quote at every turn), H3 (launches signed by the vault's owner) | the AI's size (clamped, never raised), venue and route (the vault's exact routes), the caps and the 24 h window, the top-up sub-cap, the soft limit's approval, pause and kill under a race, the guardian's pause-only key, the orders topic, birth certificates for another vault, sealed replays | a hacked host can still sell at half the pool's rate (the floor), within the caps; a pool moved at the launch sets a floor too low or too high; new owners' launches can be kept `busy` by forged ones (the allowlist closes it for the demo); an owner with several accounts holds more slots |
 | 7. The verifier and the allowlists | 1 medium (V1), 3 low (V2 to V4) | the image built from source and its fingerprints on chain (I13), the Dockerfile regenerated from its parse, the reuse of an image only from our repository, the role and skill binding of an approved image, YAML merge keys, tags, directives, documents, aliases, `extends`, `include`, `profiles`, extensions, `env_file`, the OS allowlist, a quote used once, a debug TD, the compose hash measured in RTMR3 | the verifier trusts its machine template; the admission script's checks are advice (anyone can send `admit`), the platform's allowlist is the gate; the app-compose's own keys are not allowlisted; the event log's other digests are not recomputed |
-| 8. The supply chain and the install paths | 1 critical (S8-1, the rehearsal's C1), 1 high (S8-2), 1 medium (S8-3), 1 low (S8-4) | exact dependency versions and a frozen lockfile everywhere, no install script run by pnpm, Soldeer checksums, every image a machine runs by digest (compose builders, I14 check, skill manifests, the verifier's base list), `skill_add` installing only the hash on chain, placeholders on `.invalid`, `payTo` checked against our registry and not the ERC-8004 one | the npm name `sealcell` is still not reserved; the marketplace follows `main`; CI fetches gitleaks without a checksum and uses actions by tag; tools installed outside our lockfile (Phala CLI, hedera-local) float their own dependencies; `packageManager` has no hash; the new base digest is not built yet |
+| 8. The supply chain and the install paths | 1 critical (S8-1, the rehearsal's C1), 1 high (S8-2), 1 medium (S8-3), 1 low (S8-4); after the report, the actions pinned by commit and the gitleaks download checked (PRs #71, #72) | exact dependency versions and a frozen lockfile everywhere, no install script run by pnpm, Soldeer checksums, every image a machine runs by digest (compose builders, I14 check, skill manifests, the verifier's base list), `skill_add` installing only the hash on chain, placeholders on `.invalid`, `payTo` checked against our registry and not the ERC-8004 one | the npm name `sealcell` is still not reserved; the marketplace follows `main`; tools installed outside our lockfile (Phala CLI, hedera-local) float their own dependencies; `packageManager` has no hash; the new base digest is not built yet |
 
 
 ---
@@ -139,7 +145,7 @@ real clients' `application/json; charset=utf-8` still pass). Testnet or demo hit
 **L2 (low): `sealcell claude` handed the local token, and the coding assistant all its prompts, to
 whatever answered on the bridge port.** Any local process of **any user** may bind 127.0.0.1:8402 while
 the bridge is down (a port above 1024 needs no privilege; an App-Sandboxed app with the network
-server entitlement can too [À VÉRIFIER]). `runClaude` only checked that `/local/status` answered 200, then
+server entitlement can too; not verified). `runClaude` only checked that `/local/status` answered 200, then
 started the coding assistant with `ANTHROPIC_BASE_URL` on that port: every prompt would go there in
 clear, while the leak counter of the real bridge says "Sent in clear: 0 B". **Fix:** the launcher sends
 a fresh 32-byte nonce in `x-bridge-nonce`; the bridge answers `x-bridge-proof` = HMAC-SHA256(local token,
@@ -197,7 +203,7 @@ opencode.json, the bridge's lines). Testnet or demo hit: no (needed a second acc
   the same folder with the same mode.
 - **What a token would stop**: a process that can open a TCP connection to 127.0.0.1 but cannot read the
   user's files: another account on the same machine, an App-Sandboxed app, a container or VM that the
-  host forwards to its loopback [À VÉRIFIER per runtime]. A browser is not in this list: it is already
+  host forwards to its loopback (not verified for each runtime). A browser is not in this list: it is already
   refused above.
 - **What such a process can do today**: spend the init wallet **within the I11 caps** (0.20 USDC per
   call, 1 USDC per day, testnet USDC; `packages/cli/test/invariants.test.ts:214` and `:224`), read the
@@ -323,7 +329,8 @@ made the same check report the blocked style sheet and relays. Test: `web/test/c
 setting first).
 
 **S4 (closes "What remains" 3): an unknown token's id next to its symbol, everywhere the site shows a
-budget, a cap or an approval.** `tokenUnit` (`web/src/lib/tokens.ts`): the product's three tokens
+budget, a cap or an approval.** `tokenUnit` (`web/src/lib/tokens.ts` at the time; since PR #75 in
+`packages/sdk/src/tokens.ts`, also used by the MCP's fleet tools and, as a checked copy, by the pane): the product's three tokens
 (Circle's USDC, SaucerSwap's test USDC, WHBAR) keep their symbol; any other reads `UCSD (0.0.7777777)`,
 or its id once when the indexer already replaced the symbol; an approval row without a token id (an
 older indexer) says "token id not given". Used by the agent page's meters, its approvals (the amount in
@@ -332,8 +339,8 @@ and the swap's output) and the agents list. Test: `web/test/redteamTokenId.test.
 
 **S5 (closes "What remains" 2): look-alike skill ids.** An id is close to another when they are the same
 without separators (`videocut`, `video--cut`) or 1 or 2 edits apart, a swap of two neighbours counting
-as one (`video-cuts`, `vidoe-cut`) (`packages/cli/src/mcp/lookAlike.ts`, the same rule in
-`web/src/lib/lookAlike.ts`, checked equal on every pair of a list). `skill_add` reads the store's list
+as one (`video-cuts`, `vidoe-cut`) (one rule since PR #75, `packages/sdk/src/lookAlike.ts`, imported by
+the CLI and the site; at the time of this fix, two copies checked equal on every pair of a list). `skill_add` reads the store's list
 and, when the id is close to another **verified** skill, installs only after a dialog that names both ids
 and both creators' accounts (no dialog on the host: refused; declined: refused); its answer lists the
 look-alikes. The skill page shows a warning with a link to the other skill and both creators. Tests: in
@@ -513,7 +520,7 @@ R4-2's failed on the code before the fixes.
 | Grind the gateway's receipt for the plan (the worker controls the prompt) | nothing to read | the gate writes only the receipt's **hash** on its ledger, and the receipt has a random nonce (`packages/sdk/src/receipts.ts:93`), so it cannot be predicted |
 | Spell the file in a ledger line (revenue, plan cost, split) | no free field | the lines carry an amount, an account, a transaction and a receipt hash (`packages/sdk/src/contracts/ledgerLine.ts`); the split's recipients and parts come from the chain (`src/split.ts`) |
 | Leave the file behind for a later call (made by the creator, who then gets it as an output) | nothing survives a call | read-only root (`enclave/deploy/src/skillComposeCheck.ts:122`), no other volume (`:121`), `/tmp`, `/out`, `/dev/shm`, `/dev/mqueue` emptied and the user's System V objects removed (`worker/supervisor.ts:240`), every process killed (`:309`); no `VOLUME` in a skill's Dockerfile (`services/verifier/src/template.ts:66`); Docker test `docker.test.ts:183` (not re-run here: Docker suite, opt-in) |
-| A kernel keyring (`add_key`) as hidden storage | blocked by Docker's default seccomp profile | the compose may not change it (`skillComposeCheck.ts:130`: `security_opt` is exactly `no-new-privileges:true`) [À VÉRIFIER on dstack's Docker] |
+| A kernel keyring (`add_key`) as hidden storage | blocked by Docker's default seccomp profile | the compose may not change it (`skillComposeCheck.ts:130`: `security_opt` is exactly `no-new-privileges:true`) (not verified on dstack's Docker) |
 
 ### Found and fixed
 
@@ -1181,6 +1188,13 @@ into our image, and nobody can rebuild the same bytes to check them. **Fix:** th
 allows, and use the builder's own Dockerfile parser (no `# syntax=` line). The guard test refuses a
 base, a build-argument default or a frontend that is not pinned by digest.
 
+**Closed after the report: the CI's downloads and actions** (was "What remains" 3). gitleaks was
+downloaded by URL without a checksum, and the actions were used by tag (`@v4`, `@v1`). Every `uses:`
+of the three workflows is now pinned to a full commit SHA with its tag in a comment (PR #71, read from
+each action's repository; test `ops/test/workflowPins.test.ts`), and the gitleaks archive is checked
+with `sha256sum -c` against the hash of the release's checksums file before it runs (PR #72,
+`.github/workflows/ci.yml`). Both jobs still have read-only permissions and no secret.
+
 ### What remains (honest)
 
 1. **The npm name `sealcell` is still not ours.** Nothing runs it any more, but reserve it before
@@ -1189,11 +1203,7 @@ base, a build-argument default or a frontend that is not pinned by digest.
 2. **The marketplace follows `main`.** `claude plugin marketplace add JeanBaptisteDurand/Agentic_Market_2026`
    installs and updates the module from the default branch. The repository is the team's own, but pin
    a tag at the freeze (`#v0.x`, as `packages/cli/src/config.ts:50` already says).
-3. **CI:** gitleaks is downloaded by URL without a checksum (`.github/workflows/ci.yml:62`), and the
-   actions are used by tag (`@v4`, `@v1`), not by commit SHA. Both jobs have read-only permissions and no
-   secret. Exact fix: `sha256sum -c` against the hash from gitleaks' signed checksums file, and each
-   `uses:` pinned to a full commit SHA, with the tag in a comment. Not done here: the hashes cannot be
-   read offline.
+3. *(closed after the report: see "Closed after the report: the CI's downloads and actions" above)*
 4. **`packageManager` is `pnpm@10.26.2` without its `+sha512.…` hash**, and the Dockerfiles run
    `corepack prepare pnpm@10.26.2`. Corepack checks the npm registry's signature, but the hash would bind
    the exact bytes. Add it when someone can read it from the registry.

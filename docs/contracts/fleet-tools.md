@@ -334,8 +334,11 @@ panel's mod). Public data only. Schema: `AgentsJsonSchema`.
 ## The bridge's local status JSON
 
 `GET http://127.0.0.1:<port>/local/status` (`BRIDGE_STATUS_PATH`), served by the bridge (lane D),
-for the panel's band (spec S3 § 4, spec S7 § 8). No key, no request content. Schema:
-`BridgeStatusSchema`.
+for the panel's band (spec S3 § 4, spec S7 § 8). No request content. **Needs the bridge's local
+token** (since PR #73): `authorization: Bearer <token>` or `x-api-key: <token>`, read from the 0600
+`bridge-token` file in the config folder; without it, 401 (with a nonce in `x-bridge-nonce`, the
+401 carries only the bridge's `x-bridge-proof`, never the status). No panel code reads this route on
+`main` yet; whoever builds the band must read the token file. Schema: `BridgeStatusSchema`.
 
 | Field | Type | Meaning |
 |---|---|---|

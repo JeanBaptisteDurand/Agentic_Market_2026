@@ -1,10 +1,10 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { decodeFunctionResult, encodeFunctionData, type Hex } from "viem";
 import { ENCLAVE_REGISTRY_READ_ABI, PUBLIC_RELAYS, createJsonRpcClient, hashscanAccountUrl, hashscanTopicUrl } from "@am/sdk";
 import type { Machine, MachinesResponse } from "@am/api/schemas";
 import { Badge, CopyButton, Facts, Freshness, Gate, Hash, HashscanLink, Id, PageTitle, Section, When, type Tone } from "../components/ui.tsx";
 import { Seal } from "../components/Seal.tsx";
-import { useApi, usePolled } from "../hooks.ts";
+import { ApiContext, useApi, usePolled } from "../hooks.ts";
 import { plural } from "../lib/format.ts";
 
 const ROLE_NAME = (role: string): string =>
@@ -125,6 +125,8 @@ export async function askRegistry(registry: string, key: string, role: string, f
 }
 
 function VerifySteps({ data }: { data: MachinesResponse | null }) {
+  // with the example data of demo mode, the admission links are plain text marked (example) (HashscanLink)
+  const demo = useContext(ApiContext)?.demo === true;
   const machines = data?.machines ?? [];
   const [choice, setChoice] = useState(0);
   const [check, setCheck] = useState<Check>({ state: "idle" });
@@ -202,7 +204,7 @@ function VerifySteps({ data }: { data: MachinesResponse | null }) {
         <li>
           <p className="font-semibold">Read the admission on HashScan.</p>
           <p className="text-muted">
-            Each machine above links to the transaction that admitted it: its <span className="font-mono">EnclaveAdmitted</span> event names the key, the role, the image fingerprint and the end of the admission.
+            {demo ? "In this example data the links are shown as text marked (example). On testnet, e" : "E"}ach machine above links to the transaction that admitted it: its <span className="font-mono">EnclaveAdmitted</span> event names the key, the role, the image fingerprint and the end of the admission.
           </p>
         </li>
         <li>

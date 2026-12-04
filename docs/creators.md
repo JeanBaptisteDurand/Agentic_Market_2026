@@ -12,7 +12,7 @@ machine's contract: [`docs/contracts/skill-machine.md`](contracts/skill-machine.
 
 A skill an AI agent can call (Claude Code, OpenCode) **without trusting its code**:
 
-- **Your code runs in a sealed machine** (an Intel TDX machine whose software Hedera checked),
+- **Your code runs in a sealed machine** (an Intel TDX machine whose admission is recorded on Hedera: its quote is checked on chain in route A, or by our published verifier in route C),
   split in two: our **gate**, which takes the payment and talks to the network, and **your
   worker**, which has **no network at all**, reads its inputs in `/in` (read-only) and writes its
   outputs in `/out`. Nothing else: no home folder, no secret, no other file.
@@ -41,8 +41,8 @@ A skill an AI agent can call (Claude Code, OpenCode) **without trusting its code
   operator's are rounded down to the micro-USDC; the platform takes the remainder.
   Example: at 0.01 USDC per call, you get 0.0085 USDC per call.
 - The recipients and the parts come **from the chain** (`SkillRegistry`: your account is the
-  one that published the skill), never from the request. The split is made by the code whose
-  fingerprint Hedera checked, not by us.
+  one that published the skill), never from the request. The split is made by the machine's
+  code, whose image fingerprint is the one approved on Hedera (`SkillRegistry`, I13).
 - **Your account must be associated with Circle USDC** (token `0.0.429274` on testnet), or have a
   free automatic association slot. Otherwise Hedera refuses the transfer
   (`TOKEN_NOT_ASSOCIATED_TO_ACCOUNT`): the machine tries 3 times, then **keeps** your part (it is

@@ -135,7 +135,7 @@ describe("the data seller among the templates", () => {
     const { demoTemplates } = await import("../src/api/demo.ts");
     render(<TemplatesView data={demoTemplates} />);
     const item = screen.getByRole("heading", { name: "Hedera DeFi snapshot" }).closest("li")!;
-    expect(item.textContent).toContain("It sells each call for 0.025 USDC.");
+    expect(item.textContent).toContain("It sells each call for 0.025 USDC now (its price adapts to its balance).");
     expect(item.textContent).not.toContain("per action");
     expect(within(item).getByRole("link", { name: "Its books and its price history" }).getAttribute("href")).toBe("/data-seller");
   });

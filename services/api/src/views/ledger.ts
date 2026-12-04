@@ -190,7 +190,8 @@ export function buildLedgers(sealed: readonly SealedAgentInput[], rules: PayerRu
       invalidMessages: invalid.get(s.ledgerTopic) ?? 0,
     };
   });
-  // The agents that earn from others first (video-cut, the hero of "Most Profitable Agent", leads when it does).
+  // The agents that earn from others first. Which one enters Hedera's "Most Profitable Agent"
+  // (video-cut or the data seller) is the team's pick (README, "Hedera prizes"); the order does not choose.
   agents.sort(
     (a, b) =>
       Number(b.revenue.external ?? 0) - Number(a.revenue.external ?? 0) ||

@@ -37,7 +37,7 @@ import { silentLogger } from "./log.ts";
 
 export const X402_NETWORK: Network = "hedera:testnet";
 export const X402_ASSET = HEDERA_TESTNET_EXTERNAL.usdc.tokenId;
-/** Blocky402 testnet (default), then the two keyless backups (VERIFIED, spec S2). */
+/** Blocky402 testnet (default), then the two keyless backups (listed in spec S2; settlement through them untested until test S5). */
 export const DEFAULT_FACILITATOR_URLS = [
   "https://api.testnet.blocky402.com",
   "https://x402.org/facilitator",

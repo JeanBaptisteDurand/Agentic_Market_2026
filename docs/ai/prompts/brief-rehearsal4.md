@@ -1,0 +1,24 @@
+# Brief of lane `rehearsal4` (branch test/final-regression)
+
+## Folders you own
+`ops/rehearsal/` (the harness, its stand-ins and tests), `docs/rehearsal.md` (a new section for this run), `docs/runbook-testnet.md` (only what this run proves wrong), and your journal `docs/ai/journal/2026-12-04-rehearsal4.md`. You may fix bugs you find in any package, each with a test, in few grouped commits. No other lane should be running when you start; if `git -C <repo> worktree list` shows another one, merge main often.
+
+## Goal
+Since the last full run (`docs/rehearsal.md` § 7.4, 162 steps, main at PR 64), the system changed a lot: the red team's 30 fixes (PR 66), the time limits and the payment window (PR 67), the load fixes (PR 68: turn lanes, orders read on every pass, the faucet's parallel transfers), the price floor and signed launches (PR 69), the payments hardening (prepaid credits for skills, the replay cache, the settlement audit), the local hardening (the bridge's token, the CSP, look-alike skill ids) and the leftovers (gateway pool of 8, pinned actions, the owner allowlist). This is the last full regression on a local Hedera network before testnet.
+1. **The harness's full runs** (`run.ts all`, the flows of § 4 and § 5) on a fresh local network: every step passes, or each failure is explained and fixed. Update the harness where the product rightly changed (for example signed launches, the floor, prepaid skill credits), never by weakening a check.
+2. **The real clients** (`run.ts flows clients`, § 6) with the bridge's token now required: the three clients still work end to end; a call without the token gets 401.
+3. **The demo's moments** (§ 7.3), as a person types them, with today's code: the trapped skill both ways, `video-cut` paid and run sealed (with the skill credit if that is how `skill_run` now pays), Smart DCA+ planned (the floor shown in the plan and the confirmation) and launched (signed), its first AI decision and swap, the 200 USDC refusal, the stop. Times and the exact texts on screen, compared with § 7.3.
+4. **The site with its CSP**: serve the built site with the CSP header of `ops/vps/Caddyfile.sealcell` (a local static server that sets the same header) against the local indexer, and run the strict site check (`web/scripts/check-site.ts`) on every page: no CSP violation, no console error.
+5. **Runbook steps 0 and 1** again on a fresh clone of main (quick): they still pass as written.
+
+Rules for the local network and Docker, as in the rehearsals (`ops/rehearsal/README.md`): list the running containers first and never touch one you did not create; never start the Docker engine yourself; stop the local network and remove your containers at the end, even after a failure; no key of the team; no remote network; remove temporary clones and folders at the end.
+
+Definition of done: the four runs and the site check done, each failure fixed or explained, the report section with a table comparing this run with § 7.4 and § 6, root typecheck and tests green, few grouped commits, worktree clean, the network stopped.
+
+## Security focus (for the review)
+No check weakened in the harness to make a step pass; the local mode still cannot reach a remote network; fixes keep every invariant.
+
+## Also known (added by the lead)
+- Since PR 70 (payments hardening; journal `2026-12-04-hardpay.md`): the gateway's request limit is 90 s (`GATEWAY_REQUEST_TIMEOUT_MS` in `enclave/gateway/src/gateway.ts`), but `ops/rehearsal/src/gateway.ts` (line 61 or so) and `ops/load/src/gatewayWorld.ts` (line 122 or so) still run it with a hard-coded `requestTimeoutMs: 120_000`: import the constant so the shipped limit is rehearsed. `skill_run` now buys a one-call prepaid credit before the upload (`POST /v1/credits` on the skill gate): check that `video-cut` reports `paid.via = "credit"`, that the split and the ledger lines are those of one call, and that a run with a broken download is served again with no second payment. The indexer now audits every settlement on the mirror node (`services/api/src/settlementAudit.ts`): on the local mirror node, revenue rows must go from pending to verified; any refused row is a finding.
+- Since PR 69 (signed launches): the harness's launches must be signed with the owner key the local mirror node shows (`signLaunch`), and the owner allowlist and per-owner cap apply.
+- From the local hardening (PR 73, journal `2026-12-04-hardlocal.md`): every bridge route now requires the local token (the clients flow already sends it); `ops/rehearsal/local-node.sh` relies on the tool's exit code to retry, but on a first start the tool printed "TERMINATED due to docker's misconfiguration" and exited 0: make the script check that the relay answers on 7546 (bounded wait) before treating the start as good, with a test of the decision if the script has one.

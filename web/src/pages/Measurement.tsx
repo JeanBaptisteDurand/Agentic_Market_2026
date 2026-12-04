@@ -62,7 +62,10 @@ export function MeasurementPage() {
           <li>The protocol is fixed before the runs: the agent and its version, the model, the provider, the permissions, a clean machine.</li>
           <li>Before: a logging relay in front of the usual provider records what leaves, for the same task on each repository, plus one repository we made with a fake .env file. The relay never keeps the headers, where the API key travels.</li>
           <li>We scan what left for secrets.</li>
-          <li>After: the same task through our bridge, which counts the bytes sent in clear to machines that Hedera has not verified.</li>
+          <li>
+            After: the same task through our bridge, which counts the bytes sent in clear to machines that Hedera has not verified. It runs with the gateway's model (DeepSeek V4.1 Flash), not
+            the usual provider's, so the two runs are not the same conversation: compare what leaves in clear, not the byte totals.
+          </li>
         </ol>
         <p className="mt-4 max-w-[72ch] text-muted">A handful of repositories is not a statistic, and we say so: it shows what one session sends, on code anyone can check.</p>
       </Section>
