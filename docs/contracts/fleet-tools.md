@@ -16,7 +16,13 @@ spec S6 § 4, spec S7 § 6 and § 8.1. Schemas: `FLEET_TOOLS[name].input` and `.
   `{ hcs, vault, message }`; launches with `stepLinks`; the draft's `summary`, `maxPerOperation`…
 - **Amounts** are decimal strings in token units (`"2.00"`), in inputs and outputs. `template`
   and `aiModel` are display names (`Smart DCA+`, `DeepSeek V4.1 Flash`).
-- **Agent names:** `agent` is the short name of `agents.json` (`dca-1`).
+- **Agent names:** `agent` is the short name of `agents.json` (`dca-1`). A new agent's name is
+  never one the owner already uses: `fleet_plan` and `fleet_launch` take the names of `agents.json`
+  **and** the names the indexer knows for the owner (`GET <apiBaseUrl>/api/fleet?owner=<0.0.x>`,
+  B13: a second workstation or a fresh `init` has an empty `agents.json`, and the indexer shows only
+  the newest of two agents with one name). The indexer's answer is read leniently (another owner's
+  answer, a malformed row or a name that is not a valid agent name is ignored; 256 rows at most),
+  only to avoid a clash, and waited for 4 s at most: down, slow or malformed, it never fails the plan.
 
 ## The confirmation dialog (invariant I15)
 
@@ -151,6 +157,19 @@ the dialog shows the final values.
   dialog then says "Above 1.00 USDC it asks you first …".
 - **The launch** gives an allowance only for the tokens the agent may spend (no Circle USDC
   allowance without AI), and sends the draft's params to the host (`POST /agents`, `params`).
+- **The AI's cadence and budget** (rehearsal 2): an agent whose sentence names no cadence turns
+  every hour (one AI decision at most per turn). The draft's `summary` gives the AI's total with
+  its count, "+ 2.80 USDC AI (24/day × 0.015)" (the short "+ 2.80 USDC AI" when the line would pass
+  160 characters). A total AI budget over **20 USDC** is refused (`invalid-input`): "An AI decision
+  every 1 min for 3 days could cost 71.28 USDC (1440 a day at 0.015 USDC, plus 10 %), over the 20
+  USDC an agent's AI may cost. Say "every hour" (about 1.20 USDC) or "without AI"." The advice
+  always passes: when every hour is over the cap too (a dearer model, many days), it says the most
+  days that fit, "Say "every hour" for 15 days at most (about 19.80 USDC), or "without AI"."
+  `fleet_launch` refuses an older or hand-edited draft over it too, before the dialog, whatever its
+  `aiModelId`, and a draft with no AI model but a Circle USDC budget. The I15 dialog says "Its AI decisions:
+  DeepSeek V4.1 Flash, one at most per turn every 1 h (24 a day), 2.80 USDC at most in all.", and
+  over **5 USDC** adds "Warning: a large AI budget (over 5 USDC), and the vault gets an allowance of
+  all of it. …" (then "every hour" for a faster cadence, "fewer days" when already hourly).
 
 <!-- schema: FleetPlanOutputSchema -->
 ```json
@@ -158,7 +177,7 @@ the dialog shows the final values.
   "ok": true,
   "draft": {
     "draftId": "draft-7f3a9c",
-    "summary": "Draft: Smart DCA+ · 0.50/trade · 2.00/day · 7 days · total budget 14 USDC + 2.80 USDC AI + 25 HBAR",
+    "summary": "Draft: Smart DCA+ · 0.50/trade · 2.00/day · 7 days · total budget 14 USDC + 2.80 USDC AI (24/day × 0.015) + 25 HBAR",
     "template": "Smart DCA+",
     "aiModel": "DeepSeek V4.1 Flash",
     "maxPerOperation": "0.50",
@@ -227,7 +246,7 @@ the dialog shows the final values.
 
 | Code | When |
 |---|---|
-| `invalid-input` | the input does not match the tool's schema |
+| `invalid-input` | the input does not match the tool's schema; also a draft whose AI budget is over 20 USDC (`fleet_plan`, and `fleet_launch` for an older draft) |
 | `unknown-agent`, `unknown-draft`, `draft-expired` | as named |
 | `no-recommendation` | `fleet_plan` was asked what to buy: "We do not recommend anything; we transcribe your rule." |
 | `confirmation-unsupported` | I15: the host cannot show the dialog |

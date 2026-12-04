@@ -83,7 +83,7 @@ describe("fleet_plan: the green light on Smart DCA+, and no AI", () => {
     expect(out).toMatchObject({ ok: true, draft: { template: "Smart DCA+", maxPerOperation: "1.50", dailyCap: "3.00" } });
     if (!out.ok || !("draft" in out)) return;
     expect(out.draft.rules.tokens[0]).toMatchObject({ maxPerOp: 1_500_000, softLimit: 1_000_000 });
-    expect(out.draft.summary).toBe("Draft: Smart DCA+ · 1.50/trade · 3.00/day · 2 days · asks you above 1.00 · total budget 6 USDC + 0.80 USDC AI + 25 HBAR");
+    expect(out.draft.summary).toBe("Draft: Smart DCA+ · 1.50/trade · 3.00/day · 2 days · asks you above 1.00 · total budget 6 USDC + 0.80 USDC AI (24/day × 0.015) + 25 HBAR");
   });
 
   it("without AI: aiModel null, no Circle USDC in the rules, no AI budget", async () => {

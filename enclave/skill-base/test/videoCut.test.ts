@@ -27,10 +27,15 @@ if (mode === "analyze") {
 }
 `;
 
-async function videoCutMachine(answer: string, commands: Parameters<typeof createSkillTestMachine>[0]["commands"], workerEnv?: Record<string, string>, options: { skill?: typeof skill; fetch?: (g: Awaited<ReturnType<typeof mockGateway>>) => typeof globalThis.fetch } = {}) {
+async function videoCutMachine(
+  answer: string,
+  commands: Parameters<typeof createSkillTestMachine>[0]["commands"],
+  workerEnv?: Record<string, string>,
+  options: { skill?: typeof skill; fetch?: (g: Awaited<ReturnType<typeof mockGateway>>) => typeof globalThis.fetch; usdcBalance?: () => bigint } = {},
+) {
   const g = await mockGateway(answer);
   const scheme = countingScheme();
-  const reads = fakeReads({ manifestHash: (options.skill ?? skill).manifestHash, gatewayAddress: g.address, gatewayAccount: g.account, gatewayHpke: g.hpke });
+  const reads = fakeReads({ manifestHash: (options.skill ?? skill).manifestHash, gatewayAddress: g.address, gatewayAccount: g.account, gatewayHpke: g.hpke, ...(options.usdcBalance ? { usdcBalance: options.usdcBalance } : {}) });
   const t = await createSkillTestMachine({
     skill: options.skill ?? skill,
     commands,
@@ -144,6 +149,134 @@ describe("video-cut on the skill base", () => {
     await t.machine.ledger.flush();
     expect(ledgerLines(t.hedera).filter((l) => l.kind === "usdc-cost" && l.amount === "15000")).toHaveLength(0);
     expect(t.transfers.sent[0]!.legs.reduce((sum, l) => sum + l.amount, 0n)).toBe(35_000n);
+  });
+
+  describe("B15: a machine with less USDC than one plan", () => {
+    const commandsOf = (script: string) => ({ inDir, outDir }: { inDir: string; outDir: string }) => ({ analyze: [node, script, "analyze", inDir, outDir], render: [node, script, "render", inDir, outDir] });
+    const run = (seconds = "10", payer = "0.0.8001") => ({ body: { skill: "video-cut", version: "1.0.0", inputs: { clips: [fileEntry("a.mp4", "video/mp4", "x")], seconds } }, payer });
+    const legsOf = (sent: { legs: Array<{ account: string; amount: bigint }> }) => sent.legs.map((l) => [l.account, l.amount]);
+    const NET_LEGS = [
+      [CREATOR.account, 29_750n],
+      [OPERATOR.account, 3_500n],
+      [PLATFORM.account, 1_750n],
+    ];
+
+    it("buys nothing on the first call (fallback plan), keeps the plan's price out of the split, and buys the AI plan on the second call", async () => {
+      const script = await workerScript(FAKE_VIDEO_CUT);
+      let balance = 0n; // admitted, never funded: the client's payment settles after the run
+      const { t, g, scheme } = await videoCutMachine(PLAN, commandsOf(script), undefined, { usdcBalance: () => balance });
+      const first = run();
+      const one = await callRun(t.machine, first.body, { payer: first.payer });
+      expect(one.inner!.status).toBe(200);
+      // nothing signed, the gateway never called: the fallback plan was rendered
+      expect(scheme.signed).toHaveLength(0);
+      expect(g.calls).toHaveLength(0);
+      await t.splitter.flush();
+      // the split shares 0.05 - 0.015 kept = 0.035, on the parts the chain gives
+      expect(legsOf(t.transfers.sent[0]!)).toEqual(NET_LEGS);
+      expect(t.gate.planReserve).toBe(15_000n);
+      expect(t.gate.describe().splits[0]).toMatchObject({ total: "0.035", kept: "0.015" });
+      expect(t.gate.describe().planReserve).toBe("0.015");
+
+      // what the mirror node now shows: the 0.05 received, 0.035 paid out
+      balance = 15_000n;
+      const two = await callRun(t.machine, first.body, { payer: first.payer });
+      expect(two.inner!.status).toBe(200);
+      expect(scheme.signed).toHaveLength(1);
+      expect(g.calls).toHaveLength(1);
+      const outputs = (two.inner!.body as { outputs: Record<string, { data: string }> }).outputs;
+      expect(Buffer.from(outputs["promo"]!.data, "base64").toString()).toContain('"to":11');
+      await t.splitter.flush();
+      // the second call's split is on the net (the plan it bought), nothing more kept
+      expect(legsOf(t.transfers.sent[1]!)).toEqual(NET_LEGS);
+      expect(t.gate.describe().splits[1]).toMatchObject({ total: "0.035", kept: "0" });
+      expect(t.gate.planReserve).toBe(15_000n);
+      await t.machine.ledger.flush();
+      const costs = ledgerLines(t.hedera).filter((l) => l.kind === "usdc-cost").map((l) => [l.amount, l.counterparty]);
+      expect(costs.sort()).toEqual([["15000", g.account], ["35000", CREATOR.account], ["35000", CREATOR.account]].sort());
+    });
+
+    it("keeps one plan price at most: a second short call shares the whole price; a plan lost on an uncharged call frees room again", async () => {
+      // render fails when the target is 7 s: the call is not charged
+      const script = await workerScript(FAKE_VIDEO_CUT.replace('if (mode === "analyze") {', 'if (mode === "render" && job.targetSeconds === 7) process.exit(1);\nif (mode === "analyze") {'));
+      let balance = 0n;
+      const { t, scheme } = await videoCutMachine(PLAN, commandsOf(script), undefined, { usdcBalance: () => balance });
+      const ok = run();
+      await callRun(t.machine, ok.body, { payer: ok.payer });
+      await callRun(t.machine, ok.body, { payer: ok.payer });
+      await t.splitter.flush();
+      expect(scheme.signed).toHaveLength(0);
+      expect(t.transfers.sent.map((s) => s.legs.reduce((sum, l) => sum + l.amount, 0n))).toEqual([35_000n, 50_000n]);
+      expect(t.gate.planReserve).toBe(15_000n);
+
+      // a plan bought for a call that then fails (not charged): the reserve spent it
+      balance = 15_000n;
+      const failing = run("7");
+      expect((await callRun(t.machine, failing.body, { payer: failing.payer })).inner!.status).toBe(500);
+      expect(scheme.signed).toHaveLength(1);
+      expect(t.gate.planReserve).toBe(0n);
+
+      // short again: this call keeps the plan's price once more
+      balance = 0n;
+      await callRun(t.machine, ok.body, { payer: ok.payer });
+      await t.splitter.flush();
+      expect(t.transfers.sent.map((s) => s.legs.reduce((sum, l) => sum + l.amount, 0n))).toEqual([35_000n, 50_000n, 35_000n]);
+      expect(t.gate.planReserve).toBe(15_000n);
+    });
+
+    it("frees the reserve of a plan bought for a call whose settlement then failed, so the next short call keeps again", async () => {
+      const script = await workerScript(FAKE_VIDEO_CUT);
+      let balance = 0n;
+      const { t, scheme } = await videoCutMachine(PLAN, commandsOf(script), undefined, { usdcBalance: () => balance });
+      const ok = run();
+      await callRun(t.machine, ok.body, { payer: ok.payer });
+      await t.splitter.flush();
+      expect(t.gate.planReserve).toBe(15_000n);
+
+      // the machine holds one plan: it buys it, the run answers 200, but the client's settlement fails
+      balance = 15_000n;
+      t.facilitator.failSettlement = true;
+      const unsettled = await callRun(t.machine, ok.body, { payer: "0.0.8002" });
+      expect(unsettled.response.status).toBe(402);
+      expect(scheme.signed).toHaveLength(1);
+      t.facilitator.failSettlement = false;
+      // the run was not charged (the kit's unsettled hook): the plan it bought is spent, the reserve no longer holds it
+      expect(t.gate.planReserve).toBe(0n);
+
+      // the machine is empty again: the next call keeps the plan's price once more
+      balance = 0n;
+      await callRun(t.machine, ok.body, { payer: ok.payer });
+      await t.splitter.flush();
+      expect(t.transfers.sent.map((s) => s.legs.reduce((sum, l) => sum + l.amount, 0n))).toEqual([35_000n, 35_000n]);
+      expect(t.gate.planReserve).toBe(15_000n);
+
+      // what the mirror node shows now: one plan again, so the AI plan is bought
+      balance = 15_000n;
+      await callRun(t.machine, ok.body, { payer: ok.payer });
+      expect(scheme.signed).toHaveLength(2);
+    });
+
+    it("tries the purchase as before when the balance cannot be read, and keeps nothing on a gross split", async () => {
+      const script = await workerScript(FAKE_VIDEO_CUT);
+      const unread = await videoCutMachine(PLAN, commandsOf(script), undefined, {
+        usdcBalance: () => {
+          throw new Error("mirror node down");
+        },
+      });
+      const r = run();
+      expect((await callRun(unread.t.machine, r.body, { payer: r.payer })).inner!.status).toBe(200);
+      expect(unread.scheme.signed).toHaveLength(1);
+      expect(unread.t.gate.planReserve).toBe(0n);
+
+      const gateJson = { ...JSON.parse(readFileSync(path.join(repo, "skills/video-cut/machine/gate.json"), "utf8")), split: { base: "gross" } };
+      const gross = loadSkill(gateJson, new Uint8Array(readFileSync(path.join(repo, "skills/video-cut/manifest.json"))));
+      const g2 = await videoCutMachine(PLAN, commandsOf(script), undefined, { skill: gross, usdcBalance: () => 0n });
+      await callRun(g2.t.machine, r.body, { payer: r.payer });
+      await g2.t.splitter.flush();
+      expect(g2.scheme.signed).toHaveLength(0);
+      expect(g2.t.transfers.sent[0]!.legs.reduce((sum, l) => sum + l.amount, 0n)).toBe(50_000n);
+      expect(g2.t.gate.planReserve).toBe(0n);
+    });
   });
 
   const tools = ["ffmpeg", "ffprobe"].every((tool) => spawnSync(tool, ["-version"], { stdio: "ignore" }).status === 0);

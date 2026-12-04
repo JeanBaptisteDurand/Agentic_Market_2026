@@ -50,9 +50,12 @@ describe("fleet_plan drafts the host's model", () => {
     // the default model keeps its 0.40
     f.setHostModel("deepseek/deepseek-v4.1-flash-1017");
     expect((await plan(f)).draft.rules.topUpDailyCap).toBe(400_000);
-    // every 10 minutes with GLM-5.3: 144 decisions
+    // every 10 minutes with GLM-5.3: 144 decisions (for a day: for a week it is over the AI budget's cap)
     f.setHostModel("z-ai/glm-5.3");
-    expect(BigInt((await plan(f, "buy HBAR every 10 minutes when it's cheap, max 2 USDC a day, for a week")).draft.rules.topUpDailyCap)).toBeGreaterThanOrEqual(144n * 50_000n);
+    expect(BigInt((await plan(f, "buy HBAR every 10 minutes when it's cheap, max 2 USDC a day, for 1 day")).draft.rules.topUpDailyCap)).toBeGreaterThanOrEqual(144n * 50_000n);
+    const week = await createFleetTools(f.deps).call("fleet_plan", { instruction: "buy HBAR every 10 minutes when it's cheap, max 2 USDC a day, for a week" });
+    expect(week).toMatchObject({ ok: false, error: { code: "invalid-input" } });
+    expect(!week.ok && week.error.message).toContain("55.44 USDC (144 a day at 0.05 USDC, plus 10 %)");
   });
 
   it("takes the host's price when it says more than the model's, and the dearest known price for a model we do not know", async () => {

@@ -89,10 +89,16 @@ export type MockHedera = HederaOps & {
   /** Make the account appear (the operator's 25 HBAR). */
   fund(): void;
   funded: boolean;
+  /** Tokens associated with the account (`0.0.x`). */
+  associated: Set<string>;
+  /** The `TokenAssociateTransaction`s sent (each one paid by the machine). */
+  associations: Array<{ accountId: string; tokenId: string; txId: string }>;
+  /** Association attempts left to fail (node errors). */
+  associateFailures: number;
 };
 
 /** Hedera in memory: an account appears when funded, topics get numbers, messages get sequence numbers. */
-export function createMockHedera(options: { accountId?: string; fundingTinybars?: bigint; funded?: boolean } = {}): MockHedera {
+export function createMockHedera(options: { accountId?: string; fundingTinybars?: bigint; funded?: boolean; associated?: string[]; associateFailures?: number } = {}): MockHedera {
   const accountId = options.accountId ?? "0.0.7019029";
   let nextTopic = 7_019_030;
   let seconds = 1_796_900_100;
@@ -100,8 +106,25 @@ export function createMockHedera(options: { accountId?: string; fundingTinybars?
     messages: new Map(),
     topics: [],
     funded: options.funded ?? true,
+    associated: new Set(options.associated ?? []),
+    associations: [],
+    associateFailures: options.associateFailures ?? 0,
     fund() {
       self.funded = true;
+    },
+    async isAssociated(id, tokenId) {
+      return id === accountId && self.associated.has(tokenId);
+    },
+    async associateToken(payer, tokenId) {
+      if (self.associateFailures > 0) {
+        self.associateFailures--;
+        throw new Error("node did not answer");
+      }
+      const txId = `${payer}-${seconds++}-000000000`;
+      self.associations.push({ accountId: payer, tokenId, txId });
+      const already = self.associated.has(tokenId);
+      self.associated.add(tokenId);
+      return { txId, already };
     },
     async findAccount() {
       return self.funded ? { accountId, balanceTinybars: options.fundingTinybars ?? 2_500_000_000n } : null;
@@ -210,6 +233,8 @@ export type TestMachineOptions = {
   keys?: MachineKeys;
   admitted?: boolean;
   funded?: boolean;
+  /** The fake Hedera's token associations (B14): already associated, and node errors to answer first. */
+  hedera?: { associated?: string[]; associateFailures?: number };
   facilitators?: MockFacilitator[];
   logSink?: (line: string) => void;
   now?: () => number;
@@ -232,7 +257,7 @@ export type TestMachine = {
 export async function createTestMachine(options: TestMachineOptions = {}): Promise<TestMachine> {
   const keys = options.keys ?? (await createMachineKeys());
   const facilitators = options.facilitators ?? [createMockFacilitator()];
-  const hedera = createMockHedera({ funded: options.funded ?? true });
+  const hedera = createMockHedera({ funded: options.funded ?? true, ...options.hedera });
   const admission = createMockAdmission(options.admitted ?? true);
   const erc8004 = createMockErc8004({ owner: keys.address });
   const registry = createMockRegistryOperator();

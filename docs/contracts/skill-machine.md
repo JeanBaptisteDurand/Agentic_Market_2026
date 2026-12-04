@@ -177,6 +177,12 @@ The worker never gets a network; the gate buys for it, between two commands:
      is counted as a cost of the call (the split stays on the safe side) with no line, and logged
      (`plan.cost.unconfirmed`); a 402 on the paid call, or an inner error without a settlement, is
      not a cost.
+   - **short of funds (B15, 4/12)**: before anything is signed, the gate reads its own Circle USDC
+     balance on the mirror node (`usdcBalanceOf`); under one plan price it buys nothing
+     (`plan.not.bought insufficient-funds`, nothing signed: the facilitator would refuse it) and the
+     call keeps the plan's price out of its split (§ 5). A balance that cannot be read: the purchase
+     is tried as before. Case met in the rehearsal: on its first call a machine never funded in USDC
+     holds nothing (the client's payment settles **after** the run).
    An unusable answer, or a refused purchase, gives video-cut's deterministic fallback plan.
 3. `render`: `/in/job.json` gets the plan; the worker writes `/out/promo.mp4` and `/out/report.json`.
 
@@ -198,6 +204,16 @@ the platform, atomic:
 - **base `net`** (default, `split.base` in the gate config): the price less the call's on-chain
   costs (the plan): video-cut shares 0.035 of its 0.05 (29 750 / 3 500 / 1 750 micro-USDC) and keeps
   0.015 to pay its next plan, so its balance does not drop with each call; `gross` shares the price;
+- **the kept plan price** (`net` only, B15): a charged call whose plan was not bought for lack of
+  funds keeps the plan's price (0.015) out of its split, so the next call can buy the AI plan: the
+  split shares 0.05 − 0.015 = 0.035 on the chain's parts (29 750 / 3 500 / 1 750). **Bounded:** the
+  gate keeps one plan price at most in all (`planReserve` of `GET /skill`), less the plans it bought
+  for calls that were then not charged (an answer of 400 or more; or a 200 whose caller had gone or
+  whose settlement failed: the kit's `unsettled` route hook); a short call beyond that keeps nothing and shares its whole
+  net, as before (log `plan.price.not.kept`). The split's ledger line carries the smaller amount
+  (`usdc-cost`, 35 000 against a `revenue` of 50 000 with no plan line): the 15 000 the machine kept
+  is the difference (log `plan.price.kept`; `kept` of the split in `GET /skill`). The operator who
+  funds the machine with 0.10 USDC after its admission (runbook, step 8) never meets this case;
 - a transfer is signed once; one whose outcome is unknown is looked up on the mirror node before
   any new one is made (for as long as it may still answer, 15 minutes at most), so a part is never
   paid twice; a payment is split once;
@@ -237,18 +253,20 @@ Every transaction of a line opens on HashScan as `https://hashscan.io/testnet/tr
 
 ```json
 { "v": 1, "skill": "video-cut", "version": "1.0.0", "role": "skill:video-cut", "price": "0.05",
-  "split": { "creator": 8500, "operator": 1000, "platform": 500 }, "splitBase": "net",
+  "split": { "creator": 8500, "operator": 1000, "platform": 500 }, "splitBase": "net", "planReserve": "0.015",
   "registry": { "status": "verified", "manifestHash": "0x…" },
   "account": "0.0.7019029", "accountLink": "https://hashscan.io/testnet/account/0.0.7019029",
   "ledgerTopic": "0.0.7019030", "ledgerLink": "https://hashscan.io/testnet/topic/0.0.7019030",
   "splits": [{ "paymentTx": "0.0.7000-1796900001-000000042", "tx": "0.0.7019029-1796900500-000000001",
-    "link": "https://hashscan.io/testnet/transaction/0.0.7019029-1796900500-000000001", "total": "0.035",
+    "link": "https://hashscan.io/testnet/transaction/0.0.7019029-1796900500-000000001", "total": "0.035", "kept": "0",
     "legs": [{ "role": "creator", "account": "0.0.786401", "amount": "0.02975" }] }],
   "failedSplits": [{ "paymentTx": "0.0.7000-1796900009-000000017", "reason": "refused",
     "tx": "0.0.7019029-1796900600-000000001", "at": 1796900640 }] }
 ```
 
 `failedSplits`: the splits given up for now (`refused`, `error`, `outcome-unknown`), last 20.
+`planReserve`: the plan price kept out of splits for the next plan (B15), 0 to one plan price;
+`kept` of a split: what that call kept for it.
 
 ## 7. The two skills of the demo
 

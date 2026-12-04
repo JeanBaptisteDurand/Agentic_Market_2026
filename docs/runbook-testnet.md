@@ -338,6 +338,27 @@ image. The order below is the one the scripts support.
    the one in the template), deployed and admitted as steps 5 and 6 with `--role skill:trapped-demo`
    (its secrets file: `MACHINE_OPERATOR`).
 
+   At boot, after its 25 HBAR and its ledger topic, every machine paid in x402 (the gateway, the
+   skills, the data seller; not the fleet host, which receives no payment) associates Circle USDC
+   (`0.0.429274`) with its own account, signed and paid by itself, once (B14: ≈ 0.42 HBAR,
+   ESTIMATED from the USD 0.05 fee of an association; the rehearsal measured the facilitator paying
+   0.4256 HBAR for the automatic association on the first payment, 0.0089 after). Check
+   `curl -s <machine URL>/health` → `"tokenAssociated": "0.0.429274"`.
+
+   **`video-cut` only, after its admission: send it 0.10 Circle USDC** (`0.0.429274`) from the
+   operator's account to the machine's account (its `0.0.x`: `account` of `curl -s <machine URL>/skill`,
+   or the admission's output), from the operator's wallet. Without it the machine cannot pay its
+   first plan (the client's payment settles after the run): the gate sees a balance under one plan
+   (0.015), buys nothing, renders the **fallback** plan, and keeps the plan's price out of that call's
+   split (B15: 0.035 shared, 0.015 kept, once), so only the **second** call gets the AI plan. With
+   the 0.10, the first call already buys the AI plan, and each call pays its plan and keeps 0.015 of
+   the price for the next one (the split is on the net: the balance is unchanged per call). Check:
+
+   ```sh
+   curl -s "https://testnet.mirrornode.hedera.com/api/v1/accounts/<machine 0.0.x>/tokens?token.id=0.0.429274"   # balance 100000
+   curl -s <machine URL>/skill    # after a call: splits[0].kept "0", planReserve "0"
+   ```
+
 Checks:
 
 ```sh

@@ -52,7 +52,7 @@ describe("fleet_plan", () => {
       budgetAiUsdc: "2.80",
       budgetHbar: "25",
     });
-    expect(draft.summary).toBe("Draft: Smart DCA+ · 0.50/trade · 2.00/day · 7 days · total budget 14 USDC + 2.80 USDC AI + 25 HBAR");
+    expect(draft.summary).toBe("Draft: Smart DCA+ · 0.50/trade · 2.00/day · 7 days · total budget 14 USDC + 2.80 USDC AI (24/day × 0.015) + 25 HBAR");
     expect(draft.rules).toMatchObject({
       template: "smart-dca-plus",
       tokens: [

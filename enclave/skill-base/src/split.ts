@@ -11,6 +11,10 @@
  * - **Base** (spec S5 § 5, open question "le solde de la machine"): `net` by default, the price
  *   less what the call cost on chain (the AI plan), so the machine's USDC balance does not drop
  *   with each call; `gross` shares the whole price.
+ * - **Kept plan price** (`net` only, B15): when the machine could not buy its plan because it held
+ *   less USDC than one plan, the gate keeps that plan's price out of the call's split, so the next
+ *   call can buy it. The gate bounds it (at most one plan price held this way, see `SkillGate`);
+ *   the split line's amount is then the price less the kept amount, and `GET /skill` shows it.
  * - Exact sums: creator and operator parts are rounded down, the platform takes the remainder;
  *   the parts always add up to the base.
  * - One `usdc-cost` line on `ledger-<agent>` per split (its transaction, the creator as the
@@ -125,11 +129,20 @@ export type SplitJob = {
   gross: bigint;
   /** What the call cost on chain (the AI plan), base units. */
   costs: bigint;
+  /** `net` only: what the machine keeps for its next plan (B15), base units; 0 or absent otherwise. */
+  kept?: bigint;
   creatorAddress: string;
   bps: SplitBps;
 };
 
-export type SplitDone = { paymentTx: string; txId: string; legs: SplitLeg[]; total: bigint; link: string };
+export type SplitDone = { paymentTx: string; txId: string; legs: SplitLeg[]; total: bigint; kept: bigint; link: string };
+
+/** What a split shares: the base (`net` or `gross`), less what the machine keeps for its next plan (`net` only). */
+export function splitTotal(job: Pick<SplitJob, "gross" | "costs" | "kept">, base: "net" | "gross"): bigint {
+  if (base === "gross") return job.gross;
+  const kept = job.kept !== undefined && job.kept > 0n ? job.kept : 0n;
+  return splitBase(job.gross, job.costs + kept, "net");
+}
 
 /** A split given up for now: `refused` (Hedera refused it each time), `error` (recipients, account…), `outcome-unknown` (the mirror node never answered). */
 export type SplitFailed = { job: SplitJob; reason: "refused" | "error" | "outcome-unknown"; txId: string | null; at: number };
@@ -244,9 +257,9 @@ export class Splitter {
   }
 
   async #split(job: SplitJob & { lookupFirst?: { txId: string; legs: SplitLeg[] } }): Promise<void> {
-    const total = splitBase(job.gross, job.costs, this.#base);
+    const total = splitTotal(job, this.#base);
     if (total === 0n) {
-      this.#log.info("split.skipped", { reason: "nothing to share" });
+      this.#log.info("split.skipped", { reason: "nothing to share", kept: (job.kept ?? 0n).toString() });
       this.#done.add(job.paymentTx);
       return;
     }
@@ -323,9 +336,10 @@ export class Splitter {
     } catch {
       this.#log.error("ledger.line.invalid", { kind: "split" });
     }
-    this.#history.push({ paymentTx: job.paymentTx, txId, legs, total, link: hashscanTransactionUrl(txId) });
+    const kept = this.#base === "net" && job.kept !== undefined && job.kept > 0n ? job.kept : 0n;
+    this.#history.push({ paymentTx: job.paymentTx, txId, legs, total, kept, link: hashscanTransactionUrl(txId) });
     if (this.#history.length > 50) this.#history.shift();
-    this.#log.info("split.done", { tx: txId, total: formatUsdc(total), legs: legs.length });
+    this.#log.info("split.done", { tx: txId, total: formatUsdc(total), legs: legs.length, ...(kept > 0n ? { keptForPlan: formatUsdc(kept) } : {}) });
   }
 }
 

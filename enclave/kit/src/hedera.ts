@@ -11,11 +11,15 @@
  *   example `transfer-using-evm-address.js`: `client.setOperator(hollowAccountId, key)`, then
  *   `new TopicCreateTransaction().freezeWith(client)`, `sign(key)`, `execute(client)`).
  *
+ * - then (B14) it associates Circle USDC with its own account, paid and signed by itself, once:
+ *   otherwise the first x402 payment to it makes the facilitator (the fee payer) pay the automatic
+ *   association (measured in the rehearsal: 0.4256 HBAR instead of 0.0089 for later payments).
+ *
  * Calls: `@hiero-ledger/sdk` 2.91.0 (gRPC to the testnet nodes) for transactions, the public
  * mirror node (REST, no key) for reads.
  */
 import { createMirrorNodeClient, HEDERA_TESTNET, type MirrorNodeClient } from "@am/sdk";
-import { AccountId, Client, Hbar, HbarUnit, PrivateKey, TopicCreateTransaction, TopicMessageSubmitTransaction } from "@hiero-ledger/sdk";
+import { AccountId, Client, Hbar, HbarUnit, PrivateKey, ReceiptStatusError, Status, TokenAssociateTransaction, TokenId, TopicCreateTransaction, TopicMessageSubmitTransaction } from "@hiero-ledger/sdk";
 import { z } from "zod";
 import { dashTransactionId } from "./ids.ts";
 import type { MachineKeys } from "./keys.ts";
@@ -39,6 +43,17 @@ export interface HederaOps {
   createTopic(accountId: string, memo: string): Promise<{ topicId: string; txId: string }>;
   /** Submits one message to a topic, paid and signed by the machine. */
   submitMessage(accountId: string, topicId: string, message: Uint8Array): Promise<{ txId: string; sequenceNumber: number }>;
+  /**
+   * True when the account is associated with the token (mirror node). Optional: without it and
+   * `associateToken`, the machine never associates anything at boot.
+   */
+  isAssociated?(accountId: string, tokenId: string): Promise<boolean>;
+  /**
+   * Associates the token with the machine's own account (`TokenAssociateTransaction`), paid and
+   * signed by the machine. `already`: Hedera answered `TOKEN_ALREADY_ASSOCIATED_TO_ACCOUNT`
+   * (nothing changed; the fee of that answer was still paid).
+   */
+  associateToken?(accountId: string, tokenId: string): Promise<{ txId: string; already: boolean }>;
 }
 
 const MirrorTransactionsSchema = z.object({
@@ -122,5 +137,31 @@ export function createHederaOps(options: HederaOpsOptions): HederaOps {
       const receipt = await response.getReceipt(c);
       return { txId: dashTransactionId(response.transactionId.toString()), sequenceNumber: Number(receipt.topicSequenceNumber ?? 0) };
     },
+    async isAssociated(accountId, tokenId) {
+      return (await mirror.getTokenBalance(accountId, tokenId)) !== null;
+    },
+    async associateToken(accountId, tokenId) {
+      const c = clientFor(accountId);
+      const tx = new TokenAssociateTransaction().setAccountId(AccountId.fromString(accountId)).setTokenIds([TokenId.fromString(tokenId)]).freezeWith(c);
+      const signed = await tx.sign(privateKey);
+      const response = await signed.execute(c);
+      const txId = dashTransactionId(response.transactionId.toString());
+      return associationOutcome(txId, () => response.getReceipt(c));
+    },
   };
+}
+
+/**
+ * The outcome of a `TokenAssociateTransaction` from its receipt: done, or already associated
+ * (Hedera's `TOKEN_ALREADY_ASSOCIATED_TO_ACCOUNT`, a `ReceiptStatusError`: nothing changed, the fee
+ * was paid); any other error is thrown (the boot tries again a few times).
+ */
+export async function associationOutcome(txId: string, receipt: () => Promise<unknown>): Promise<{ txId: string; already: boolean }> {
+  try {
+    await receipt();
+    return { txId, already: false };
+  } catch (error) {
+    if (error instanceof ReceiptStatusError && error.status.toString() === Status.TokenAlreadyAssociatedToAccount.toString()) return { txId, already: true };
+    throw error;
+  }
 }
