@@ -4,7 +4,7 @@
  * journal with its filtered reasons, the refusals, the vault's rules and their hash, the verified
  * host. Refreshed every 15 s, like the panel.
  */
-import { EntityIdSchema, filterReason, fromLongZeroAddress, hashscanAccountUrl, type AgentDetail, type VaultRules } from "@am/sdk";
+import { EntityIdSchema, filterReason, fromLongZeroAddress, hashscanAccountUrl, type AgentDetail, type ApprovalRow, type SwapVenue, type VaultRules } from "@am/sdk";
 import { Badge, Facts, Freshness, Gate, Hash, HashscanLink, Id, Meter, Notice, PageTitle, Section, StateBadge, Unavailable, When } from "../components/ui.tsx";
 import { useApi, usePolled } from "../hooks.ts";
 import { ratio, utc } from "../lib/format.ts";
@@ -42,13 +42,16 @@ export function AgentPage({ name, owner }: { name: string; owner: string | null 
 
 export function AgentView({ detail: a }: { detail: AgentDetail }) {
   const rulesMatch = a.rulesHash !== null && a.policyHash != null ? a.rulesHash === a.policyHash : null;
+  const isSentinel = a.vault === null && a.watching !== undefined;
   return (
     <div>
       <PageTitle
         lead={
           <>
             {a.template}
-            {a.aiModel ? <>, its decisions taken by {a.aiModel} in a sealed machine</> : null}. Owner <Id value={a.owner} href={hashscanAccountUrl(a.owner)} />.
+            {a.aiModel ? <>, its decisions taken by {a.aiModel} in a sealed machine</> : null}
+            {isSentinel ? <>, watching {a.watching!.length > 0 ? <AgentNames names={a.watching!} owner={a.owner} /> : "no agent now"}</> : null}. Owner{" "}
+            <Id value={a.owner} href={hashscanAccountUrl(a.owner)} />.
           </>
         }
       >
@@ -99,8 +102,17 @@ export function AgentView({ detail: a }: { detail: AgentDetail }) {
 
       <div className="mt-10 grid gap-x-12 gap-y-2 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         <div className="min-w-0">
-          <Section title="Today's spend against its caps" aside="the vault's rolling 24 h">
-            {a.budget ? (
+          <Section title="Today's spend against its caps" aside={a.vault ? "the vault's rolling 24 h" : null}>
+            {a.vault === null ? (
+              <div className="space-y-2">
+                <p>It spends nothing: it has no vault, no allowance and buys no AI decision.</p>
+                {a.budget ? (
+                  <p className="tabular text-sm">
+                    <span className="font-semibold">{a.budget.hbarBalance} HBAR</span> <span className="text-muted">on its account for network fees</span>
+                  </p>
+                ) : null}
+              </div>
+            ) : a.budget ? (
               <div className="space-y-5">
                 {a.budget.tokens.map((t) => (
                   <div key={t.tokenId}>
@@ -190,22 +202,32 @@ export function AgentView({ detail: a }: { detail: AgentDetail }) {
           ) : null}
 
           {a.approvals.length > 0 ? (
-            <Section title="Waiting for the owner's approval">
-              <ul className="m-0 list-none space-y-2 p-0">
+            <Section title="Large spends and the owner's approval" aside="the vault keeps the exact terms">
+              <ul className="m-0 list-none space-y-3 p-0">
                 {a.approvals.map((x) => (
                   <li key={x.id}>
-                    Request {x.id}: <span className="tabular font-semibold">{x.amount} {x.symbol}</span>, {x.status ?? "pending"}, until <When iso={x.expiresAt} relativeOnly />
+                    <ApprovalText row={x} />
                   </li>
                 ))}
               </ul>
+              <p className="mt-3 text-sm text-muted">Only the owner can approve, from Claude Code, within 1 hour of the request; the agent then has 30 minutes to make exactly that spend.</p>
             </Section>
           ) : null}
         </div>
 
         <aside className="min-w-0">
           <Section title="Its rules">
-            {a.rules ? <RulesView rules={a.rules} /> : <p className="text-muted">No rules published.</p>}
-            <div className="mt-4 text-sm">
+            {isSentinel ? (
+              <div className="space-y-2 text-[0.95rem]">
+                <p>A Sentinel has no vault and no budget. It can only pause the vaults of the agents it watches; it never resumes, stops, spends or changes their rules. Only the owner resumes them.</p>
+                <p>Watching: {a.watching!.length > 0 ? <AgentNames names={a.watching!} owner={a.owner} /> : <span className="text-muted">no agent now</span>}.</p>
+              </div>
+            ) : a.rules ? (
+              <RulesView rules={a.rules} />
+            ) : (
+              <p className="text-muted">No rules published.</p>
+            )}
+            {isSentinel ? null : <div className="mt-4 text-sm">
               <p className="font-semibold">Rules hash</p>
               {a.rulesHash ? <Hash value={a.rulesHash} full copy /> : <span className="text-muted">not published</span>}
               <p className="mt-1">
@@ -217,7 +239,7 @@ export function AgentView({ detail: a }: { detail: AgentDetail }) {
                   <span className="text-muted">The vault's hash is not read yet.</span>
                 )}
               </p>
-            </div>
+            </div>}
           </Section>
 
           <Section title="Where it runs">
@@ -242,7 +264,7 @@ export function AgentView({ detail: a }: { detail: AgentDetail }) {
                 ["Journal topic", <Id value={a.journalTopic} href={a.links.journal ?? null} />],
                 ["Orders topic", <Id value={a.ordersTopic} href={a.links.orders} />],
                 ["ERC-8004 identity", a.erc8004AgentId ? <><span className="font-mono">{a.erc8004AgentId}</span> {a.links.identity ? <HashscanLink href={a.links.identity}>registry</HashscanLink> : null}</> : <span className="text-muted">not registered</span>],
-                ["Stopped", a.isStopped ? "yes" : "no"],
+                ["Stopped", a.isStopped || a.state === "stopped" ? "yes" : "no"],
               ]}
             />
           </Section>
@@ -273,10 +295,16 @@ function addressName(address: string): string {
 
 /** A swap route in words: its tokens in order, the venue and, on V2, each pool's fee. */
 function routeText(route: VaultRules["swapRoutes"][number]): string {
-  const hex = route.path.slice(2).toLowerCase();
+  const floor = route.minRate === undefined || route.minRate === 0 ? "" : ", with a minimum rate";
+  return `${pathWords(route.venue, route.path)}${floor}`;
+}
+
+/** `USDC (SaucerSwap test) → WHBAR on SaucerSwap V2 (pool fee 0.30 %)`, from a packed path. */
+export function pathWords(venue: SwapVenue, path: string): string {
+  const hex = path.slice(2).toLowerCase();
   const tokens: string[] = [];
   const fees: string[] = [];
-  if (route.venue === "V2") {
+  if (venue === "V2") {
     for (let i = 0; i + 40 <= hex.length; i += 46) {
       tokens.push(`0x${hex.slice(i, i + 40)}`);
       if (i + 46 <= hex.length) fees.push(`${(parseInt(hex.slice(i + 40, i + 46), 16) / 10_000).toFixed(2)} %`);
@@ -288,9 +316,61 @@ function routeText(route: VaultRules["swapRoutes"][number]): string {
     const id = fromLongZeroAddress(t) ?? t;
     return TOKEN_SHORT_NAMES[id] ?? id;
   });
-  const where = route.venue === "V2" ? `SaucerSwap V2 (pool fee ${fees.join(", ")})` : "SaucerSwap V1";
-  const floor = route.minRate === undefined || route.minRate === 0 ? "" : ", with a minimum rate";
-  return `${names.join(" → ")} on ${where}${floor}`;
+  const where = venue === "V2" ? `SaucerSwap V2 (pool fee ${fees.join(", ")})` : "SaucerSwap V1";
+  return `${names.join(" → ")} on ${where}`;
+}
+
+const STATUS_WORDS: Record<NonNullable<ApprovalRow["status"]>, string> = {
+  pending: "waiting for the owner",
+  approved: "approved",
+  executed: "done",
+  expired: "expired",
+};
+
+/** One request of the green light: a swap is one swap on the exact route and minimum output the agent asked for. */
+export function ApprovalText({ row: x }: { row: ApprovalRow }) {
+  const status = x.status ?? "pending";
+  const what = x.swap ? (
+    <>
+      one swap of <span className="tabular font-semibold">{x.amount} {x.symbol}</span>: {pathWords(x.swap.venue, x.swap.path)}, at least{" "}
+      <span className="tabular font-semibold">
+        {x.swap.minimumOut} {x.swap.symbolOut}
+      </span>{" "}
+      out
+    </>
+  ) : (
+    <>
+      {x.action === "pay" ? "a payment of " : x.action === "top-up" ? "a top-up of " : ""}
+      <span className="tabular font-semibold">
+        {x.amount} {x.symbol}
+      </span>
+    </>
+  );
+  return (
+    <>
+      Request <span className="font-mono">{x.id}</span>: {what}.{" "}
+      <Badge tone={status === "pending" ? "caution" : status === "expired" ? "quiet" : "seal"}>{STATUS_WORDS[status]}</Badge>{" "}
+      <span className="text-sm text-muted">
+        {status === "pending" ? "until " : status === "approved" ? "to be made by " : status === "expired" ? "ended " : ""}
+        {status === "executed" ? null : <When iso={x.expiresAt} relativeOnly />}
+      </span>
+    </>
+  );
+}
+
+function AgentNames({ names, owner }: { names: readonly string[]; owner: string }) {
+  return (
+    <>
+      {names.map((n, i) => (
+        <span key={n}>
+          {i > 0 ? ", " : ""}
+          <Link to={`/agents/${encodeURIComponent(n)}?owner=${encodeURIComponent(owner)}`} className="font-mono">
+            {n}
+          </Link>
+        </span>
+      ))}
+    </>
+  );
 }
 
 const TOKEN_SHORT_NAMES: Record<string, string> = { "0.0.5449": "USDC (SaucerSwap test)", "0.0.429274": "USDC (Circle)", "0.0.15058": "WHBAR" };

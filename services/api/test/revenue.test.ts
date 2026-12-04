@@ -59,11 +59,17 @@ describe("GET /api/revenue (I12: external, funded by us, ours)", () => {
 
   it("says the classification is incomplete until our accounts are all configured", async () => {
     const s = await start();
-    await writeFile(s.world.config.accountsFile, JSON.stringify({ team: [ID.owner], faucet: [ID.faucet] }));
+    await writeFile(s.world.config.accountsFile, JSON.stringify({ team: [ID.owner], platform: [], operators: [], verifier: [], faucet: [ID.faucet], demoRunner: [], testAgents: [] }));
     await s.indexer.refresh();
     const revenue = RevenueResponseSchema.parse((await s.get("/api/revenue")).json);
     expect(revenue.classification.complete).toBe(false);
-    expect(revenue.classification.missing).toEqual(["team accounts (1 of 5)", "platform account", "operator account", "demo button account"]);
+    expect(revenue.classification.missing).toEqual([
+      "team accounts (1 of 5)",
+      "platform account",
+      "operator account",
+      "verifier account (list it even if it is the platform's)",
+      "demo button account",
+    ]);
     // Without the demo button's account, its payment would look external: no external figure is served.
     expect(revenue.totals.external).toBeNull();
     expect(revenue.totals.total).toBe("0.53");

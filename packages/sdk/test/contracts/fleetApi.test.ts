@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AgentDetailSchema,
+  ApprovalRowSchema,
   FleetAgentSchema,
   FleetResponseSchema,
   TemplatesResponseSchema,
@@ -86,6 +87,27 @@ describe("GET /api/agents/<name>?owner=<0.0.x>", () => {
 
   it("refuses rules that are not in the vault's format", () => {
     expect(AgentDetailSchema.safeParse({ ...agentDetail, rules: { ...agentDetail.rules, tokens: [] } }).success).toBe(false);
+  });
+});
+
+describe("approvals[] (P2, the green light)", () => {
+  const base = { id: "7", amount: "1.5", symbol: "USDC", expiresAt: "2026-12-05T10:00:00Z", status: "pending", tokenId: "0.0.5449" };
+  const v2Path = `0x${"0".repeat(36)}1549000bb8${"0".repeat(36)}3ad2`;
+
+  it("still parses a row without the optional action and swap fields (older indexers)", () => {
+    expect(ApprovalRowSchema.parse(base)).toEqual(base);
+  });
+
+  it("parses a swap row with its exact route and minimum output", () => {
+    const row = { ...base, action: "swap", swap: { venue: "V2", path: v2Path, tokenIn: "0.0.5449", tokenOut: "0.0.15058", symbolOut: "WHBAR", minimumOut: "29" } };
+    expect(ApprovalRowSchema.parse(row).swap?.path).toBe(v2Path);
+  });
+
+  it("refuses a swap whose path is not of its venue's shape, or an unknown action", () => {
+    const swap = { venue: "V1", path: v2Path, tokenIn: "0.0.5449", tokenOut: "0.0.15058", symbolOut: "WHBAR", minimumOut: "29" };
+    expect(ApprovalRowSchema.safeParse({ ...base, action: "swap", swap }).success).toBe(false);
+    expect(ApprovalRowSchema.safeParse({ ...base, action: "withdraw" }).success).toBe(false);
+    expect(ApprovalRowSchema.safeParse({ ...base, action: "swap", swap: { ...swap, venue: "V2", minimumOut: "-1" } }).success).toBe(false);
   });
 });
 
