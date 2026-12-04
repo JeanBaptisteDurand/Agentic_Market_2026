@@ -162,6 +162,28 @@ describe("fleet host", () => {
       await expect(host.launch(launchRequest({ rulesJson: JSON.stringify(JSON.parse(world.rulesJson), null, 2) }))).rejects.toMatchObject({ code: "rules-mismatch" });
     });
 
+    it("reads a vault the relay does not see yet again, until the deadline (rehearsal 2, B20)", async () => {
+      world.publishOrder(world.ordersTopic, { v: 1, type: "set-rules", rulesJson: world.rulesJson, rulesHash: rulesHash(world.rules) });
+      let lagging = 16; // two whole reads of the vault (8 calls each) answer "0x", as the relay did right after createVault
+      const reads = {
+        ...world.reads,
+        ethCall: async (call: { to: `0x${string}`; data: Hex }) => {
+          if (call.to.toLowerCase() === VAULT.toLowerCase() && lagging > 0) {
+            lagging--;
+            throw new Error('Cannot decode zero data ("0x") with ABI parameters.');
+          }
+          return world.reads.ethCall(call);
+        },
+      };
+      const launched = await newHost({ reads, waitMs: { orders: 30_000, funding: 0 } }).launch(launchRequest());
+      expect(launched).toMatchObject({ agent: { name: "dca-1", phase: "born" } });
+      expect(lagging).toBe(0);
+      // with no time to wait, the same lag is a clear 409
+      lagging = 8;
+      world.vault.agent = "0x0000000000000000000000000000000000000000";
+      await expect(newHost({ reads, waitMs: { orders: 0, funding: 0 } }).launch(launchRequest({ name: "dca-2" }))).rejects.toMatchObject({ code: "vault-not-ready", message: expect.stringMatching(/cannot be read/) });
+    });
+
     it("waits for set-rules on the orders topic", async () => {
       await expect(host.launch(launchRequest())).rejects.toMatchObject({ code: "orders-not-ready" });
     });

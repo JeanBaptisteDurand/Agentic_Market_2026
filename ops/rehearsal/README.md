@@ -6,11 +6,19 @@ relay, real HTS precompiles) before anything goes to testnet. What it found: [`d
 ```sh
 ops/rehearsal/local-node.sh start          # @hashgraph/hedera-local 2.40.2, installed in ops/rehearsal/.local (git-ignored)
 node ops/rehearsal/src/run.ts all          # setup (stand-ins, our deploy scripts, our topics script), then the flows
-node ops/rehearsal/src/run.ts flows fleet  # one flow again: skill, x402, fleet, indexer
+node ops/rehearsal/src/run.ts flows fleet  # one flow again: gateway, bridge, skill, x402, fleet, fleet-ai, data-seller, video-cut, trapped, indexer
+node ops/rehearsal/src/run.ts clean        # this run's containers and images (label am.rehearsal=rehearsal2), the chain 298 broadcasts
 ops/rehearsal/local-node.sh stop           # always, even after a failure
 ```
 
-Docker needs about 6 GB free. The network is the tool's, with two changes made by `local-node.sh` in its
+The second run (`docs/rehearsal.md` § 5) adds the gateway with a model provider stand-in, the bridge,
+the fleet host's AI decision, the data seller and the real skill workers: `video-cut` and `trapped-demo`
+run in **real Docker containers with no network**, from images built from the repository's Dockerfiles
+(`buildWorkerImages` in `src/skillMachine.ts`, tagged `rehearsal2/*:local`), and `ffmpeg` must be on
+this machine (it makes the test clips). Every container and image the run creates carries the label
+`am.rehearsal=rehearsal2`, and only those are removed at the end.
+
+The Docker engine must already be running: `local-node.sh start` and the image build refuse to go on without it and never start it (starting Docker Desktop brings back other projects' containers; that is the machine owner's choice). Docker needs about 6 GB free (plus 1.5 GB for the video-cut worker's limit). The network is the tool's, with two changes made by `local-node.sh` in its
 own installed copy so it never collides with other projects of the machine: the mirror node's Postgres on
 port 5434 (not 5433) and the consensus node's bridge network on `10.227.0.0/16` (not `172.27.0.0/16`).
 The tool's `stop` only removes its own compose project and its `hedera-*` networks; `local-node.sh`
@@ -44,3 +52,9 @@ checks that every container running before (other than its own compose project's
 | `src/fleet.ts` | fleet host, fleet tools: plan, launch, swap, test vault, Sentinel, stop |
 | `src/indexer.ts` | `services/api` on the local mirror node |
 | `src/results.ts` | `out/results.json`, the raw material of `docs/rehearsal.md` |
+| `src/mockProvider.ts` | the model provider stand-in (OpenAI and Anthropic routes, a signed ACI-like attestation, receipts; a `mode` to make it bad) |
+| `src/aciStandIn.ts` | the gateway's `ProviderVerifier` for that stand-in (nonce, pinned key, id-1 to id-4, expiry, receipts) |
+| `src/gateway.ts` | the gateway machine (`installGateway`), the bridge (`startBridge`), and what must be refused (413, I11, I16, I2) |
+| `src/dataSeller.ts` | the data seller machine, its x402 sales, its AI summaries, its adaptive price |
+| `src/skillMachine.ts` | video-cut and trapped-demo: the gate in process, the worker in a container with no network, `skill_add` / `skill_run` |
+| `src/costs.ts` | HBAR paid per payer, read on the mirror node |
