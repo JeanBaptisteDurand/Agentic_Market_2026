@@ -1,0 +1,16 @@
+# Brief of lane `creator` (branch feat/creator-kit)
+
+## Folders you own
+`skills/_template/` (a minimal, generic skill package that copies cleanly), `docs/creators.md`, and your journal `docs/ai/journal/2026-12-04-creator.md`. Do not edit other packages: list needed changes under "Requests to the lead".
+
+## What to build
+Spec S5 § 1 (the manifest), § 2 (the generated SKILL.md), § 3 (the skill base: gate and network-less worker), § 6 (the outside creator), § 8 (the verifier) and § 9 (tests); TASKS 3.8 (an outside creator writes a small skill with our template during the weekend, publishes it and earns their cents). Read the two merged skills (`skills/video-cut`, `skills/trapped-demo`) and their `machine/` folders, `enclave/skill-base`, `services/verifier` (its README and template rules: the allowed bases, the regenerated Dockerfile, the final stage), `ops/scripts/publish-skill.ts`, `docs/contracts/skill-machine.md`, `docs/contracts/services.md` and `docs/runbook-testnet.md` § 8.
+
+1. **`skills/_template/`**: the smallest real skill a stranger can copy and change in 15 minutes: a manifest that passes the sdk `SkillManifestSchema` and the verifier's rules (a placeholder id, version, price, split, one text input and one file input, one output; image and creator left as the placeholders that `publish-skill.ts` refuses until filled), a worker that reads `/in` and writes `/out` with no network and no dependency beyond Node (for example: count the words of a text file and return a short report), its Dockerfile written the way the verifier accepts it, its `machine/` glue (gate config, compose example) on the model of the two merged skills, and tests that run offline. It is not published by us: it is a template, so its id says so.
+2. **The template's own checks**: a test that copies the template to a temp folder under a new id and runs the same checks the verifier and `skill_add` run offline (manifest schema, generated SKILL.md filter, the verifier's rule analysis and Dockerfile checks with Docker faked), so a creator who only edits the worker logic stays green.
+3. **`docs/creators.md`** (English, for a developer outside the team): what a sealed skill is and what the creator earns (the split, on the net amount, paid by the machine itself in one Hedera transfer; their account must be associated with Circle USDC); the 15-minute path: copy the template, change the logic, run the tests, run the verifier's dry run, send us the package (or open a PR), what we do (build from source, verify, publish with their creator account, allowImage, run the machine), and how they watch their earnings on HashScan; the rules a skill must follow (no network, only `/in` and `/out`, size and time limits, no secrets, no instructions to the user's agent in the summary); what gets a skill flagged or rejected. Honest about what is live (nothing yet on testnet).
+
+Definition of done: the template's tests and the root typecheck and tests green, journal written, few grouped commits (see COMMON.md), worktree clean.
+
+## Security focus (for the review)
+The template must pass the verifier's own rules exactly as merged (no network, the final stage rules, the allowed base); its summary and output naming cannot inject instructions into a user's agent (I4); nothing in the guide asks a creator for a key or tells them to paste one anywhere.

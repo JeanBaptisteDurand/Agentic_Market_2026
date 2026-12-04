@@ -1,0 +1,68 @@
+export const meta = {
+  name: 'review-fix-merged',
+  description: 'Review code already merged on main (spec, shared formats, security), then fix the confirmed findings on a branch',
+  phases: [
+    { title: 'Review', detail: 'one reviewer on main' },
+    { title: 'Fix', detail: 'one fixer on its own branch' },
+  ],
+}
+
+// args: { key, branch, briefs: [paths], scope, journalDate }
+const SP = '<scratchpad>'
+const COMMON = SP + '/agents/COMMON.md'
+const ROOT = '<repo>'
+const A = args
+const WT = ROOT + '/.worktrees/' + A.key
+
+const REVIEW = {
+  type: 'object',
+  properties: {
+    testsPass: { type: 'boolean' },
+    testOutputSummary: { type: 'string' },
+    findings: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          severity: { type: 'string', enum: ['blocker', 'major', 'minor'] },
+          file: { type: 'string' },
+          line: { type: 'number' },
+          issue: { type: 'string' },
+          evidence: { type: 'string' },
+          fix: { type: 'string' },
+        },
+        required: ['severity', 'file', 'issue', 'fix'],
+      },
+    },
+  },
+  required: ['testsPass', 'findings'],
+}
+const FIX_REPORT = {
+  type: 'object',
+  properties: {
+    applied: { type: 'array', items: { type: 'string' } },
+    rejected: { type: 'array', items: { type: 'string' } },
+    commits: { type: 'array', items: { type: 'string' } },
+    testsPass: { type: 'boolean' },
+    testOutputSummary: { type: 'string' },
+    worktreeClean: { type: 'boolean' },
+    stillOpen: { type: 'array', items: { type: 'string' } },
+    requestsToLead: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['applied', 'rejected', 'testsPass', 'worktreeClean'],
+}
+
+phase('Review')
+const review = await agent(
+  'You review code that is already merged, for a hackathon project (ETHGlobal Agentic Markets, Hedera testnet). Read ' + COMMON + ' for the project rules and these briefs for what was asked (all sections, the "Security focus" ones above all): ' + A.briefs.join(', ') + '. Scope: ' + A.scope + '. Work in the worktree ' + WT + ' (branch ' + A.branch + ', identical to main for now). You are a REVIEWER: do not edit, create or commit any file in the worktree; you may run commands (typecheck, tests) and write throwaway files only under ' + SP + '/review-' + A.key + '/.\n\n' +
+  'Two lenses in one pass. (1) SECURITY first: every invariant named in the briefs, tried for real (write throwaway tests or scripts that try to bypass caps, the payTo check, the admission check, the confirmation dialog, key handling). (2) SPEC AND SHARED FORMATS: the code against its spec sections, COMMON.md, docs/contracts/*.md and the @am/sdk schemas; tests that cannot fail. Read the code itself (not only diffs): the merged packages in scope. Report only real problems, with evidence (file, line, what happens). Severity: blocker (money or a key can leak, an invariant breaks, a shared format is wrong), major (wrong behavior or a missing required test), minor. Do not report style.',
+  { label: 'review:' + A.key, phase: 'Review', schema: REVIEW, effort: 'high' })
+
+phase('Fix')
+const fix = await agent(
+  'You are the coding agent "' + A.key + '" for a hackathon project (ETHGlobal Agentic Markets, Hedera testnet). First read and follow exactly: ' + COMMON + '. Worktree: ' + WT + ', branch ' + A.branch + ' (created from main, pnpm install done). Start every command with cd ' + WT + ' &&. You may edit only the packages in this scope: ' + A.scope + ', plus your journal docs/ai/journal/' + A.journalDate + '-' + A.key + '.md.\n\n' +
+  'A reviewer checked this merged code against these briefs: ' + A.briefs.join(', ') + '. Findings:\n' + JSON.stringify(review, null, 1) + '\n\n' +
+  'For each finding, verify it against the code. If it is real, fix it (with a test when it is a behavior), blockers first, and commit all the fixes together in ONE commit (two at most), with your journal in it. If you disagree, leave the code and give a one-line reason. If main has moved (git -C ' + ROOT + ' log --oneline -5 main), merge main into your branch (lockfile conflict: take main\'s, pnpm install, commit) and keep the tests green. Then run the typecheck and tests of the packages in scope and the root pnpm typecheck and pnpm test, write your journal (findings applied, rejected with reasons, still open), commit, and leave the worktree clean.',
+  { label: 'fix:' + A.key, phase: 'Fix', schema: FIX_REPORT, effort: 'high' })
+
+return { key: A.key, branch: A.branch, findings: ((review && review.findings) || []).map((f) => f.severity + ': ' + f.issue + ' (' + f.file + ')'), fix }
