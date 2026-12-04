@@ -24,14 +24,29 @@ export type GrantResult = {
   account: string | null;
 };
 
-/** `sent: "no"` means nothing left the faucet (the limits are given back); `"unknown"` keeps them. */
+/**
+ * `sent: "no"` means nothing left the faucet (the limits are given back); `"unknown"` keeps them,
+ * and the grant is written to the served list as `pending` under `txId` (known before sending).
+ */
 export class TransferError extends Error {
   override name = "TransferError";
   readonly sent: "no" | "unknown";
-  constructor(message: string, sent: "no" | "unknown") {
+  /** The transaction id (dash form) when one was chosen before sending, else null. */
+  readonly txId: string | null;
+  constructor(message: string, sent: "no" | "unknown", txId: string | null = null) {
     super(message);
     this.sent = sent;
+    this.txId = txId;
   }
+}
+
+/**
+ * What a failed `execute()` means. Only a precheck refusal says that nothing was sent, and not
+ * `DUPLICATE_TRANSACTION` (an earlier attempt of the same transaction reached the network). Any
+ * other failure (a timeout, a lost connection after the node took it) is unknown.
+ */
+export function sentOfExecuteError(error: unknown, isPrecheck: (e: unknown) => boolean, isDuplicate: (e: unknown) => boolean): "no" | "unknown" {
+  return isPrecheck(error) && !isDuplicate(error) ? "no" : "unknown";
 }
 
 export interface FaucetTransfer {
@@ -43,7 +58,9 @@ export interface FaucetTransfer {
 /** The real transfer. The key is read once here and kept in this closure only. */
 export async function hederaTransfer(options: { accountId: string; privateKeyHex: string; usdcTokenId: string; accountOf?: (evmAddress: string) => Promise<string | null> }): Promise<FaucetTransfer & { close(): void }> {
   const sdk = await import("@hiero-ledger/sdk");
-  const { AccountId, Client, Hbar, PrivateKey, Status, TokenId, TransferTransaction } = sdk;
+  const { AccountId, Client, Hbar, PrecheckStatusError, PrivateKey, Status, TokenId, TransactionId, TransferTransaction } = sdk;
+  const isPrecheck = (e: unknown) => e instanceof PrecheckStatusError;
+  const isDuplicate = (e: unknown) => String((e as { status?: unknown } | null)?.status) === String(Status.DuplicateTransaction);
   const funder = AccountId.fromString(options.accountId);
   const client = Client.forTestnet();
   let key: InstanceType<typeof PrivateKey>;
@@ -58,29 +75,32 @@ export async function hederaTransfer(options: { accountId: string; privateKeyHex
     funder: options.accountId,
     async send(grant) {
       const to = AccountId.fromEvmAddress(0, 0, grant.to);
+      // Chosen before sending, so that an unknown outcome can still be written down and checked.
+      const transactionId = TransactionId.generate(funder);
+      const txId = toDashTransactionId(transactionId.toString());
       let response;
       try {
         response = await new TransferTransaction()
+          .setTransactionId(transactionId)
           .addHbarTransfer(funder, Hbar.fromTinybars((-grant.tinybars).toString()))
           .addHbarTransfer(to, Hbar.fromTinybars(grant.tinybars.toString()))
           .addTokenTransfer(token, funder, -Number(grant.usdc))
           .addTokenTransfer(token, to, Number(grant.usdc))
           .setTransactionMemo("demo credit (funded by us)")
           .execute(client);
-      } catch {
-        // Refused before consensus (precheck): nothing was sent.
-        throw new TransferError("the transfer was refused by the network", "no");
+      } catch (error) {
+        const sent = sentOfExecuteError(error, isPrecheck, isDuplicate);
+        throw new TransferError(sent === "no" ? "the transfer was refused by the network" : "the transfer's outcome is unknown", sent, txId);
       }
       let status;
       try {
         status = (await response.getReceipt(client)).status;
       } catch (error) {
         const failed = (error as { status?: unknown } | null)?.status;
-        if (failed !== undefined) throw new TransferError("the transfer failed", "no");
-        throw new TransferError("the transfer's outcome is unknown", "unknown");
+        if (failed !== undefined) throw new TransferError("the transfer failed", "no", txId);
+        throw new TransferError("the transfer's outcome is unknown", "unknown", txId);
       }
-      if (status !== Status.Success) throw new TransferError("the transfer failed", "no");
-      const txId = toDashTransactionId(response.transactionId.toString());
+      if (status !== Status.Success) throw new TransferError("the transfer failed", "no", txId);
       const account = options.accountOf ? await options.accountOf(grant.to).catch(() => null) : null;
       return { txId, account };
     },

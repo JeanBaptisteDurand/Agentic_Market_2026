@@ -87,7 +87,7 @@ export function createFaucetApp(deps: FaucetAppDeps): Hono {
 
   app.get("/served", async (c) => {
     const served = await deps.store.served();
-    return c.json({ funder: deps.transfer?.funder ?? null, count: served.length, served: served.map(({ address, account, hbar, usdc, usdcBaseUnits, txId, at }) => ({ address, account, hbar, usdc, usdcBaseUnits, txId, at })) });
+    return c.json({ funder: deps.transfer?.funder ?? null, count: served.length, served: served.map(({ address, account, hbar, usdc, usdcBaseUnits, txId, at, status }) => ({ address, account, hbar, usdc, usdcBaseUnits, txId, at, status: status ?? "sent" })) });
   });
 
   app.post("/", bodyLimit({ maxSize: 1024, onError: (c) => c.json({ error: "body too large" }, 413) }), async (c) => {
@@ -139,11 +139,14 @@ export function createFaucetApp(deps: FaucetAppDeps): Hono {
           await deps.store.saveLimits(t, options.windowMs);
           return c.json({ error: "the transfer did not go through; nothing was sent, try again later" }, 502);
         }
+        // Unknown: it may have gone through. Written down (I12) as pending, under its transaction id.
+        const txId = error instanceof TransferError && error.txId !== null ? error.txId : "unknown";
+        await deps.store.appendServed({ address: to, account: null, hbar: formatHbar(options.tinybars), usdc: formatUsdc(options.usdc, { minFractionDigits: 2 }), usdcBaseUnits: options.usdc.toString(), txId, funder: transfer.funder, at: new Date(t).toISOString(), status: "pending" });
         return c.json({ error: "the transfer's outcome is unknown; it is counted, check your balance in a minute" }, 502);
       }
       const hbar = formatHbar(options.tinybars);
       const usdc = formatUsdc(options.usdc, { minFractionDigits: 2 });
-      await deps.store.appendServed({ address: to, account: result.account, hbar, usdc, usdcBaseUnits: options.usdc.toString(), txId: result.txId, funder: transfer.funder, at: new Date(t).toISOString() });
+      await deps.store.appendServed({ address: to, account: result.account, hbar, usdc, usdcBaseUnits: options.usdc.toString(), txId: result.txId, funder: transfer.funder, at: new Date(t).toISOString(), status: "sent" });
       return c.json({ ...(result.account ? { account: result.account } : {}), funder: transfer.funder, hbar, usdc, transaction: result.txId, note: "demo credit: funded by us, never counted as external revenue" });
     });
   });

@@ -1,7 +1,9 @@
 /**
  * What the faucet remembers, in its state folder:
- * - `served.jsonl`: one line per grant `{address, account, hbar, usdc, txId, at}`, append-only.
- *   **The source of truth for I12** (spec S4 § 2): every address served and the USDC it was given.
+ * - `served.jsonl`: one line per grant `{address, account, hbar, usdc, txId, at, status}`,
+ *   append-only. **The source of truth for I12** (spec S4 § 2): every address served and the USDC
+ *   it was given. `status: "pending"` is a grant whose outcome was unknown when it was answered
+ *   (its `txId` is on the mirror node if it went through); `"sent"` a confirmed one.
  *   No IP address and no device id in it (it is public).
  * - `limits.json`: when each client key, address and device was last served (keys hashed with
  *   `salt`, a random value of this faucet), and the day's totals, so a restart resets nothing.
@@ -22,6 +24,8 @@ export const ServedLineSchema = z.object({
   txId: z.string(),
   funder: z.string().regex(/^0\.0\.\d+$/),
   at: z.string(),
+  /** Absent on lines written before it existed: read as "sent". */
+  status: z.enum(["sent", "pending"]).optional(),
 });
 export type ServedLine = z.infer<typeof ServedLineSchema>;
 

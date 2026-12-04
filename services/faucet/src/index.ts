@@ -4,4 +4,4 @@ export { limitKeyOf, socketAddress, forwardedAddress, type ClientAddress } from 
 export { loadConfig, type FaucetConfig } from "./config.ts";
 export { startFaucet, type RunningFaucet } from "./server.ts";
 export { FaucetStore, ServedLineSchema, type ServedLine } from "./store.ts";
-export { hederaTransfer, TransferError, type FaucetTransfer, type Grant, type GrantResult } from "./transfer.ts";
+export { hederaTransfer, sentOfExecuteError, TransferError, type FaucetTransfer, type Grant, type GrantResult } from "./transfer.ts";

@@ -8,7 +8,7 @@ import { limitKeyOf } from "../src/clientKey.ts";
 import { loadConfig } from "../src/config.ts";
 import { startFaucet } from "../src/server.ts";
 import { FaucetStore } from "../src/store.ts";
-import { TransferError, type FaucetTransfer, type Grant } from "../src/transfer.ts";
+import { TransferError, sentOfExecuteError, type FaucetTransfer, type Grant } from "../src/transfer.ts";
 
 const A = "0x1111111111111111111111111111111111111111";
 const B = "0x2222222222222222222222222222222222222222";
@@ -117,7 +117,7 @@ describe("POST / (the CLI's demo credit call)", () => {
     let mode: "no" | "unknown" | "ok" = "no";
     const transfer = fakeTransfer(async () => {
       if (mode === "ok") return { txId: "0.0.5005-1796380000-000000002", account: null };
-      throw new TransferError("x", mode);
+      throw new TransferError("x", mode, mode === "unknown" ? "0.0.5005-1796380000-000000009" : null);
     });
     const { ask, store } = await setup({ transfer });
     expect((await ask(A)).status).toBe(502);
@@ -129,6 +129,26 @@ describe("POST / (the CLI's demo credit call)", () => {
     mode = "ok";
     expect((await other.ask(B)).status).toBe(429);
     expect(await store.served()).toHaveLength(1);
+    expect((await store.served())[0]?.status).toBe("sent");
+    // The unknown grant is in the served list (I12), as pending, under its transaction id.
+    expect(await other.store.served()).toEqual([expect.objectContaining({ address: B.toLowerCase(), status: "pending", txId: "0.0.5005-1796380000-000000009", usdcBaseUnits: "500000" })]);
+    const listed = (await (await other.app.request("/served")).json()) as { served: Array<{ status: string }> };
+    expect(listed.served.map((l) => l.status)).toEqual(["pending"]);
+  });
+
+  it("an execute() failure means nothing was sent only for a precheck refusal other than DUPLICATE_TRANSACTION", () => {
+    class Precheck extends Error {
+      status: string;
+      constructor(status: string) {
+        super(status);
+        this.status = status;
+      }
+    }
+    const isPrecheck = (e: unknown) => e instanceof Precheck;
+    const isDuplicate = (e: unknown) => (e as Precheck).status === "DUPLICATE_TRANSACTION";
+    expect(sentOfExecuteError(new Precheck("INSUFFICIENT_PAYER_BALANCE"), isPrecheck, isDuplicate)).toBe("no");
+    expect(sentOfExecuteError(new Precheck("DUPLICATE_TRANSACTION"), isPrecheck, isDuplicate)).toBe("unknown");
+    expect(sentOfExecuteError(new Error("timeout"), isPrecheck, isDuplicate)).toBe("unknown");
   });
 
   it("refuses bad input, and answers 503 while not configured", async () => {
