@@ -16,8 +16,13 @@ import { readFile, stat } from "node:fs/promises";
 import { realpath } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, resolve, sep } from "node:path";
 import {
+  SKILL_FILE_MEDIA_TYPES,
+  SemverSchema,
   SkillIdSchema,
   SkillManifestSchema,
+  SkillStatusSchema,
+  TokenAmountSchema,
+  checkSkillName,
   checkSummary,
   formatUsdc,
   hashscanTransactionUrl,
@@ -45,12 +50,16 @@ export type ToolResult = { ok: true; [key: string]: unknown } | { ok: false; err
 
 export const failure = (code: string, message: string): ToolResult => ({ ok: false, error: { code, message } });
 
-/** What the store API lists (`GET <api>/api/skills`); unknown fields are ignored. */
+/**
+ * What the store API lists (`GET <api>/api/skills`); unknown fields are ignored. Every field that
+ * reaches the agent has a fixed shape (I4: a version, a known status, a decimal price), so no free
+ * text of a listing gets through; a listing that does not fit is dropped, like a bad id.
+ */
 const StoreSkillSchema = z.object({
   id: SkillIdSchema,
-  version: z.string().max(40),
-  status: z.string().max(20),
-  price: z.string().max(40).optional(),
+  version: SemverSchema,
+  status: SkillStatusSchema,
+  price: TokenAmountSchema.optional(),
   summary: z.string().max(400).optional(),
   rating: z.number().optional(),
   votes: z.number().int().optional(),
@@ -142,7 +151,9 @@ export async function skillSearch(deps: SkillToolDeps, input: { text?: string })
     return failure("store-unreachable", `the store at ${new URL(deps.config.apiBaseUrl).host} did not answer (${error instanceof Error ? error.message : "network error"})`);
   }
   const needle = (input.text ?? "").trim().toLowerCase();
+  // I4: an id that fails the name check is never shown to the agent (it could not be installed either).
   const results = skills
+    .filter((s) => checkSkillName(s.id, "skill").length === 0)
     .map((s) => ({ ...s, summary: safeSummary(s.summary) }))
     .filter((s) => needle === "" || s.id.includes(needle) || (s.summary !== WITHHELD_REASON && s.summary.toLowerCase().includes(needle)))
     .slice(0, 25)
@@ -181,6 +192,9 @@ async function confirmFlagged(deps: SkillToolDeps, id: string, skill: SkillOnCha
 export async function skillAdd(deps: SkillToolDeps, input: { id: string }): Promise<ToolResult> {
   const id = SkillIdSchema.safeParse(input.id);
   if (!id.success) return failure("invalid-input", "id must be a skill id like video-cut");
+  // I4: a skill id that talks to the agent is refused before anything is read or written.
+  const idProblems = checkSkillName(id.data, "skill");
+  if (idProblems.length > 0) return failure("manifest-refused", `this skill id is refused (I4): it ${idProblems.join(", and ")}; nothing was installed`);
   let skill: SkillOnChain | null;
   try {
     skill = await deps.reads.skillLatest(id.data);
@@ -247,24 +261,8 @@ export async function skillAdd(deps: SkillToolDeps, input: { id: string }): Prom
 
 // ---------------------------------------------------------------- skill_run
 
-const MEDIA_TYPES: Record<string, string> = {
-  ".mp4": "video/mp4",
-  ".mov": "video/quicktime",
-  ".webm": "video/webm",
-  ".mkv": "video/x-matroska",
-  ".mp3": "audio/mpeg",
-  ".wav": "audio/wav",
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".gif": "image/gif",
-  ".srt": "application/x-subrip",
-  ".vtt": "text/vtt",
-  ".txt": "text/plain",
-  ".md": "text/markdown",
-  ".json": "application/json",
-  ".pdf": "application/pdf",
-};
+/** The extension → media type table of the sdk: the same one the manifest schema accepts (I4). */
+const MEDIA_TYPES = SKILL_FILE_MEDIA_TYPES;
 const EXTENSIONS: Record<string, string> = Object.fromEntries(Object.entries(MEDIA_TYPES).map(([ext, type]) => [type, ext]));
 
 function mediaTypeAllowed(type: string, allowed: string[]): boolean {

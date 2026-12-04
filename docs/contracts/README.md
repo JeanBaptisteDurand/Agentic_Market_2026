@@ -50,3 +50,16 @@ Every JSON example in these pages is parsed by its schema in the sdk tests
   one); hashed and signed structures refuse unknown fields.
 - **Text written by an AI** (an agent's reason) is filtered before it is stored (200
   characters, no link, no code, no instruction words: `filterReason`) and shown for display only.
+- **The names of a skill** (its id, its tool, its inputs and outputs) reach the local agent in
+  the generated `SKILL.md`, so `SkillManifestSchema` runs `checkSkillName` on each (I4): plain
+  ASCII after NFKC, 5 words at most, and, split at hyphens, underscores, capitals and digits,
+  no instruction word of the summary filter and no secret or order word (`paste`, `seed`,
+  `password`, `obey`, `must`…); glued together (a skill id has no capitals), none of those words
+  or phrases of 4 letters or more (`pasteseed`, `youare`), and no name starting with `run`. A few
+  ordinary words that hold one are let through whole (`transcript`, `description`, `shoulder`).
+  A manifest with such a name is refused by every reader: the verifier marks it `rejected`,
+  `skill_add` installs nothing. The only exception is an input named exactly `instruction` (the
+  word `skill_run` uses). Refusal messages never quote the name.
+- **The media types of a skill** are printed in `SKILL.md` too: each one is from the sdk's fixed
+  table `SKILL_FILE_MEDIA_TYPES` (the extensions `skill_run` can upload) or a whole family
+  (`video/*`, `audio/*`, `image/*`, `text/*`, `application/*`); anything else is refused.

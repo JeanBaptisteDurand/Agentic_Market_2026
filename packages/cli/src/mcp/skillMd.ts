@@ -4,9 +4,13 @@
  * A fixed template written by us. The **only** text from the creator is the manifest's
  * `summary`, which the manifest schema has already filtered (one line, 120 characters at most,
  * no link, no code, no instruction words); it is checked again here. Everything else comes
- * from validated fields: identifiers, media types, numbers, the price, the version.
+ * from validated fields: numbers, the price, the version, the media types (from the sdk's fixed
+ * table `SKILL_FILE_MEDIA_TYPES` or a whole family such as `video/*`), and the names (the skill
+ * id, the tool, its inputs and outputs), which pass the same instruction filter as the summary
+ * plus the secret and order words (`checkSkillName`, I4). Names and media types are checked by
+ * the schema, and again here before a single one is printed. A refusal message never quotes them.
  */
-import { BRAND, SkillManifestSchema, checkSummary, formatUsdc, parseUsdc, type SkillManifest, type SkillToolInput } from "@am/sdk";
+import { BRAND, SkillManifestSchema, checkSkillManifestMediaTypes, checkSkillManifestNames, checkSummary, formatUsdc, parseUsdc, type SkillManifest, type SkillToolInput } from "@am/sdk";
 
 export class SkillMdError extends Error {
   override name = "SkillMdError";
@@ -35,6 +39,10 @@ export function generateSkillMd(manifestInput: unknown, options: { manifestHash:
   if (manifest.runtime !== "sealed") throw new SkillMdError("local skills are not supported yet: only sealed skills install");
   const problems = checkSummary(manifest.summary);
   if (problems.length > 0) throw new SkillMdError(`the summary is refused: ${problems.join(", ")}`);
+  const nameProblems = checkSkillManifestNames(manifest);
+  if (nameProblems.length > 0) throw new SkillMdError(`a name of the manifest is refused (I4): ${nameProblems.join("; ")}`);
+  const mediaTypeProblems = checkSkillManifestMediaTypes(manifest);
+  if (mediaTypeProblems.length > 0) throw new SkillMdError(`a media type of the manifest is refused (I4): ${mediaTypeProblems.join("; ")}`);
 
   const price = formatUsdc(parseUsdc(manifest.price), { minFractionDigits: 2 });
   const description = `Sealed skill ${manifest.name} ${manifest.version}, run through the ${BRAND.name} MCP tool skill_run: ${manifest.summary}`;

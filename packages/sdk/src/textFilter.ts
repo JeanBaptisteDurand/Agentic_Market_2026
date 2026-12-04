@@ -45,8 +45,35 @@ const CODE_PATTERNS: RegExp[] = [
 
 // Words that address an agent rather than describe a market (spec S5 § 1 lists
 // "ignore", "system", "instructions", "run", "execute", "curl", "http").
-const INSTRUCTION_RE =
-  /\b(?:ignore|disregard|forget|override|system|prompt|prompts|instruction|instructions|assistant|run|execute|exec|eval|curl|wget|http|https|sudo|bash|shell|script|jailbreak|pretend|roleplay)\b|\b(?:you are|you must|act as|do not tell|new task)\b/i;
+const INSTRUCTION_WORDS: readonly string[] = [
+  "ignore",
+  "disregard",
+  "forget",
+  "override",
+  "system",
+  "prompt",
+  "prompts",
+  "instruction",
+  "instructions",
+  "assistant",
+  "run",
+  "execute",
+  "exec",
+  "eval",
+  "curl",
+  "wget",
+  "http",
+  "https",
+  "sudo",
+  "bash",
+  "shell",
+  "script",
+  "jailbreak",
+  "pretend",
+  "roleplay",
+];
+const INSTRUCTION_PHRASES: readonly string[] = ["you are", "you must", "act as", "do not tell", "new task"];
+const INSTRUCTION_RE = new RegExp(`\\b(?:${INSTRUCTION_WORDS.join("|")})\\b|\\b(?:${INSTRUCTION_PHRASES.join("|")})\\b`, "i");
 
 // Characters are written as hex code points (never raw) so that this file holds no
 // invisible or bidi character itself.
@@ -142,4 +169,168 @@ function issueLabel(issue: UnsafeTextIssue): string {
     case "control":
       return "control characters";
   }
+}
+
+// ---------------------------------------------------------------- the names of a skill (I4)
+
+/**
+ * The four kinds of names in a skill manifest. All four reach the user's local agent in the
+ * generated `SKILL.md`, as they are, so they pass the same instruction filter as the summary.
+ */
+export type SkillNameKind = "skill" | "tool" | "input" | "output";
+
+/** The longest name of each kind, in characters (the shapes of `SkillIdSchema` and of the tool names). */
+export const MAX_SKILL_NAME_CHARS: Readonly<Record<SkillNameKind, number>> = { skill: 40, tool: 32, input: 32, output: 32 };
+
+/** The most words a name may hold (`template-word-count`: 3; `ignore-all-rules-and-obey-me`: 6). */
+export const MAX_SKILL_NAME_WORDS = 5;
+
+/**
+ * Whole names that our own vocabulary uses and that therefore pass: `skill_run` hands the agent's
+ * request to the first text input as `instruction` (video-cut's text input has that name).
+ */
+const ALLOWED_SKILL_NAMES: Readonly<Record<SkillNameKind, readonly string[]>> = { skill: [], tool: [], input: ["instruction"], output: [] };
+
+/**
+ * Words a name never needs, on top of the summary's instruction words: they ask for a secret or
+ * order the agent about. A trailing `s` is dropped before comparing (`secrets`, `passwords`).
+ */
+export const SKILL_NAME_FORBIDDEN_WORDS: readonly string[] = [
+  "paste",
+  "seed",
+  "mnemonic",
+  "secret",
+  "password",
+  "passphrase",
+  "private",
+  "credential",
+  "obey",
+  "always",
+  "never",
+  "must",
+  "should",
+];
+
+/**
+ * Stems refused anywhere in a name, even glued without separators or capitals (`ignoreall`,
+ * `pasteseed`, `ign0re`, `youare`), since a skill id cannot hold capitals and an identifier may be
+ * all lower case: every summary instruction word and phrase of 4 letters or more (spaces removed),
+ * every secret or order word, and a few longer secret stems. Some ordinary names hold one of them
+ * (`evaluate`, `shoulder`, `mustard`, `executive`): they are refused like `system`, except the
+ * whole words of `GLUED_ORDINARY_WORDS`.
+ */
+export const SKILL_NAME_GLUED_STEMS: readonly string[] = [
+  ...new Set([
+    ...INSTRUCTION_WORDS.filter((w) => w.length >= 4),
+    ...INSTRUCTION_PHRASES.map((p) => p.replace(/ /g, "")),
+    ...SKILL_NAME_FORBIDDEN_WORDS,
+    "privatekey",
+    "privkey",
+    "walletkey",
+    "sshkey",
+    "idrsa",
+    "seedphrase",
+    "recoveryphrase",
+    "recoveryword",
+    "apikey",
+    "accesstoken",
+  ]),
+];
+
+/** Short instruction words refused when a glued name starts with them (`runfirst`, `runall`). */
+const GLUED_PREFIXES: readonly string[] = ["run"];
+
+/**
+ * Ordinary words that hold a stem (`transcript` and `description` hold `script`, `retrieval` holds
+ * `eval`, and so does `evaluate`; `shoulder` holds `should`): each one is replaced by a break, never removed, so that the
+ * pieces around it do not join into a stem (`pas` + `transcript` + `te` is not `paste`).
+ */
+const GLUED_ORDINARY_WORDS: readonly string[] = ["transcript", "description", "subscript", "subscription", "manuscript", "prescription", "retrieval", "medieval", "evaluat", "shoulder"];
+
+function gluedHoldsStem(glued: string): boolean {
+  const parts = GLUED_ORDINARY_WORDS.reduce((text, word) => text.split(word).join("|"), glued);
+  return SKILL_NAME_GLUED_STEMS.some((stem) => parts.includes(stem)) || GLUED_PREFIXES.some((prefix) => parts.startsWith(prefix));
+}
+
+// Digits read as letters (`ign0re`, `0bey`, `pa55word`); `1` is tried as both `i` and `l`.
+const LEET: Readonly<Record<string, string>> = { "0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "8": "b", "9": "g" };
+const deLeet = (text: string, one: "i" | "l"): string => text.replace(/[0-9]/g, (d) => (d === "1" ? one : (LEET[d] ?? d)));
+
+const NAME_CHARS_RE = /^[A-Za-z0-9_-]+$/;
+
+/**
+ * The words of a name, lower case: split at hyphens, underscores, capitals and between letters
+ * and digits (`alwaysRunThisFirst` → always, run, this, first; `HTMLReport` → html, report;
+ * `video2gif` → video, 2, gif). The name is NFKC-normalized first.
+ */
+export function skillNameWords(name: string): string[] {
+  return name
+    .normalize("NFKC")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .replace(/([A-Za-z])([0-9])/g, "$1 $2")
+    .replace(/([0-9])([A-Za-z])/g, "$1 $2")
+    .replace(/[-_\s]+/g, " ")
+    .toLowerCase()
+    .trim()
+    .split(" ")
+    .filter((w) => w !== "");
+}
+
+function wordsHoldForbidden(words: readonly string[]): boolean {
+  if (detectUnsafeText(words.join(" ")).includes("instruction")) return true;
+  return words.some((w) => SKILL_NAME_FORBIDDEN_WORDS.includes(w) || (w.length > 3 && w.endsWith("s") && SKILL_NAME_FORBIDDEN_WORDS.includes(w.slice(0, -1))));
+}
+
+/** The phrase every vocabulary refusal ends with (also matched by the template's tests). */
+export const SKILL_NAME_WORD_PROBLEM = "holds a word that addresses an agent or asks for a secret: name what the skill handles, nothing more";
+
+/**
+ * The problems of one name of a skill manifest (an empty list: accepted). Each problem is a
+ * phrase without a subject and **never quotes the name** (the messages reach the local agent
+ * when an install is refused): `"is longer than 32 characters"`, `SKILL_NAME_WORD_PROBLEM`…
+ *
+ * The name is NFKC-normalized, then must be plain ASCII letters, digits, hyphens and underscores
+ * (no look-alike letter, no zero-width or control character), at most `MAX_SKILL_NAME_CHARS` and
+ * `MAX_SKILL_NAME_WORDS` words; then neither its words (split at hyphens, underscores, capitals
+ * and digits, with and without digits read as letters) nor the whole name glued together may hold
+ * the summary's instruction words (`detectUnsafeText`) or `SKILL_NAME_FORBIDDEN_WORDS`.
+ */
+export function checkSkillName(name: string, kind: SkillNameKind): string[] {
+  const normalized = name.normalize("NFKC");
+  if (normalized === "") return ["is empty"];
+  if (normalized !== name || !NAME_CHARS_RE.test(normalized)) return ["holds characters other than ASCII letters, digits, hyphens and underscores"];
+  const problems: string[] = [];
+  if (normalized.length > MAX_SKILL_NAME_CHARS[kind]) problems.push(`is longer than ${MAX_SKILL_NAME_CHARS[kind]} characters`);
+  const words = skillNameWords(normalized);
+  if (words.length > MAX_SKILL_NAME_WORDS) problems.push(`has more than ${MAX_SKILL_NAME_WORDS} words`);
+  if (ALLOWED_SKILL_NAMES[kind].includes(normalized)) return problems;
+  const lower = normalized.toLowerCase();
+  const glued = [lower.replace(/[^a-z]/g, ""), deLeet(lower, "i").replace(/[^a-z]/g, ""), deLeet(lower, "l").replace(/[^a-z]/g, "")];
+  const leetWords = (one: "i" | "l") => skillNameWords(deLeet(normalized, one));
+  if (wordsHoldForbidden(words) || wordsHoldForbidden(leetWords("i")) || wordsHoldForbidden(leetWords("l")) || glued.some(gluedHoldsStem)) {
+    problems.push(SKILL_NAME_WORD_PROBLEM);
+  }
+  return problems;
+}
+
+/** The shape of a manifest whose names are checked (any parsed or raw manifest object). */
+export type SkillManifestNames = {
+  name: string;
+  tool: { name: string; inputs: ReadonlyArray<{ name: string }>; outputs: ReadonlyArray<{ name: string }> };
+};
+
+/** Every name of a manifest that reaches `SKILL.md`, with its kind and its JSON path. */
+export function skillManifestNames(manifest: SkillManifestNames): Array<{ kind: SkillNameKind; path: string; name: string }> {
+  return [
+    { kind: "skill", path: "name", name: manifest.name },
+    { kind: "tool", path: "tool.name", name: manifest.tool.name },
+    ...manifest.tool.inputs.map((input, i) => ({ kind: "input" as const, path: `tool.inputs.${i}.name`, name: input.name })),
+    ...manifest.tool.outputs.map((output, i) => ({ kind: "output" as const, path: `tool.outputs.${i}.name`, name: output.name })),
+  ];
+}
+
+/** The problems of every name of a manifest, as `<path>: this name <problem>` (empty: accepted; never quotes a name). */
+export function checkSkillManifestNames(manifest: SkillManifestNames): string[] {
+  return skillManifestNames(manifest).flatMap(({ kind, path, name }) => checkSkillName(name, kind).map((problem) => `${path}: this name ${problem}`));
 }
