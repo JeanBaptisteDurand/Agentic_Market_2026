@@ -393,6 +393,19 @@ export const SkillDetailSchema = SkillListItemSchema.extend({
       }),
     )
     .max(100),
+  /**
+   * The platform gave the id to another creator (`CreatorSet`, the newest): only that address can
+   * publish its next version; versions already published keep their creator. Null if never.
+   */
+  idReassigned: z
+    .object({
+      /** The new holder of the id; null when the id was freed. */
+      creator: LowercaseAddressSchema.nullable(),
+      previous: LowercaseAddressSchema.nullable(),
+      at: IsoDateTimeSchema,
+      link: HashscanUrlSchema,
+    })
+    .nullable(),
 });
 export type SkillDetail = z.infer<typeof SkillDetailSchema>;
 

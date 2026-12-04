@@ -24,6 +24,7 @@ import type { LedgerRow, Machine, SkillDetail, SkillListItem, SkillsResponse } f
 /** `SkillRegistry.Status`, in order. */
 const STATUSES: readonly (SkillStatus | null)[] = [null, "pending", "verified", "flagged", "rejected", "revoked"];
 const ZERO_HASH = `0x${"0".repeat(64)}`;
+const ZERO_ADDRESS: string = `0x${"0".repeat(40)}`;
 
 export type SkillsInput = {
   updatedAt: string;
@@ -64,9 +65,18 @@ export type SkillsBuild = { list: SkillsResponse; details: Map<string, SkillDeta
 
 export function buildSkills(input: SkillsInput): SkillsBuild {
   const versions = new Map<string, Version[]>();
+  const reassigned = new Map<string, NonNullable<SkillDetail["idReassigned"]>>();
   for (const e of input.registryEvents) {
     try {
-      if (e.name === "SkillPublished") {
+      if (e.name === "CreatorSet") {
+        const orNull = (a: `0x${string}`) => (a === ZERO_ADDRESS ? null : a);
+        reassigned.set(argString(e, "id"), {
+          creator: orNull(argAddress(e, "creator")),
+          previous: orNull(argAddress(e, "previous")),
+          at: tsIso(e.timestamp),
+          link: hashscanTransactionUrl(e.timestamp),
+        });
+      } else if (e.name === "SkillPublished") {
         const p = argObject(e, "publication");
         const id = argString(p, "id");
         const v: Version = {
@@ -198,6 +208,7 @@ export function buildSkills(input: SkillsInput): SkillsBuild {
         publishedAt: tsIso(v.published.timestamp),
         publishLink: hashscanTransactionUrl(v.published.timestamp),
       })),
+      idReassigned: reassigned.get(id) ?? null,
     });
   }
 

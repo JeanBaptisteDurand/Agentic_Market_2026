@@ -171,6 +171,8 @@ export async function buildWorld(options: { deployments?: "full" | "registry-onl
     refreshMs: 8000,
     demoOwner: ID.owner,
     siteUrl: "https://site.test",
+    previousReceiptVotes: [],
+    faucetServedFile: null,
   };
   return { mirror, config, dir, deploymentsFile };
 }

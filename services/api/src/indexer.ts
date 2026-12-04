@@ -49,7 +49,7 @@ import {
   type OurAccounts,
   type ReadyContract,
 } from "./deployments.ts";
-import { ABIS, argAddress, argBytes32, type ChainEvent } from "./events.ts";
+import { ABIS, argAddress, argBytes32, byChainOrder, type ChainEvent } from "./events.ts";
 import { knownToken, type TokenInfo } from "./format.ts";
 import { loadManifestStore, manifestStoreOf, type ManifestStore } from "./manifests.ts";
 import {
@@ -221,6 +221,15 @@ export class Indexer implements IndexerView {
     const registryLogs = registry ? await this.pollLogs(registry, "EnclaveRegistry") : null;
     const skillLogs = skillRegistry ? await this.pollLogs(skillRegistry, "SkillRegistry") : null;
     const voteLogs = receiptVotes ? await this.pollLogs(receiptVotes, "ReceiptVotes") : null;
+    // Earlier deployments' votes count too (`ReceiptVotes.isUsed` asks the whole chain): each receipt once.
+    const previousVotes: ChainEvent[] = [];
+    if (receiptVotes) {
+      for (const id of this.config.previousReceiptVotes) {
+        if (id === receiptVotes.contractId) continue;
+        const stream = await this.soft(issues, `previous ReceiptVotes ${id}`, () => this.pollLogs({ name: "ReceiptVotes", address: id as `0x${string}`, contractId: id }, "ReceiptVotes"));
+        if (stream) previousVotes.push(...stream.events);
+      }
+    }
     const factoryLogs = factory ? await this.pollLogs(factory, "AgentVaultFactory") : null;
     const machinesStream = machinesTopic ? await this.pollTopic(machinesTopic) : null;
     const skillsStream = skillsTopic ? await this.pollTopic(skillsTopic) : null;
@@ -360,7 +369,7 @@ export class Indexer implements IndexerView {
         updatedAt,
         registry: skillRegistry,
         registryEvents: skillLogs.events,
-        voteEvents: voteLogs?.events ?? [],
+        voteEvents: oncePerReceipt([...previousVotes, ...(voteLogs?.events ?? [])]),
         verifyMessages: verifyStream?.messages ?? [],
         skillsMessages: skillsStream?.messages ?? [],
         machines: machines?.machines ?? [],
@@ -754,6 +763,22 @@ function bornHint(json: unknown): string | null {
   if (json === null || typeof json !== "object") return null;
   const value = (json as Record<string, unknown>).ordersTopic;
   return typeof value === "string" && isEntityId(value) ? value : null;
+}
+
+/** The `Voted` events of every `ReceiptVotes` deployment, in chain order, each receipt hash once (the first vote). */
+export function oncePerReceipt(events: readonly ChainEvent[]): ChainEvent[] {
+  const seen = new Set<string>();
+  return [...events].sort(byChainOrder).filter((e) => {
+    if (e.name !== "Voted") return false;
+    try {
+      const hash = argBytes32(e, "receiptHash");
+      if (seen.has(hash)) return false;
+      seen.add(hash);
+      return true;
+    } catch {
+      return false;
+    }
+  });
 }
 
 function keepValid<T>(items: T[], schema: { safeParse(v: unknown): { success: boolean } }, issues: string[], what: string): T[] {
