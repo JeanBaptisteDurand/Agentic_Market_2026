@@ -6,10 +6,11 @@
  * settlement transaction on the mirror node and counts a line only when that transaction:
  * - exists and succeeded (`result: SUCCESS`);
  * - credited the machine's own account with Circle USDC, and debited the line's payer (its
- *   counterparty) with it. The lines of one ledger that name one transaction (one x402 call, one
- *   gateway pack and its calls, one skill credit) are taken in their order on the topic: a line is
- *   verified while the verified lines before it plus itself stay within what the transaction
- *   credited the machine and within what it debited that line's payer; past that, it is refused,
+ *   counterparty) with it. The lines that name one transaction (one x402 call, one gateway pack
+ *   and its calls, one skill credit), on every ledger, are taken in consensus order: a line is
+ *   verified while the verified lines of its machine before it plus itself stay within what the
+ *   transaction credited that machine, and the verified lines of its payer (on any ledger) within
+ *   what it debited that payer (red team 2, A1); past that, it is refused,
  *   and it takes nothing from the lines after it (review of 4/12, finding 4: a fake line naming a
  *   pack a stranger bought, or claiming more than it paid, is refused; the honest lines before it
  *   are never flipped). So the revenue counted from one transaction never exceeds what it moved
@@ -40,8 +41,11 @@ const LOOKUPS_AT_ONCE = 8;
 
 export type SettlementVerdict = { status: "verified" | "pending" | "refused"; reason: string | null };
 
-/** One revenue line naming the transaction, in its order on the ledger topic. */
-export type AuditedLine = { counterparty: string | null; amount: bigint; at: number };
+/**
+ * One revenue line naming the transaction, in consensus order across every ledger that names it;
+ * `account`: the account of the machine that wrote it (else the call's `account`).
+ */
+export type AuditedLine = { account?: string | null; counterparty: string | null; amount: bigint; at: number };
 
 const TransactionSchema = z.object({
   transactions: z.array(
@@ -159,36 +163,42 @@ export class SettlementAudit {
   }
 
   /**
-   * The verdicts of the revenue lines of one machine (`account`) that name `txId`, in their order
-   * on its ledger topic; `now`: the indexer's time (Unix seconds).
+   * The verdicts of the revenue lines that name `txId`, in consensus order across every ledger
+   * (red team 2, A1: one transaction paying two machines; each payer's debit is counted once in
+   * all, each machine's credit once for its own lines); `account`: the machine's account of the
+   * lines that do not name theirs; `now`: the indexer's time (Unix seconds).
    */
-  verdicts(input: { account: string | null; txId: string | null; lines: readonly AuditedLine[]; now: number }): SettlementVerdict[] {
+  verdicts(input: { account?: string | null; txId: string | null; lines: readonly AuditedLine[]; now: number }): SettlementVerdict[] {
     const all = (v: SettlementVerdict) => input.lines.map(() => v);
     if (input.txId === null || !isDashTransactionId(input.txId)) return all({ status: "refused", reason: "no settlement transaction" });
-    if (input.account === null) return all({ status: "pending", reason: "the machine's account is not known yet" });
+    const accountOf = (line: AuditedLine): string | null => (line.account !== undefined ? line.account : (input.account ?? null));
+    const unknownAccount: SettlementVerdict = { status: "pending", reason: "the machine's account is not known yet" };
     const known = this.#known.get(input.txId);
     const seen = known?.seen ?? null;
     if (seen === null) {
       if ((known?.missesAfterGrace ?? 0) > 0) return all({ status: "refused", reason: "the settlement is not on the mirror node" });
       const oldest = Math.min(...input.lines.map((l) => l.at));
-      return all(
+      const waiting: SettlementVerdict =
         (known?.asked ?? 0) === 0 && input.now - oldest > this.#graceSeconds
           ? { status: "pending", reason: "the settlement has not been read on the mirror node yet" }
-          : { status: "pending", reason: "the settlement is not on the mirror node yet" },
-      );
+          : { status: "pending", reason: "the settlement is not on the mirror node yet" };
+      return input.lines.map((line) => (accountOf(line) === null ? unknownAccount : waiting));
     }
     if (!seen.success) return all({ status: "refused", reason: "the settlement transaction failed" });
-    const credited = seen.credited.get(input.account) ?? 0n;
-    if (credited === 0n) return all({ status: "refused", reason: "the settlement did not credit the machine's account" });
-    let counted = 0n;
+    const countedFor = new Map<string, bigint>();
     const byPayer = new Map<string, bigint>();
     return input.lines.map((line) => {
+      const account = accountOf(line);
+      if (account === null) return unknownAccount;
+      const credited = seen.credited.get(account) ?? 0n;
+      if (credited === 0n) return { status: "refused", reason: "the settlement did not credit the machine's account" };
+      const counted = countedFor.get(account) ?? 0n;
       if (counted + line.amount > credited) return { status: "refused", reason: "the settlement credited the machine less than its lines claim" };
       const payer = line.counterparty;
       const paid = payer === null ? 0n : (seen.debited.get(payer) ?? 0n);
       const before = payer === null ? 0n : (byPayer.get(payer) ?? 0n);
       if (payer === null || before + line.amount > paid) return { status: "refused", reason: "the settlement was not paid by the line's payer" };
-      counted += line.amount;
+      countedFor.set(account, counted + line.amount);
       byPayer.set(payer, before + line.amount);
       return { status: "verified", reason: null };
     });

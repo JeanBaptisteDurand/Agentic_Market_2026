@@ -88,9 +88,11 @@ export type FleetHostOptions = {
    * Each launch that passed the checks without reads (its owner's signature included) reads the
    * chain before it can refuse: at most `inFlight` at a time and `perMinute` a minute, beyond them
    * `busy` (503), so a flood of them cannot starve the running agents' reads on the relay (red team
-   * goal 6, P5).
+   * goal 6, P5). `perOwnerPerMinute` (default: the owner's live-agent cap + 2): one owner account
+   * takes at most that many of the minute's launches, so an account launching for itself, signed
+   * and refused after the count, cannot keep every other owner `busy` (red team 2, goal 4, L1).
    */
-  launchLimits?: { inFlight: number; perMinute: number };
+  launchLimits?: { inFlight: number; perMinute: number; perOwnerPerMinute?: number };
   /**
    * Who may launch (red team goal 6). `required` (default true): a launch must carry the owner's
    * signature (`auth`, `host/launchAuth.ts`), checked against the key the mirror node shows for
@@ -269,11 +271,12 @@ export function createFleetHost(options: FleetHostOptions) {
   const orderLanes = limited(ORDER_LANES);
   const launchLimits = options.launchLimits ?? { inFlight: 4, perMinute: 20 };
   let launchesInFlight = 0;
-  let launchWindow = { minute: -1, count: 0 };
+  let launchWindow = { minute: -1, count: 0, byOwner: new Map<string, number>() };
   const authRequired = options.launchAuth?.required ?? true;
   const ownerAllowlist = options.launchAuth?.ownerAllowlist ? new Set(options.launchAuth.ownerAllowlist) : null;
   const maxPerOwner = options.launchAuth?.maxAgentsPerOwner ?? 3;
   const keyLookupsPerMinute = options.launchAuth?.keyLookupsPerMinute ?? 30;
+  const perOwnerPerMinute = launchLimits.perOwnerPerMinute ?? maxPerOwner + 2;
   /**
    * Owner keys read on the mirror node (and accounts without one), for one minute; a signature that
    * fails against a key read more than 30 s ago reads it again once (review of hardfleet: a key the
@@ -414,9 +417,15 @@ export function createFleetHost(options: FleetHostOptions) {
     // From here to the count, nothing awaits: concurrent launches see each other's count and use of
     // a signed message; only launches that will read the chain are counted.
     const minute = Math.floor(nowMs() / 60_000);
-    if (launchWindow.minute !== minute) launchWindow = { minute, count: 0 };
+    if (launchWindow.minute !== minute) launchWindow = { minute, count: 0, byOwner: new Map() };
     if (launchesInFlight >= launchLimits.inFlight || launchWindow.count >= launchLimits.perMinute) {
       throw new HostError("busy", "too many launches right now; try again in a minute", 503);
+    }
+    // One owner's share of the window (L1): its own signed launches, refused after they count, must
+    // not use up the minute for everyone. Counted after the signature, so no one spends another's.
+    const ownerCount = launchWindow.byOwner.get(parsed.data.ownerAccount) ?? 0;
+    if (ownerCount >= perOwnerPerMinute) {
+      throw new HostError("busy", `this owner made ${perOwnerPerMinute} launches this minute (the most one owner may); try again in a minute`, 503);
     }
     if (signed !== null) {
       if (usedLaunches.has(signed.id)) throw new HostError("unauthorized", "this signed launch was already used: launch again", 401);
@@ -427,6 +436,7 @@ export function createFleetHost(options: FleetHostOptions) {
     const place = { ownerAccount: parsed.data.ownerAccount, name: parsed.data.name };
     pendingLaunches.add(place);
     launchWindow.count += 1;
+    launchWindow.byOwner.set(parsed.data.ownerAccount, ownerCount + 1);
     launchesInFlight += 1;
     try {
       return await launchOnce(parsed.data, ownerKey, place);

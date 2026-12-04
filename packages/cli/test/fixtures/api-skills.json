@@ -1,0 +1,49 @@
+{
+  "updatedAt": "2026-12-04T10:00:00.000Z",
+  "source": "indexer",
+  "registry": { "address": "0x00000000000000000000000000000000006b1a01", "contractId": "0.0.7019009", "link": "https://hashscan.io/testnet/contract/0.0.7019009" },
+  "skills": [
+    {
+      "id": "video-cut",
+      "version": "1.0.0",
+      "status": "verified",
+      "summary": "Cuts a short promo from video clips.",
+      "price": "0.05",
+      "priceBaseUnits": "50000",
+      "split": { "creator": 8500, "operator": 1000, "platform": 500 },
+      "creator": { "address": "0x5b38da6a701c568545dcfcb03fcb875f56beddc4", "account": "0.0.7019300", "external": false },
+      "publishedAt": "2026-12-04T09:00:00.000Z",
+      "updatedAt": "2026-12-04T09:10:00.000Z",
+      "publishLink": "https://hashscan.io/testnet/transaction/1796900000.000000001",
+      "statusLink": "https://hashscan.io/testnet/transaction/1796900600.000000001",
+      "machine": { "address": "0x00000000000000000000000000000000006b1b01", "account": "0.0.7019265", "verified": true, "expiresAt": "2026-12-11T09:00:00.000Z", "admissionLink": "https://hashscan.io/testnet/transaction/1796900300.000000001" },
+      "report": null,
+      "receipts": { "count": 3, "revenue": "0.15" },
+      "creatorEarnings": "0.1275",
+      "votes": { "count": 2, "distinctPayers": 2, "totalWeight": "0.10", "averageRating": "4.50", "costOfFakeReview": "0.0075", "replacedDeployments": 0 },
+      "manifestAvailable": true,
+      "listedOnHcs2": true
+    },
+    {
+      "id": "videocut",
+      "version": "1.0.0",
+      "status": "verified",
+      "summary": null,
+      "price": "0.05",
+      "priceBaseUnits": "50000",
+      "split": { "creator": 8500, "operator": 1000, "platform": 500 },
+      "creator": { "address": "0x00000000000000000000000000000000006b1c01", "account": "0.0.6666666", "external": true },
+      "publishedAt": "2026-12-04T09:30:00.000Z",
+      "updatedAt": "2026-12-04T09:40:00.000Z",
+      "publishLink": "https://hashscan.io/testnet/transaction/1796901800.000000001",
+      "statusLink": null,
+      "machine": null,
+      "report": null,
+      "receipts": { "count": 0, "revenue": "0.00" },
+      "creatorEarnings": "0.00",
+      "votes": { "count": 0, "distinctPayers": 0, "totalWeight": "0.00", "averageRating": null, "costOfFakeReview": "0.00" },
+      "manifestAvailable": true,
+      "listedOnHcs2": false
+    }
+  ]
+}

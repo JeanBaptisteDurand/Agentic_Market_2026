@@ -7,7 +7,7 @@
 import { spawn } from "node:child_process";
 import { BRAND } from "@am/sdk";
 import type { Env, ResolvedConfig } from "../config.ts";
-import { contactBridge } from "../bridge/client.ts";
+import { BRIDGE_PROOF_TIMEOUT_MS, contactBridge } from "../bridge/client.ts";
 import { readBridgeToken } from "../wallets.ts";
 import { claudeEnv } from "./claudeEnv.ts";
 
@@ -15,17 +15,30 @@ export { claudeEnv, type ClaudeOptions } from "./claudeEnv.ts";
 
 export type ClaudeDeps = {
   fetch: typeof globalThis.fetch;
-  /** Starts the process and resolves with its exit code. */
-  start: (command: string, args: string[], env: Env) => Promise<number>;
+  /** Starts the process and resolves with its exit code; `signal` aborts it (the process is stopped). */
+  start: (command: string, args: string[], env: Env, signal: AbortSignal) => Promise<number>;
   env: Env;
   log: (line: string) => void;
+  /** How often the bridge's proof is checked again while the assistant runs (default `BRIDGE_WATCH_EVERY_MS`). */
+  watchEveryMs?: number;
 };
 
-export function spawnInherit(command: string, args: string[], env: Env): Promise<number> {
+/**
+ * While the coding assistant runs, the launcher checks the bridge's proof again this often (red team
+ * round 2, P2): if the bridge stops, another local process may take its port and would receive the
+ * assistant's next requests, with the local token. The assistant is stopped as soon as the port no
+ * longer proves it is the bridge.
+ */
+export const BRIDGE_WATCH_EVERY_MS = 1_000;
+
+export function spawnInherit(command: string, args: string[], env: Env, signal?: AbortSignal): Promise<number> {
   return new Promise((resolve) => {
-    const child = spawn(command, args, { env: env as NodeJS.ProcessEnv, stdio: "inherit" });
-    child.on("error", () => resolve(127));
-    child.on("exit", (code, signal) => resolve(code ?? (signal ? 1 : 0)));
+    const child = spawn(command, args, { env: env as NodeJS.ProcessEnv, stdio: "inherit", ...(signal ? { signal } : {}) });
+    // an abort stops the child (SIGTERM) and emits an AbortError: its exit gives the code
+    child.on("error", () => {
+      if (!signal?.aborted) resolve(127);
+    });
+    child.on("exit", (code, exitSignal) => resolve(code ?? (exitSignal ? 1 : 0)));
   });
 }
 
@@ -47,7 +60,37 @@ export async function runClaude(config: ResolvedConfig, args: string[], deps: Cl
     return 1;
   }
   deps.log(`Starting Claude Code through the bridge (127.0.0.1:${config.bridgePort}, model ${config.model}). If it answers 400, retry with --disable-betas.`);
-  const code = await deps.start("claude", args, claudeEnv(deps.env, { port: config.bridgePort, token, model: config.model, disableBetas: options.disableBetas === true }));
+  // The proof again, while the assistant runs: the bridge may stop and another process take its port.
+  const stop = new AbortController();
+  const watched: { lost: "down" | "not-the-bridge" | null } = { lost: null };
+  let checking = false;
+  const watch = setInterval(() => {
+    if (checking || stop.signal.aborted) return;
+    checking = true;
+    void contactBridge(deps.fetch, config.bridgePort, token, { timeoutMs: BRIDGE_PROOF_TIMEOUT_MS })
+      .then((again) => {
+        if (again.ok || stop.signal.aborted) return;
+        watched.lost = again.reason;
+        stop.abort();
+      })
+      .finally(() => {
+        checking = false;
+      });
+  }, deps.watchEveryMs ?? BRIDGE_WATCH_EVERY_MS);
+  let code: number;
+  try {
+    code = await deps.start("claude", args, claudeEnv(deps.env, { port: config.bridgePort, token, model: config.model, disableBetas: options.disableBetas === true }), stop.signal);
+  } finally {
+    clearInterval(watch);
+  }
+  if (watched.lost !== null) {
+    deps.log(
+      watched.lost === "down"
+        ? `The bridge on 127.0.0.1:${config.bridgePort} stopped: Claude Code was stopped too, so that no other process on that port gets its requests or your local token. Start "${BRAND.name} up" again, then "${BRAND.name} claude -- --continue".`
+        : `The process on 127.0.0.1:${config.bridgePort} no longer proves it is your bridge: Claude Code was stopped, so that it sends nothing more to it. Stop that process, start "${BRAND.name} up" again, then "${BRAND.name} claude -- --continue".`,
+    );
+    return code === 0 ? 1 : code;
+  }
   if (code === 127) deps.log("Claude Code was not found on this machine.");
   return code;
 }

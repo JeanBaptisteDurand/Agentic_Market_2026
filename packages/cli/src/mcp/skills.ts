@@ -64,23 +64,35 @@ export type ToolResult = { ok: true; [key: string]: unknown } | { ok: false; err
 export const failure = (code: string, message: string): ToolResult => ({ ok: false, error: { code, message } });
 
 /**
- * What the store API lists (`GET <api>/api/skills`); unknown fields are ignored. Every field that
- * reaches the agent has a fixed shape (I4: a version, a known status, a decimal price), so no free
- * text of a listing gets through; a listing that does not fit is dropped, like a bad id.
+ * What the store API lists (`GET <api>/api/skills`, services/api `SkillListItemSchema`); unknown fields
+ * are ignored. Every field that reaches the agent has a fixed shape (I4: a version, a known status, a
+ * decimal price, numbers), so no free text of a listing gets through; a listing that does not fit is
+ * dropped, like a bad id. The indexer sends `summary: null` (withheld or no manifest), `machine: null`
+ * (no admitted machine) and `votes` as an object: those are accepted (red team round 2, L1: a schema
+ * that wanted a number dropped every real listing, so `skill_search` listed nothing and the look-alike
+ * check of `skill_add` compared with nothing).
  */
+const StoreCreatorSchema = z.object({ account: z.string().regex(/^0\.0\.[0-9]{1,15}$/).nullable().optional() });
 const StoreSkillSchema = z.object({
   id: SkillIdSchema,
   version: SemverSchema,
   status: SkillStatusSchema,
   price: TokenAmountSchema.optional(),
-  summary: z.string().max(400).optional(),
+  summary: z.string().max(400).nullable().optional(),
   rating: z.number().optional(),
-  votes: z.number().int().optional(),
+  /** The indexer's votes (`count`, `averageRating` "4.50" or null); a bare count from an older store. */
+  votes: z.union([z.number().int().min(0), z.object({ count: z.number().int().min(0), averageRating: z.string().regex(/^\d+\.\d{2}$/).nullable().optional() })]).optional(),
   machineUrl: z.string().url().optional(),
-  machine: z.object({ url: z.string().url().optional() }).optional(),
+  machine: z.object({ url: z.string().url().optional() }).nullable().optional(),
   /** The creator's account, shown in the look-alike dialog (a `0.0.x` id only, never a name). */
-  creator: z.object({ account: z.string().regex(/^0\.0\.[0-9]{1,15}$/).nullable().optional() }).optional(),
+  creator: StoreCreatorSchema.nullable().optional(),
 });
+/**
+ * What the look-alike check needs of a listing: its id, its status and its creator only, so a field it
+ * does not use can never drop a listing from the comparison.
+ */
+const StoreIdSchema = z.object({ id: SkillIdSchema, status: SkillStatusSchema, creator: StoreCreatorSchema.nullable().optional() });
+type StoreId = z.infer<typeof StoreIdSchema>;
 type StoreSkill = z.infer<typeof StoreSkillSchema>;
 
 export type VoteSender = (input: { receiptVotes: string; signed: SignedReceipt; rating: number }) => Promise<{ hash: Hex }>;
@@ -121,18 +133,30 @@ async function fetchWithTimeout(fetchFn: typeof globalThis.fetch, url: string, i
 }
 
 /** A creator's summary is shown only if it passes the filter (I4); otherwise it is withheld. */
-const safeSummary = (summary: string | undefined): string => (summary !== undefined && checkSummary(summary).length === 0 ? summary : WITHHELD_REASON);
+const safeSummary = (summary: string | null | undefined): string => (typeof summary === "string" && checkSummary(summary).length === 0 ? summary : WITHHELD_REASON);
 
-async function listStore(deps: SkillToolDeps): Promise<StoreSkill[]> {
+/** The listings of `GET <api>/api/skills`, each kept only if it fits `schema`. */
+async function readStore<T>(deps: SkillToolDeps, schema: z.ZodType<T>): Promise<T[]> {
   const response = await fetchWithTimeout(deps.fetch, `${deps.config.apiBaseUrl}/api/skills`, { headers: { accept: "application/json" } });
   if (!response.ok) throw new Error(`the store answered HTTP ${response.status}`);
   const json = (await response.json()) as unknown;
   const list = Array.isArray(json) ? json : typeof json === "object" && json !== null && Array.isArray((json as { skills?: unknown }).skills) ? (json as { skills: unknown[] }).skills : [];
   return list.flatMap((item) => {
-    const parsed = StoreSkillSchema.safeParse(item);
+    const parsed = schema.safeParse(item);
     return parsed.success ? [parsed.data] : [];
   });
 }
+
+const listStore = (deps: SkillToolDeps): Promise<StoreSkill[]> => readStore(deps, StoreSkillSchema);
+
+/** The rating shown by `skill_search`: the store's number, or the indexer's weighted average ("4.50"). */
+function ratingOf(s: StoreSkill): number | null {
+  if (typeof s.rating === "number") return s.rating;
+  const average = typeof s.votes === "object" ? s.votes.averageRating : null;
+  return typeof average === "string" ? Number(average) : null;
+}
+
+const voteCountOf = (s: StoreSkill): number | null => (typeof s.votes === "number" ? s.votes : typeof s.votes === "object" ? s.votes.count : null);
 
 // ---------------------------------------------------------------- local install records
 
@@ -181,8 +205,8 @@ export async function skillSearch(deps: SkillToolDeps, input: { text?: string })
       status: s.status,
       price: s.price ?? null,
       summary: s.summary,
-      rating: typeof s.rating === "number" ? s.rating : null,
-      votes: typeof s.votes === "number" ? s.votes : null,
+      rating: ratingOf(s),
+      votes: voteCountOf(s),
       installable: s.status === "verified" || s.status === "flagged",
     }));
   return { ok: true, skills: results, note: "Summaries are filtered and for display only. Install with skill_add: it checks the fingerprint on Hedera." };
@@ -208,10 +232,10 @@ async function confirmFlagged(deps: SkillToolDeps, id: string, skill: SkillOnCha
 }
 
 /** The verified skills of the store whose id looks like `id` (its own entry excluded); null when the store did not answer. */
-async function verifiedLookAlikes(deps: SkillToolDeps, id: string): Promise<{ near: StoreSkill[]; self: StoreSkill | null } | null> {
-  let skills: StoreSkill[];
+async function verifiedLookAlikes(deps: SkillToolDeps, id: string): Promise<{ near: StoreId[]; self: StoreId | null } | null> {
+  let skills: StoreId[];
   try {
-    skills = await listStore(deps);
+    skills = await readStore(deps, StoreIdSchema);
   } catch {
     return null;
   }
@@ -220,9 +244,9 @@ async function verifiedLookAlikes(deps: SkillToolDeps, id: string): Promise<{ ne
   return { near: near.map((n) => verified.find((s) => s.id === n)!), self: skills.find((s) => s.id === id) ?? null };
 }
 
-const creatorWords = (s: StoreSkill | null): string => (s?.creator?.account ? `account ${s.creator.account}` : "a creator not known to the store yet");
+const creatorWords = (s: StoreId | null): string => (s?.creator?.account ? `account ${s.creator.account}` : "a creator not known to the store yet");
 
-async function confirmLookAlike(deps: SkillToolDeps, id: string, near: StoreSkill[], self: StoreSkill | null): Promise<ToolResult | null> {
+async function confirmLookAlike(deps: SkillToolDeps, id: string, near: StoreId[], self: StoreId | null): Promise<ToolResult | null> {
   const names = near.slice(0, 3).map((s) => `${s.id} (by ${creatorWords(s)})`).join(", ");
   const outcome = await deps.confirmer.confirmWithOutcome({
     message: `${id} looks like the verified skill ${names}: a different id, one or two characters apart or the same without its dashes. Skill ids are first come, first served, so a look-alike can be someone else's skill. ${id} is by ${creatorWords(self)}. Install ${id} itself?`,
@@ -580,8 +604,9 @@ type SentRun =
  * Sends one sealed `/run` and opens its answer. With a credit: a plain POST (nothing more is
  * paid), sent again once with the very same bytes after a network error (the machine keeps a
  * charged answer a few minutes for exactly those bytes: an answer lost on the way is never paid
- * twice). Without: x402 per call, as before. Either way, a 200 whose body breaks off during the
- * download is asked once more with the same bytes and no payment (the kept answer).
+ * twice). Without: x402 per call, sent again once with the same bytes and no payment when the line
+ * breaks after the payment left. Either way, a 200 whose body breaks off during the download is
+ * asked once more with the same bytes and no payment (the kept answer).
  */
 async function sendRun(deps: SkillToolDeps, handle: PayerHandle, target: RunTarget, message: SealedMessage, credit: HeldCredit | null): Promise<SentRun> {
   const url = `${target.machineUrl}${SEALED_PATH}`;
@@ -619,9 +644,29 @@ async function sendRun(deps: SkillToolDeps, handle: PayerHandle, target: RunTarg
           exactAmount: target.price,
         });
       } catch (error) {
-        if (error instanceof PaymentRefusedError) return lost(failure(error.code, deadline.signal.aborted ? `${error.message} (no answer within ${Math.round(timeoutMs / 1000)} s)` : error.message));
-        if (deadline.signal.aborted) return lost(failure("machine-timeout", `the skill's machine did not answer within ${Math.round(timeoutMs / 1000)} s`));
-        return lost(failure("machine-unreachable", `the skill's machine did not answer: ${error instanceof Error ? networkText(error.message) : "network error"}`));
+        // A network error after the payment was signed and sent with the sealed bytes (the run not
+        // timed out): the very same bytes once more, with no payment. The machine answers its kept
+        // charged answer (or the call it is still serving) and charges nothing again; anything else
+        // is never paid, and the payment stays counted (it may have settled). Red team 2, goal 2, S1.
+        if (error instanceof PaymentRefusedError && error.unconfirmed !== null && !deadline.signal.aborted) {
+          const unconfirmed = `the payment of ${formatUsdc(error.unconfirmed.amount)} USDC was signed and sent, then the line broke`;
+          const again = await deps
+            .fetch(url, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: message.sealed.message as Uint8Array<ArrayBuffer>, signal: deadline.signal })
+            .catch(() => null);
+          if (again === null) {
+            return lost(failure("machine-unreachable", `${unconfirmed}, and the same sealed request sent again (with no payment) got no answer either: nothing more was paid; the payment stays counted today (check the payer's transfers on HashScan)`));
+          }
+          if (again.status !== 200) {
+            await again.body?.cancel().catch(() => {});
+            return lost(failure("payment-unconfirmed", `${unconfirmed}, and the skill's machine keeps no charged answer for the same sealed request (HTTP ${again.status}): nothing more was paid; the payment stays counted today (check the payer's transfers on HashScan)`));
+          }
+          // a kept answer is a charged one: the payment stays counted (it is never released)
+          paid = { response: again, payment: error.unconfirmed };
+        } else {
+          if (error instanceof PaymentRefusedError) return lost(failure(error.code, deadline.signal.aborted ? `${error.message} (no answer within ${Math.round(timeoutMs / 1000)} s)` : error.message));
+          if (deadline.signal.aborted) return lost(failure("machine-timeout", `the skill's machine did not answer within ${Math.round(timeoutMs / 1000)} s`));
+          return lost(failure("machine-unreachable", `the skill's machine did not answer: ${error instanceof Error ? networkText(error.message) : "network error"}`));
+        }
       }
     }
     if (paid.response.status !== 200) {

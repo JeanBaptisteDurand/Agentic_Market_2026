@@ -180,20 +180,27 @@ export function createFaucetApp(deps: FaucetAppDeps): Hono {
     try {
       result = await sending(() => transfer.send({ to, tinybars: options.tinybars, usdc: options.usdc }));
     } catch (error) {
-      if (error instanceof TransferError && error.sent === "no") {
-        // Nothing left: this grant's reservation is given back (other grants may have been counted since).
+      if (error instanceof TransferError && (error.sent === "no" || error.sent === "failed")) {
+        // Nothing given: this grant's reservation is given back (other grants may have been counted
+        // since). A transfer that failed at consensus for the recipient's reason ("failed") still cost
+        // the faucet its fee: the asker keeps its place in the window (red team 2, G2: before, an
+        // account refusing the USDC could ask again at once, each try paid by the faucet).
+        const everything = error.sent === "no";
         await lock(async () => {
           const limits = await deps.store.limits();
-          for (const k of keys) if (limits.last[k] === t) delete limits.last[k];
-          const grants = limits.networks?.[networkKey];
-          if (grants) {
-            const i = grants.indexOf(t);
-            if (i >= 0) limits.networks = { ...limits.networks, [networkKey]: grants.filter((_, j) => j !== i) };
+          if (everything) {
+            for (const k of keys) if (limits.last[k] === t) delete limits.last[k];
+            const grants = limits.networks?.[networkKey];
+            if (grants) {
+              const i = grants.indexOf(t);
+              if (i >= 0) limits.networks = { ...limits.networks, [networkKey]: grants.filter((_, j) => j !== i) };
+            }
           }
           const counted = limits.days[day];
           if (counted) limits.days[day] = { grants: Math.max(0, counted.grants - 1), usdc: (BigInt(counted.usdc) > options.usdc ? BigInt(counted.usdc) - options.usdc : 0n).toString() };
           await deps.store.saveLimits(now(), options.windowMs);
         });
+        if (!everything) return c.json({ error: "the transfer failed on Hedera for your account (it may not accept Circle USDC: a free token association slot is needed): nothing was sent; use the Hedera and Circle faucets, or ask again in 24 h" }, 502);
         return c.json({ error: "the transfer did not go through; nothing was sent, try again later" }, 502);
       }
       // Unknown: it may have gone through. Written down (I12) as pending, under its transaction id.

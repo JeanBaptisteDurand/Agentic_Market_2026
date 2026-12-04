@@ -109,9 +109,9 @@ describe(`${BRAND.name} claude`, () => {
 
     // A fake bridge that proves it knows the local token, as the real one does (red team L2).
     const localToken = (await readBridgeToken(config.configDir)) as string;
-    const upFetch = (async (_url: string, init?: RequestInit) => {
+    const upFetch = (async (url: string, init?: RequestInit) => {
       const nonce = new Headers(init?.headers).get(BRIDGE_NONCE_HEADER) ?? "";
-      return Response.json({ ok: true }, { headers: { [BRIDGE_PROOF_HEADER]: bridgeProof(localToken, nonce) ?? "" } });
+      return Response.json({ ok: true }, { headers: { [BRIDGE_PROOF_HEADER]: bridgeProof(localToken, Number(new URL(url).port), nonce) ?? "" } });
     }) as typeof globalThis.fetch;
     expect(await runClaude(config, ["--resume"], { fetch: upFetch, start, env: { HOME: h.dir }, log: () => {} })).toBe(0);
     const [command, args, env] = start.mock.calls[0] as unknown as [string, string[], Record<string, string>];

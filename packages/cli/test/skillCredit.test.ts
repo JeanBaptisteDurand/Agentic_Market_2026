@@ -5,10 +5,11 @@
  * bought in x402 under I16 and I11 before the upload, the run spends it, the outputs are written;
  * a failed run keeps the credit for the next one; a machine that sells no credit is paid per call.
  */
-import { readFile, writeFile } from "node:fs/promises";
+import { chmod, lstat, readFile, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseUsdc } from "@am/sdk";
 import type { PaymentPayload } from "@x402/core/types";
+import { payFor } from "@am/enclave-kit/testing";
 import { keccak256 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it } from "vitest";
@@ -37,7 +38,7 @@ if (text === "crash") process.exit(1);
 writeFileSync(outDir + "/copy.txt", "copy of " + text);
 `;
 
-async function setup(options: { sellsCredits?: boolean; dropFirstAnswer?: boolean; breakFirstBody?: boolean } = {}) {
+async function setup(options: { sellsCredits?: boolean; dropFirstAnswer?: boolean; breakFirstBody?: boolean; dropFirstPaidRequest?: boolean } = {}) {
   const skill = echoSkill();
   const bytes = manifestBytes();
   const script = await workerScript(ECHO);
@@ -79,6 +80,12 @@ async function setup(options: { sellsCredits?: boolean; dropFirstAnswer?: boolea
     if (url.pathname === "/v1/credits") {
       creditCalls.push(input instanceof Request ? input.method : (init?.method ?? "GET"));
       if (options.sellsCredits === false) return new Response("not found", { status: 404 });
+    }
+    // the line drops before a paid copy reaches the machine (nothing served, nothing charged)
+    const headers = new Headers(input instanceof Request ? input.headers : init?.headers);
+    if (url.pathname === "/sealed/v1" && options.dropFirstPaidRequest && !dropped && headers.has("payment-signature")) {
+      dropped = true;
+      throw new TypeError("fetch failed: socket hang up");
     }
     const answer = await t.machine.app.fetch(input instanceof Request ? input : new Request(url, init));
     if (url.pathname === "/sealed/v1") runs.push(answer.status);
@@ -212,12 +219,88 @@ describe("skill_run pays with the machine's prepaid credit", () => {
     await s.session.close();
   });
 
+  it("red team 2 (S1): paid per call, the answer lost after the machine charged it is fetched again with the same bytes, never paid twice", async () => {
+    const s = await setup({ sellsCredits: false, dropFirstAnswer: true });
+    const result = await call(s.session.client, "skill_run", { id: "echo-skill", files: [await s.doc("hello")] });
+    expect(result.structured.ok).toBe(true);
+    expect(await readFile((result.structured["files"] as Array<{ path: string }>)[0]!.path, "utf8")).toBe("copy of hello");
+    expect(result.structured["paid"]).toMatchObject({ amount: "0.05", via: "per-call" });
+    // the 402, the paid copy (answered, then lost on the way), the resend with no payment
+    expect(s.runs).toEqual([402, 200, 200]);
+    expect(s.settled).toHaveLength(1);
+    expect(await s.guard.spentToday()).toBe(parseUsdc("0.05"));
+    await s.session.close();
+  });
+
+  it("red team 2 (S1): paid per call, a paid copy that never reached the machine: the resend gets a 402, which is never paid", async () => {
+    const s = await setup({ sellsCredits: false, dropFirstPaidRequest: true });
+    const result = await call(s.session.client, "skill_run", { id: "echo-skill", files: [await s.doc("hello")] });
+    expect(result.structured.ok).toBe(false);
+    expect(result.structured.error?.code).toBe("payment-unconfirmed");
+    expect(s.runs).toEqual([402, 402]);
+    expect(s.settled).toHaveLength(0);
+    await s.session.close();
+  });
+
   it("a machine that sells no credit (an older image) is paid per call, as before", async () => {
     const s = await setup({ sellsCredits: false });
     const result = await call(s.session.client, "skill_run", { id: "echo-skill", files: [await s.doc("hello")] });
     expect(result.structured.ok).toBe(true);
     expect(result.structured["paid"]).toMatchObject({ amount: "0.05", via: "per-call" });
     expect(s.settled).toHaveLength(1);
+    await s.session.close();
+  });
+});
+
+/** Red team 2, goal 1 (docs/security-review-2.md): the client's `credits.json` attacked (held). */
+describe("red team 2: a tampered credits.json gains nothing and loses nothing", () => {
+  const creditsPath = (s: Awaited<ReturnType<typeof setup>>) => join(configPath(s.config.configDir, "skills"), "echo-skill", "credits.json");
+
+  it("another payer's real token planted under our payer and machine: the machine refuses our proof for it, one new credit is bought, the run succeeds", async () => {
+    const s = await setup();
+    // a token another payer (0.0.8002) bought on this very machine
+    const verify = s.t.facilitator.verify;
+    s.t.facilitator.verify = async () => ({ isValid: true, payer: "0.0.8002" });
+    const ask = (headers: Record<string, string> = {}) => s.t.machine.app.request("/v1/credits", { method: "POST", body: "{}", headers: { "content-type": "application/json", ...headers } });
+    const theirs = (await (await ask({ "payment-signature": payFor(await ask(), { payer: "0.0.8002" }).header })).json()) as { token: string; expiresAt: string };
+    s.t.facilitator.verify = verify;
+    const machine = s.t.keys.address.toLowerCase();
+    await writeFile(
+      creditsPath(s),
+      JSON.stringify({ version: 1, credits: [{ skill: "echo-skill", version: "1.0.0", machine, payer: PAYER.address.toLowerCase(), token: theirs.token, expiresAt: theirs.expiresAt }] }),
+    );
+    const result = await call(s.session.client, "skill_run", { id: "echo-skill", files: [await s.doc("hello")] });
+    expect(result.structured.ok).toBe(true);
+    // theirs, then ours: the planted token was refused (another payer) and is still theirs, unspent
+    expect(s.settled).toHaveLength(2);
+    const id = JSON.parse(Buffer.from(theirs.token.slice(0, theirs.token.lastIndexOf(".")), "base64url").toString("utf8")).id as string;
+    expect(s.t.gate.credits.stateOf(id)).toBe("unused");
+    await s.session.close();
+  });
+
+  it("a symlinked credits.json: the link is replaced by a private file, its target is never written", async () => {
+    const s = await setup();
+    const target = join(s.home, "elsewhere.json");
+    await writeFile(target, "do not touch\n", { mode: 0o644 });
+    await symlink(target, creditsPath(s));
+    const failed = await call(s.session.client, "skill_run", { id: "echo-skill", files: [await s.doc("crash")] });
+    expect(failed.structured.ok).toBe(false);
+    expect(await readFile(target, "utf8")).toBe("do not touch\n");
+    const st = await lstat(creditsPath(s));
+    expect(st.isSymbolicLink()).toBe(false);
+    expect(st.mode & 0o777).toBe(0o600);
+    await s.session.close();
+  });
+
+  it("a world-readable credits.json is rewritten 0600 when a credit is kept; a token read from it is useless without the payer's key", async () => {
+    const s = await setup();
+    await writeFile(creditsPath(s), JSON.stringify({ version: 1, credits: [] }), { mode: 0o644 });
+    await chmod(creditsPath(s), 0o644);
+    const failed = await call(s.session.client, "skill_run", { id: "echo-skill", files: [await s.doc("crash")] });
+    expect(failed.structured.ok).toBe(false);
+    expect((await stat(creditsPath(s))).mode & 0o777).toBe(0o600);
+    const kept = JSON.parse(await readFile(creditsPath(s), "utf8")) as { credits: Array<{ token: string }> };
+    expect(kept.credits).toHaveLength(1);
     await s.session.close();
   });
 });

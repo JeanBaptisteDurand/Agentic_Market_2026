@@ -6,7 +6,10 @@
  * - both are the same once their separators are removed (`video-cut` and `videocut`, `video--cut`), or
  * - their edit distance is 1 or 2 (insert, delete, replace one character, or swap two neighbours),
  *   counted on the ids as typed or once their separators are removed (`videocut-x` is one edit
- *   from `video-cut` once both are squashed, a separator moved plus one typo).
+ *   from `video-cut` once both are squashed, a separator moved plus one typo), or
+ * - the same holds once read as most fonts show them (`skeletonSkillId`): `rn` as `m`, `vv` as `w`,
+ *   `cl` as `d`, `0` as `o`, `1` as `l` (red team round 2, L2: `rnemo-rnaker` is four edits from
+ *   `memo-maker` but reads the same).
  *
  * One rule for every place that runs it: `skill_add` in the CLI's MCP server and the site's skill
  * page both import it from `@am/sdk`.
@@ -14,6 +17,10 @@
 
 /** The id without its separators (`-`, and `_` or `.` should a future schema allow them). */
 export const squashSkillId = (id: string): string => id.toLowerCase().replace(/[-_.]/g, "");
+
+/** The squashed id as it reads: `rn` → `m`, `vv` → `w`, `cl` → `d`, `0` → `o`, `1` → `l`. */
+export const skeletonSkillId = (id: string): string =>
+  squashSkillId(id).replace(/rn/g, "m").replace(/vv/g, "w").replace(/cl/g, "d").replace(/0/g, "o").replace(/1/g, "l");
 
 /** Edit distance with swaps of two neighbours (optimal string alignment), stopping early past `limit`. */
 export function editDistance(a: string, b: string, limit = 2): number {
@@ -47,14 +54,14 @@ export function skillIdsLookAlike(a: string, b: string): boolean {
   return distance(x, y) <= 2;
 }
 
-/** The smaller of the edit distances of the ids as typed and of their squashed forms (0 = same once squashed). */
+/** The smallest of the edit distances of the ids as typed, squashed and as read (0 = the same once squashed or read). */
 function distance(a: string, b: string): number {
-  return Math.min(editDistance(a, b, 2), editDistance(squashSkillId(a), squashSkillId(b), 2));
+  return Math.min(editDistance(a, b, 2), editDistance(squashSkillId(a), squashSkillId(b), 2), editDistance(skeletonSkillId(a), skeletonSkillId(b), 2));
 }
 
 /** The ids of `others` that `id` looks like (itself excluded), closest first, then by name. */
 export function lookAlikeSkillIds(id: string, others: readonly string[]): string[] {
   const near = [...new Set(others)].filter((other) => skillIdsLookAlike(id, other));
-  const rank = (other: string) => (squashSkillId(other) === squashSkillId(id) ? 0 : distance(id.toLowerCase(), other.toLowerCase()));
+  const rank = (other: string) => (squashSkillId(other) === squashSkillId(id) || skeletonSkillId(other) === skeletonSkillId(id) ? 0 : distance(id.toLowerCase(), other.toLowerCase()));
   return near.sort((p, q) => rank(p) - rank(q) || p.localeCompare(q));
 }

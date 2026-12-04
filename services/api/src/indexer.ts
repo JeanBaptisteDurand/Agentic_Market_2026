@@ -155,7 +155,7 @@ export class Indexer implements IndexerView {
   /** The settlement audit of the revenue lines (red team goal 5, remains 4). */
   private settlements: SettlementAudit | null = null;
   /** The accounts the faucet's USDC reached, their outgoing USDC read incrementally (remains 5). */
-  private readonly grantFollow = new Map<string, { stream: OutgoingTransfers; from: string | null; polledAt: number }>();
+  private readonly grantFollow = new Map<string, FollowEntry>();
   private readonly tokenCache = new Map<string, TokenInfo>();
   private identityRegistryId: Cached<string | null> | null = null;
   /** The refresh cycle at which each vault's logs were last read. */
@@ -351,9 +351,11 @@ export class Indexer implements IndexerView {
     // The faucet's USDC moved on to other accounts counts as funded by us there too (remains 5).
     const demoRunners = new Set(this.accounts.demoRunner);
     const faucetFunded = new Map([...grants].map(([k, v]) => [k, v.granted]));
+    const machineAccountSet = new Set([...machineAccounts.values()].flatMap((info) => (info ? [info.account] : [])));
     const moved = await this.followGrants(
       new Map([...grants].map(([k, v]) => [k, { amount: v.granted, from: grantedAt.get(k) ?? null }])),
       (account) => ours.has(account) || demoRunners.has(account),
+      (account) => machineAccountSet.has(account),
       usdcTokenId,
       now,
     );
@@ -1007,32 +1009,63 @@ export class Indexer implements IndexerView {
    * returns what tainted accounts moved to each account. A mirror node error leaves an account to
    * the next refresh.
    */
-  private async followGrants(grants: Map<string, { amount: bigint; from: string | null }>, excluded: (account: string) => boolean, tokenId: string, now: number): Promise<Map<string, bigint>> {
-    const transfersOf = (account: string) => this.grantFollow.get(account)?.stream.transfers;
+  private async followGrants(
+    grants: Map<string, { amount: bigint; from: string | null }>,
+    excluded: (account: string) => boolean,
+    passThrough: (account: string) => boolean,
+    tokenId: string,
+    now: number,
+  ): Promise<Map<string, bigint>> {
+    const transfersOf = (account: string) => {
+      const entry = this.grantFollow.get(account);
+      if (entry === undefined || entry.gaps.length === 0) return entry?.stream.transfers;
+      return [...entry.gaps.flatMap((gap) => gap.stream.transfers), ...entry.stream.transfers];
+    };
+    // A gap read again keeps every transfer already read (red team 2 review): the stream stays,
+    // the gap [new first tainted receipt, where the stream started) is read by a bounded stream,
+    // and its transfers join the stream's once it has read them all.
+    const pollEntry = async (entry: FollowEntry) => {
+      for (const gap of entry.gaps) if (!gap.stream.done) await gap.stream.poll(this.mirror, gap.from, 2);
+      const done = entry.gaps.filter((gap) => gap.stream.done);
+      if (done.length > 0) {
+        entry.stream.transfers = [...done.flatMap((gap) => gap.stream.transfers), ...entry.stream.transfers].sort((a, b) =>
+          compareTimestamps(a.consensusTimestamp, b.consensusTimestamp),
+        );
+        entry.gaps = entry.gaps.filter((gap) => !gap.stream.done);
+      }
+      await entry.stream.poll(this.mirror, entry.streamFrom, 2);
+    };
     let polls = 0;
-    let result = followFaucetMoney({ grants, transfersOf, excluded });
+    let result = followFaucetMoney({ grants, transfersOf, excluded, passThrough });
     // a few rounds: an account found this refresh is read in the same one, while reads are left
     for (let round = 0; round <= FOLLOW_MAX_HOPS && polls < FOLLOW_POLLS_PER_REFRESH; round++) {
       let read = 0;
       for (const f of result.follow) {
         if (polls >= FOLLOW_POLLS_PER_REFRESH) break;
-        if (excluded(f.account) || !isEntityId(f.account)) continue;
+        if ((excluded(f.account) && !passThrough(f.account)) || !isEntityId(f.account)) continue;
         let entry = this.grantFollow.get(f.account);
+        // first tainted earlier than where its reading started (a grant read late): read it again from there
+        const earlier = entry !== undefined && entry.from !== null && (f.from === null || compareTimestamps(f.from, entry.from) < 0);
         if (entry === undefined) {
-          entry = { stream: new OutgoingTransfers(f.account, tokenId), from: f.from, polledAt: Number.NEGATIVE_INFINITY };
+          entry = { stream: new OutgoingTransfers(f.account, tokenId), streamFrom: f.from, from: f.from, gaps: [], polledAt: Number.NEGATIVE_INFINITY };
           this.grantFollow.set(f.account, entry);
+        } else if (earlier) {
+          // only the gap is read; what the stream (and any earlier gap) read stays counted meanwhile
+          entry.gaps.push({ stream: new OutgoingTransfers(f.account, tokenId, entry.from), from: f.from });
+          entry.from = f.from;
+          entry.polledAt = Number.NEGATIVE_INFINITY;
         }
         if (now - entry.polledAt < FOLLOW_POLL_SECONDS) continue;
         polls++;
         read++;
         try {
-          await entry.stream.poll(this.mirror, entry.from, 2);
+          await pollEntry(entry);
           entry.polledAt = now;
         } catch {
           // read again next refresh
         }
       }
-      result = followFaucetMoney({ grants, transfersOf, excluded });
+      result = followFaucetMoney({ grants, transfersOf, excluded, passThrough });
       if (read === 0) break;
     }
     return result.moved;
@@ -1054,6 +1087,16 @@ export class Indexer implements IndexerView {
     return healthOf(this, this.config, this.nowMs());
   }
 }
+
+/** A followed account: its stream (read from `streamFrom` on) and the gaps before it still being read. */
+type FollowEntry = {
+  stream: OutgoingTransfers;
+  streamFrom: string | null;
+  /** Where its reading starts once every gap is read (its first tainted receipt as known). */
+  from: string | null;
+  gaps: Array<{ stream: OutgoingTransfers; from: string | null }>;
+  polledAt: number;
+};
 
 function toLongZeroAddressOrNull(id: string): string {
   return isEntityId(id) ? toLongZeroAddress(id).toLowerCase() : "";
