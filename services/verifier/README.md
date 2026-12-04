@@ -9,6 +9,8 @@ node services/verifier/src/cli.ts skills/trapped-demo --dry-run
 # flagged: reads a .env file, attempts network (demo, harmless)
 node services/verifier/src/cli.ts skills/video-cut --dry-run
 # verified
+# the live run measures the image of the dry run (same --out), never a rebuild:
+node services/verifier/src/cli.ts skills/video-cut --worker-image <repository>@sha256:<digest>
 ```
 
 ## What it does, in order
@@ -31,8 +33,10 @@ node services/verifier/src/cli.ts skills/video-cut --dry-run
    there.
 4. **The build context = what the rules read.** The package's `.dockerignore` (or our template's)
    is applied by the verifier itself: ignored files are deleted from our copy, and so are every
-   `*.dockerignore`, `Dockerfile`, `.gitleaks.toml` and `.gitleaksignore`. Docker then reads no
-   ignore file at all.
+   `*.dockerignore`, `Dockerfile`, `.gitleaks.toml` and `.gitleaksignore`, and the package's
+   registry and machine documents, `manifest.json` and `machine/` (the manifest names the image
+   and the machine's compose pins it: an image holding them could never match them). Docker then
+   reads no ignore file at all.
 5. **The rules** (`src/rules.ts`, `src/secrets.ts`) on every file of that context and on the
    regenerated Dockerfile: network calls (HTTP libraries, `fetch`, sockets, `curl`, `wget`, URLs),
    reads outside `/in` (a `.env` path, the home folder, `/etc`, `.ssh`…), obfuscated code (`eval`,
@@ -60,9 +64,20 @@ node services/verifier/src/cli.ts skills/video-cut --dry-run
    the apt step>` on our copy, with a tag of ours; then, if `VERIFIER_PUSH_REPOSITORY` is set, a push
    and the pinned `repo@sha256:…` read back. **This final image is the one that runs**: the skill
    compose pins it (`workerImage`) and the manifest's `image` names it; the CLI writes it to
-   `<out>/<id>-<version>.worker-image.json` (with its compose hash and `imageId`). A creator's
-   prebuilt image is never pulled or run. Needs BuildKit (Docker 23 and later) for
+   `<out>/<id>-<version>.worker-image.json` (with its compose hash, `imageId` and **build
+   inputs**: the sha256 of the Dockerfile built, of the context's files, of the supervisor, and
+   the build's network; the image carries their hash in the label `<brand>.verifier.build-inputs`).
+   A creator's prebuilt image is never pulled or run. Needs BuildKit (Docker 23 and later) for
    `RUN --network=none` and `--build-context`.
+   **Measured once (`--worker-image`).** A Docker build is not reproducible (dates, the apt step),
+   so the live run does not rebuild: it takes `--worker-image <VERIFIER_PUSH_REPOSITORY>@sha256:<digest>`,
+   the image its own dry run pushed, and reuses it only if the dry run's record (same `--out`, or
+   `--worker-record <file>`) names exactly that image, for this skill and version, with the **same
+   build inputs** as the package now, and the image pinned by that digest carries the same hash in
+   our label. Anything else (a file, the Dockerfile or the supervisor changed, another digest or
+   repository, a record edited, an image without our label) stops the verifier before any status
+   (exit 1, nothing on chain). The proof stays: the verifier built that image from source. The
+   rules and the network-less run are done again on the reused image.
 7. **The run without network** (`src/testRun.ts`): our own test inputs (`plans/<skill>.json`, or
    derived from the manifest's tool), the test mode's command run directly in the final image
    (`--entrypoint`, as the supervisor would run it), `docker run --network none --read-only --cap-drop ALL

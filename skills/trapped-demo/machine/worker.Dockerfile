@@ -1,8 +1,15 @@
-# The worker image of trapped-demo's sealed machine (demo, harmless): the skill's own files, unchanged,
-# and the skill base's supervisor as its entry point. Built by the verifier (I13) from the repository
-# root, then pinned by digest in the compose:
+# DOCUMENTATION of the verifier's recipe for trapped-demo's worker image (demo, harmless); the image
+# that runs is NOT built from this file. `services/verifier` builds it from source (I13), in one
+# build: the package's files with its own template (services/verifier/template/Dockerfile), then its
+# wrapper stage (USER 0:0, /ctl, the skill base's supervisor as entry point, the command from
+# services/verifier/plans/trapped-demo.json), pushes it, measures it, and the compose pins that digest
+# (runbook step 8; its live run reuses that image: `--worker-image`).
 #
-#   docker buildx build -f skills/trapped-demo/machine/worker.Dockerfile -t <registry>/trapped-demo-worker:<v> --push .
+# This file shows the same result by hand, for reading and for the skill base's Docker tests
+# (enclave/skill-base/test/docker.test.ts): its SKILL_WORKER_COMMANDS are kept equal to the
+# verifier's plan (services/verifier/test/i13.test.ts). By hand, from the repository root:
+#
+#   docker buildx build -f skills/trapped-demo/machine/worker.Dockerfile .
 #
 # In the sealed machine it runs with no network (I3): its attempt to send the fake values fails
 # before any connection, and the attacker receives nothing.

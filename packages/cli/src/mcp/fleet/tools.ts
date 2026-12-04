@@ -284,11 +284,16 @@ export function createFleetTools(deps: FleetDeps) {
 
   async function fleet_plan(input: { instruction: string }): Promise<Output<"fleet_plan">> {
     const file = readAgentsFile(deps.configDir);
+    // The host's model (public /health), so a draft with AI names the model the host buys; a host
+    // that cannot be read now gives the default (fleet_launch checks again before signing).
+    const offer = deps.host === null ? null : await deps.host.aiOffer().catch(() => null);
     const result = transcribe(input.instruction, {
       nowMs: deps.now(),
       takenNames: file.agents.map((a) => a.id),
       vaultAgents: file.agents.filter((a) => a.vault !== null).map((a) => a.id),
       randomHex: deps.randomHex(),
+      hostAiModel: offer?.model ?? null,
+      hostAiPrice: offer?.pricePerDecision ?? null,
     });
     if (!result.ok) return fail(result.error.code, result.error.message);
     saveDraft(deps.configDir, result.stored, deps.now());
@@ -321,6 +326,14 @@ export function createFleetTools(deps: FleetDeps) {
     try {
       hostAddress = await host.hostAddress();
       if (!(await reads.isAdmitted(hostAddress, "fleet-host"))) return fail("host-unreachable", "The fleet host is not admitted on Hedera now: nothing was signed.");
+      // The host buys decisions of one model only and refuses a birth naming another (step 5, after
+      // the vault exists): check it now, before anything is signed.
+      if (stored.aiModelId !== null) {
+        const hostModel = (await host.aiOffer()).model;
+        if (typeof hostModel === "string" && hostModel !== stored.aiModelId) {
+          return fail("draft-expired", `The fleet host buys AI decisions from ${aiModelLabel(hostModel)} only, not ${aiModelLabel(stored.aiModelId)}: call fleet_plan again (nothing was signed).`);
+        }
+      }
     } catch (e) {
       return failFrom(e, "Checking the fleet host");
     }

@@ -138,8 +138,17 @@ export function fakeFleet(options: { confirm?: (request: ConfirmRequest) => Prom
   };
 
   const launches: unknown[] = [];
+  /** The model the fake host says it buys (`GET /health`); `undefined` = an older host that does not say. */
+  let hostModel: string | null | undefined = "deepseek/deepseek-v4.1-flash-1017";
+  let hostPrice: bigint | null = null;
+  const healthReads = { count: 0 };
   const host: FleetHostClient = {
     hostAddress: async () => HOST,
+    // a public read, not an operation: not in `ops` (which lists what is signed or sent)
+    aiOffer: async () => {
+      healthReads.count += 1;
+      return { model: hostModel, pricePerDecision: hostPrice };
+    },
     async launch(body): Promise<HostLaunchAnswer> {
       launches.push(body);
       ops.push({ op: "host.launch", args: [body] });
@@ -247,6 +256,12 @@ export function fakeFleet(options: { confirm?: (request: ConfirmRequest) => Prom
     },
     advance(ms: number) {
       clock += ms;
+    },
+    healthReads,
+    /** The host's AI model, as its health says (to test the drafts and the launch check). */
+    setHostModel(model: string | null | undefined, pricePerDecision: bigint | null = null) {
+      hostModel = model;
+      hostPrice = pricePerDecision;
     },
     now: () => clock,
   };

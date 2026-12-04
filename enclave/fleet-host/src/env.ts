@@ -9,7 +9,7 @@
  * | `GATEWAY_URL` | none | the private gateway; without it the agents decide by their rule alone (`aiModel` null) |
  * | `GATEWAY_KEY` | none | the gateway's admitted key, when pinned in the compose |
  * | `AI_MODEL` | DeepSeek V4.1 Flash | the model of the decisions |
- * | `AI_MAX_PRICE` | `15000` | one decision at most, base units of Circle USDC |
+ * | `AI_MAX_PRICE` | `15000` | one decision at most, base units of Circle USDC (`50000` with GLM-5.3); public in `/health`, the MCP prices the AI cap with it |
  * | `AI_DAILY_CAP` | none | a host-wide ceiling on one agent's AI spending per UTC day (each agent's own cap is its vault's top-up cap) |
  * | `AGENT_PAGE_BASE_URL` | none | the site's agent pages, for the ERC-8004 card |
  * | `MAX_AGENTS` | 5 | agent slots |

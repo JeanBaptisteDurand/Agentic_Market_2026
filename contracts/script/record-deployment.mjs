@@ -7,7 +7,8 @@
 //   node script/record-deployment.mjs vault      the vault created by CreateVault -> deployments/vault-<owner 0.0.x>.json
 //
 // It reads contracts/broadcast/<Script>.s.sol/296/run-latest.json (written by `forge script --broadcast`).
-// No key is read or written. Env: HEDERA_MIRROR_NODE_URL (default: the public testnet mirror node),
+// No key is read or written. Env: MIRROR_NODE_URL, the name every service and script reads (else the old
+// HEDERA_MIRROR_NODE_URL; default: the public testnet mirror node; a mainnet one is refused),
 // DEPLOYMENTS_DIR (default: ../deployments), RECORD_OFFLINE=1 to skip the mirror node (contractId left empty),
 // RECORD_SINCE (unix seconds, set by deploy.sh just before forge runs): refuse a broadcast file older than that,
 // so a stale testnet run is never recorded as fresh (for example after a broadcast to another chain).
@@ -20,7 +21,21 @@ import { fileURLToPath } from "node:url";
 const CHAIN_ID = 296;
 const contractsDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const deploymentsDir = resolve(process.env.DEPLOYMENTS_DIR ?? join(contractsDir, "..", "deployments"));
-const mirror = (process.env.HEDERA_MIRROR_NODE_URL ?? "https://testnet.mirrornode.hedera.com").replace(/\/$/, "");
+const mirror = (process.env.MIRROR_NODE_URL || process.env.HEDERA_MIRROR_NODE_URL || "https://testnet.mirrornode.hedera.com").replace(/\/$/, "");
+function mirrorHost(url) {
+  // never let `new URL` throw: its TypeError would print the whole URL (key included) as `input`
+  try {
+    return /^https?:\/\/[^/]+/.test(url) ? new URL(url).hostname : null;
+  } catch {
+    return null;
+  }
+}
+const mirrorHostname = mirrorHost(mirror);
+if (mirrorHostname === null || /mainnet/i.test(mirrorHostname)) {
+  // never echo the URL: a keyed mirror node URL would carry its key
+  console.error("record-deployment: MIRROR_NODE_URL (or HEDERA_MIRROR_NODE_URL) is not a Hedera testnet mirror node");
+  process.exit(1);
+}
 const offline = process.env.RECORD_OFFLINE === "1";
 
 // keccak256("VaultCreated(address,address,bytes32)")

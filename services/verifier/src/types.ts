@@ -53,6 +53,21 @@ export type RunResult =
     }
   | { ok: false; skipped: true; problems: string[] };
 
+/**
+ * What one build of the worker image is made of, as hashes (`src/reuse.ts`): the regenerated
+ * Dockerfile with our wrapper stage, the build context (every file's path and sha256), the
+ * supervisor, the build's network. `hash` = sha256 of the canonical JSON of the other fields; the
+ * image carries it in a label of ours.
+ */
+export type BuildInputs = {
+  format: string;
+  dockerfileSha256: string;
+  contextSha256: string;
+  supervisorSha256: string;
+  network: "none" | "default";
+  hash: `0x${string}`;
+};
+
 /** What the creator published in `SkillRegistry` (or gave on the command line). */
 export type Published = { imageId: `0x${string}`; packageHash: `0x${string}` };
 
@@ -98,6 +113,8 @@ export type VerifyReport = {
     packageHash: `0x${string}`;
     /** sha256 of the supervisor file put in the worker image. */
     supervisorSha256: string;
+    /** What the image was built from (null when the package was refused before the build). */
+    buildInputs: BuildInputs | null;
   };
   published: Published | null;
   evidence: Finding[];

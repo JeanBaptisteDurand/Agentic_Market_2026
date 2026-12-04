@@ -32,6 +32,25 @@ const HBAR = 100_000_000n;
 const USDC = 1_000_000n;
 
 /**
+ * The machines our operator runs: each gets `MACHINE_FUNDING_TINYBARS` (25 HBAR, enclave/deploy)
+ * at its admission, and is admitted again (renewed) every 8 days.
+ */
+export const OPERATOR_MACHINES = ["gateway", "fleet host", "video-cut", "trapped-demo", "data seller"] as const;
+/** HBAR (ESTIMATED): 25 per machine to fund it at admission. */
+export const MACHINE_FUNDING_HBAR = 25n;
+/**
+ * HBAR (ESTIMATED) per machine for its admissions: route C ≈ 0.22 M gas (enclave/deploy README),
+ * at ≈ 1.73 HBAR per M gas ≈ 0.4 HBAR, charged on the gas limit (≈ 2× the use) ≈ 1 HBAR; twice
+ * (the admission, and one renewal before the finals on 10/12), plus a retry with a new quote: 3.
+ * The machines topic messages cost ≈ 0.002 HBAR each (negligible).
+ */
+export const ADMISSION_HBAR_PER_MACHINE = 3n;
+/** A margin for one machine deployed again (a new image: funded and admitted again): 25 + 3, rounded up. */
+export const OPERATOR_MARGIN_HBAR = 30n;
+/** 5 × 25 = 125 funding + 5 × 3 = 15 admissions and renewals + 30 margin = 170 HBAR. */
+export const OPERATOR_MIN_HBAR = BigInt(OPERATOR_MACHINES.length) * (MACHINE_FUNDING_HBAR + ADMISSION_HBAR_PER_MACHINE) + OPERATOR_MARGIN_HBAR;
+
+/**
  * The settings of the server's `.env`, grouped by what they are for (runbook order). Names are
  * the ones the code reads today (see `.env.example` and the lane journal for the mismatches).
  */
@@ -57,8 +76,7 @@ export const SETTING_GROUPS: readonly SettingGroup[] = [
     label: "machine operator (pays 25 HBAR per machine and the admissions; receives the operator part of each split)",
     required: ["OPERATOR_ID", "OPERATOR_KEY"],
     optional: ["MACHINES_TOPIC_KEY", "PCCS_URL", "PHALA_CLOUD_API_KEY"],
-    // 3 machines (gateway, fleet host, one skill) × 25 HBAR + admissions
-    accounts: [{ label: "machine operator", idName: "OPERATOR_ID", keyName: "OPERATOR_KEY", minTinybars: 90n * HBAR, minUsdc: 0n, usdcAssociated: true }],
+    accounts: [{ label: "machine operator", idName: "OPERATOR_ID", keyName: "OPERATOR_KEY", minTinybars: OPERATOR_MIN_HBAR * HBAR, minUsdc: 0n, usdcAssociated: true }],
   },
   { id: "machine-verifier", label: "machine verifier (route C admissions)", required: ["VERIFIER_KEY"], optional: ["MACHINE_VERIFIER_PUBLIC_KEY"], accounts: [] },
   {
@@ -167,7 +185,7 @@ export async function runPreflight(options: PreflightOptions, deps: PreflightDep
         add("network", "block", "MIRROR_NODE_URL is not a URL");
       }
     }
-    if (setting(env, "MIRROR_NODE_URL") && setting(env, "HEDERA_MIRROR_NODE_URL") && setting(env, "MIRROR_NODE_URL") !== setting(env, "HEDERA_MIRROR_NODE_URL")) add("network", "warn", "MIRROR_NODE_URL and HEDERA_MIRROR_NODE_URL differ (record-deployment.mjs reads the second, everything else the first)");
+    if (setting(env, "MIRROR_NODE_URL") && setting(env, "HEDERA_MIRROR_NODE_URL") && setting(env, "MIRROR_NODE_URL") !== setting(env, "HEDERA_MIRROR_NODE_URL")) add("network", "warn", "MIRROR_NODE_URL and HEDERA_MIRROR_NODE_URL differ (every script, record-deployment.mjs included, reads the first; the second is an old name: empty it)");
   }
 
   // 3. every setting: names and "set" / "missing" only

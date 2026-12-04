@@ -8,4 +8,5 @@ export { scanSecrets, findGitleaks, isDemoFakeValue, type SecretScanner } from "
 export { checkDockerfile } from "./template.ts";
 export { hostInputMaker, derivePlan, readPlan, type TestInputMaker, type TestPlan } from "./testRun.ts";
 export { readPublished } from "./published.ts";
+export { BUILD_INPUTS_FORMAT, BUILD_INPUTS_LABEL, buildInputsOf, reuseProblems, workerImageRecord } from "./reuse.ts";
 export type * from "./types.ts";

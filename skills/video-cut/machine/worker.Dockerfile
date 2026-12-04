@@ -1,14 +1,20 @@
-# The worker image of video-cut's sealed machine: the skill's own image (skills/video-cut/Dockerfile,
-# unchanged) plus the skill base's supervisor as its entry point. Built by the verifier (I13), in
-# two steps, from the repository root:
+# DOCUMENTATION of the verifier's recipe for video-cut's worker image; the image that runs is NOT
+# built from this file. `services/verifier` builds it from source (I13), in one build: the skill's
+# checked Dockerfile (skills/video-cut/Dockerfile, unchanged), then its own wrapper stage (USER 0:0,
+# /ctl, the skill base's supervisor as entry point, these commands per mode from
+# services/verifier/plans/video-cut.json), pushes it, measures it, and the compose pins that digest
+# (runbook step 8; its live run reuses that image: `--worker-image`).
 #
-#   docker buildx build -t <registry>/video-cut-worker-base:<v> --push skills/video-cut
+# This file shows the same result by hand, for reading and for local tests: its
+# SKILL_WORKER_COMMANDS are kept equal to the verifier's plan (services/verifier/test/i13.test.ts).
+# By hand, from the repository root:
+#
+#   docker buildx build -t <registry>/video-cut-worker-base:<v> skills/video-cut
 #   docker buildx build -f skills/video-cut/machine/worker.Dockerfile \
-#     --build-arg WORKER_BASE=<registry>/video-cut-worker-base@sha256:<digest of step 1> \
-#     -t <registry>/video-cut-worker:<v> --push .
+#     --build-arg WORKER_BASE=<registry>/video-cut-worker-base@sha256:<digest of step 1> .
 #
-# The compose pins the second image by its digest. It runs with no network (I3), /in read-only,
-# /out writable, the creator's command as user 10001 (the supervisor as root with three capabilities).
+# It runs with no network (I3), /in read-only, /out writable, the creator's command as user 10001
+# (the supervisor as root with three capabilities).
 ARG WORKER_BASE
 FROM ${WORKER_BASE}
 USER 0:0

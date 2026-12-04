@@ -3,7 +3,10 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+// the admission script's own constant (by path: ops does not depend on the deploy package)
+import { MACHINE_FUNDING_TINYBARS } from "../../enclave/deploy/src/admission.ts";
 import { preflightCli } from "../src/cli/preflight.ts";
+import { MACHINE_FUNDING_HBAR, OPERATOR_MACHINES, OPERATOR_MIN_HBAR } from "../src/preflight.ts";
 import { readPrivateKey } from "../src/keys.ts";
 import { FAKE_CREATOR_KEY, FAKE_MACHINE_VERIFIER_KEY, FAKE_PLATFORM_KEY, FAKE_VERIFIER_KEY, REPO_ROOT, capture, keyForms, tempDeployments } from "./helpers.ts";
 
@@ -116,6 +119,19 @@ describe("preflight", () => {
     expect(text).toContain("faucet (FAUCET_ACCOUNT_ID): does not exist on Hedera testnet");
     expect(text).toContain("12 HBAR, below 300 HBAR needed");
     expectNoValue(text);
+  });
+
+  it("the operator funds 5 machines: 170 HBAR (5 × 25 funding + 5 × 3 admissions + 30 margin); 90 blocks", async () => {
+    expect(OPERATOR_MACHINES).toEqual(["gateway", "fleet host", "video-cut", "trapped-demo", "data seller"]);
+    expect(OPERATOR_MIN_HBAR).toBe(170n);
+    // the funding the admission script sends to each machine is the 25 HBAR counted here
+    expect(MACHINE_FUNDING_TINYBARS).toBe(MACHINE_FUNDING_HBAR * 100_000_000n);
+    const low = await run(ENV, { hbar: { "0.0.7005": 90 } }, ["--only", "operator"]);
+    expect(low.code).toBe(1);
+    expect(low.text).toContain("90 HBAR, below 170 HBAR needed");
+    expectNoValue(low.text);
+    const enough = await run(ENV, { hbar: { "0.0.7005": 170 } }, ["--only", "operator"]);
+    expect(enough.text).not.toContain("below 170 HBAR");
   });
 
   it("an account without an EVM alias blocks: contracts would see its long-zero address, not its key's", async () => {

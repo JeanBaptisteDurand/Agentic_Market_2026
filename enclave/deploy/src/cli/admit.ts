@@ -17,16 +17,19 @@
  * - `HEDERA_JSON_RPC_URL` (Hashio by default), `HEDERA_JSON_RPC_BACKUP_URL`, `MIRROR_NODE_URL`;
  * - to send: `OPERATOR_ID` (0.0.x) and `OPERATOR_KEY` (ECDSA, pays everything; sending gives no
  *   right over the key: the machine names its operator itself from its `MACHINE_OPERATOR`
- *   setting); `MACHINES_TOPIC_KEY` if the topic's submit key is another one;
+ *   setting); `MACHINES_TOPIC_KEY`, the `machines` topic's submit key (the platform's or the machine
+ *   verifier's); in route C it defaults to `VERIFIER_KEY`;
  * - route C: `VERIFIER_KEY` (a verifier allowed on `EnclaveRegistry`), `PCCS_URL` (optional).
+ * Without an `EnclaveRegistry` (and not `--offline`), it stops with "not deployed yet" before any call.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { DeploymentsSchema, HEDERA_TESTNET } from "@am/sdk";
+import { HEDERA_TESTNET } from "@am/sdk";
 import { getComposeHash } from "@phala/dstack-sdk/get-compose-hash";
 import type { Hex } from "viem";
 import { createAdmissionReads, createAdmissionSigner, createAdmissionWrites, createDcapQvlVerifier } from "../adapters.ts";
 import { checkIdentity, fetchAttestation, planAdmission, renewQuote, runAdmission, type AdmissionReads, type Route } from "../admission.ts";
+import { machinesTopicKeyFrom, notDeployedMessage, readAdmissionTargets } from "./admitEnv.ts";
 import { fail, printJson } from "./args.ts";
 
 const { values } = parseArgs({
@@ -50,21 +53,13 @@ const route = values.route as Route;
 if (route !== "A" && route !== "C") fail("--route is A or C");
 const env = process.env;
 
-let enclaveRegistry = env["ENCLAVE_REGISTRY"];
-let machinesTopic = values["machines-topic"];
-if (existsSync(values.deployments!)) {
-  const deployments = DeploymentsSchema.safeParse(JSON.parse(readFileSync(values.deployments!, "utf8")));
-  if (deployments.success) {
-    enclaveRegistry ??= deployments.data.contracts["EnclaveRegistry"]?.address;
-    machinesTopic ??= deployments.data.topics?.machines || undefined;
-  }
-}
+const { enclaveRegistry, machinesTopic } = readAdmissionTargets({ env, deploymentsPath: values.deployments!, machinesTopicFlag: values["machines-topic"] });
+if (!values.offline && !enclaveRegistry) fail(notDeployedMessage(values.deployments!));
 const rpcUrls = [env["HEDERA_JSON_RPC_URL"] ?? HEDERA_TESTNET.hashioUrl, ...(env["HEDERA_JSON_RPC_BACKUP_URL"] ? [env["HEDERA_JSON_RPC_BACKUP_URL"]] : []), HEDERA_TESTNET.thirdwebUrl];
 
 let doc = await fetchAttestation(values.machine!).catch((error: unknown) => fail(error instanceof Error ? error.message : "cannot read /attestation"));
 let reads: AdmissionReads | undefined;
 if (!values.offline) {
-  if (!enclaveRegistry) fail("ENCLAVE_REGISTRY is not set and deployments/hedera-testnet.json has no EnclaveRegistry (or use --offline)");
   reads = createAdmissionReads({ rpcUrls, enclaveRegistry: enclaveRegistry as Hex, ...(env["MIRROR_NODE_URL"] ? { mirrorBaseUrl: env["MIRROR_NODE_URL"] } : {}) });
 }
 const allowedPreLaunchScripts = values["allow-pre-launch-script"] ?? [];
@@ -96,12 +91,14 @@ if (!plan.ok) {
 const operatorId = env["OPERATOR_ID"];
 const operatorKey = env["OPERATOR_KEY"];
 if (!operatorId || !operatorKey) fail("OPERATOR_ID and OPERATOR_KEY are needed to send the transactions");
+const topicKey = machinesTopicKeyFrom(env, route);
 const writes = createAdmissionWrites({
   rpcUrls,
   enclaveRegistry: enclaveRegistry as Hex,
   operatorId: operatorId!,
   operatorKey: operatorKey!,
-  ...(env["MACHINES_TOPIC_KEY"] ? { machinesTopicKey: env["MACHINES_TOPIC_KEY"] } : {}),
+  // the machines topic accepts only the platform's or the machine verifier's key: route C defaults to VERIFIER_KEY
+  ...(topicKey ? { machinesTopicKey: topicKey } : {}),
 });
 const result = await runAdmission(doc, plan, {
   dryRun: false,

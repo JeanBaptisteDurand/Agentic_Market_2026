@@ -8,7 +8,7 @@
  * `transactiontype`, `result`, `spender.id`, `order`, `limit` (with a `links.next` page).
  */
 import { encodeAbiParameters, encodeEventTopics, type Abi, type AbiEvent } from "viem";
-import { bytesToBase64, toLongZeroAddress } from "@am/sdk";
+import { base64ToBytes, bytesToBase64, toLongZeroAddress } from "@am/sdk";
 import recordedAccount from "./fixtures/recorded/account.json" with { type: "json" };
 import recordedAllowances from "./fixtures/recorded/allowances.json" with { type: "json" };
 import recordedContract from "./fixtures/recorded/contract.json" with { type: "json" };
@@ -109,6 +109,14 @@ export class FakeMirror {
       topic_id: topicId,
     });
     this.messages.set(topicId, list);
+  }
+
+  /** Rewrites the JSON of a message already added (a test changes the fixture before the first read). */
+  editMessage(topicId: string, sequence: number, edit: (json: Json) => unknown): void {
+    const message = this.messages.get(topicId)?.[sequence - 1];
+    if (!message) throw new Error(`no message ${sequence} on ${topicId}`);
+    const json = JSON.parse(new TextDecoder().decode(base64ToBytes(message.message as string))) as Json;
+    message.message = bytesToBase64(new TextEncoder().encode(JSON.stringify(edit(json))));
   }
 
   /** A topic created by `payer` (its CONSENSUSCREATETOPIC transaction). */

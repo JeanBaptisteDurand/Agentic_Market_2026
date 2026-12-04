@@ -34,12 +34,19 @@ export type BuildRequest = {
   pushRepository: string | null;
   /** Named build contexts of ours (`--build-context name=dir`): the supervisor for the wrapper stage. */
   contexts?: Record<string, string>;
+  /** Image labels of ours (`--label key=value`): the hash of the build inputs. */
+  labels?: Record<string, string>;
 };
 
 export type BuiltImage = { imageRef: string; digest: string; pushed: boolean };
 
 export interface ImageBuilder {
   build(request: BuildRequest): Promise<BuiltImage>;
+  /**
+   * The labels of an image pinned in a registry (`repo@sha256:<digest>`): read from the local
+   * image store, else pulled by digest (content-addressed: the bytes are the ones pushed).
+   */
+  readPinned(imageRef: string): Promise<{ labels: Record<string, string> }>;
 }
 
 export type SandboxRequest = {
@@ -85,6 +92,9 @@ export class DockerError extends Error {
 const TAG = /^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*)*:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
 const REPOSITORY = /^[a-z0-9]+(?:[._-][a-z0-9]+)*(?::\d+)?(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*)+$/;
 const IMAGE_REF = /^(?:sha256:[0-9a-f]{64}|[a-z0-9]+(?:[._-][a-z0-9]+)*(?::\d+)?(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*)+@sha256:[0-9a-f]{64})$/;
+const PINNED_REF = /^[a-z0-9]+(?:[._-][a-z0-9]+)*(?::\d+)?(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*)+@sha256:[0-9a-f]{64}$/;
+const LABEL_KEY = /^[a-z0-9]+(?:[.-][a-z0-9]+)*$/;
+const LABEL_VALUE = /^[A-Za-z0-9_.:-]{1,200}$/;
 const ARG = /^[A-Za-z0-9_./=:-]{1,200}$/;
 const OUTPUT_CAP = 64 * 1024;
 
@@ -115,6 +125,10 @@ export function dockerCli(options: { binary?: string; exec?: Exec; buildTimeoutM
       for (const [name, dir] of contexts) {
         if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(name) || !/^\/[A-Za-z0-9_./-]+$/.test(dir) || dir.startsWith(`${request.contextDir}/`)) throw new DockerError("refused: bad build context");
       }
+      const labels = Object.entries(request.labels ?? {});
+      for (const [key, value] of labels) {
+        if (!LABEL_KEY.test(key) || key.length > 128 || !LABEL_VALUE.test(value)) throw new DockerError("refused: bad image label");
+      }
       const work = await mkdtemp(join(tmpdir(), "verifier-build-"));
       try {
         const iidFile = join(work, "iid");
@@ -128,6 +142,7 @@ export function dockerCli(options: { binary?: string; exec?: Exec; buildTimeoutM
           iidFile,
           "--label",
           "org.opencontainers.image.source=skill-package",
+          ...labels.flatMap(([key, value]) => ["--label", `${key}=${value}`]),
           ...contexts.flatMap(([name, dir]) => ["--build-context", `${name}=${dir}`]),
           "-t",
           request.tag,
@@ -152,6 +167,28 @@ export function dockerCli(options: { binary?: string; exec?: Exec; buildTimeoutM
       } finally {
         await rm(work, { recursive: true, force: true });
       }
+    },
+
+    async readPinned(imageRef) {
+      if (!PINNED_REF.test(imageRef)) throw new DockerError("refused: the image must be pinned in a registry (repo@sha256:<digest>)");
+      const inspect = () => exec(docker, ["image", "inspect", "--format", "{{json .Config.Labels}}", imageRef], { timeoutMs: 60_000 });
+      let inspected = await inspect();
+      if (inspected.exitCode !== 0) {
+        if ((await exec(docker, ["pull", imageRef], { timeoutMs: 10 * 60_000 })).exitCode !== 0) throw new DockerError("could not pull the pinned image");
+        inspected = await inspect();
+        if (inspected.exitCode !== 0) throw new DockerError("could not inspect the pinned image");
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(inspected.stdout.trim() || "null");
+      } catch {
+        throw new DockerError("could not read the image's labels");
+      }
+      const labels: Record<string, string> = {};
+      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+        for (const [key, value] of Object.entries(parsed)) if (typeof value === "string") labels[key] = value;
+      }
+      return { labels };
     },
 
     async run(request) {

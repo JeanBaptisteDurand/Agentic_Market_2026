@@ -17,6 +17,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { afterEach, describe, expect, it } from "vitest";
 import { agentKeyFromAccount } from "../src/host/agentKey.ts";
 import { createFleetHost, type FleetHost } from "../src/host/fleetHost.ts";
+import type { AiDecider } from "../src/host/ai.ts";
 import type { HostKit } from "../src/kit.ts";
 import { createFleetHostServer } from "../src/server.ts";
 import { lower, type Address } from "../src/chain/evm.ts";
@@ -190,7 +191,7 @@ describe("MCP fleet tools ↔ fleet host, end to end", () => {
     close = null;
   });
 
-  async function setup() {
+  async function setup(options: { ai?: AiDecider } = {}) {
     const world = fakeHedera();
     world.admit(HOST, "fleet-host");
     const kit: HostKit = {
@@ -208,6 +209,7 @@ describe("MCP fleet tools ↔ fleet host, end to end", () => {
       sleep: async () => world.advance(2),
       waitMs: { orders: 0, funding: 0 },
       createKey: () => agentKeyFromAccount(privateKeyToAccount(keccak256(toBytes("e2e: agent")))),
+      ...(options.ai ? { ai: options.ai } : {}),
     });
     const server = createFleetHostServer({ host, kit });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -371,6 +373,21 @@ describe("MCP fleet tools ↔ fleet host, end to end", () => {
       expect(ops).not.toContain("approve");
     });
   });
+  it("a host buying another model: fleet_plan reads it from /health and drafts it, priced for it, so the launch goes through", async () => {
+    const glm: AiDecider = { model: "z-ai/glm-5.3", pricePerDecision: 50_000n, decide: async () => ({ ok: false, reason: "not used in this test" }) as never };
+    const { tools, ops, dialogs } = await setup({ ai: glm });
+    const plan = await tools.call("fleet_plan", { instruction: "buy HBAR every hour when it's cheap, max 2 USDC a day, for a week" });
+    if (!plan.ok || !("draft" in plan)) throw new Error(JSON.stringify(plan));
+    expect(plan.draft.aiModel).toBe("GLM-5.3");
+    // the vault's top-up cap (the agent's daily AI limit on the host) pays 24 GLM decisions a day: 24 × 0.05 × 1.1
+    expect(BigInt(plan.draft.rules.topUpDailyCap)).toBe(1_320_000n);
+    expect(plan.draft.budgetAiUsdc).toBe("9.24");
+    const launch = await tools.call("fleet_launch", { draftId: plan.draft.draftId });
+    expect(launch, JSON.stringify(launch)).toMatchObject({ ok: true, agent: { id: "dca-1", aiModel: "GLM-5.3" } });
+    expect(ops).toEqual(["createVault", "associateTokens", "approveAllowances", "createTopic", "submitMessage", "sendHbar", "registerAgent"]);
+    expect(dialogs).toHaveLength(1);
+  });
+
   it("fleet_plan's drafts match what the host accepts: its own AI model, or null for no AI", () => {
     const ctx = { nowMs: Date.parse("2026-12-03T17:40:00Z"), takenNames: [], vaultAgents: ["dca-1"], randomHex: "abcdef" };
     const cases: Array<[string, string | null]> = [
