@@ -18,7 +18,8 @@ async function spendThroughTool(dialog: Parameters<typeof connect>[1], request: 
   const session = await connect(deps, dialog);
   const spend = vi.fn();
   session.server.registerTool("test_fleet_spend", { inputSchema: { agent: z.string() } }, async () => {
-    if (!(await session.fleetContext.confirm(request))) return { content: [{ type: "text", text: "nothing signed" }], isError: true };
+    const answer = await session.fleetContext.confirm(request);
+    if (answer !== true && (typeof answer !== "object" || !answer.confirmed)) return { content: [{ type: "text", text: "nothing signed" }], isError: true };
     spend();
     return { content: [{ type: "text", text: "signed" }] };
   });

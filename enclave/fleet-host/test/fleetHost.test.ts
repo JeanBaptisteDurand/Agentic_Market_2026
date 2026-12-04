@@ -17,10 +17,10 @@ import {
 } from "@am/sdk";
 import { concat, encodeAbiParameters, keccak256, recoverAddress, toBytes, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { deriveHpkeKeyPair } from "@am/sdk";
 import { agentKeyFromAccount, type AgentKey } from "../src/host/agentKey.ts";
-import type { AiDecider } from "../src/host/ai.ts";
+import type { AiDecider, AiDecisionResult } from "../src/host/ai.ts";
 import { executeAction, NotAllowedError } from "../src/host/executor.ts";
 import { createFleetHost, HostError, type FleetHost } from "../src/host/fleetHost.ts";
 import { HOST_WITHHELD_REASON } from "../src/host/journal.ts";
@@ -203,6 +203,18 @@ describe("fleet host", () => {
   });
 
   describe("activation", () => {
+    it("activates once when two activations arrive together: one journal, one ledger, one identity", async () => {
+      const born = await launch();
+      world.fund(born.agent.address, 25n * HBAR, "0.0.7019501");
+      const [a, b] = await Promise.all([host.activate(born.agent.address), host.activate(born.agent.address)]);
+      expect(b).toEqual(a);
+      expect(world.sent.filter((s) => s.fn === "register")).toHaveLength(1);
+      expect(world.topicMessages(a.agent.journalTopic).length).toBeGreaterThan(0);
+      expect([...world.topics.keys()].filter((t) => t !== world.ordersTopic)).toEqual([a.agent.journalTopic, a.agent.ledgerTopic]);
+      // A later call answers the same activation.
+      expect(await host.activate(born.agent.address)).toEqual(a);
+    });
+
     it("waits for the owner's HBAR", async () => {
       const born = await launch();
       await expect(host.activate(born.agent.address)).rejects.toMatchObject({ code: "not-funded" });
@@ -505,6 +517,149 @@ describe("fleet host", () => {
       const decision = journalOf(world, second.active.agent.journalTopic).find((m) => m.type === "decision") as Extract<JournalMessage, { type: "decision" }>;
       expect(decision.decision).toBe("skip");
       expect(decision.reason).toMatch(/No AI decision this turn/);
+    });
+  });
+
+  describe("the AI model the owner chose", () => {
+    it("an agent launched without AI never calls the decider, so it tops up and pays nothing", async () => {
+      const decide = vi.fn(async (): Promise<AiDecisionResult> => ({ ok: false, reason: "must not be called" }));
+      host = newHost({ ai: { model: AI_MODEL, decide } });
+      world.publishOrder(world.ordersTopic, { v: 1, type: "set-rules", rulesJson: world.rulesJson, rulesHash: rulesHash(world.rules) });
+      const born = await host.launch(launchRequest({ aiModel: null }));
+      world.fund(born.agent.address, 25n * HBAR, "0.0.7019501");
+      await host.activate(born.agent.address);
+      await register(born.agent.address);
+      await turn();
+      expect(decide).not.toHaveBeenCalled();
+      expect(world.sent.filter((s) => s.fn === "topUp")).toEqual([]);
+      expect(world.sent.filter((s) => s.fn === "swap")).toHaveLength(1);
+    });
+
+    it("refuses at launch a model this host does not buy", async () => {
+      host = newHost({ ai: { model: AI_MODEL, decide: async () => ({ ok: false, reason: "unused" }) } });
+      world.publishOrder(world.ordersTopic, { v: 1, type: "set-rules", rulesJson: world.rulesJson, rulesHash: rulesHash(world.rules) });
+      await expect(host.launch(launchRequest({ aiModel: "qwen/qwen3-max" }))).rejects.toMatchObject({ code: "bad-request" });
+    });
+
+    it("passes the vault's top-up cap to the decider as the agent's AI day cap", async () => {
+      const caps: (bigint | undefined)[] = [];
+      host = newHost({
+        ai: {
+          model: AI_MODEL,
+          async decide(_request, agent) {
+            caps.push(agent.dailyCap);
+            return { ok: false, reason: "test" };
+          },
+        },
+      });
+      const { address } = await activate();
+      await register(address);
+      await turn();
+      expect(caps).toEqual([BigInt(world.rules.topUpDailyCap)]);
+    });
+  });
+
+  describe("the AI decision's money", () => {
+    it("writes the cost of a decision refused after payment, and trades nothing", async () => {
+      host = newHost({
+        ai: {
+          model: AI_MODEL,
+          async decide() {
+            return { ok: false, reason: "the gateway's receipt does not verify", purchase: { amount: 15_000n, txId: "0.0.7019501-1796319600-000000002", payee: "0.0.7019010" } };
+          },
+        },
+      });
+      const { active, address } = await activate();
+      await register(address);
+      await turn();
+      expect(world.sent.filter((s) => s.fn === "swap")).toEqual([]);
+      const ledger = world.topicMessages(active.agent.ledgerTopic).map((m) => decodeHcsMessage(LedgerLineMessageSchema, m.bytes));
+      expect(ledger.some((l) => l.ok && l.message.line.kind === "usdc-cost" && l.message.line.amount === "15000" && l.message.line.receiptHash === null)).toBe(true);
+    });
+
+    it("journals a payment of unknown settlement, and trades nothing", async () => {
+      host = newHost({
+        ai: {
+          model: AI_MODEL,
+          async decide() {
+            return { ok: false, reason: "the paid request failed after signing", purchase: null, unconfirmed: { amount: 15_000n, payTo: "0.0.7019010" } };
+          },
+        },
+      });
+      const { active, address } = await activate();
+      await register(address);
+      await turn();
+      expect(world.sent.filter((s) => s.fn === "swap")).toEqual([]);
+      const errors = journalOf(world, active.agent.journalTopic).filter((m) => m.type === "error");
+      expect(errors).toHaveLength(1);
+      expect((errors[0] as Extract<JournalMessage, { type: "error" }>).reason).toMatch(/0\.015 USDC to 0\.0\.7019010 .*settlement is not known/);
+    });
+
+    it("cuts the AI's top-up to what the vault allows now, and sends none under the minimum", async () => {
+      const asked: boolean[] = [];
+      host = newHost({
+        ai: {
+          model: AI_MODEL,
+          async decide(_request, agent) {
+            // 10 USDC is far above the 0.40 top-up cap: the host sends the cap, once.
+            asked.push(await agent.topUp(10_000_000n, 15_000n));
+            // Nothing is left of the cap: no transaction at all.
+            asked.push(await agent.topUp(10_000_000n, 15_000n));
+            return { ok: false, reason: "test" };
+          },
+        },
+      });
+      const { address } = await activate();
+      await register(address);
+      await turn();
+      expect(asked).toEqual([true, false]);
+      const topUps = world.sent.filter((s) => s.fn === "topUp");
+      expect(topUps).toHaveLength(1);
+      expect(topUps[0]!.args[0]).toBe(400_000n);
+    });
+  });
+
+  describe("the AI top-up and the owner's allowance", () => {
+    it("cuts the top-up to the owner's remaining allowance to the vault, so a last small top-up still goes through", async () => {
+      const asked: boolean[] = [];
+      host = newHost({
+        ai: {
+          model: AI_MODEL,
+          async decide(_request, agent) {
+            // 0.36 asked, 0.015 needed: only 0.28 of allowance is left (a 7-day budget after 7 top-ups).
+            asked.push(await agent.topUp(360_000n, 15_000n));
+            // Under one decision's price left: nothing is sent at all.
+            asked.push(await agent.topUp(360_000n, 15_000n));
+            return { ok: false, reason: "test" };
+          },
+        },
+      });
+      const { address } = await activate();
+      await register(address);
+      world.ownerUsdc.allowances.set(VAULT, 280_000n);
+      await turn();
+      expect(asked).toEqual([true, false]);
+      const topUps = world.sent.filter((s) => s.fn === "topUp");
+      expect(topUps).toHaveLength(1);
+      expect(topUps[0]!.args[0]).toBe(280_000n);
+      expect(topUps[0]!.outcome.status).toBe("success");
+    });
+
+    it("cuts the top-up to the owner's balance too", async () => {
+      host = newHost({
+        ai: {
+          model: AI_MODEL,
+          async decide(_request, agent) {
+            await agent.topUp(360_000n, 15_000n);
+            return { ok: false, reason: "test" };
+          },
+        },
+      });
+      const { address } = await activate();
+      await register(address);
+      world.ownerUsdc.balance = 50_000n;
+      await turn();
+      expect(world.sent.filter((s) => s.fn === "topUp").map((s) => s.args[0])).toEqual([50_000n]);
     });
   });
 

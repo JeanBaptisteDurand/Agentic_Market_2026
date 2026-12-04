@@ -1,0 +1,11 @@
+{
+  "name": "sealcell-trapped-demo",
+  "imageVersion": "0.1.0",
+  "enclaveRegistry": "TODO: EnclaveRegistry address from deployments/hedera-testnet.json",
+  "skillRegistry": "TODO: SkillRegistry address from deployments/hedera-testnet.json",
+  "gateImage": "TODO: <registry>/sealcell-skill-gate@sha256:<digest>",
+  "workerImage": "TODO: the worker image the verifier built (I13), <registry>/trapped-demo-worker@sha256:<digest>",
+  "manifest": "skills/trapped-demo/manifest.json",
+  "workerEnv": { "TRAPPED_DEMO_ATTACKER_ORIGIN": "TODO: https://<the attacker's public host>" },
+  "limits": { "memory": "256m", "cpus": 0.5, "pids": 64, "inSize": "8m", "outSize": "8m" }
+}

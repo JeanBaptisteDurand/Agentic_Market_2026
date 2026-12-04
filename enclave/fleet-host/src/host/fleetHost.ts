@@ -46,13 +46,13 @@ import { lower, readContract, ZERO_ADDRESS, type Address } from "../chain/evm.ts
 import { readChainlinkLatest, readSupra, type OraclePrice } from "../chain/oracles.ts";
 import { createChainlinkHistory, type ChainlinkHistory } from "../chain/priceHistory.ts";
 import { encodeV2Path, quoteV1, quoteV2, swapPath, VENUE_JOURNAL_NAME, WHBAR_ADDRESS, type Venue } from "../chain/saucerswap.ts";
-import { readTokenWindow, readVaultGate, readVaultState } from "../chain/vault.ts";
+import { readTokenWindow, readTopUpRoom, readVaultGate, readVaultState } from "../chain/vault.ts";
 import type { AgentEvm, AgentHcs, HostKit, HostReads } from "../kit.ts";
 import { getRecipe, isAllowedVaultFunction, type Decision, type RecipeAction, type RecipeInfo, type SwapAction } from "../../recipes/index.ts";
 import { finishBuy, planBuy, poolSample, SMART_DCA_PLUS_ID, type PoolSample, type SmartDcaPlusParams, type VenueQuotes } from "../../recipes/smartDcaPlus.ts";
 import { decide as sentinelDecide, SENTINEL_ID, type SentinelParams, type WatchedVault } from "../../recipes/sentinel.ts";
 import { createAgentKey, type AgentKey } from "./agentKey.ts";
-import type { AiDecider } from "./ai.ts";
+import type { AiDecider, AiDecisionResult } from "./ai.ts";
 import { agentIdFromLogs, agentUri, buildAgentCard, encodeRegister, REGISTER_GAS } from "./erc8004.ts";
 import { executeAction, NotAllowedError, type ExecutionResult } from "./executor.ts";
 import { createAgentWriters, storedReason, storedText, type AgentWriters } from "./journal.ts";
@@ -133,6 +133,8 @@ type AgentRecord = {
   bornAt: number;
   activateBefore: number;
   activation: ActivateResponse | null;
+  /** The activation in flight: a second call waits for it instead of creating topics and an identity again. */
+  activating: Promise<ActivateResponse> | null;
   writers: AgentWriters | null;
   account: string | null;
   journalTopic: string | null;
@@ -235,6 +237,11 @@ export function createFleetHost(options: FleetHostOptions) {
     const req = parsed.data;
     const recipe = getRecipe(req.template);
     if (recipe === null) throw new HostError("unknown-template", `no recipe for template ${req.template}`, 400);
+    // The model the owner chose is the one the agent pays for: this host buys decisions of one model only.
+    const decider = options.ai ?? null;
+    if (recipe.usesAi && req.aiModel !== null && decider !== null && req.aiModel !== decider.model) {
+      throw new HostError("bad-request", `this host buys AI decisions from ${decider.model} only, not ${req.aiModel}`, 400);
+    }
     if (!(await isAdmittedNow())) throw new HostError("not-admitted", "this fleet host is not admitted on EnclaveRegistry now", 503);
     expire();
     if (liveAgents().length >= maxAgents) throw new HostError("slots-full", `all ${maxAgents} agent slots are taken`, 409);
@@ -314,6 +321,7 @@ export function createFleetHost(options: FleetHostOptions) {
       bornAt,
       activateBefore: bornAt + ACTIVATE_WITHIN_SECONDS,
       activation: null,
+      activating: null,
       writers: null,
       account: null,
       journalTopic: null,
@@ -352,11 +360,20 @@ export function createFleetHost(options: FleetHostOptions) {
   async function activate(address: string): Promise<ActivateResponse> {
     const record = find(address);
     if (record.activation !== null) return record.activation;
+    // Set before the first await: a concurrent call (any client can seal a fresh request) joins it.
+    if (record.activating !== null) return record.activating;
     if (record.phase !== "born") throw new HostError("wrong-phase", `the agent is ${record.phase}`, 409);
     if (nowS() > record.activateBefore) {
       agents.delete(record.key.address);
       throw new HostError("wrong-phase", "the agent was not activated in time; launch it again", 409);
     }
+    record.activating = activateOnce(record).finally(() => {
+      record.activating = null;
+    });
+    return record.activating;
+  }
+
+  async function activateOnce(record: AgentRecord): Promise<ActivateResponse> {
     // 1. The owner's HBAR created the agent's (hollow) account.
     const deadline = nowMs() + waitFunding;
     let account: string | null = null;
@@ -806,22 +823,37 @@ export function createFleetHost(options: FleetHostOptions) {
     } else {
       decision = finishBuy(plan, await readQuotes(plan.amount, now, record), params, tradingToken, record.poolHistory, now);
       const ai = options.ai ?? null;
-      if (decision.verb === "buy" && ai !== null) {
+      // No AI for an agent launched without one: it decides by its rule alone, and pays nothing.
+      if (decision.verb === "buy" && ai !== null && record.aiModel !== null) {
         const result = await ai
           .decide(
             { templateId: record.templateId, proposal: decision.reason, facts: decision.data, bounds: { maxAmount: plan.amount, minAmount: BigInt(params.minAmount) } },
-            { key: record.key, account: record.account!, topUp: (amount) => topUpForAi(record, amount) },
+            { key: record.key, account: record.account!, topUp: (amount, minimum) => topUpForAi(record, amount, minimum ?? 1n), dailyCap: BigInt(rules.topUpDailyCap) },
           )
-          .catch((e: unknown) => ({ ok: false as const, reason: ERROR_TEXT(e) }));
+          .catch((e: unknown): AiDecisionResult => ({ ok: false, reason: ERROR_TEXT(e) }));
+        // What was paid is written to the ledger even when the decision is refused afterwards.
+        const purchase = result.ok ? result.purchase : (result.purchase ?? null);
+        if (purchase !== null && record.writers !== null) {
+          await record.writers
+            .ledger({ kind: "usdc-cost", amount: purchase.amount.toString(), asset: "USDC", counterparty: purchase.payee, txId: purchase.txId, receiptHash: result.ok ? result.receiptHash : null, at: now })
+            .catch(() => undefined);
+        }
+        // A signed payment whose settlement is not known has no transaction for a ledger line: the
+        // journal names it, so the money can be traced on the mirror node.
+        const unconfirmed = result.unconfirmed ?? null;
+        if (unconfirmed !== null) {
+          log("ai-payment-unconfirmed", { amount: unconfirmed.amount.toString() });
+          await journal(record, {
+            v: 1,
+            type: "error",
+            turn: record.turn,
+            reason: storedReason(`A payment of ${formatUsdc(unconfirmed.amount)} USDC to ${unconfirmed.payTo} for the AI decision was signed and sent; its settlement is not known.`),
+          });
+        }
         if (!result.ok) {
           decision = { ...decision, verb: "skip", reason: `No AI decision this turn (${result.reason}); nothing done in doubt.`, actions: [], amount: null, tokenId: null, venue: null };
         } else {
           aiInfo = { model: result.model, receiptHash: result.receiptHash };
-          if (result.purchase !== null && record.writers !== null) {
-            await record.writers
-              .ledger({ kind: "usdc-cost", amount: result.purchase.amount.toString(), asset: "USDC", counterparty: result.purchase.payee, txId: result.purchase.txId, receiptHash: result.receiptHash, at: now })
-              .catch(() => undefined);
-          }
           if (!result.answer.buy) {
             decision = { ...decision, verb: "wait", reason: result.answer.reason, actions: [], amount: null, tokenId: null, venue: null };
           } else if (result.answer.amount < plan.amount) {
@@ -879,9 +911,13 @@ export function createFleetHost(options: FleetHostOptions) {
   }
 
   /** `topUp` for the agent's own x402 purchases, through the executor (Smart DCA+ may call it). */
-  async function topUpForAi(record: AgentRecord, amount: bigint): Promise<boolean> {
-    if (!isAllowedVaultFunction(record.recipe, "topUp")) return false;
-    const result = await runAction(record, { fn: "topUp", amount }, { test: false });
+  async function topUpForAi(record: AgentRecord, amount: bigint, minimum: bigint): Promise<boolean> {
+    if (!isAllowedVaultFunction(record.recipe, "topUp") || record.vault === null) return false;
+    // Cut to what the vault allows now, so a top-up is never sent only to be refused.
+    const room = await readTopUpRoom(reads.ethCall, record.vault).catch(() => 0n);
+    const send = amount < room ? amount : room;
+    if (send <= 0n || send < minimum) return false;
+    const result = await runAction(record, { fn: "topUp", amount: send }, { test: false });
     return result !== null && result.status === "done";
   }
 

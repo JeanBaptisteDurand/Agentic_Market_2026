@@ -91,6 +91,23 @@ describe("I11: the init wallet's caps", () => {
     expect((await refusal(payer.fetchPaying("https://gw.test/v1/credits", { method: "POST" }, INFERENCE))).code).toBe("payment-failed");
     expect(await guard.spentToday()).toBe(0n);
   });
+
+  it("names the signed payment when the paid request fails after it was sent (it may have settled)", async () => {
+    const { world, guard, signer, sign } = await setup();
+    const wall = paywall({ amount: "150000", payTo: GATEWAY_ACCOUNT }, PACK);
+    let calls = 0;
+    const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
+      calls += 1;
+      if (calls === 2) throw new TypeError("fetch failed: connection reset");
+      return wall.fetchFn(input, init);
+    }) as typeof globalThis.fetch;
+    const payer = createX402Payer({ signer, guard, payToReads: fakeChain(world), fetch: fetchFn });
+    const error = await refusal(payer.fetchPaying("https://gw.test/v1/credits", { method: "POST", body: "{}" }, INFERENCE));
+    expect(sign).toHaveBeenCalledTimes(1);
+    expect(error.nothingSigned).toBe(false);
+    expect(error.unconfirmed).toMatchObject({ amount: 150000n, payTo: GATEWAY_ACCOUNT, transactionId: null });
+    expect(await guard.spentToday()).toBe(150000n);
+  });
 });
 
 describe("I16: the payTo check", () => {

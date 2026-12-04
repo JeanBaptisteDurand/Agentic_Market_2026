@@ -9,16 +9,21 @@
     "./recipes": "./recipes/index.ts"
   },
   "scripts": {
+    "start": "node src/main.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run"
   },
   "dependencies": {
+    "@am/cli": "workspace:*",
+    "@am/enclave-kit": "workspace:*",
     "@am/sdk": "workspace:*",
     "@hiero-ledger/sdk": "2.91.0",
     "viem": "2.58.8",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@am/cli": "workspace:*"
+    "@am/enclave-deploy": "workspace:*",
+    "@am/gateway": "workspace:*",
+    "yaml": "2.9.1"
   }
 }

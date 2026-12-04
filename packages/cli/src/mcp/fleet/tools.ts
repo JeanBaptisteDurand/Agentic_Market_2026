@@ -224,8 +224,11 @@ export function createFleetTools(deps: FleetDeps) {
   const launches = new Map<string, Launch>();
 
   const ready = (): { reads: FleetReads; host: FleetHostClient; deployments: Deployments } | Failure => {
-    if (deps.reads === null || deps.host === null || deps.deployments === null) {
-      return fail("not-supported", "The fleet is not configured here (deployments, relays or the fleet host are missing).");
+    if (deps.deployments === null) {
+      return fail("not-supported", "Not deployed yet: deployments/hedera-testnet.json is not there, so our contracts are not on Hedera testnet yet. Nothing was signed.");
+    }
+    if (deps.reads === null || deps.host === null) {
+      return fail("not-supported", "The fleet is not configured here (the relays or the fleet host are missing).");
     }
     return { reads: deps.reads, host: deps.host, deployments: deps.deployments };
   };

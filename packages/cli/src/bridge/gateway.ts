@@ -76,20 +76,23 @@ function createCreditStore(path: string | null, now: () => number) {
     async get(model: string, gateway: string): Promise<CreditEntry | null> {
       return (await load()).find((e) => usable(e, model, gateway)) ?? null;
     },
+    /** Adds a pack; every other pack still usable is kept (only spent or expired ones go). */
     async put(entry: CreditEntry): Promise<void> {
       const list = await load();
-      entries = [...list.filter((e) => !(e.model === entry.model && e.gateway === entry.gateway)), entry].filter((e) => Date.parse(e.expiresAt) > now());
+      entries = [...list.filter((e) => e.token !== entry.token), entry].filter((e) => e.remaining > 0 && Date.parse(e.expiresAt) > now());
       await save();
     },
-    async consume(model: string, gateway: string): Promise<void> {
-      const entry = (await load()).find((e) => usable(e, model, gateway));
-      if (entry) {
+    /** One request of this pack was served. */
+    async consume(token: string): Promise<void> {
+      const entry = (await load()).find((e) => e.token === token);
+      if (entry && entry.remaining > 0) {
         entry.remaining -= 1;
         await save();
       }
     },
-    async drop(model: string, gateway: string): Promise<void> {
-      entries = (await load()).filter((e) => !(e.model === model && e.gateway === gateway));
+    /** The gateway refused this pack (spent or unknown): only this one goes. */
+    async drop(token: string): Promise<void> {
+      entries = (await load()).filter((e) => e.token !== token);
       await save();
     },
   };
@@ -213,9 +216,23 @@ export function createGatewayClient(deps: GatewayDeps): GatewayClient {
     return inflight;
   }
 
-  async function ensureCredit(model: string, machine: VerifiedMachine, handle: PayerHandle) {
+  // One pack purchase at a time per model and gateway: parallel requests (a title and the main
+  // turn) wait for it instead of each buying a pack.
+  const buying = new Map<string, Promise<CreditEntry>>();
+
+  async function ensureCredit(model: string, machine: VerifiedMachine, handle: PayerHandle): Promise<CreditEntry> {
     const existing = await credits.get(model, machine.address);
     if (existing !== null) return existing;
+    const key = `${model}|${machine.address}`;
+    let purchase = buying.get(key);
+    if (purchase === undefined) {
+      purchase = buyCredit(model, machine, handle).finally(() => buying.delete(key));
+      buying.set(key, purchase);
+    }
+    return purchase;
+  }
+
+  async function buyCredit(model: string, machine: VerifiedMachine, handle: PayerHandle): Promise<CreditEntry> {
     let paid;
     try {
       paid = await handle.payer.fetchPaying(
@@ -293,7 +310,7 @@ export function createGatewayClient(deps: GatewayDeps): GatewayClient {
         }
         if (response.status === 402) {
           // The pack is spent or refused: drop it and buy one more, once.
-          await credits.drop(model, machine.address);
+          await credits.drop(credit.token);
           continue;
         }
         if (response.status === 503) throw new BridgeError(503, "gateway-refused", "the gateway refuses to serve: its model provider is not verified now (I2); no other provider is tried");
@@ -315,7 +332,7 @@ export function createGatewayClient(deps: GatewayDeps): GatewayClient {
         } else {
           state.receiptProblems += 1;
         }
-        await credits.consume(model, machine.address);
+        await credits.consume(credit.token);
         return { status: inner.status, body: inner.body, receipt };
       }
       throw new BridgeError(402, "credit-refused", "the gateway refused a fresh credit pack; nothing more is paid");

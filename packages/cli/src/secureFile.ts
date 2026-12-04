@@ -4,7 +4,7 @@
  * never leaves half a wallet. Nothing here ever prints a file's content.
  */
 import { randomBytes } from "node:crypto";
-import { chmod, mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
+import { chmod, mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 export const DIR_MODE = 0o700;
@@ -111,28 +111,36 @@ export async function modeOf(path: string): Promise<number> {
  * A small cross-process lock: a folder created atomically next to the file it protects.
  * Two processes (the bridge and the MCP server) share the day's spending: the lock makes
  * "read the total, check the cap, add the amount" one step for both.
+ *
+ * The folder holds its owner's random token. A lock older than `staleMs` (its holder crashed) is
+ * broken only under a second lock (`<lock>.break`), and only if it is still the same stale lock
+ * (same token, still old): two processes that both saw it stale cannot remove each other's fresh
+ * lock. A holder removes the lock at the end only if it is still its own.
  */
 export async function withFileLock<T>(lockPath: string, task: () => Promise<T>, options: { timeoutMs?: number; staleMs?: number } = {}): Promise<T> {
   const timeoutMs = options.timeoutMs ?? 10_000;
   const staleMs = options.staleMs ?? 30_000;
   const started = Date.now();
+  const token = randomBytes(16).toString("hex");
   await mkdir(dirname(lockPath), { recursive: true });
   for (;;) {
     try {
       await mkdir(lockPath);
+      try {
+        await writeFile(join(lockPath, LOCK_OWNER_FILE), token, "utf8");
+      } catch (writeError) {
+        await rm(lockPath, { recursive: true, force: true });
+        throw writeError;
+      }
       break;
     } catch (error) {
       if (!isAlreadyExists(error)) throw error;
-      try {
-        const info = await stat(lockPath);
-        if (Date.now() - info.mtimeMs > staleMs) {
-          await rm(lockPath, { recursive: true, force: true });
-          continue;
-        }
-      } catch (statError) {
-        if (!isNotFound(statError)) throw statError;
+      const seen = await lockState(lockPath);
+      if (seen !== null && Date.now() - seen.mtimeMs > staleMs) {
+        await breakStaleLock(lockPath, seen.token, staleMs);
         continue;
       }
+      if (seen === null) continue;
       if (Date.now() - started > timeoutMs) throw new Error(`could not take the lock ${lockPath} in ${timeoutMs} ms`);
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
@@ -140,6 +148,44 @@ export async function withFileLock<T>(lockPath: string, task: () => Promise<T>, 
   try {
     return await task();
   } finally {
-    await rm(lockPath, { recursive: true, force: true });
+    // Only our own lock: if it was broken as stale meanwhile, the new one belongs to another process.
+    const now = await lockState(lockPath);
+    if (now !== null && now.token === token) await rm(lockPath, { recursive: true, force: true });
+  }
+}
+
+const LOCK_OWNER_FILE = "owner";
+
+/** The lock folder's age and owner token (null token: being created, or left by a crash); null when there is no lock. */
+async function lockState(lockPath: string): Promise<{ mtimeMs: number; token: string | null } | null> {
+  let mtimeMs: number;
+  try {
+    mtimeMs = (await stat(lockPath)).mtimeMs;
+  } catch (error) {
+    if (isNotFound(error)) return null;
+    throw error;
+  }
+  const token = await readTextIfExists(join(lockPath, LOCK_OWNER_FILE)).catch(() => null);
+  return { mtimeMs, token };
+}
+
+/** Removes a stale lock under the breaker lock, only if it is still the one seen stale. */
+async function breakStaleLock(lockPath: string, seenToken: string | null, staleMs: number): Promise<void> {
+  const breaker = `${lockPath}.break`;
+  try {
+    await mkdir(breaker);
+  } catch (error) {
+    if (!isAlreadyExists(error)) throw error;
+    // Another process is breaking it now; a breaker left by a crash is removed once old.
+    const info = await stat(breaker).catch(() => null);
+    if (info !== null && Date.now() - info.mtimeMs > staleMs) await rm(breaker, { recursive: true, force: true });
+    else await new Promise((resolve) => setTimeout(resolve, 5));
+    return;
+  }
+  try {
+    const now = await lockState(lockPath);
+    if (now !== null && now.token === seenToken && Date.now() - now.mtimeMs > staleMs) await rm(lockPath, { recursive: true, force: true });
+  } finally {
+    await rm(breaker, { recursive: true, force: true });
   }
 }

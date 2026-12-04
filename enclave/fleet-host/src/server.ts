@@ -21,6 +21,13 @@ export type FleetHostServerOptions = {
   kit: HostKit;
   /** Largest accepted body; default 64 KB. */
   maxBodyBytes?: number;
+  /**
+   * The kit's replay guard (`ReplayGuard` of `@am/enclave-kit`): a sealed message answered once is
+   * refused with 400 (a replayed launch or activation would act twice). None: no replay check.
+   */
+  replays?: { reserve(message: Uint8Array): { commit(): void; release(): void } | null } | null;
+  /** The kit machine's app (`machine.app.fetch`), for the kit's clear routes listed in `KIT_ROUTES`. */
+  fallback?: ((request: Request) => Response | Promise<Response>) | null;
   log?: (event: string, fields?: Record<string, string | number | boolean | null>) => void;
 };
 
@@ -52,6 +59,25 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
 
 const errorBody = (code: HostErrorBody["error"]["code"], message: string): HostErrorBody => ({ v: HOST_API_VERSION, error: { code, message: message.slice(0, 300) } });
 
+/** The kit's clear routes the host passes on to the kit's app (`fallback`); nothing else is passed. */
+export const KIT_ROUTES: ReadonlyArray<{ method: "GET" | "POST"; path: string }> = [
+  { method: "POST", path: "/attestation/renew" },
+  { method: "GET", path: "/.well-known/agent-registration.json" },
+];
+
+async function passToKit(res: ServerResponse, fallback: (request: Request) => Response | Promise<Response>, method: string, path: string): Promise<number> {
+  // No body and no client header goes through: these routes need none.
+  const answer = await fallback(new Request(`http://fleet-host${path}`, { method }));
+  const headers: Record<string, string> = { "cache-control": "no-store" };
+  for (const name of ["content-type", "retry-after"]) {
+    const value = answer.headers.get(name);
+    if (value !== null) headers[name] = value;
+  }
+  res.writeHead(answer.status, headers);
+  res.end(Buffer.from(await answer.arrayBuffer()));
+  return answer.status;
+}
+
 const ADDRESS_PATH = /^\/agents\/(0x[0-9a-fA-F]{40})$/;
 const ACTIVATE_PATH = /^\/agents\/(0x[0-9a-fA-F]{40})\/activate$/;
 
@@ -74,6 +100,8 @@ export function createFleetHostServer(options: FleetHostServerOptions): Server {
   const { host, kit } = options;
   const max = options.maxBodyBytes ?? 64 * 1024;
   const log = options.log ?? (() => undefined);
+  const replays = options.replays ?? null;
+  const fallback = options.fallback ?? null;
 
   return createServer((req, res) => {
     const started = Date.now();
@@ -115,6 +143,12 @@ export function createFleetHostServer(options: FleetHostServerOptions): Server {
           sendJson(res, 400, errorBody("bad-request", "cannot open the sealed request"));
           return done(400, "sealed");
         }
+        // A message answered once is never served again (a replayed launch would act twice).
+        const ticket = replays === null ? null : replays.reserve(body);
+        if (replays !== null && ticket === null) {
+          sendJson(res, 400, errorBody("bad-request", "this sealed request was already served"));
+          return done(400, "sealed-replay");
+        }
         let inner: InnerResponse;
         let parsedJson: unknown;
         try {
@@ -129,10 +163,20 @@ export function createFleetHostServer(options: FleetHostServerOptions): Server {
           const result = await handleInner(host, request.data.method, request.data.path, request.data.body);
           inner = { v: HOST_API_VERSION, status: result.status, headers: { "content-type": "application/json" }, body: result.body, receipt: null };
         }
-        const sealed = await opened.sealResponse(new TextEncoder().encode(JSON.stringify(inner)));
+        let sealed: Uint8Array;
+        try {
+          sealed = await opened.sealResponse(new TextEncoder().encode(JSON.stringify(inner)));
+        } catch (e) {
+          ticket?.release();
+          throw e;
+        }
+        ticket?.commit();
         res.writeHead(200, { "content-type": "application/octet-stream", "cache-control": "no-store" });
         res.end(sealed);
         return done(200, `sealed:${inner.status}`);
+      }
+      if (fallback !== null && KIT_ROUTES.some((r) => r.method === req.method && r.path === path)) {
+        return done(await passToKit(res, fallback, req.method ?? "GET", path), `kit:${path}`);
       }
       sendJson(res, 404, errorBody("bad-request", "no such route"));
       return done(404, "unknown");
