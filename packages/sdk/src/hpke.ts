@@ -138,23 +138,50 @@ export type SealedRequest = {
 
 /** The bridge side: encrypts a request to the machine's admitted key, and keeps what is needed to read the response. */
 export async function sealRequest(recipientPublicKey: Uint8Array, plaintext: Uint8Array, options: HpkeOptions = {}): Promise<SealedRequest> {
+  return (await createRequestSealer(recipientPublicKey, options)).seal(plaintext);
+}
+
+/**
+ * One request whose HPKE context exists before its plaintext: its `enc` (the first 32 bytes of the
+ * sealed message) is known first, so a payer can sign a proof that names it and seal that proof
+ * inside the same message (the gateway's credit proof v2, docs/contracts/enclave-api.md). `seal`
+ * works once (the machine opens the context's first message only); `sealRequest` is this in one step.
+ */
+export type RequestSealer = {
+  /** The sender's ephemeral X25519 public key: the first `HPKE_ENC_LENGTH` bytes of the sealed message. */
+  readonly enc: Uint8Array;
+  /** Seals the request with this context (once: a second call throws `HpkeError`). */
+  seal(plaintext: Uint8Array): Promise<SealedRequest>;
+};
+
+/** The HPKE sender context of one request to the machine's admitted key (`info` and `aad` as for `sealRequest`). */
+export async function createRequestSealer(recipientPublicKey: Uint8Array, options: HpkeOptions = {}): Promise<RequestSealer> {
   const sender = await suite.createSenderContext({ recipientPublicKey: await importPublicKey(recipientPublicKey), info: infoBytes(options) });
-  const ciphertext = own(await sender.seal(own(plaintext), options.aad ? own(options.aad) : undefined));
   const enc = own(sender.enc);
-  const secret = own(await sender.export(utf8(RESPONSE_EXPORT_LABEL), RESPONSE_NONCE_LENGTH));
-  const message = new Uint8Array(enc.length + ciphertext.length);
-  message.set(enc, 0);
-  message.set(ciphertext, enc.length);
+  const aad = options.aad ? own(options.aad) : undefined;
+  let used = false;
   return {
-    message,
-    async openResponse(response) {
-      if (response.length < RESPONSE_NONCE_LENGTH + 16) throw new HpkeError("response too short");
-      const { key, iv } = await responseCipher(secret, enc, response.subarray(0, RESPONSE_NONCE_LENGTH));
-      try {
-        return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, own(response.subarray(RESPONSE_NONCE_LENGTH))));
-      } catch {
-        throw new HpkeError("cannot open the response: altered, or not for this request");
-      }
+    enc: enc.slice(),
+    async seal(plaintext) {
+      if (used) throw new HpkeError("this request's HPKE context has sealed its request already");
+      used = true;
+      const ciphertext = own(await sender.seal(own(plaintext), aad));
+      const secret = own(await sender.export(utf8(RESPONSE_EXPORT_LABEL), RESPONSE_NONCE_LENGTH));
+      const message = new Uint8Array(enc.length + ciphertext.length);
+      message.set(enc, 0);
+      message.set(ciphertext, enc.length);
+      return {
+        message,
+        async openResponse(response) {
+          if (response.length < RESPONSE_NONCE_LENGTH + 16) throw new HpkeError("response too short");
+          const { key, iv } = await responseCipher(secret, enc, response.subarray(0, RESPONSE_NONCE_LENGTH));
+          try {
+            return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, own(response.subarray(RESPONSE_NONCE_LENGTH))));
+          } catch {
+            throw new HpkeError("cannot open the response: altered, or not for this request");
+          }
+        },
+      };
     },
   };
 }

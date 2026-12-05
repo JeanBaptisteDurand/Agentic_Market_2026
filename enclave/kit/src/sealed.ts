@@ -65,6 +65,11 @@ export type InnerResponse = {
 
 export type OpenedSealedRequest = {
   request: InnerRequest;
+  /**
+   * The message's HPKE `enc` (its first `HPKE_ENC_BYTES` bytes, `0x` + 64 lowercase hex): unique per
+   * sealed request, the replay guard's key; a credit proof v2 names it (the gateway, 6/12).
+   */
+  enc: Hex;
   /** sha256 of the exact plaintext: the receipt's `requestHash`. */
   requestHash: Hex;
   /** Size of the plaintext in bytes (for logs). */
@@ -108,6 +113,7 @@ export async function openSealedRequest(hpke: HpkeKeyPair, message: Uint8Array, 
   if (!parsed.success) throw new SealedEnvelopeError(`malformed inner request: ${parsed.error.issues[0]?.path.join(".") ?? "?"}`);
   return {
     request: parsed.data,
+    enc: `0x${Buffer.from(message.subarray(0, HPKE_ENC_BYTES)).toString("hex")}`,
     requestHash: hashBody(opened.plaintext),
     size: opened.plaintext.length,
     seal: (response) => opened.sealResponse(new TextEncoder().encode(JSON.stringify(response))),

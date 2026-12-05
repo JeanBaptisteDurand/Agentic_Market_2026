@@ -19,6 +19,18 @@
  * is refused (the token of another payer); with `requireProof` (the default, `CREDIT_PROOF=required`),
  * a token without proof is refused too: a stolen token alone spends nothing.
  *
+ * Proof v2, single use (6/12, for a payer that hands its proofs to others: the site's chat, whose
+ * shared demo payer signs for every visitor). A pack bought with `{ "proof": "v2" }` records
+ * `proof: "v2"` in its token, and every call on it must carry a v2 proof: the payer's EIP-191
+ * signature over `<name> credit v2\n<pack id>\n<sha256 of JSON.stringify(body)>\n<enc>\n<units>`,
+ * `enc` being the sealed message's HPKE `enc` (`0x` + 64 lowercase hex, its first 32 bytes, as the
+ * kit opened it) and `units` the size units this call takes (the size the gateway measured). The
+ * kit's replay guard serves one message per `enc` (its own bytes again get the kept answer, never a
+ * second charge), so a v2 proof spends once: the same body sealed again has another `enc`, and
+ * the proof no longer matches. A v1 proof, or none, on such a pack is refused
+ * (`credit proof v2 required`). A pack bought without the option is a v1 pack: it accepts v1
+ * proofs exactly as before (the bridge, whose payer only ever spends its own pack).
+ *
  * A call larger than what is left in its pack is refused (`402` with `X-Credit-Refused`: the units
  * left and the units needed): the client buys a new pack, or pays this call in x402. Every receipt
  * of a pack names its units in `payment` (`credit:<pack id>-<units>u`) and its `amount` is units ×
@@ -53,8 +65,12 @@ export const CreditFieldsSchema = z.strictObject({
   purchaseTx: z.string().regex(/^\d+\.\d+\.\d+-\d{1,12}-\d{9}$/),
   issuedAt: z.number().int().min(0),
   expiresAt: z.number().int().min(0),
+  /** `v2`: every call on this pack needs a proof v2 (single use, bound to its sealed message). Absent: a v1 pack. */
+  proof: z.literal("v2").optional(),
 });
 export type CreditFields = z.infer<typeof CreditFieldsSchema>;
+/** The proof a pack requires: `v2` when bought with `{ "proof": "v2" }`, else `v1`. */
+export type CreditProofVersion = "v1" | "v2";
 
 export type CreditPurchase = {
   token: string;
@@ -71,6 +87,19 @@ export function creditProofMessage(packId: string, body: unknown): string {
   return `${BRAND.name} credit v1\n${packId}\n${hashBody(JSON.stringify(body ?? null))}`;
 }
 
+/**
+ * The message of a proof v2: one request body, in one sealed message (`enc`: its HPKE `enc`,
+ * `0x` + 64 lowercase hex), taking `units` size units of the pack.
+ */
+export function creditProofMessageV2(packId: string, body: unknown, enc: string, units: number): string {
+  return `${BRAND.name} credit v2\n${packId}\n${hashBody(JSON.stringify(body ?? null))}\n${enc}\n${units}`;
+}
+
+/** The refusal of a v1 proof (or none) on a pack that requires v2 (`X-Credit-Refused`). */
+export const CREDIT_PROOF_V2_REQUIRED = "credit proof v2 required";
+/** The refusal of a v2 proof that does not name this call (another message's `enc`, other units, another body or payer). */
+export const CREDIT_PROOF_V2_MISMATCH = "credit proof v2 does not match this sealed call";
+
 export class CreditBook {
   readonly #machine: `0x${string}`;
   readonly #signer: JsonSigner;
@@ -86,8 +115,8 @@ export class CreditBook {
     this.#requireProof = options.requireProof ?? true;
   }
 
-  /** Issues the token of a paid pack. */
-  async issue(input: { payer: PayerIdentity; model: string; requests: number; perRequest: bigint; purchaseTx: string }): Promise<CreditPurchase> {
+  /** Issues the token of a paid pack (`proof: "v2"`: a pack whose calls need a proof v2). */
+  async issue(input: { payer: PayerIdentity; model: string; requests: number; perRequest: bigint; purchaseTx: string; proof?: CreditProofVersion }): Promise<CreditPurchase> {
     const issuedAt = Math.floor(this.#now() / 1000);
     const fields = CreditFieldsSchema.parse({
       v: 1,
@@ -101,6 +130,8 @@ export class CreditBook {
       purchaseTx: input.purchaseTx,
       issuedAt,
       expiresAt: issuedAt + CREDIT_PACK_TTL_SECONDS,
+      // only in a v2 pack's token: a v1 token is byte for byte what it was before
+      ...(input.proof === "v2" ? { proof: "v2" } : {}),
     });
     const signature = await signDocumentFields(fields, this.#signer);
     this.#packs.set(fields.id, { fields, used: 0, reserved: 0 });
@@ -121,9 +152,10 @@ export class CreditBook {
 
   /**
    * Reads a token and takes `units` from its pack (to commit after a successful answer; one by
-   * default). The units come from the size the gateway measured, never from the caller.
+   * default). The units come from the size the gateway measured, never from the caller. `enc`: the
+   * sealed message's HPKE `enc` as the kit opened it (a v2 pack's proof names it).
    */
-  async use(token: string, request: { model: string; body: unknown; proof?: string | undefined; units?: number }): Promise<{ use: PrepaidUse } | { refused: string }> {
+  async use(token: string, request: { model: string; body: unknown; proof?: string | undefined; units?: number; enc?: string | undefined }): Promise<{ use: PrepaidUse } | { refused: string }> {
     const units = request.units ?? 1;
     if (!Number.isSafeInteger(units) || units < 1) return { refused: "invalid call size" };
     const dot = token.lastIndexOf(".");
@@ -144,7 +176,17 @@ export class CreditBook {
     if (!pack) return { refused: "unknown credit pack" };
     if (Math.floor(this.#now() / 1000) >= fields.expiresAt) return { refused: "credit pack expired" };
     if (fields.model !== request.model) return { refused: `this credit pack is for ${fields.model}` };
-    if (request.proof !== undefined) {
+    if (fields.proof === "v2") {
+      // a proof v2 or nothing, whatever `requireProof` says: this pack's payer signs for others
+      if (request.proof === undefined) return { refused: CREDIT_PROOF_V2_REQUIRED };
+      // fails closed: without the sealed message's enc (a way in that does not give it), no v2 proof can match
+      const v2 = request.enc === undefined ? null : await recoverDigestSigner(hashMessage(creditProofMessageV2(fields.id, request.body, request.enc, units)), request.proof);
+      if (v2 === null || !v2.ok || v2.signer !== fields.payer) {
+        // the payer's v1 proof for this body: say what is missing
+        const v1 = await recoverDigestSigner(hashMessage(creditProofMessage(fields.id, request.body)), request.proof);
+        return { refused: v1.ok && v1.signer === fields.payer ? CREDIT_PROOF_V2_REQUIRED : CREDIT_PROOF_V2_MISMATCH };
+      }
+    } else if (request.proof !== undefined) {
       const proofSigner = await recoverDigestSigner(hashMessage(creditProofMessage(fields.id, request.body)), request.proof);
       if (!proofSigner.ok || proofSigner.signer !== fields.payer) return { refused: "credit token of another payer" };
     } else if (this.#requireProof) {

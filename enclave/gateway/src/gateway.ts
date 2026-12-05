@@ -28,7 +28,7 @@ import { Hono } from "hono";
 import { AI_SEALED_MAX_BYTES, AI_SIZE_UNIT_BYTES, aiSizeUnits, formatMegabytes, formatUsdc, HEDERA_TESTNET_EXTERNAL } from "@am/sdk";
 import { MAX_INNER_BODY_BYTES, MAX_SEALED_BYTES, readBodyLimited, SEALED_PATH, signDocument, X402_PAID_CALL_LIMIT_MS, type CostMeter, type InnerRequest, type InnerResult, type Logger, type Machine, type Price, type SealedRoute } from "@am/enclave-kit";
 import { estimateCallMicroUsd, ProviderBudget } from "./budget.ts";
-import { CREDIT_PROOF_HEADER, CREDIT_TOKEN_HEADER, type CreditBook } from "./credits.ts";
+import { CREDIT_PROOF_HEADER, CREDIT_TOKEN_HEADER, type CreditBook, type CreditProofVersion } from "./credits.ts";
 import { gpuCheckHash, modelAttestationFields, signedModelAttestation } from "./modelAttestation.ts";
 import { DEFAULT_MODEL_ID, findModel, GATEWAY_MODELS, upstreamCostMicroUsd, type GatewayModel } from "./models.ts";
 import { ACI_VERIFIER, type ProviderGuard } from "./provider.ts";
@@ -239,13 +239,17 @@ export function installGateway(options: GatewayOptions & { largeCalls?: { maxCon
     }
     const model = findModel(typeof body === "object" && body !== null ? (body as { model?: unknown }).model : undefined);
     if (!model) return json(400, { error: `unknown model; this gateway sells: ${GATEWAY_MODELS.map((m) => m.id).join(", ")}` });
+    // `{ "proof": "v2" }`: a pack whose calls each need a single-use proof v2 (credits.ts); absent: a v1 pack, as before
+    const option = typeof body === "object" && body !== null ? (body as { proof?: unknown }).proof : undefined;
+    if (option !== undefined && option !== "v2") return json(400, { error: 'proof must be "v2" (a pack whose calls each need a single-use proof v2), or absent (a v1 pack)' });
+    const proof: CreditProofVersion = option === "v2" ? "v2" : "v1";
     const price: Price = {
       amount: model.packPrice,
       resource: machine.resourceUrl("/v1/credits"),
       description: `A pack of ${model.packUnits} ${model.label} size units on a sealed gateway (${usdc(model.packPrice)} USDC; a call takes one unit per started MB)`,
       discovery: {
         input: { model: model.id },
-        inputSchema: { type: "object", properties: { model: { enum: GATEWAY_MODELS.map((m) => m.id) } } },
+        inputSchema: { type: "object", properties: { model: { enum: GATEWAY_MODELS.map((m) => m.id) }, proof: { enum: ["v2"], description: "v2: every call on the pack needs a single-use proof bound to its sealed message" } } },
         output: { token: "<base64url>.<signature>", requests: model.packUnits, model: model.id, payer: "0x…", expiresAt: "2026-12-11T00:00:00Z" },
       },
     };
@@ -259,8 +263,8 @@ export function installGateway(options: GatewayOptions & { largeCalls?: { maxCon
       },
       run: async () => ({ ok: true, value: null }),
       finish: async (_value, paid) => {
-        const purchase = await credits.issue({ payer: paid.payer, model: model.id, requests: model.packUnits, perRequest: model.unitPrice, purchaseTx: paid.txId });
-        log.info("credits.sold", { model: model.id, units: model.packUnits });
+        const purchase = await credits.issue({ payer: paid.payer, model: model.id, requests: model.packUnits, perRequest: model.unitPrice, purchaseTx: paid.txId, proof });
+        log.info("credits.sold", { model: model.id, units: model.packUnits, proof });
         return json(200, purchase);
       },
     });
@@ -318,14 +322,15 @@ function aiRoute(kind: UpstreamKind, options: GatewayOptions, budget: ProviderBu
       const ensured = await guard.ensure();
       return ensured.ok ? { ok: true } : { ok: false, reason: ensured.reason };
     },
-    async prepaid(request, price) {
+    async prepaid(request, price, envelope) {
       const token = request.headers[CREDIT_TOKEN_HEADER];
       if (token === undefined) return null;
       const model = findModel(bodyOf(request)?.["model"]);
       if (!model) return { refused: "unknown model" };
       // the units of the size the machine measured (the price), never a number the caller gives
       const units = Number(price.amount / model.unitPrice);
-      return credits.use(token, { model: model.id, body: request.body, proof: request.headers[CREDIT_PROOF_HEADER], units });
+      // `enc`: the sealed message the kit opened (a v2 pack's proof names it, and the replay guard serves it once)
+      return credits.use(token, { model: model.id, body: request.body, proof: request.headers[CREDIT_PROOF_HEADER], units, enc: envelope.enc });
     },
     async handle(request, context) {
       const body = bodyOf(request)!;

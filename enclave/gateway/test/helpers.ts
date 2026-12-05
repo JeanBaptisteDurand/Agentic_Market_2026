@@ -97,6 +97,8 @@ export type TestGateway = TestMachine & {
   front: GatewayFrontDoor;
   /** POSTs a sealed inner request through the front door; returns the outer response and the opened inner one (when 200). */
   sealed(path: string, body: unknown, options?: { headers?: Record<string, string>; payment?: string; chunked?: boolean; declaredLength?: string }): Promise<{ outer: Response; inner: Awaited<ReturnType<Awaited<ReturnType<typeof sealInnerRequest>>["openResponse"]>> | null; plaintext: Uint8Array }>;
+  /** POSTs sealed bytes as they are through the front door (a message sealed by the test itself). */
+  post(message: Uint8Array): Promise<Response>;
 };
 
 export async function createTestGateway(
@@ -144,6 +146,11 @@ export async function createTestGateway(
       );
       const inner = outer.status === 200 ? await sealed.openResponse(new Uint8Array(await outer.clone().arrayBuffer())) : null;
       return { outer, inner, plaintext: sealed.plaintext };
+    },
+    post(message) {
+      return Promise.resolve(
+        front.fetch(new Request("http://gateway.test/sealed/v1", { method: "POST", body: message as Uint8Array<ArrayBuffer>, headers: { "content-type": "application/octet-stream", "content-length": String(message.length) } })),
+      );
     },
   };
 }

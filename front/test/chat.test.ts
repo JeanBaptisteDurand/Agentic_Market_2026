@@ -2,10 +2,11 @@
 // ouvert → réponse scellée → ouverte, le reçu (bon et mauvais signataire), les outils, la vérification de la passerelle
 // sur Hedera (admise, pas admise, adresse différente, relais en panne), chaque refus du lanceur, et le repli sur le script.
 import { describe, expect, it } from "vitest";
-import { buildReceipt, hashBody, signReceipt } from "@am/sdk";
+import { AI_SIZE_UNIT_BYTES, DEFAULT_HPKE_INFO, aiSizeUnits, buildReceipt, hashBody, openRequest, signReceipt } from "@am/sdk";
+import { toHex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { AiError, MAX_TOOL_ROUNDS, REGISTRY_ADDRESS, answerOrScript, answersLeftToday, createAiChat, longZeroAddress, failureLine, parseAiHealth, plainText, type AiChatDeps } from "@/ai/chat";
-import { checkReceipt, sealInner } from "@/ai/sealed";
+import { SEALED_AAD, checkReceipt, padToUnits, prepareSeal, sealInner } from "@/ai/sealed";
 import { readFolder } from "@/ai/folder";
 import { snapshotWorkspace } from "@/ai/workspace";
 import type { FileHost } from "@/ai/fileTools";
@@ -35,6 +36,8 @@ async function world(answer?: FakeAnswer, over: Over = {}) {
   const gw = await createFakeGateway({ answer, now: () => NOW });
   const calls: string[] = [];
   const sent: Uint8Array[] = [];
+  /** The bodies of `POST /demo-runner/ai/credit`, as the chat sent them. */
+  const credits: Array<{ bodySha256: string; sealedBytes: number; enc: string }> = [];
   const mach = structuredClone(machines) as typeof machines & { registry: { address: string } };
   mach.registry.address = over.registry ?? REGISTRY_ADDRESS;
   const inf = mach.machines.find((x) => x.role === "inference")!;
@@ -47,7 +50,9 @@ async function world(answer?: FakeAnswer, over: Over = {}) {
     if (url === "/demo-runner/ai/credit") {
       const o = over.credit?.();
       if (o) return json(o.status, o.body, o.headers);
-      return json(200, await gw.credit(JSON.parse(String(init?.body)) as { bodySha256: string; sealedBytes: number }));
+      const asked = JSON.parse(String(init?.body)) as { bodySha256: string; sealedBytes: number; enc: string };
+      credits.push(asked);
+      return json(200, await gw.credit(asked));
     }
     if (url === "/demo-runner/ai/sealed") {
       if (over.sealedHangs) return new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))));
@@ -67,7 +72,7 @@ async function world(answer?: FakeAnswer, over: Over = {}) {
     return new Response(JSON.stringify(reply), { status: 200, headers: { "content-type": "application/json" } });
   };
   const chat = createAiChat({ fetch, relayFetch, now: () => NOW });
-  return { gw, chat, calls, sent };
+  return { gw, chat, calls, sent, credits };
 }
 
 const m = parseMachines(machines);
@@ -77,7 +82,7 @@ const file = (path: string, text: string) => { const b = new Blob([text]); retur
 
 describe("a sealed question, end to end", () => {
   it("seals in the browser to the admitted key, the gateway opens it, and its sealed answer opens here with a checked receipt", async () => {
-    const { gw, chat, calls, sent } = await world();
+    const { gw, chat, calls, sent, credits } = await world();
     const folder = await readFolder([file("proj/secret-plan.md", "The launch codename is BLUEWHALE.")]);
     const a = await chat.ask(ask("What is in my folder?", { folder }));
     expect(a.text).toBe("Your folder is a small TypeScript project.");
@@ -86,6 +91,13 @@ describe("a sealed question, end to end", () => {
     // the gateway read the very body the credit's hash names, with the folder in the system message
     expect(gw.seen).toHaveLength(1);
     expect(gw.seen[0].bodySha256Checked).toBe(true);
+    // the credit was asked for this question's HPKE context, and the question sealed with that same context:
+    // the enc sent with the credit request is the head of the sealed bytes, and the proof v2 checks against it
+    expect(credits).toHaveLength(1);
+    expect(credits[0].enc).toMatch(/^0x[0-9a-f]{64}$/);
+    expect(toHex(sent[0].subarray(0, 32))).toBe(credits[0].enc);
+    expect(gw.seen[0].enc).toBe(credits[0].enc);
+    expect(gw.seen[0].proofChecked).toBe(true);
     const inner = gw.seen[0].inner as { path: string; headers: Record<string, string>; body: { messages: Array<{ content: string }>; max_tokens: number } };
     expect(inner.path).toBe("/v1/chat/completions");
     expect(Object.keys(inner.headers).sort()).toEqual(["x-credit-proof", "x-credit-token"]);
@@ -96,6 +108,47 @@ describe("a sealed question, end to end", () => {
     expect(relayed).not.toContain("BLUEWHALE");
     expect(relayed).not.toContain("What is in my folder");
     expect(calls).toEqual(["GET /demo-runner/ai/health", "GET /api/machines", "POST /demo-runner/ai/credit", "POST /demo-runner/ai/sealed"]);
+  });
+
+  it("opens a new HPKE context for every paid answer: one credit per enc, each answer sealed with the context its credit names", async () => {
+    const services: ToolHost = { services: () => catalog.services, agents: () => [], machines: async () => m, receipts: async () => [], runTrapped: async () => ({ ran: true, bytesLeaked: 0, attackerReceived: 0 }) };
+    const twice: FakeAnswer = (_body, round) => round === 0
+      ? { choices: [{ message: { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "list_services", arguments: "{}" } }] } }] }
+      : { choices: [{ message: { role: "assistant", content: "Done." } }] };
+    const w = await world(twice);
+    const a = await w.chat.ask(ask("What can I buy?", { tools: services }));
+    expect(a.proof.receipts).toBe(2);
+    expect(w.credits).toHaveLength(2);
+    expect(w.credits[0].enc).not.toBe(w.credits[1].enc);
+    expect(w.sent.map((b) => toHex(b.subarray(0, 32)))).toEqual(w.credits.map((c) => c.enc));
+    expect(w.gw.seen.map((x) => x.proofChecked)).toEqual([true, true]);
+  });
+
+  it("pads a question with spaces after its JSON to the units its credit names (the estimate crossed a 1 MB + 16 KiB boundary)", async () => {
+    const gw = await createFakeGateway();
+    const sealer = await prepareSeal(gw.hpkeHex);
+    const body = { model: "deepseek/deepseek-v4.1-flash-1017", messages: [{ role: "user", content: "a question just under the boundary" }] };
+    // the runner counted 2 units (its estimate is above the true size), the question alone takes 1
+    const credit = await gw.credit({ bodySha256: hashBody(JSON.stringify(body)), sealedBytes: AI_SIZE_UNIT_BYTES + 100, enc: sealer.enc });
+    expect(credit.units).toBe(2);
+    const inner = { v: 1 as const, method: "POST" as const, path: "/v1/chat/completions", headers: { "x-credit-token": credit.token, "x-credit-proof": credit.proof }, body };
+    const message = await sealer.seal(inner, credit.units);
+    expect(message.sealed.message.length).toBe(AI_SIZE_UNIT_BYTES + 1);
+    expect(aiSizeUnits(message.sealed.message.length)).toBe(2);
+    // the gateway reads the same request (JSON allows the spaces), and its receipt covers the padded bytes
+    const opened = await openRequest(gw.hpke, message.sealed.message, { info: DEFAULT_HPKE_INFO, aad: SEALED_AAD });
+    expect(JSON.parse(new TextDecoder().decode(opened.plaintext))).toEqual(inner);
+    const answer = await gw.sealed(message.sealed.message);
+    expect(answer.status).toBe(200);
+    expect(gw.seen[0].proofChecked).toBe(true);
+    // one unit, or already long enough: unchanged
+    const small = new TextEncoder().encode("{}");
+    expect(padToUnits(small, 1)).toBe(small);
+    expect(padToUnits(small, undefined)).toBe(small);
+    const long = new Uint8Array(AI_SIZE_UNIT_BYTES);
+    expect(padToUnits(long, 2)).toBe(long);
+    // a context seals once
+    await expect(sealer.seal(inner, 1)).rejects.toThrow();
   });
 
   it("checks the gateway on Hedera once, then reuses it for 5 minutes", async () => {

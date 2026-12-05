@@ -1,20 +1,22 @@
 /**
  * The site's AI chat through the demo runner (README "The AI chat"), offline: the CLI's fake gateway
- * (`packages/cli/test/fakes.ts`: sells packs in x402, opens sealed calls and checks the credit proof),
- * a fake chain, a fake signer. No key, no network.
+ * (`packages/cli/test/fakes.ts`: sells packs in x402, opens sealed calls), behind a small front that
+ * speaks the gateway's proof v2 (a pack asked with `proof: "v2"` says so in its token; each sealed
+ * call's proof is checked against the message's own `enc` and size), a fake chain, a fake signer.
+ * No key, no network.
  */
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { hashBody, sealedBytesOf } from "@am/sdk";
-import { keccak256, recoverMessageAddress, stringToHex } from "viem";
+import { aiSizeUnits, createRequestSealer, DEFAULT_HPKE_INFO, hashBody, openRequest, sealedBytesOf, type HpkeKeyPair } from "@am/sdk";
+import { keccak256, recoverMessageAddress, stringToHex, toHex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { describe, expect, it, vi } from "vitest";
 import * as bridge from "../../../packages/cli/src/bridge/gateway.ts";
 import { createX402Payer } from "../../../packages/cli/src/payments.ts";
-import { openInner, sealInner } from "../../../packages/cli/src/sealed.ts";
+import { openInner, SEALED_AAD, type SealedMessage } from "../../../packages/cli/src/sealed.ts";
 import { GATEWAY_ACCOUNT, GATEWAY_AGENT_ID, PAYER_ACCOUNT, SKILL_ACCOUNT, SKILL_AGENT_ID, addMachine, emptyWorld, fakeChain, fakeSigner, makeMachine, router, sealedMachine } from "../../../packages/cli/test/fakes.ts";
-import { AI_SEALED_MAX, aiCreditProofMessage, createAiRelay, creditPackId, packUnitsLeft, type AiGrant } from "../src/ai.ts";
+import { AI_GATEWAY_V1_ONLY, AI_SEALED_MAX, aiCreditProofMessage, createAiRelay, creditPackId, creditPackRequiresV2, packUnitsLeft, type AiGrant } from "../src/ai.ts";
 import { createDemoRunnerApp } from "../src/app.ts";
 import { AI_DAY_REFUSAL, createAiBudget, createDemoBudget, fileDayCounter, fileTotalCounter } from "../src/budget.ts";
 import { DEFAULT_AI_MODEL, loadConfig } from "../src/config.ts";
@@ -29,14 +31,54 @@ const PACK = 150_000n;
 
 type Wrap = (inner: typeof globalThis.fetch) => typeof globalThis.fetch;
 
-async function aiWorld(options: { payTo?: string; daily?: bigint; total?: bigint; admitted?: boolean; wrap?: Wrap; perClient?: number; perHour?: number; relayTimeoutMs?: number; signMessage?: (m: string) => Promise<`0x${string}`>; configured?: boolean } = {}) {
+/**
+ * What the real gateway does for the proof v2 (enclave/gateway/src/credits.ts), in front of the CLI's
+ * fake (which speaks v1 only): a pack asked with `{proof: "v2"}` gets `proof: "v2"` in its token
+ * (`v1Packs`: never, as an older gateway image), and each sealed call's proof is checked against the
+ * message's own `enc` and its size units (`proofs`); the fake then answers as before.
+ */
+function v2Gateway(inner: typeof globalThis.fetch, machine: { hpke: HpkeKeyPair }, options: { v1Packs?: boolean } = {}) {
+  const proofs: boolean[] = [];
+  const asked: unknown[] = [];
+  const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
+    const request = input instanceof Request ? input : new Request(input, init);
+    const path = new URL(request.url).pathname;
+    if (request.method === "POST" && path === "/v1/credits") {
+      const body = JSON.parse(await request.clone().text()) as { proof?: unknown };
+      asked.push(body);
+      const response = await inner(request);
+      if (response.status !== 200 || body.proof !== "v2" || options.v1Packs === true) return response;
+      const json = (await response.json()) as { token: string };
+      const dot = json.token.lastIndexOf(".");
+      const fields = { ...(JSON.parse(Buffer.from(json.token.slice(0, dot), "base64url").toString("utf8")) as object), proof: "v2" };
+      return new Response(JSON.stringify({ ...json, token: `${Buffer.from(JSON.stringify(fields)).toString("base64url")}${json.token.slice(dot)}` }), { status: 200, headers: response.headers });
+    }
+    if (request.method === "POST" && path === "/sealed/v1") {
+      const raw = new Uint8Array(await request.clone().arrayBuffer());
+      try {
+        const opened = await openRequest(machine.hpke, raw, { info: DEFAULT_HPKE_INFO, aad: SEALED_AAD });
+        const sent = JSON.parse(new TextDecoder().decode(opened.plaintext)) as { headers: Record<string, string>; body: unknown };
+        const message = `sealcell credit v2\n${creditPackId(sent.headers["x-credit-token"] ?? "")}\n${hashBody(JSON.stringify(sent.body))}\n${toHex(raw.subarray(0, 32))}\n${aiSizeUnits(raw.length)}`;
+        proofs.push((await recoverMessageAddress({ message, signature: sent.headers["x-credit-proof"] as `0x${string}` })).toLowerCase() === PAYER);
+      } catch {
+        proofs.push(false);
+      }
+      return inner(request);
+    }
+    return inner(request);
+  }) as typeof globalThis.fetch;
+  return { fetchFn, proofs, asked };
+}
+
+async function aiWorld(options: { payTo?: string; daily?: bigint; total?: bigint; admitted?: boolean; wrap?: Wrap; perClient?: number; perHour?: number; relayTimeoutMs?: number; signMessage?: (m: string) => Promise<`0x${string}`>; configured?: boolean; v1Packs?: boolean } = {}) {
   const world = emptyWorld();
   const gateway = await makeMachine("ai-gateway", "inference", GATEWAY_ACCOUNT, GATEWAY_AGENT_ID);
   addMachine(world, gateway, { admitted: options.admitted ?? true });
   // another admitted machine (a skill): its account is a valid payTo for its own role only
   addMachine(world, await makeMachine("some-skill", "skill:trapped-demo", SKILL_ACCOUNT, SKILL_AGENT_ID));
   const gate = sealedMachine(gateway, GATEWAY_URL, { payer: PAYER, creditOffer: { amount: PACK.toString(), payTo: options.payTo ?? GATEWAY_ACCOUNT } });
-  const toGateway = vi.fn(options.wrap ? options.wrap(gate.fetchFn) : gate.fetchFn);
+  const v2 = v2Gateway(gate.fetchFn, gateway, { v1Packs: options.v1Packs ?? false });
+  const toGateway = vi.fn(options.wrap ? options.wrap(v2.fetchFn) : v2.fetchFn);
   const fetchFn = router([[GATEWAY_URL, toGateway as typeof globalThis.fetch]]);
   const dir = await mkdtemp(join(tmpdir(), "demo-runner-ai-"));
   const total = createDemoBudget({ counter: fileTotalCounter(join(dir, "budget.json")), total: options.total ?? 2_000_000n, perRun: 50_000n });
@@ -73,37 +115,94 @@ async function aiWorld(options: { payTo?: string; daily?: bigint; total?: bigint
   const sealed = (bytes: Uint8Array) => app.request("/ai/sealed", { method: "POST", headers: { "content-type": "application/octet-stream" }, body: bytes as Uint8Array<ArrayBuffer> });
   /** Packs paid: each one is one signed x402 transfer (the fake gateway answers 402, then sells). */
   const paidPacks = () => sign.mock.calls.length;
-  return { app, ai: { relay: options.configured === false ? null : relay, budget: aiBudget, model: DEFAULT_AI_MODEL, unitPrice: 15_000n, payer: { account: PAYER_ACCOUNT, address: PAYER } }, relay, gate, gateway, sign, total, aiBudget, dir, credit, sealed, toGateway, paidPacks, setClient: (c: string) => (client = c), advance: (ms: number) => (clock += ms) };
+  return { app, ai: { relay: options.configured === false ? null : relay, budget: aiBudget, model: DEFAULT_AI_MODEL, unitPrice: 15_000n, payer: { account: PAYER_ACCOUNT, address: PAYER } }, relay, gate, v2, gateway, sign, total, aiBudget, dir, credit, sealed, toGateway, paidPacks, setClient: (c: string) => (client = c), advance: (ms: number) => (clock += ms) };
 }
 
 const HASH = `0x${"ab".repeat(32)}`;
-const oneUnit = { bodySha256: HASH, sealedBytes: 20_000 };
+/** An HPKE `enc` as the browser sends it (any 32 bytes for the runner: it never opens the message). */
+const ENC = `0x${"cd".repeat(32)}`;
+const oneUnit = { bodySha256: HASH, sealedBytes: 20_000, enc: ENC };
+const twoUnits = { bodySha256: HASH, sealedBytes: 1_050_000, enc: ENC };
 
-/** What the site's browser does: hash the body, ask a credit, seal the inner request with the token and proof to the gateway's admitted key. */
-async function ask(w: Awaited<ReturnType<typeof aiWorld>>, question: string, folder: string) {
-  const body = { model: DEFAULT_AI_MODEL, messages: [{ role: "system", content: `Working folder:\n${folder}` }, { role: "user", content: question }] };
+/**
+ * What the site's browser does: hash the body, open the HPKE context (its `enc`), ask a credit for
+ * that `enc`, then seal the inner request with the token and the proof v2 **with that same context**.
+ */
+async function sealedQuestion(publicKey: Uint8Array, credit: (body: unknown) => Response | Promise<Response>, body: unknown) {
   const bodySha256 = hashBody(JSON.stringify(body));
+  const sealer = await createRequestSealer(publicKey, { info: DEFAULT_HPKE_INFO, aad: SEALED_AAD });
   const estimate = sealedBytesOf(Buffer.byteLength(JSON.stringify(body)) + 9000);
-  const creditResponse = await w.credit({ bodySha256, sealedBytes: estimate });
+  const creditResponse = await credit({ bodySha256, sealedBytes: estimate, enc: toHex(sealer.enc) });
   expect(creditResponse.status).toBe(200);
   const grant = (await creditResponse.json()) as AiGrant;
-  const message = await sealInner(w.gateway.hpke.publicKey, { v: 1, method: "POST", path: "/v1/chat/completions", headers: { "x-credit-token": grant.token, "x-credit-proof": grant.proof }, body });
-  return { body, bodySha256, grant, message };
+  const plaintext = new TextEncoder().encode(JSON.stringify({ v: 1, method: "POST", path: "/v1/chat/completions", headers: { "x-credit-token": grant.token, "x-credit-proof": grant.proof }, body }));
+  const message: SealedMessage = { sealed: await sealer.seal(plaintext), plaintext };
+  return { body, bodySha256, grant, message, enc: toHex(sealer.enc) };
+}
+
+async function ask(w: Awaited<ReturnType<typeof aiWorld>>, question: string, folder: string) {
+  const body = { model: DEFAULT_AI_MODEL, messages: [{ role: "system", content: `Working folder:\n${folder}` }, { role: "user", content: question }] };
+  return sealedQuestion(w.gateway.hpke.publicKey, w.credit, body);
 }
 
 describe("POST /ai/credit: the proof and the units", () => {
-  it("signs exactly the gateway's message, over the hash only, with the demo account's key", async () => {
+  it("signs exactly the gateway's proof v2 (pack, body hash, enc, units), with the demo account's key", async () => {
     const w = await aiWorld();
     const response = await w.credit(oneUnit);
     expect(response.status).toBe(200);
     const grant = (await response.json()) as AiGrant;
     expect(grant).toMatchObject({ packId: expect.stringMatching(/^[0-9a-f]{32}$/), payer: PAYER, model: DEFAULT_AI_MODEL, units: 1, gateway: { address: w.gateway.address } });
     expect(grant.proof).toMatch(/^0x[0-9a-f]{130}$/);
-    // the message: `<name> credit v1\n<pack id>\n0x<sha256>`, written as the bridge (and the gateway) write it
+    // the exact bytes: `<name> credit v2\n<pack id>\n0x<sha256>\n0x<enc>\n<units>`
+    expect(aiCreditProofMessage(grant.packId, HASH, ENC, 1)).toBe(`sealcell credit v2\n${grant.packId}\n${HASH}\n${ENC}\n1`);
+    expect((await recoverMessageAddress({ message: `sealcell credit v2\n${grant.packId}\n${HASH}\n${ENC}\n1`, signature: grant.proof })).toLowerCase()).toBe(PAYER);
+    // never a v1 proof (the bridge's message), which is not bound to a sealed message
+    expect((await recoverMessageAddress({ message: `sealcell credit v1\n${grant.packId}\n${HASH}`, signature: grant.proof })).toLowerCase()).not.toBe(PAYER);
+    // as the gateway writes it (its own function, imported at test time: the runner's type check does not read the enclave's sources)
     const body = { model: DEFAULT_AI_MODEL, messages: [{ role: "user", content: "hello" }] };
-    expect(aiCreditProofMessage(grant.packId, hashBody(JSON.stringify(body)))).toBe(bridge.creditProofMessage(grant.packId, body));
-    expect(aiCreditProofMessage(grant.packId, HASH)).toBe(`sealcell credit v1\n${grant.packId}\n${HASH}`);
-    expect((await recoverMessageAddress({ message: aiCreditProofMessage(grant.packId, HASH), signature: grant.proof })).toLowerCase()).toBe(PAYER);
+    const gatewayCredits = new URL("../../../enclave/gateway/src/credits.ts", import.meta.url).href;
+    const { creditProofMessageV2 } = (await import(/* @vite-ignore */ gatewayCredits)) as { creditProofMessageV2: (packId: string, body: unknown, enc: string, units: number) => string };
+    expect(aiCreditProofMessage(grant.packId, hashBody(JSON.stringify(body)), ENC, 2)).toBe(creditProofMessageV2(grant.packId, body, ENC, 2));
+    // a 2-unit question names 2 units
+    const two = (await (await w.credit(twoUnits)).json()) as AiGrant;
+    expect(two.units).toBe(2);
+    expect((await recoverMessageAddress({ message: aiCreditProofMessage(two.packId, HASH, ENC, 2), signature: two.proof })).toLowerCase()).toBe(PAYER);
+  }, 60_000);
+
+  it("buys its packs with proof v2 only: a gateway that sells a v1 pack (an older image) is refused, and nothing more is bought from it", async () => {
+    const w = await aiWorld();
+    expect((await w.credit(oneUnit)).status).toBe(200);
+    expect(w.v2.asked).toEqual([{ model: DEFAULT_AI_MODEL, proof: "v2" }, { model: DEFAULT_AI_MODEL, proof: "v2" }]);
+    expect(w.relay.packs()).toHaveLength(1);
+    const old = await aiWorld({ v1Packs: true });
+    const refused = await old.credit(oneUnit);
+    expect(refused.status).toBe(503);
+    expect(((await refused.json()) as { error: string }).error).toBe(AI_GATEWAY_V1_ONLY);
+    expect(refused.headers.get("retry-after")).toBe("300");
+    expect(old.paidPacks()).toBe(1);
+    // no second purchase from that gateway, whatever is asked
+    for (let i = 0; i < 3; i++) expect((await old.credit(oneUnit)).status).toBe(503);
+    expect(old.paidPacks()).toBe(1);
+    expect(old.relay.packs()).toEqual([]);
+  });
+
+  it("POST /ai/credit needs the enc of the sealed request: 0x and 64 lowercase hex digits, nothing else", async () => {
+    const w = await aiWorld();
+    const { enc: _enc, ...noEnc } = oneUnit;
+    for (const body of [noEnc, { ...oneUnit, enc: ENC.slice(0, 64) }, { ...oneUnit, enc: `${ENC}cd` }, { ...oneUnit, enc: ENC.toUpperCase().replace("0X", "0x") }, { ...oneUnit, enc: ENC.slice(2) }, { ...oneUnit, enc: `0x${"zz".repeat(32)}` }, { ...oneUnit, enc: 32 }]) {
+      const response = await w.credit(body);
+      expect(response.status).toBe(400);
+      expect(((await response.json()) as { error: string }).error).toMatch(/"enc": "0x<64 lowercase hex/);
+    }
+    expect(w.paidPacks()).toBe(0);
+    await expect(w.relay.credit(HASH, 20_000, "0x00")).rejects.toMatchObject({ status: 400 });
+    expect((await w.credit(oneUnit)).status).toBe(200);
+  });
+
+  it("reads which packs require the proof v2", () => {
+    const token = (fields: object) => `${Buffer.from(JSON.stringify(fields)).toString("base64url")}.0x00`;
+    expect(creditPackRequiresV2(token({ v: 1, id: "a".repeat(32), proof: "v2" }))).toBe(true);
+    for (const t of [token({ v: 1, id: "a".repeat(32) }), token({ proof: "v1" }), token({ proof: "V2" }), "no-dot", ".x", "!!.x"]) expect(creditPackRequiresV2(t)).toBe(false);
   });
 
   it("reads the gateway's answers as the bridge does (pack id, units left)", () => {
@@ -122,7 +221,8 @@ describe("POST /ai/credit: the proof and the units", () => {
     const inner = await openInner(message, new Uint8Array(await response.arrayBuffer()));
     expect(inner.status).toBe(200);
     expect(inner.body).toEqual({ echo: body });
-    expect(w.gate.log.proofs).toEqual([true]);
+    // the proof v2 names this very message: its enc (the sealer's) and its size
+    expect(w.v2.proofs).toEqual([true]);
     // what reached the gateway on /sealed/v1 is the browser's bytes, unchanged
     const sent = w.toGateway.mock.calls.map(([input, init]) => [String(input instanceof Request ? input.url : input), init] as const).find(([url]) => url.endsWith("/sealed/v1"));
     expect(new Uint8Array(sent?.[1]?.body as Uint8Array)).toEqual(message.sealed.message);
@@ -140,12 +240,12 @@ describe("POST /ai/credit: the proof and the units", () => {
     expect(w.paidPacks()).toBe(2);
     expect(w.relay.packs()).toEqual([expect.objectContaining({ id: eleventh.packId, issued: 1 })]);
     // a 2-unit call (over 1 MB + 16 KiB sealed) with 9 left: from the same pack
-    const two = (await (await w.credit({ bodySha256: HASH, sealedBytes: 1_050_000 })).json()) as AiGrant;
+    const two = (await (await w.credit(twoUnits)).json()) as AiGrant;
     expect(two).toMatchObject({ units: 2, packId: eleventh.packId });
     for (let i = 0; i < 6; i++) await w.credit(oneUnit);
     expect(w.relay.packs()[0]).toMatchObject({ issued: 9 });
     // 1 left: a 2-unit call buys a new pack; the old one keeps its last unit for a 1-unit call
-    const big = (await (await w.credit({ bodySha256: HASH, sealedBytes: 1_050_000 })).json()) as AiGrant;
+    const big = (await (await w.credit(twoUnits)).json()) as AiGrant;
     expect(big.packId).not.toBe(eleventh.packId);
     const small = (await (await w.credit(oneUnit)).json()) as AiGrant;
     expect(small.packId).toBe(eleventh.packId);
@@ -164,14 +264,14 @@ describe("POST /ai/credit: the proof and the units", () => {
 
   it("size limits and bad bodies", async () => {
     const w = await aiWorld();
-    expect((await w.credit({ bodySha256: HASH, sealedBytes: AI_SEALED_MAX + 1 })).status).toBe(413);
-    expect((await w.credit({ bodySha256: HASH, sealedBytes: AI_SEALED_MAX })).status).toBe(200);
-    expect((await w.credit({ bodySha256: HASH.toUpperCase().replace("0X", "0x"), sealedBytes: 10 })).status).toBe(400);
-    expect((await w.credit({ bodySha256: HASH.slice(2), sealedBytes: 10 })).status).toBe(400);
-    expect((await w.credit({ bodySha256: HASH, sealedBytes: 1.5 })).status).toBe(400);
-    expect((await w.credit({ bodySha256: HASH, sealedBytes: 10, extra: 1 })).status).toBe(400);
+    expect((await w.credit({ bodySha256: HASH, sealedBytes: AI_SEALED_MAX + 1, enc: ENC })).status).toBe(413);
+    expect((await w.credit({ bodySha256: HASH, sealedBytes: AI_SEALED_MAX, enc: ENC })).status).toBe(200);
+    expect((await w.credit({ bodySha256: HASH.toUpperCase().replace("0X", "0x"), sealedBytes: 10, enc: ENC })).status).toBe(400);
+    expect((await w.credit({ bodySha256: HASH.slice(2), sealedBytes: 10, enc: ENC })).status).toBe(400);
+    expect((await w.credit({ bodySha256: HASH, sealedBytes: 1.5, enc: ENC })).status).toBe(400);
+    expect((await w.credit({ bodySha256: HASH, sealedBytes: 10, enc: ENC, extra: 1 })).status).toBe(400);
     expect((await w.credit("not json")).status).toBe(400);
-    expect((await w.credit({ bodySha256: HASH, sealedBytes: 10, pad: "x".repeat(2000) })).status).toBe(413);
+    expect((await w.credit({ bodySha256: HASH, sealedBytes: 10, enc: ENC, pad: "x".repeat(2000) })).status).toBe(413);
     expect((await w.sealed(new Uint8Array(AI_SEALED_MAX + 1))).status).toBe(413);
     expect((await w.sealed(new Uint8Array(0))).status).toBe(400);
   });
@@ -202,7 +302,7 @@ describe("the caps", () => {
 
   it("the hourly windows count size units: a question over 1 MB counts twice (review of 5/12, finding 4)", async () => {
     const w = await aiWorld({ perClient: 3, perHour: 5 });
-    const big = { bodySha256: HASH, sealedBytes: 1_050_000 };
+    const big = twoUnits;
     expect((await w.credit(big)).status).toBe(200); // 2 of the visitor's 3
     expect((await w.credit(big)).status).toBe(429); // 4 > 3
     expect((await w.credit(oneUnit)).status).toBe(200); // 3 of 3
@@ -411,15 +511,13 @@ describe("through a real HTTP server", () => {
     const server = await startDemoRunner({ sealed: null, budget: w.total, account: PAYER_ACCOUNT, attackerOrigin: "http://127.0.0.1:1", secrets: [DEMO_KEY], port: 0, ai: w.ai });
     try {
       const body = { model: DEFAULT_AI_MODEL, messages: [{ role: "user", content: "hi" }] };
-      const creditResponse = await fetch(`${server.origin}/ai/credit`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ bodySha256: hashBody(JSON.stringify(body)), sealedBytes: 10_000 }) });
-      expect(creditResponse.status).toBe(200);
-      const grant = (await creditResponse.json()) as AiGrant;
-      const message = await sealInner(w.gateway.hpke.publicKey, { v: 1, method: "POST", path: "/v1/chat/completions", headers: { "x-credit-token": grant.token, "x-credit-proof": grant.proof }, body });
+      const viaHttp = (b: unknown) => fetch(`${server.origin}/ai/credit`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) });
+      const { message } = await sealedQuestion(w.gateway.hpke.publicKey, viaHttp, body);
       const response = await fetch(`${server.origin}/ai/sealed`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: message.sealed.message as Uint8Array<ArrayBuffer> });
       expect(response.status).toBe(200);
       const inner = await openInner(message, new Uint8Array(await response.arrayBuffer()));
       expect(inner.body).toEqual({ echo: body });
-      expect(w.gate.log.proofs).toEqual([true]);
+      expect(w.v2.proofs).toEqual([true]);
     } finally {
       await server.close();
     }
@@ -449,7 +547,7 @@ describe("health and secrecy", () => {
     const w = await aiWorld({ signMessage: async () => Promise.reject(new Error(`cannot sign with ${DEMO_KEY}`)) });
     const texts = [
       await (await w.credit(oneUnit)).text(),
-      await (await w.credit({ bodySha256: "bad", sealedBytes: 1 })).text(),
+      await (await w.credit({ bodySha256: "bad", sealedBytes: 1, enc: ENC })).text(),
       await (await w.sealed(new Uint8Array([1]))).text(),
       await (await w.app.request("/ai/health")).text(),
     ];

@@ -1,9 +1,11 @@
 // La vraie IA privée dans le chat du Market, scellée depuis le navigateur (JB, 5/12). Le contrat avec le lanceur de
 // démo (lane « airelay », services/demo-runner/src/ai.ts), même origine :
 //   GET  /demo-runner/ai/health  → { ok, configured, model, gateway: {address, role}, payer?, unitUsdc?, today, perClient }
-//   POST /demo-runner/ai/credit  { bodySha256, sealedBytes } → { token, proof, packId, payer, model, units, gateway: {address} }
+//   POST /demo-runner/ai/credit  { bodySha256, sealedBytes, enc } → { token, proof, packId, payer, model, units, gateway: {address} }
 //   POST /demo-runner/ai/sealed  octets scellés → la réponse de la passerelle telle quelle
-// Le lanceur ne voit qu'un hachage et du chiffré : la question, le dossier et la réponse sont scellés ici, vers la clé
+// La preuve du crédit est la v2 (6/12) : elle nomme l'`enc` HPKE de la question (le contexte est ouvert avant le crédit,
+// et la question est scellée avec lui) et ses unités ; la passerelle ne sert qu'un message par `enc`, donc une fois.
+// Le lanceur ne voit qu'un hachage, un `enc` et du chiffré : la question, le dossier et la réponse sont scellés ici, vers la clé
 // HPKE que la passerelle a fait admettre sur Hedera, lue par les relais publics (jamais celle de la machine ni celle de
 // notre indexeur). Toute lecture qui échoue ou qui ne concorde pas : rien n'est scellé, Sealy le dit et répond avec son
 // script. Tests : test/chat.test.ts.
@@ -308,11 +310,13 @@ export function createAiChat(deps: AiChatDeps = {}) {
     const bare = new TextEncoder().encode(JSON.stringify({ v: 1, method: "POST", path: CHAT_PATH, headers: {}, body })).length;
     const sealedBytes = bare + k.SEALED_REQUEST_OVERHEAD_BYTES + CREDIT_HEADROOM;
     if (sealedBytes > SEALED_MAX) throw new AiError("too-large", `this question with its folder is ${Math.ceil(sealedBytes / 1024)} KB sealed, above the ${Math.floor(SEALED_MAX / 1024)} KB the demo relays`);
+    // le contexte HPKE de cette réponse d'abord : son `enc` part avec la demande de crédit, et la preuve v2 le nomme
+    const sealer = await k.prepareSeal(gw.hpkeKey);
 
     let res: Response;
     try {
       if (signal?.aborted) throw stopped();
-      res = await fetchFn("/demo-runner/ai/credit", { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ bodySha256: hash, sealedBytes }), ...(signal ? { signal } : {}) });
+      res = await fetchFn("/demo-runner/ai/credit", { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ bodySha256: hash, sealedBytes, enc: sealer.enc }), ...(signal ? { signal } : {}) });
     } catch (e) {
       if (signal?.aborted || e instanceof AiError) throw stopped();
       throw new AiError("relay", "our site's relay cannot be reached right now");
@@ -336,8 +340,10 @@ export function createAiChat(deps: AiChatDeps = {}) {
     if (credit.model !== body.model) throw new AiError("refused", "the credit is for another model");
 
     const inner: Sealed.InnerRequest = { v: 1, method: "POST", path: CHAT_PATH, headers: { "x-credit-token": credit.token, "x-credit-proof": credit.proof }, body };
-    const message = await k.sealInner(gw.hpkeKey, inner);
+    // scellée avec CE contexte (la passerelle vérifie la preuve contre l'`enc` du message qu'elle ouvre), à la taille des unités du crédit
+    const message = await sealer.seal(inner, credit.units);
     if (message.sealed.message.length > sealedBytes) throw new AiError("too-large", "the sealed question is larger than its credit");
+    if (k.aiSizeUnits(message.sealed.message.length) !== credit.units) throw new AiError("refused", "our relay's credit is for another size than this question");
 
     if (signal?.aborted) throw stopped();
     const post = async (): Promise<Response> => {
