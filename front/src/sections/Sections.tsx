@@ -3,10 +3,14 @@
 // gauche pendant toute la partie (.lock-title), « SCROLL TO CONTINUE » en bas.
 // Structure : .stage (collante, un écran), .annex (ce qui défile ensuite : pied de page).
 // Ordre : accueil, démo (DemoScene.tsx : la démo puis le schéma, une seule scène), We seal, reçus, vérifier, fin.
+import { useEffect, useState } from "react";
 import { CommandBand } from "@/components/CommandBand";
 import { Receipts } from "@/components/Receipts";
 import { Logo } from "@/components/Logo";
 import { steps } from "@/lib/steps";
+import { api } from "@/data/api";
+import type { Reading } from "@/data/live";
+import { BRAND, REPO_URL, cliCommand } from "@/lib/brand";
 
 const go = (id: string) => (e: React.MouseEvent) => {
   e.preventDefault();
@@ -31,7 +35,7 @@ function Continue() {
 export function Welcome() {
   return (
     <section id="welcome" className="planche chapter c-welcome" data-chapter="welcome" data-stops="0" data-face="welcome" data-phase="welcome" data-swell="1.1" aria-labelledby="h1"
-      data-say="Hi, I'm Sealy. Copy that line and I'll set you up.">
+      data-say="Hi, I'm Sealy. Run that line and I'll set you up.">
       <div className="stage">
         <div className="seal-spot" aria-hidden="true" />
         <div className="hero">
@@ -87,7 +91,7 @@ export function Seal() {
             </svg>
             <div className="vs-text">
               <p className="vs-big vs-big-seal calm">We seal.</p>
-              <p className="vs-sub calm">Claudus runs it where it cannot reach anything.</p>
+              <p className="vs-sub calm">{BRAND.displayName} runs it where it cannot reach anything.</p>
             </div>
           </div>
         </div>
@@ -116,7 +120,7 @@ export function Live() {
         <div className="seal-spot" data-bubble="left" data-bubble-narrow="below" aria-hidden="true" />
         <div className="live-intro">
           <p className="ch-para calm">Every call is a receipt on Hedera. Click one to open it on HashScan.</p>
-          <Note>Simulated data, same shape as the live feed. The indexer is not connected yet.</Note>
+          <Note>{api.demo ? "Example data, not read from Hedera." : "Live: the newest paid calls on Hedera testnet, from each sealed machine's own books."}</Note>
         </div>
         <Receipts />
       </div>
@@ -131,30 +135,54 @@ export function Proof() {
       <div className="stage">
         <h2 id="proof-title" className="lock-title calm">Verify</h2>
         <div className="seal-spot" data-bubble="top" data-bubble-narrow="below" aria-hidden="true" />
-        <div className="verify">
-          <p className="verify-kicker calm">Leak counter</p>
-          <div className="verify-figure" aria-describedby="proof-unit">
-            <p className="figure calm"><span className="fig-digit">0</span>&nbsp;<span className="fig-unit">B</span></p>
-          </div>
-          <p id="proof-unit" className="ch-para calm">in clear to unverified machines</p>
-          <div className="verify-actions">
-            <a className="btn btn-paper btn-lg verify-link calm" href="https://hashscan.io/testnet" target="_blank" rel="noreferrer">
-              <Logo name="hedera" x={0} y={0} w={22} h={22} standalone />
-              Verify it yourself on HashScan
-            </a>
-            <Note>Simulated reading. The indexer is not connected yet.</Note>
-          </div>
-        </div>
+        <Verify />
         <Continue />
       </div>
     </section>
   );
 }
 
+/** La vraie lecture : les machines admises maintenant sur Hedera (l'indexeur relit EnclaveRegistry), relue toutes les
+ *  30 s, avec le registre sur HashScan et la page des preuves, machine par machine. Jamais un chiffre inventé. */
+function Verify() {
+  const [r, setR] = useState<Reading | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    const load = () => api.reading().then((x) => { if (alive) { setR(x); setFailed(false); } }, () => { if (alive) setFailed(true); });
+    void load();
+    const id = window.setInterval(() => { if (!document.hidden) void load(); }, 30_000);
+    return () => { alive = false; window.clearInterval(id); };
+  }, []);
+  const at = r ? new Date(r.updatedAt).toISOString().slice(11, 16) : null;
+  return (
+    <div className="verify">
+      <p className="verify-kicker calm">{api.demo ? "Example reading" : "Live reading"}</p>
+      <div className="verify-figure" aria-describedby="proof-unit">
+        <p className="figure calm"><span className="fig-digit">{r ? r.verified : "–"}</span></p>
+      </div>
+      <p id="proof-unit" className="ch-para calm">
+        {r === null ? (failed ? "Our indexer cannot be reached right now. Hedera still can." : "Reading the machines admitted on Hedera…")
+          : `${r.verified === 1 ? "machine" : "machines"} verified now, ${r.routeC ? "their Intel proofs public on Hedera" : "checked on Hedera"}`}
+      </p>
+      <div className="verify-actions">
+        <a className="btn btn-paper btn-lg verify-link calm" href={r?.registryUrl ?? "https://hashscan.io/testnet"} target="_blank" rel="noreferrer">
+          <Logo name="hedera" x={0} y={0} w={22} h={22} standalone />
+          Verify it yourself on HashScan
+        </a>
+        <Note>
+          {r ? <>{api.demo ? "Example data, not read from Hedera" : <>EnclaveRegistry {r.registryId}, read by our indexer at {at} UTC</>}. </> : null}
+          <a href="/proofs">Each machine and its proof</a>
+        </Note>
+      </div>
+    </div>
+  );
+}
+
 export function End() {
   return (
     <section id="end" className="planche chapter c-end" data-chapter="end" data-face="end" data-phase="end" data-swell="1" aria-labelledby="end-title"
-      data-say="That's the tour. Copy the line, or try a skill in the Market.">
+      data-say="That's the tour. Run the line, or try a skill in the Market.">
       <div className="stage" aria-hidden="true">
         <div className="seal-spot" data-bubble="up" />
       </div>
@@ -164,31 +192,37 @@ export function End() {
           <CommandBand className="end-command calm" />
         </div>
         <div className="sheet end-sheet">
-          <p className="wordmark" aria-hidden="true">Claudus</p>
+          <p className="wordmark" aria-hidden="true">{BRAND.displayName}</p>
           <footer className="footer">
-            <nav className="footer-big" aria-label="Claudus">
+            <nav className="footer-big" aria-label={BRAND.displayName}>
               <a href="#demo" onClick={go("demo")}>Demo</a>
               <a href="#live" onClick={go("live")}>Receipts</a>
               <a href="#proof" onClick={go("proof")}>Verify</a>
               <a href="/market">Market</a>
             </nav>
             <div className="footer-cols">
+              <ul aria-label="On Hedera">
+                <li><a href="/proofs">Proofs, machine by machine</a></li>
+                <li><a href="/skills">Skills</a></li>
+                <li><a href="/agents">Agents</a></li>
+                <li><a href="/trapped">Same trapped skill, two fates</a></li>
+                <li><a href="/data-seller">The data seller</a></li>
+              </ul>
+              <ul aria-label="Use it">
+                <li><a href="/inference">Private AI for your agent</a></li>
+                <li><a href="/templates">Agent templates</a></li>
+                <li><a href="/measurement">The measurement</a></li>
+                <li><a href={REPO_URL} target="_blank" rel="noreferrer">Docs: the repository</a></li>
+                <li><a href="#welcome" onClick={go("welcome")}>Install: <code>{cliCommand("init")}</code></a></li>
+              </ul>
               <ul>
                 <li><a href="https://hashscan.io/testnet" target="_blank" rel="noreferrer">HashScan, Hedera testnet</a></li>
-                <li><a href="#welcome" onClick={go("welcome")}>Install: npx claudus init</a></li>
-              </ul>
-              <ul aria-label="Pages to come">
-                <li>Docs <span className="soon">soon</span></li>
-                <li>Proofs, machine by machine <span className="soon">soon</span></li>
-                <li>Night agent <span className="soon">soon</span></li>
-              </ul>
-              <ul>
                 <li>Type: Archivo, Commit Mono (OFL)</li>
                 <li>Built with GSAP, Lenis, Motion, three</li>
                 <li><a href="#welcome" onClick={go("welcome")}>Back to top</a></li>
               </ul>
             </div>
-            <p className="legal">Claudus is a working name. Sealy is its mascot. ETHGlobal Agentic Markets, 2026.</p>
+            <p className="legal">{BRAND.displayName} runs on Hedera testnet only. Sealy is its mascot. ETHGlobal Agentic Markets, 2026.</p>
           </footer>
         </div>
       </div>

@@ -1,0 +1,185 @@
+/**
+ * The front's check in a real browser, under the site's Content-Security-Policy (web/csp.ts, sent by `vite preview`
+ * as a header and carried by the built page as a meta tag): `/` and `/market`, at 1440 px and 390 px, with the live
+ * data, the example data (`?demo=1`) and each forced state (`?api=`). For each view: every console error or
+ * warning, every policy violation (`securitypolicyviolation`), every request to another origin, any horizontal
+ * overflow, axe (WCAG 2.1 A and AA), and a full-page screenshot. On `/market`, the trapped skill is run through
+ * the (fake) demo runner and its result must appear.
+ *
+ *   pnpm --filter @am/front build
+ *   CHECK_TOOLS=<folder with playwright-core and axe-core> node front/check/check-front.ts <screenshots folder>
+ *
+ * It starts, on this machine, a fake indexer, demo runner and attacker that answer the API's real shapes
+ * (front/test/fixtures.ts), then `vite preview` with its proxies pointed at them. Playwright and axe are not
+ * dependencies of the front: install them in a folder of their own, for example
+ *   npm install --prefix /tmp/front-check playwright-core@1.63.0 axe-core@4.11.0
+ *   npx --prefix /tmp/front-check playwright-core install chromium-headless-shell
+ * Exit code 1 when anything is found.
+ */
+import { spawn } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import { createRequire } from "node:module";
+import { join, resolve } from "node:path";
+import { fleet, health, ledger, machines, skills } from "../test/fixtures.ts";
+
+const FRONT = resolve(import.meta.dirname, "..");
+const PORTS = { api: 18788, attacker: 18787, runner: 18789, site: 4321 };
+const RUN = "0123456789abcdef0123456789abcdef";
+
+const PAGES: Array<[string, string]> = [
+  ["landing", "/"],
+  ["market", "/market"],
+  ["landing-demo", "/?demo=1"],
+  ["market-demo", "/market?demo=1"],
+  ["market-loading", "/market?api=loading&demo=0"],
+  ["market-empty", "/market?api=empty&demo=0"],
+  ["market-error", "/market?api=error&demo=0"],
+  ["landing-empty", "/?api=empty&demo=0"],
+  // still positions of the landing (`?s=`, src/lib/clock.ts), for the screenshots of each chapter
+  ["at-demo", "/?s=demo@0.02"],
+  ["at-receipts", "/?s=live@0.5"],
+  ["at-verify", "/?s=proof@0.45"],
+  ["at-end", "/?s=end@0.9"],
+];
+/** The browser's own GPU messages (headless Chromium's GL driver), not the page's: listed apart, never a finding. */
+const BROWSER_NOISE = /GL Driver Message|GPU stall due to ReadPixels/;
+const VIEWS: Array<[string, { width: number; height: number }]> = [
+  ["desktop", { width: 1440, height: 900 }],
+  ["phone", { width: 390, height: 844 }],
+];
+
+function json(res: import("node:http").ServerResponse, status: number, body: unknown) {
+  res.writeHead(status, { "content-type": "application/json" });
+  res.end(JSON.stringify(body));
+}
+
+/** The fake services, in the real shapes. */
+function startFakes(): Server[] {
+  const api = createServer((req, res) => {
+    const url = req.url ?? "";
+    if (url === "/api/machines") return json(res, 200, machines);
+    if (url === "/api/skills") return json(res, 200, skills);
+    if (url.startsWith("/api/ledger")) return json(res, 200, ledger);
+    if (url === "/api/health") return json(res, 200, health);
+    if (url.startsWith("/api/fleet")) return json(res, 200, fleet);
+    return json(res, 404, { error: "not-found", message: "No such route." });
+  }).listen(PORTS.api, "127.0.0.1");
+  let polls = 0;
+  const runner = createServer((req, res) => {
+    if (req.method === "POST" && req.url === "/run") { polls = 0; return json(res, 202, { runId: RUN, status: "running", startedAt: new Date().toISOString() }); }
+    if (req.url === `/run/${RUN}`) {
+      polls++;
+      return json(res, 200, polls < 2 ? { runId: RUN, status: "running" } : { runId: RUN, status: "done", result: { bytesLeaked: 0, delivered: false, reason: "network unreachable", attempted: true, markedValues: 3 }, paymentLink: "https://hashscan.io/testnet/transaction/0.0.7162784-1796428922-375975995" });
+    }
+    return json(res, 404, { error: "not found" });
+  }).listen(PORTS.runner, "127.0.0.1");
+  const attacker = createServer((req, res) => {
+    if (req.url?.startsWith("/feed")) return json(res, 200, { marker: "SEALCELL_FAKE_KEY_", updatedAt: null, lastSeq: 0, count: 0, entries: [] });
+    return json(res, 404, { error: "not found" });
+  }).listen(PORTS.attacker, "127.0.0.1");
+  return [api, runner, attacker];
+}
+
+async function waitFor(url: string, ms = 20_000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    try { if ((await fetch(url)).ok) return; } catch { /* not yet */ }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error(`${url} did not answer`);
+}
+
+async function main() {
+  const out = process.argv[2];
+  const tools = process.env.CHECK_TOOLS;
+  if (!out || !tools) {
+    console.error("usage: CHECK_TOOLS=<folder with playwright-core and axe-core> node front/check/check-front.ts <screenshots folder>");
+    process.exit(2);
+  }
+  mkdirSync(out, { recursive: true });
+  const req = createRequire(join(resolve(tools), "package.json"));
+  const { chromium } = req("playwright-core") as typeof import("playwright-core");
+  const axeSource = readFileSync(req.resolve("axe-core/axe.min.js"), "utf8");
+
+  const fakes = startFakes();
+  const preview = spawn("pnpm", ["exec", "vite", "preview", "--port", String(PORTS.site), "--strictPort"], {
+    cwd: FRONT,
+    env: { ...process.env, API_PORT: String(PORTS.api), ATTACKER_PORT: String(PORTS.attacker), DEMO_RUNNER_PORT: String(PORTS.runner) },
+    stdio: "ignore",
+  });
+  const base = `http://localhost:${PORTS.site}`;
+  const findings: string[] = [];
+  try {
+    await waitFor(`${base}/`);
+    const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
+    for (const [vname, viewport] of VIEWS) {
+      for (const [pname, path] of PAGES) {
+        const ctx = await browser.newContext({ viewport, reducedMotion: "no-preference" });
+        const page = await ctx.newPage();
+        const issues: string[] = [];
+        await page.addInitScript(() => {
+          const w = window as unknown as { __csp: string[] };
+          w.__csp = [];
+          document.addEventListener("securitypolicyviolation", (e) => w.__csp.push(`${e.effectiveDirective} refused ${e.blockedURI || "(inline)"}${e.sourceFile ? ` from ${e.sourceFile}:${e.lineNumber}` : ""}`));
+        });
+        const noise: string[] = [];
+        page.on("console", (m) => {
+          if (m.type() !== "error" && m.type() !== "warning") return;
+          if (BROWSER_NOISE.test(m.text())) noise.push(m.text());
+          else issues.push(`console ${m.type()}: ${m.text().slice(0, 300)}`);
+        });
+        page.on("pageerror", (e) => issues.push(`page error: ${e.message}`));
+        page.on("request", (r) => { const u = new URL(r.url()); if (u.origin !== base && !["data:", "blob:"].includes(u.protocol)) issues.push(`request to another origin: ${r.url()}`); });
+        page.on("response", (r) => { if (r.status() >= 400) issues.push(`HTTP ${r.status()} ${r.url()}`); });
+        const res = await page.goto(base + path, { waitUntil: "load" });
+        if (!res?.headers()["content-security-policy"]?.includes("img-src 'self'")) issues.push("the page arrived without the site's Content-Security-Policy header");
+        await page.waitForTimeout(2500);
+        if (pname === "landing") await page.screenshot({ path: join(out, `landing-top-${vname}.png`) });
+        // the landing: walk down every chapter, so that every title builds and every section reads its data
+        if (pname.startsWith("landing")) {
+          const h = await page.evaluate(() => document.documentElement.scrollHeight);
+          for (let y = 0; y < h; y += Math.round(viewport.height * 0.7)) { await page.mouse.wheel(0, viewport.height * 0.7); await page.waitForTimeout(220); }
+          await page.waitForTimeout(1200);
+        }
+        // the Market: run the trapped skill for real (through the fake runner) and wait for its result
+        if (pname === "market" || pname === "market-demo") {
+          if (vname === "phone") await page.click("#mk-tab-services");
+          await page.click('button[aria-label="Run trapped-demo for real, sealed"]');
+          try {
+            await page.waitForSelector("text=nothing received", { timeout: 40_000 });
+          } catch {
+            issues.push("the trapped run's result did not appear");
+          }
+          await page.waitForTimeout(1500);
+        }
+        const csp: string[] = await page.evaluate(() => (window as unknown as { __csp: string[] }).__csp);
+        for (const v of csp) issues.push(`CSP violation: ${v}`);
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+        if (overflow > 1) issues.push(`horizontal overflow of ${overflow} px`);
+        await page.evaluate(axeSource);
+        const axe: string[] = await page.evaluate(async () => {
+          const run = (window as unknown as { axe: { run(d: Document, o: unknown): Promise<{ violations: Array<{ id: string; impact: string; nodes: Array<{ target: string[] }> }> }> } }).axe;
+          const r = await run.run(document, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] } });
+          return r.violations.map((v) => `${v.id} (${v.impact}) on ${v.nodes.slice(0, 3).map((n) => n.target.join(" ")).join(", ")}`);
+        });
+        await page.screenshot({ path: join(out, `${pname}-${vname}.png`), fullPage: false });
+        const hard = [...issues];
+        for (const a of axe) issues.push(`axe ${a}`);
+        if (noise.length) issues.push(`(browser GPU messages, not the page's: ${noise.length})`);
+        console.log(`${hard.length ? "FAIL" : "ok  "} ${pname} ${vname}${issues.length ? `\n  ${issues.join("\n  ")}` : ""}`);
+        findings.push(...hard.map((i) => `${pname} ${vname}: ${i}`));
+        await ctx.close();
+      }
+    }
+    await browser.close();
+  } finally {
+    preview.kill();
+    for (const f of fakes) f.close();
+  }
+  writeFileSync(join(out, "findings.json"), JSON.stringify(findings, null, 2));
+  console.log(findings.length ? `\n${findings.length} finding(s)` : "\nno console error, no policy violation, no other origin, no overflow");
+  process.exit(findings.length ? 1 : 0);
+}
+
+void main();

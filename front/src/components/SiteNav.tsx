@@ -1,13 +1,14 @@
 // La navigation, partagée par l'accueil et le marché (treizième retour : « ne garde que l'accès à la démo, à la page
-// Market, à la page docs et à la page install, le hero de l'accueil »). Quatre liens, le bouton son, le logo qui
-// ramène à l'accueil. Sur l'accueil, les liens passent par le défilement verrouillé (steps) ; depuis le marché, ce
-// sont de vraies adresses (/#demo, /market, /#welcome). Docs n'a pas encore de page : le lien mène au pied de page
-// et le dit (« soon »).
+// Market, à la page docs et à la page install, le hero de l'accueil »). Le 5/12, les pages de l'explorateur (servies
+// sur le même domaine : /skills, /agents, /proofs) remplacent « Docs soon » ; la doc est le dépôt, au pied de page.
+// Sur l'accueil, les liens de l'accueil passent par le défilement verrouillé (steps) ; ailleurs, ce sont de vraies
+// adresses (/#demo, /market, /#welcome).
 import { useEffect, useRef, useState } from "react";
 import gsap from "gsap";
 import { state, subscribe } from "@/lib/store";
 import { steps } from "@/lib/steps";
 import { sfx } from "@/lib/sound";
+import { BRAND } from "@/lib/brand";
 
 /** Le bouton son (douzième retour) : icône de haut-parleur en pixels, deux états lisibles, mémorisé. */
 function SoundToggle() {
@@ -28,11 +29,13 @@ type Item = { key: string; label: string; href: string; part?: string; soon?: bo
 const ITEMS: Item[] = [
   { key: "demo", label: "Demo", href: "/#demo", part: "demo" },
   { key: "market", label: "Market", href: "/market" },
-  { key: "docs", label: "Docs", href: "/#end", part: "end", soon: true },
+  { key: "skills", label: "Skills", href: "/skills" },
+  { key: "agents", label: "Agents", href: "/agents" },
+  { key: "proofs", label: "Proofs", href: "/proofs" },
   { key: "install", label: "Install", href: "/#welcome", part: "welcome" },
 ];
-// le chapitre actif de l'accueil, rapporté aux quatre entrées
-const ACTIVE_OF: Record<string, string> = { welcome: "install", trap: "demo", end: "docs" };
+// le chapitre actif de l'accueil, rapporté aux entrées
+const ACTIVE_OF: Record<string, string> = { welcome: "install", trap: "demo" };
 
 export function SiteNav({ page }: { page: "landing" | "market" }) {
   const [menu, setMenu] = useState(false);
@@ -78,7 +81,7 @@ export function SiteNav({ page }: { page: "landing" | "market" }) {
   ));
   return (
     <header ref={ref} className="nav" data-on="ink" data-top="1" data-hide="0" data-menu={menu ? "1" : "0"}>
-      <a href="/" className="nav-mark" onClick={page === "landing" ? (e) => { e.preventDefault(); steps.toPart("welcome"); } : undefined}>Claudus</a>
+      <a href="/" className="nav-mark" onClick={page === "landing" ? (e) => { e.preventDefault(); steps.toPart("welcome"); } : undefined}>{BRAND.displayName}</a>
       <nav className="nav-links" aria-label="Main" data-front-free>{links}</nav>
       <SoundToggle />
       <button className="nav-menu" aria-expanded={menu} aria-controls="menu-sheet" onClick={() => setMenu((m) => !m)}>{menu ? "Close" : "Menu"}</button>

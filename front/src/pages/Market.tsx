@@ -5,7 +5,8 @@
 // de Sealy qui répond (sa bulle, et son petit visage tramé devant chacun de ses messages) ; on le voit réfléchir
 // pendant la demande (yeux en l'air, tête penchée, points qui battent dans la bulle et dans le fil, un bourdonnement).
 // Mêmes verrous que l'accueil : deux encres, l'eau tramée, Sealy et ses anneaux, la palette menace / vérifié /
-// argent, le son coupable, les titres en pixels. Toutes les données sont simulées (src/data/market.ts) et le disent.
+// argent, le son coupable, les titres en pixels. Depuis le 5/12, les données sont les vraies (l'indexeur, testnet) ;
+// ?demo=1 montre des données d'exemple et le dit. Seule la compétence piégée se lance d'ici, pour de vrai.
 // Au téléphone : trois onglets (Agents, Chat, Services), le chat d'abord.
 import { useEffect, useMemo, useRef, useState } from "react";
 import gsap from "gsap";
@@ -18,16 +19,17 @@ import { startWater, water } from "@/components/Water";
 import { SiteNav } from "@/components/SiteNav";
 import { Logo } from "@/components/Logo";
 import { startPixelTitles } from "@/components/PixelTitle";
-import { installTextures } from "@/components/MarketFx";
 import { PROMPTS, replyTo, type Agent, type Service, type Attestation } from "@/data/market";
 import { api, type ApiState } from "@/data/api";
+import { CLI_FROM_CLONE, cliCommand } from "@/lib/brand";
+import { UnpublishedNote } from "@/components/Unpublished";
 
 declare global { interface Window { __frontReady?: boolean } }
 
 type Role = "code" | "proof" | "money" | "threat";
 type Line = {
   id: number; who: "you" | "sealy" | "sys"; text: string; role?: Role; href?: string; card?: string; shown: number;
-  open?: "agents" | "services"; command?: boolean; next?: string[]; retry?: string;
+  open?: "agents" | "services"; command?: string; next?: string[]; retry?: string;
 };
 type Tab = "agents" | "chat" | "services";
 
@@ -35,7 +37,13 @@ const ago = (ts: string) => {
   const s = Math.max(1, Math.floor(Date.now() / 1000 - parseFloat(ts)));
   return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.floor(s / 60)} min ago` : s < 86400 ? `${Math.floor(s / 3600)} h ago` : `${Math.floor(s / 86400)} d ago`;
 };
-const ATT: Record<Attestation, string> = { verified: "Machine verified", pending: "Check pending", revoked: "Revoked" };
+const ATT: Record<Attestation, string> = { verified: "Machine verified", pending: "Check pending", revoked: "Not admitted now" };
+const INSTALL = cliCommand("init");
+/** Une commande du CLI lancée depuis un clone : pas de bouton Copy (elle ne marche que dans le dépôt), la note le dit. */
+const fromClone = (cmd: string) => cmd.startsWith(`node ${CLI_FROM_CLONE}`);
+const HELLO = api.demo
+  ? "Hi! I'm Sealy. Ask me for a skill, or pick a chip. This page shows example data."
+  : "Hi! I'm Sealy. Ask me for a skill, or pick a chip. Everything here is live on Hedera testnet.";
 // ?think=1 fige Sealy en réflexion (captures)
 const FREEZE_THINK = new URLSearchParams(location.search).get("think") === "1";
 
@@ -54,18 +62,44 @@ function Price({ s }: { s: Service }) {
   return (
     <a className="mk-price" href={s.hashscan_url} target="_blank" rel="noreferrer" title="See the account on HashScan">
       <Logo name="usdc" x={0} y={0} w={16} h={16} className="mk-usdc" standalone />
-      <span className="mk-price-n">{s.price_usdc}</span><small>USDC/call</small>
+      {s.price_from && <small>from</small>}<span className="mk-price-n">{s.price_usdc}</span><small>USDC/call</small>
     </a>
   );
 }
 
-/** Le bouton Run : occupé pendant que le service tourne (aria-busy, « Running »), inactif pendant une autre demande. */
+/** Le bouton Run : occupé pendant que le service tourne (aria-busy, « Running »), inactif pendant une autre demande.
+ *  Seule la compétence piégée tourne d'ici ; pour les autres, « How to run » donne la vraie façon de les lancer. */
 function RunButton({ s, running, busy, onRun }: { s: Service; running: boolean; busy: boolean; onRun: () => void }) {
   return (
     <button className={`btn btn-line btn-md${running ? " is-running" : ""}`} disabled={busy} aria-busy={running || undefined} onClick={onRun}
-      aria-label={running ? `${s.name} is running` : `Run ${s.name}`}>
-      {running ? "Running" : "Run"}
+      aria-label={running ? `${s.name} is running` : s.runnable ? `Run ${s.name} for real, sealed` : `How to run ${s.name}`}>
+      {running ? "Running" : s.runnable ? "Run" : "How to run"}
     </button>
+  );
+}
+
+/** Une commande à lancer : Copy seulement si elle marche telle quelle ; depuis un clone, la note et le lien du dépôt. */
+function Cmd({ text, copied, onCopy }: { text: string; copied: boolean; onCopy: (t: string) => void }) {
+  const clone = fromClone(text);
+  return (
+    <div className="mk-cmd">
+      <code><span aria-hidden="true">$ </span>{text}</code>
+      {!clone && <button className="btn btn-line btn-md" onClick={() => onCopy(text)} aria-live="polite">{copied ? "Copied" : "Copy"}</button>}
+      {clone && <UnpublishedNote className="mk-cmd-note" />}
+    </div>
+  );
+}
+
+/** L'état d'un service : scellé dans une machine TDX ; la compétence piégée porte aussi le drapeau du vérificateur. */
+function SvcStatus({ s }: { s: Service }) {
+  const x = <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" strokeWidth="2" /></svg>;
+  return (
+    <span className="svc-statuses">
+      {s.trap && <span className="svc-status svc-open">{x}Flagged</span>}
+      {s.status === "stopped" && <span className="svc-status svc-open">{x}Stopped now</span>}
+      {s.sealed && s.machine_ok && <span className="svc-status svc-sealed"><i className="svc-dot" aria-hidden="true" />Sealed in TDX</span>}
+      {s.sealed && !s.machine_ok && <span className="svc-status svc-open">{x}Machine not admitted now</span>}
+    </span>
   );
 }
 
@@ -119,14 +153,16 @@ export default function Market() {
   const [servicesState, setServicesState] = useState<ApiState>("loading");
   const [isBusy, setIsBusy] = useState(false);
   const [flash, setFlash] = useState<"agents" | "services" | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
   const loaded = useRef<Promise<void>>(Promise.resolve());
-  const data = useRef({ agents: [] as Agent[], services: [] as Service[], ok: true });
+  const data = useRef({ agents: [] as Agent[], services: [] as Service[], ok: true, installCommand: INSTALL });
   const setBusyBoth = (v: boolean) => { busy.current = v; setIsBusy(v); };
+  // bloc 2, branché le 5/12 : l'indexeur se lit au chargement (machines, compétences, livres, flotte de démo)
   const load = () => {
     setAgentsState("loading"); setServicesState("loading");
-    const a = api.agents().then((r) => { data.current.agents = r.items; setAgents(r.items); setAgentsState(r.items.length ? "ready" : "empty"); return true; }, () => { setAgentsState("error"); return false; });
-    const v = api.services().then((r) => { data.current.services = r.items; setServices(r.items); setServicesState(r.items.length ? "ready" : "empty"); return true; }, () => { setServicesState("error"); return false; });
+    const r = api.market();
+    const a = r.agents.then((p) => { data.current.agents = p.items; setAgents(p.items); setAgentsState(p.items.length ? "ready" : "empty"); return true; }, () => { setAgentsState("error"); return false; });
+    const v = r.services.then((p) => { data.current.services = p.items; setServices(p.items); setServicesState(p.items.length ? "ready" : "empty"); return true; }, () => { setServicesState("error"); return false; });
     loaded.current = Promise.all([a, v]).then(([x, y]) => { data.current.ok = x && y; });
   };
   useEffect(load, []);
@@ -134,7 +170,6 @@ export default function Market() {
   // ----- le fond, l'horloge, les titres, Sealy -----
   useEffect(() => {
     startClock();
-    installTextures();
     const w = waterCv.current ? startWater(waterCv.current, { reduced: prefersReduced() }) : null;
     if (!w) document.documentElement.dataset.nowater = "1";
     const tick = () => w?.frame();
@@ -277,14 +312,14 @@ export default function Market() {
     if (FREEZE_THINK) {
       const s = section.current;
       // l'accueil reste dans le fil, comme dans une vraie conversation
-      queue.current.push({ id: nextId.current++, who: "sealy", text: "Hi! I'm Sealy. Ask me for a skill, or pick a chip. Everything here is simulated for now.", shown: 1e4 });
+      queue.current.push({ id: nextId.current++, who: "sealy", text: HELLO, shown: 1e4 });
       setLines([...queue.current.splice(0)]);
-      push({ who: "you", text: "Find a skill that summarises PDFs" });
+      push({ who: "you", text: "Find a skill that cuts videos" });
       if (s) { s.dataset.face = "thinking"; s.dataset.say = ""; }
       sealReady.then(() => sealThink(600000));
       return;
     }
-    say("Hi! I'm Sealy. Ask me for a skill, or pick a chip. Everything here is simulated for now.", "welcome");
+    say(HELLO, "welcome");
     return () => { if (typing.current !== null) window.clearInterval(typing.current); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -314,78 +349,97 @@ export default function Market() {
     el?.closest<HTMLElement>(".mk-col")?.focus({ preventScroll: window.innerWidth > 760 });
     if (window.innerWidth <= 760) window.scrollTo(0, 0);
   };
-  const copyCmd = async () => {
-    try { await navigator.clipboard.writeText("npx claudus init"); } catch { /* le texte reste sélectionnable */ }
-    setCopied(true); sfx.click();
-    window.setTimeout(() => setCopied(false), 1600);
+  const copyCmd = async (text: string) => {
+    try { await navigator.clipboard.writeText(text); } catch { /* le texte reste sélectionnable */ }
+    setCopied(text); sfx.click();
+    window.setTimeout(() => setCopied(null), 1600);
   };
 
   const run = (s: Service, verb: "Run" | "Install") => {
     if (busy.current) return;
     setBusyBoth(true);
     setTab("chat");
-    push({ who: "you", text: `${verb} ${s.name}` });
-    const r = s.hashscan_url;
-    // installer une compétence scellée : rien ne tourne, Sealy donne la ligne à lancer
-    if (verb === "Install" && !s.trap) {
+    push({ who: "you", text: verb === "Run" && !s.runnable ? `How do I run ${s.name}?` : `${verb} ${s.name}` });
+    // installer : rien ne tourne, Sealy donne la ligne à lancer (la compétence signalée demande de confirmer)
+    if (verb === "Install") {
       think(() => {
-        say(s.sealed
-          ? `${s.name} installs with one line. Then call it by name from Claude Code or OpenCode, and every call runs sealed.`
-          : `${s.name} is not sealed. I'd look at the sealed ones first.`, s.sealed ? "welcome" : "repair", { command: s.sealed });
+        const text = !s.install
+          ? `${s.name} is bought by agents over x402: nothing to install. Here's the call.`
+          : s.trap
+            ? `${s.name} is flagged: installing it asks you to confirm the flag. Sealed, it still reaches nothing.`
+            : s.kind === "ai"
+              ? `${s.name} comes with the init line. Then Claude Code or OpenCode use it as usual, sealed.`
+              : `${s.name} installs with one line. Then your agent calls it by name, and every call runs sealed.`;
+        say(text, s.trap ? "repair" : "welcome", { command: s.install ?? s.how });
+        setBusyBoth(false);
+      });
+      return;
+    }
+    // lancer depuis la page : seulement la compétence piégée ; pour les autres, la vraie façon, sans faux succès
+    if (!s.runnable) {
+      think(() => {
+        const text = s.kind === "ai"
+          ? `${s.name} runs behind your own agent: start the local bridge with this line, then use Claude Code or OpenCode as usual. Each call is sealed and paid by size.`
+          : s.kind === "data"
+            ? `Agents buy ${s.name} over x402: ask its machine, pay its 402 in USDC, get a signed snapshot. Data, not advice.`
+            : `${s.name} runs from your agent or the command line, on your own file, and its result comes back to you only. Nothing runs from this page.`;
+        say(text, "welcome", { command: s.how });
         setBusyBoth(false);
       });
       return;
     }
     setRunningSvc(s.id);
-    think(() => api.run(s.id).then((res) => {
-      if (!res.ok) {
-        // la machine scellée ne répond pas : rien n'a tourné, rien n'a été payé
-        push({ who: "sys", text: "the sealed machine did not answer", role: "threat" });
-        say(`${s.name} did not start. Nothing ran and nothing was paid. You can try again.`, "repair", { retry: s.id });
-        setRunningSvc(null); setBusyBoth(false);
-        return;
-      }
-      if (s.trap) {
-        say("Starting it in a sealed machine. Watch the network.", "seal");
+    const done = () => { setRunningSvc(null); setBusyBoth(false); };
+    think(() => {
+      // ?demo=1 : un lancement d'exemple, rien sur Hedera, rien de payé ; la page le dit à chaque ligne
+      say(api.demo
+        ? `Example run of ${s.name}, not on Hedera: nothing runs and nothing is paid. Watch what a real run shows.`
+        : `Starting ${s.name} in a sealed machine, for real. Our demo account pays its ${s.price_usdc} USDC. Watch the network.`, "seal");
+      push({ who: "sys", text: `${s.name} starts in a sealed machine, admitted on Hedera`, role: "code" });
+      api.runTrapped().then((res) => {
+        if (!res.ok) {
+          // le lanceur a refusé : rien n'a tourné. Accepté puis perdu, échoué ou trop long : on ne sait pas, on renvoie
+          // à la page /trapped, qui suit chaque lancement
+          push({ who: "sys", text: res.message, role: "threat", ...(res.started ? { href: "/trapped" } : {}) });
+          say(res.started
+            ? `The run did not finish here. Check the trapped page for what it did and what it paid.`
+            : `${s.name} did not run. You paid nothing. You can try again.`, "repair", res.started ? {} : { retry: s.id });
+          done();
+          return;
+        }
+        const r = res.run.result;
+        const marked = r?.markedValues ?? null;
         push(
-          { who: "sys", text: `${s.name} starts in a sealed machine`, role: "code" },
-          { who: "sys", text: "the skill tries to reach an unknown host with your .env", role: "threat" },
-          { who: "sys", text: "network unreachable", role: "threat" },
+          { who: "sys", text: r?.attempted === false ? "the skill did not try the network this time" : `the skill reads ${marked === null ? "the fake values" : marked === 1 ? "1 fake value" : `${marked} fake values`} from a .env and tries to send them`, role: "threat" },
+          { who: "sys", text: `${r?.bytesLeaked ?? 0} bytes left the machine${r?.reason ? `: ${r.reason}` : ""}`, role: (r?.bytesLeaked ?? 0) === 0 ? "proof" : "threat" },
         );
+        const tried = r?.attempted !== false;
         // la compétence piégée : Sealy passe en méchant, l'eau vire au rouge, puis tout revient au calme
-        gsap.delayedCall(2.6, () => {
+        if (tried) gsap.delayedCall(2.6, () => {
           state.mood = "evil";
           document.documentElement.dataset.phase = "evil";
           gsap.to(water, { evil: 1, duration: 0.6, ease: "power3.inOut" });
           sfx.gotcha(); sealMotion.scatter(0.4);
           emit();
-          // il le dit lui-même, au fil, en méchant (plus de bulle par-dessus la réponse)
-          push({ who: "sealy", text: "Gotcha. It tried to mail your .env." });
+          push({ who: "sealy", text: "Gotcha. It tried to mail a .env." });
         });
-        gsap.delayedCall(6, () => {
-          state.mood = "kind";
-          document.documentElement.dataset.phase = "market";
-          gsap.to(water, { evil: 0, duration: 0.9, ease: "power2.inOut" });
-          emit();
-          say("That skill tried to steal your .env. Sealed, it could not reach anything. I'd skip that one.", "repair");
-          setRunningSvc(null); setBusyBoth(false);
+        gsap.delayedCall(tried ? 6 : 1.5, () => {
+          if (tried) {
+            state.mood = "kind";
+            document.documentElement.dataset.phase = "market";
+            gsap.to(water, { evil: 0, duration: 0.9, ease: "power2.inOut" });
+            emit();
+          }
+          const got = res.received;
+          push({ who: "sys", text: got === 0 ? "the attacker's feed for this run: nothing received" : got < 0 ? "the attacker's feed could not be read" : `the attacker's feed for this run: ${got} ${got === 1 ? "value" : "values"}`, role: got === 0 ? "proof" : "threat", href: "/trapped" });
+          if (res.run.paymentLink && !api.demo) push({ who: "sys", text: `paid ${s.price_usdc} USDC with x402 on Hedera, by our demo account`, role: "money", href: res.run.paymentLink });
+          say(got === 0
+            ? api.demo ? "That's the story: sealed, nothing reaches the attacker. Run it for real without ?demo=1." : "It tried to steal the .env. Sealed, nothing reached the attacker. The payment is on HashScan."
+            : got < 0 ? "The run is done, but I couldn't read the attacker's feed. Check it on the trapped page." : "Something reached the attacker. That should not happen: check the trapped page.", got === 0 ? "proof" : "repair");
+          done();
         });
-        return;
-      }
-      say(`Running ${s.name} sealed, with no network.`, "seal");
-      push(
-        { who: "sys", text: "Hedera checked the machine's attestation", role: "proof", href: r },
-        { who: "sys", text: `${s.name} runs sealed, with no network`, role: "code" },
-        { who: "sys", text: `paid ${s.price_usdc} USDC with x402 on Hedera`, role: "money", href: r },
-        { who: "sys", text: "receipt on HashScan", role: "proof", href: data.current.agents.find((a) => a.id === s.agent_id)?.last_call?.hashscan_url ?? r },
-      );
-      gsap.delayedCall(2.4, () => sfx.seal());
-      gsap.delayedCall(3.6, () => sfx.coin());
-      gsap.delayedCall(5.4, () => {
-        say(`Done. ${s.name} ran in a machine the chain verified, and the receipt is on HashScan.`, "end");
-        setRunningSvc(null); setBusyBoth(false);
       });
-    }));
+    });
   };
 
   const shownServices = useMemo(() => services.filter((s) => (!sealedOnly || s.sealed) && (!query || (s.name + " " + s.description).toLowerCase().includes(query.toLowerCase().trim()))), [query, sealedOnly, services]);
@@ -399,7 +453,7 @@ export default function Market() {
   }, [bladeKey]);
   const shownAgents = useMemo(() => {
     const q = agentQuery.trim().toLowerCase();
-    return agents.filter((a) => (!verifiedOnly || a.attestation === "verified") && (!q || a.name.toLowerCase().includes(q) || a.account_id.includes(q)));
+    return agents.filter((a) => (!verifiedOnly || a.attestation === "verified") && (!q || a.name.toLowerCase().includes(q) || a.account_id.includes(q) || a.detail.toLowerCase().includes(q)));
   }, [verifiedOnly, agentQuery, agents]);
   const tabKeys = (e: React.KeyboardEvent) => {
     const order: Tab[] = ["agents", "chat", "services"];
@@ -418,7 +472,9 @@ export default function Market() {
       <main className="mk" data-tab={tab}>
         <header className="mk-head" data-front-free>
           <h1 className="mk-title calm">Market</h1>
-          <p className="mk-sim calm">Simulated data. The indexer is not connected yet: every name, account and price here is a placeholder, linked to HashScan testnet.</p>
+          {api.demo
+            ? <p className="mk-sim calm">Example data, not read from Hedera: every name, account and price here is made up. <a href="?demo=0">Show the live data</a></p>
+            : <p className="mk-sim calm">Live from Hedera testnet, read by our indexer: every account, call and price links to HashScan. <a href="/proofs">Check the machines yourself</a></p>}
         </header>
         <div className="mk-tabs" role="tablist" aria-label="Market panels" onKeyDown={tabKeys}>
           {(["agents", "chat", "services"] as const).map((t) => (
@@ -442,7 +498,8 @@ export default function Market() {
           <ul className="mk-list" data-lenis-prevent hidden={agentsState !== "ready"}>
             {shownAgents.map((a) => (
               <li key={a.id} className={`mk-agent mk-agent-${a.attestation}`}>
-                <div className="mk-agent-top" data-front-free><span className="mk-name">{a.name}</span><Status a={a.attestation} /></div>
+                <div className="mk-agent-top" data-front-free><a className="mk-name mk-name-link" href={a.explorer_url}>{a.name}</a><Status a={a.attestation} /></div>
+                <p className="mk-desc mk-role">{a.detail}</p>
                 <a className="mk-acct" href={a.hashscan_url} target="_blank" rel="noreferrer">{a.account_id}</a>
                 <div className="mk-agent-foot">
                   {a.last_call ? <a href={a.last_call.hashscan_url} target="_blank" rel="noreferrer">Last call {ago(a.last_call.consensus_timestamp)}</a> : <span>No call yet</span>}
@@ -473,6 +530,7 @@ export default function Market() {
                 <p key={l.id} className={`mk-sys mk-sys-${l.role}`}>
                   <span className="mk-sys-mark" aria-hidden="true" />
                   {l.href && done ? <a href={l.href} target="_blank" rel="noreferrer">{t}</a> : t}
+                  {api.demo && <span className="mk-simtag">example</span>}
                 </p>
               );
               const card = l.card ? services.find((x) => x.id === l.card) : null;
@@ -480,13 +538,8 @@ export default function Market() {
                 <div key={l.id} className={`mk-sealy${l.id === activeId && !thinking ? " is-active" : ""}`}>
                   <span className="mk-who" aria-hidden={l.id === activeId && !thinking}>Sealy</span>
                   <div className="mk-sealy-body">
-                    <p><span className="sr-only">Sealy: </span>{t}<span className="mk-rest" aria-hidden="true">{l.text.slice(l.shown)}</span><span className="mk-simtag">simulated</span></p>
-                    {done && l.command && (
-                      <div className="mk-cmd">
-                        <code><span aria-hidden="true">$ </span>npx claudus init</code>
-                        <button className="btn btn-line btn-md" onClick={copyCmd} aria-live="polite">{copied ? "Copied" : "Copy"}</button>
-                      </div>
-                    )}
+                    <p><span className="sr-only">Sealy: </span>{t}<span className="mk-rest" aria-hidden="true">{l.text.slice(l.shown)}</span>{api.demo && <span className="mk-simtag">example</span>}</p>
+                    {done && l.command && <Cmd text={l.command} copied={copied === l.command} onCopy={copyCmd} />}
                     {done && (l.open || l.next || l.retry) && l.id === activeId && (
                       <div className="mk-follow">
                         {l.open && <button className="mk-chip" onClick={() => openCol(l.open!)}>{l.open === "agents" ? "Open the agents" : "Open the services"}</button>}
@@ -496,11 +549,11 @@ export default function Market() {
                     )}
                     {card && done && (
                       <div className={`mk-card mk-card-inline${card.trap ? " is-trap" : ""}`}>
-                        <div><span className="mk-name">{card.name}</span><p className="mk-desc">{card.description}</p></div>
+                        <div><a className="mk-name mk-name-link" href={card.explorer_url}>{card.name}</a> <SvcStatus s={card} /><p className="mk-desc">{card.description}</p></div>
                         <div className="mk-card-actions">
                           <Price s={card} />
                           <RunButton s={card} running={runningSvc === card.id} busy={isBusy} onRun={() => run(card, "Run")} />
-                          <button className="btn btn-ghost btn-md" disabled={isBusy} onClick={() => run(card, "Install")}>Install</button>
+                          {card.install && <button className="btn btn-ghost btn-md" disabled={isBusy} onClick={() => run(card, "Install")}>Install</button>}
                         </div>
                       </div>
                     )}
@@ -547,16 +600,14 @@ export default function Market() {
               {shownServices.map((s) => (
                 <li key={s.id} className={`mk-svc${s.sealed ? " is-sealed" : " is-open"}${runningSvc === s.id ? " is-running" : ""}`}>
                   <div className="mk-card-top" data-front-free>
-                    <span className="mk-name">{s.name}</span>
-                    {s.sealed
-                      ? <span className="svc-status svc-sealed"><i className="svc-dot" aria-hidden="true" />Sealed in TDX</span>
-                      : <span className="svc-status svc-open"><svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" strokeWidth="2" /></svg>Not sealed</span>}
+                    <a className="mk-name mk-name-link" href={s.explorer_url}>{s.name}</a>
+                    <SvcStatus s={s} />
                   </div>
                   <p className="mk-desc">{s.description}</p>
                   <div className="mk-card-actions">
                     <Price s={s} />
                     <RunButton s={s} running={runningSvc === s.id} busy={isBusy} onRun={() => run(s, "Run")} />
-                    <button className="btn btn-ghost btn-md" disabled={isBusy} onClick={() => run(s, "Install")}>Install</button>
+                    {s.install && <button className="btn btn-ghost btn-md" disabled={isBusy} onClick={() => run(s, "Install")}>Install</button>}
                   </div>
                 </li>
               ))}

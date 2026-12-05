@@ -5,11 +5,16 @@
 // rien ne bouge hors écran.
 // Chaque reçu est un ticket de caisse : bords haut et bas en dents, en-tête, lignes à points de conduite, total en
 // USDC avec le vrai symbole, identifiant de transaction au format du mirror node, un code-barres tiré de cet
-// identifiant, le lien HashScan, et le tampon « Simulated » tant que l'indexeur n'est pas branché.
+// identifiant, le lien HashScan. Depuis le 5/12 ce sont les vrais : les derniers appels payés et réglés sur Hedera
+// testnet, relus toutes les 12 s (src/data/api.ts, receipts) ; avec ?demo=1, des reçus d'exemple tamponnés « Example ».
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { seedReceipts, simulatedReceipt, timeOf, type Receipt } from "@/data/feed";
+import { dayOf, timeOf, type Receipt } from "@/data/feed";
+import { api } from "@/data/api";
+import { BRAND } from "@/lib/brand";
 import { Logo } from "@/components/Logo";
+
+const POLL_MS = 12_000;
 
 // bords en dents de 5 px, en haut et en bas (clip-path)
 const T = 22;
@@ -35,24 +40,38 @@ function Bars({ seed }: { seed: string }) {
 }
 
 export function Receipts() {
-  const [items, setItems] = useState<Receipt[]>(() => seedReceipts(9));
+  const [items, setItems] = useState<Receipt[]>([]);
+  const [status, setStatus] = useState<"loading" | "ready" | "empty" | "error">("loading");
   const box = useRef<HTMLOListElement>(null);
   const visible = useRef(false);
 
   useEffect(() => {
+    let alive = true;
+    const load = () => api.receipts().then(
+      (xs) => { if (!alive) return; setItems(xs.slice(0, 9)); setStatus(xs.length ? "ready" : "empty"); },
+      // une lecture manquée garde les reçus déjà montrés ; sans rien encore, l'état le dit
+      () => { if (alive) setStatus((s) => (s === "ready" ? s : "error")); },
+    );
+    void load();
     const io = new IntersectionObserver(([e]) => (visible.current = e.isIntersecting));
     if (box.current) io.observe(box.current);
     const id = window.setInterval(() => {
       if (!visible.current || document.hidden) return;
       // au clavier ou au survol, la rangée ne bouge pas sous la main (un reçu en focus ne disparaît pas)
       if (box.current?.matches(":hover, :focus-within")) return;
-      setItems((xs) => [simulatedReceipt(Date.now()), ...xs].slice(0, 10));
-    }, 5200);
-    return () => { io.disconnect(); window.clearInterval(id); };
+      void load();
+    }, POLL_MS);
+    return () => { alive = false; io.disconnect(); window.clearInterval(id); };
   }, []);
 
   return (
-    <ol ref={box} className="receipts" aria-label="Recent calls, simulated data">
+    <>
+    {status !== "ready" && (
+      <p className="note calm receipts-state" role={status === "error" ? "alert" : "status"}>
+        {status === "loading" ? "Reading the newest paid calls from Hedera…" : status === "empty" ? "No paid call is settled on Hedera yet. They appear here as they happen." : "Our indexer cannot be reached right now. Every call stays on HashScan."}
+      </p>
+    )}
+    <ol ref={box} className="receipts" aria-label={api.demo ? "Recent calls, example data" : "Recent paid calls on Hedera testnet"}>
       <AnimatePresence initial={false}>
         {items.slice(0, 9).map((r, i) => (
           <motion.li
@@ -66,16 +85,17 @@ export function Receipts() {
             transition={{ type: "spring", stiffness: 380, damping: 32 }}
           >
             <div className="rc-head">
-              <span className="rc-brand">Claudus<span className="rc-kind">call receipt</span></span>
-              <span className="rc-sim">Simulated</span>
+              <span className="rc-brand">{BRAND.displayName}<span className="rc-kind">call receipt</span></span>
+              {api.demo && <span className="rc-sim">Example</span>}
             </div>
             <hr className="rc-rule" />
             <dl className="rc-rows">
               <dt>Skill</dt><dd>{r.skill}</dd>
-              <dt>Machine</dt><dd>{r.machine}, Intel TDX</dd>
+              <dt>Machine</dt><dd>{r.machine}</dd>
+              <dt>Sealed in</dt><dd>Intel TDX</dd>
               <dt>Checked by</dt><dd>Hedera</dd>
-              <dt>Network</dt><dd>none</dd>
-              <dt>Time</dt><dd>{timeOf(r)} UTC</dd>
+              <dt>Network</dt><dd>{r.network}</dd>
+              <dt>Time</dt><dd>{dayOf(r) ? `${dayOf(r)}, ` : ""}{timeOf(r)} UTC</dd>
             </dl>
             <hr className="rc-rule" />
             <div className="rc-total">
@@ -89,5 +109,6 @@ export function Receipts() {
         ))}
       </AnimatePresence>
     </ol>
+    </>
   );
 }

@@ -4,44 +4,19 @@
 // rouge tramée pour le piège. Couleurs : les deux encres et les trois accents (vérifié, argent, menace).
 import gsap from "gsap";
 import { prefersReduced } from "@/lib/utils";
+import { B4, ditherCells, type DitherOpts } from "@/lib/dither";
 
-const B4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
-const tok = (n: string) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-
-/** Une texture tramée : une rampe (verticale, horizontale) ou une tache (radiale), en cases de `cell` px. */
-export function dither(color: string, o: { w: number; h: number; cell?: number; kind: "v" | "h" | "radial" | "flat"; from?: number; to?: number; max?: number }) {
-  const cell = o.cell ?? 2, cv = document.createElement("canvas");
+/** Une texture tramée : une rampe (verticale, horizontale) ou une tache (radiale), en cases de `cell` px. Elle sort en
+ *  image data:, que la politique de sécurité du site refuse (img-src 'self') : ne s'en servir qu'en développement. Les
+ *  textures du marché sont des fichiers fixes (src/assets/tx/, src/lib/dither.ts), posés par market.css. */
+export function dither(color: string, o: DitherOpts) {
+  const cv = document.createElement("canvas");
   cv.width = o.w; cv.height = o.h;
   const g = cv.getContext("2d")!;
   g.fillStyle = color;
-  const cols = Math.ceil(o.w / cell), rows = Math.ceil(o.h / cell), from = o.from ?? 0, to = o.to ?? 1, max = o.max ?? 1;
-  for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
-    let t: number;
-    if (o.kind === "v") t = from + (to - from) * (y / (rows - 1));
-    else if (o.kind === "h") t = from + (to - from) * (x / (cols - 1));
-    else if (o.kind === "radial") { const dx = x / (cols - 1) - 0.5, dy = y / (rows - 1) - 0.5; t = Math.max(0, 1 - Math.hypot(dx, dy) * 2); t = t * t; }
-    else t = from;
-    if (B4[(y % 4) * 4 + (x % 4)] / 16 < t * max) g.fillRect(x * cell, y * cell, cell, cell);
-  }
+  const cell = o.cell ?? 2;
+  for (const [x, y] of ditherCells(o)) g.fillRect(x, y, cell, cell);
   return `url(${cv.toDataURL()})`;
-}
-
-/** Les textures du marché, posées en variables CSS une fois les jetons lus. */
-export function installTextures() {
-  const r = document.documentElement.style;
-
-  const cream = tok("--c-cream"), foam = tok("--c-foam"), proof = tok("--c-proof"), money = tok("--c-money"), red = tok("--c-evil-ink"), ink = tok("--c-ink");
-  r.setProperty("--tx-floor-top", dither(cream, { w: 8, h: 120, kind: "v", from: 0.5, to: 0, cell: 2 }));
-  r.setProperty("--tx-floor", dither(foam, { w: 8, h: 160, kind: "v", from: 0, to: 0.55, cell: 2 }));
-  r.setProperty("--tx-spot", dither(cream, { w: 360, h: 360, kind: "radial", max: 0.13, cell: 3 }));
-  r.setProperty("--tx-spot-ink", dither(ink, { w: 360, h: 360, kind: "radial", max: 0.11, cell: 3 }));
-  r.setProperty("--tx-pool", dither(cream, { w: 300, h: 90, kind: "radial", max: 0.55, cell: 3 }));
-  r.setProperty("--tx-ink-ramp", dither(ink, { w: 8, h: 120, kind: "v", from: 0, to: 0.35, cell: 2 }));
-  r.setProperty("--tx-proof", dither(proof, { w: 20, h: 8, kind: "h", from: 0.8, to: 0, cell: 2 }));
-  r.setProperty("--tx-money", dither(money, { w: 40, h: 8, kind: "h", from: 0.0, to: 0.5, cell: 2 }));
-  r.setProperty("--tx-threat", dither(red, { w: 20, h: 8, kind: "h", from: 0.8, to: 0, cell: 2 }));
-  r.setProperty("--tx-red", dither(red, { w: 8, h: 8, kind: "flat", from: 0.55, cell: 2 }));
-  r.setProperty("--tx-lift", dither(ink, { w: 8, h: 8, kind: "flat", from: 0.5, cell: 2 }));
 }
 
 /** Un éclat de pixels à l'appui d'un bouton : douze carrés qui partent par paliers. */

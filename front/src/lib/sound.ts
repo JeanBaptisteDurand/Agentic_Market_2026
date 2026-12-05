@@ -6,8 +6,9 @@
 // navigateurs) ; le son est actif par défaut après ce geste, coupé par défaut en mouvement réduit, mémorisé dans
 // localStorage (try/catch) ; jamais de son au chargement ; volume modéré.
 import { prefersReduced } from "@/lib/utils";
+import { BRAND } from "@/lib/brand";
 
-const KEY = "claudus-sound";
+const KEY = `${BRAND.name}-sound`;
 let ctx: AudioContext | null = null;
 let master: GainNode | null = null;
 let on = (() => {

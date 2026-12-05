@@ -3,7 +3,7 @@
  * the VPS's Caddyfile sends it on the site's blocks only (Florent's front and the explorer, one
  * origin; `scripts/serve-site.ts` does the same locally), `vite preview` sends the same header (the
  * browser check runs under it), and the built page carries it as a meta tag. No `unsafe-eval`, no
- * `unsafe-inline`, no wildcard, no bare scheme; zod's compiled parsers are off (they probe eval).
+ * `unsafe-inline`, no wildcard, no bare scheme but `data:` images; zod's compiled parsers are off (they probe eval).
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -28,13 +28,16 @@ function block(text: string, opener: string): string {
 }
 
 describe("the site's Content-Security-Policy", () => {
-  it("has no unsafe-eval, no unsafe-inline, no wildcard, no bare scheme, no plain http origin", () => {
+  it("has no unsafe-eval, no unsafe-inline, no wildcard, no plain http origin, and no bare scheme but data: images", () => {
     for (const [name, sources] of SITE_CSP_DIRECTIVES) {
       for (const source of sources) {
+        // the one bare scheme: data: images (the front's pixel titles in browsers without a paint worklet, 5/12)
+        if (name === "img-src" && source === "data:") continue;
         expect(source, name).not.toMatch(/unsafe-|\*|^[a-z][a-z0-9+.-]*:$|^http:/i);
         expect(source === "'self'" || source === "'none'" || /^https:\/\/[a-z0-9.-]+$/.test(source), `${name} ${source}`).toBe(true);
       }
     }
+    expect(SITE_CSP_DIRECTIVES.find(([name]) => name === "img-src")![1]).toEqual(["'self'", "data:"]);
     expect(SITE_CSP).toContain("default-src 'self'");
     expect(SITE_CSP).toContain("script-src 'self';");
     expect(SITE_CSP).toContain("object-src 'none'");
@@ -46,8 +49,10 @@ describe("the site's Content-Security-Policy", () => {
     const connect = SITE_CSP_DIRECTIVES.find(([name]) => name === "connect-src")![1];
     expect(connect).toEqual(["'self'", ...PUBLIC_RELAYS.map((r) => new URL(typeof r === "string" ? r : r.url).origin)]);
     expect(connect).toEqual(["'self'", "https://testnet.hashio.io", "https://296.rpc.thirdweb.com"]);
-    const others = SITE_CSP_DIRECTIVES.filter(([name]) => name !== "connect-src").flatMap(([, sources]) => sources);
+    const others = SITE_CSP_DIRECTIVES.filter(([name]) => name !== "connect-src" && name !== "img-src").flatMap(([, sources]) => sources);
     expect(others.every((s) => s === "'self'" || s === "'none'")).toBe(true);
+    // images: the site's own, or data: drawn in the page (never another origin)
+    expect(SITE_CSP_DIRECTIVES.find(([name]) => name === "img-src")![1]).toEqual(["'self'", "data:"]);
   });
 
   it("the Caddyfile sends exactly SITE_CSP, once, on both apps' blocks (front and explorer) and not on the attacker page's nor the services'", () => {

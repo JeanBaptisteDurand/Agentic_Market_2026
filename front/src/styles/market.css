@@ -121,7 +121,9 @@
 .mk-col {
   position: relative; isolation: isolate; border: 0; image-rendering: pixelated;
   /* la texture tramée, sous le verre */
-  background: var(--tx-floor) left bottom / 8px 160px repeat-x, var(--tx-floor-top) left top / 8px 120px repeat-x;
+  /* fichiers fixes (src/lib/dither.ts, test/textures.test.ts), servis sous /assets/ : la politique du site refuse les
+     images data: */
+  background: url("../assets/tx/floor.svg") left bottom / 8px 160px repeat-x, url("../assets/tx/floor-top.svg") left top / 8px 120px repeat-x;
   /* front-allow glass: demandé par l'owner (quinzième retour, « teinted glass presqu'opaque »), panneaux de travail seulement */
   backdrop-filter: blur(14px) saturate(1.1);
   /* front-allow glass: la même chose pour Safari */
@@ -665,3 +667,20 @@ html[data-seal-mode="thinking"] .bubble { padding-right: 46px; }
 /* une colonne étroite (1280) : « USDC/call » passe sous le montant plutôt que sous le bouton Running */
 .mk .mk-card-actions .mk-price { white-space: normal; flex-wrap: wrap; row-gap: 0; min-width: 0; }
 .mk .mk-card-actions .btn-line { min-width: 92px; }
+
+/* ---------- 5/12 : les vraies données (lane front). Rien de neuf dans le dessin : des liens vers l'explorateur, une
+   ligne qui dit ce qu'est chaque agent, les deux états d'un service (scellé, signalé), la note sous une commande. */
+.mk-name-link { text-decoration: none; color: inherit; }
+.mk-name-link:hover, .mk-name-link:focus-visible { text-decoration: underline; text-decoration-thickness: 1px; }
+.mk-role { margin: 2px 0 0; }
+.mk .mk-role { font-size: 14px; }
+.svc-statuses { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+/* les vrais noms sont plus longs que les exemples : la colonne de la carte ne déborde plus, le nom se coupe */
+.mk-agent { grid-template-columns: minmax(0, 1fr); }
+.mk-agent-top .mk-name-link { flex: 0 1 auto; }
+/* un nom long garde ses mots ; l'état passe dessous quand la place manque */
+.mk-agent-top { flex-wrap: wrap; row-gap: 2px; }
+.mk-card-inline .svc-statuses { margin-left: 8px; vertical-align: baseline; }
+.mk-cmd code { overflow-wrap: anywhere; }
+.mk-cmd-note { margin: 0; flex-basis: 100%; font-family: var(--f-mono); font-size: 13px; line-height: 1.5; color: var(--c-paper-soft); max-width: 52ch; }
+.mk-cmd-note a, .mk-sim a { color: var(--c-cream); }
