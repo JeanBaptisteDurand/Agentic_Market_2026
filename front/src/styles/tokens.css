@@ -1,0 +1,103 @@
+/* Jetons de la direction 1, « La feuille à deux encres » (design/directions.md).
+   Le seul fichier qui porte des valeurs : couleurs, typo, espacements, durées, courbes, phases. */
+
+@font-face {
+  font-family: "Archivo";
+  src: url("../fonts/archivo-wdth.woff2") format("woff2-variations");
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-style: normal;
+  font-display: block;
+}
+@font-face {
+  font-family: "Commit Mono";
+  src: url("../fonts/commit-mono-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  /* encres et papiers */
+  --c-cream: #efe4cf;
+  --c-sand: #e4d6b8;
+  --c-cold: #dde3e6;
+  --c-ink: #22304f;
+  --c-ink-soft: #4a5875;
+  --c-paper-soft: #b9c3d6;
+  --c-evil-ground: #3b0a0c;
+  --c-evil-frame: #4a1012;
+  --c-evil-ink: #ff5a3c;
+  --c-evil-text: #ffd9d0;
+  /* l'eau recule : écume et lueur en teintes intermédiaires (huitième tour) */
+  --c-foam: #3a4a6d;
+  --c-evil-foam: #6a1d1a;
+  --c-glow: #34436a;
+  --c-evil-glow: #57130f;
+  /* douzième retour, schéma (design/refs/schemas.md) : vert lichen pour ce qui est vérifié, ocre pour l'argent ;
+     même luminance, donc toujours doublés d'une forme de trait (tirets contre trait plein, coche contre pièce) */
+  --c-proof: #8cc59a;
+  --c-money: #e3b04b;
+  --c-money-ink: #8a5a12;
+  /* seizième retour : le complément chaud du bleu marine (cuivre), pour les états actifs, le focus, les bords au survol */
+  --c-copper: #e08a4f;
+  --c-glass: #0c1222; /* le verre sombre, presque l'encre de nuit */ /* l'ocre sur crème (reçus) */
+  --c-threat-text: #ff8a6e;
+  --c-proof-ink: #2f6b45; /* le vert sur crème */
+  --c-threat-ink: #b0361f; /* le rouge sur crème */ /* le rouge des petits textes sur l'encre, au-dessus de 4,5:1 */
+  --c-evil-shard: color-mix(in oklab, var(--c-evil-ink) 18%, var(--c-evil-ground));
+
+  /* rôles, réécrits par chaque planche (data-theme) et par la phase evil */
+  --paper: var(--c-cream);
+  --ink: var(--c-ink);
+  --ink-soft: var(--c-ink-soft);
+  --on-ink: var(--c-cream);
+  --on-ink-soft: var(--c-paper-soft);
+  --dither-light: var(--c-cream);
+  --dither-dark: var(--c-ink);
+
+  /* typo : l'échelle d'Oryzo en unités d'écran calées sur 1920 (analyse § 1 : 164, 68, 45, 32, 24, 18), avec des
+     planchers lisibles au téléphone */
+  --f-sans: "Archivo", "Archivo Fallback", system-ui, sans-serif;
+  --f-mono: "Commit Mono", ui-monospace, monospace;
+  --u: calc(100vw / 1920);
+  --fs-giant: clamp(7rem, 23vw, 30rem);
+  --fs-h1: clamp(2.6rem, min(calc(164 * var(--u)), 15vh), 10.25rem);
+  --fs-specimen: clamp(5rem, 24vw, 30rem);
+  --fs-h2: max(2.125rem, calc(68 * var(--u)));
+  --fs-h3: max(1.625rem, calc(45 * var(--u)));
+  --fs-lead: max(1.3125rem, calc(32 * var(--u)));
+  --fs-body: max(1.0625rem, calc(24 * var(--u)));
+  --fs-small: max(0.9375rem, calc(18 * var(--u)));
+  --wdth-rest: 86;
+  --wdth-tight: 66;
+
+  /* grille : marge 3,125vw comme Oryzo */
+  --margin: max(16px, 3.125vw);
+  --gutter: max(12px, calc(18 * var(--u)));
+  --content-max: none;
+
+  /* espacements */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+  --s-7: 40px;
+  --s-8: 64px;
+  --s-9: 120px;
+
+  /* durées et courbes */
+  --d-phase: 400ms;
+  --d-nav: 300ms;
+  --d-press: 120ms;
+  --d-hover: 200ms;
+  --d-lift: 250ms;
+  --e-phase: cubic-bezier(0.22, 1, 0.36, 1);
+  --e-lift: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --e-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  --cell: 3px;
+  --nav-h: 76px;
+}
