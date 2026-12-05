@@ -8,7 +8,7 @@ for all our typed messages.
 | Topic | Created by | Writer (submit key) | Messages |
 |---|---|---|---|
 | `machines` | platform | platform or verifier | `machine-proof`, `machine-verdict` |
-| `skills` (HCS-2 directory) | platform | platform | HCS-2 `register`, `update`, `delete`, with our `skill` record |
+| `skills` (HCS-2 directory) | platform | platform | HCS-2 `register`, `update`, `delete`, with our `skill` record; `rewards-epoch` (the creators' pool, not HCS-2) |
 | `verify` | platform | verifier | `verify-report` |
 | `ledger-<agent>` (one per sealed agent) | the machine itself (its first transaction) | the machine key | `ledger-line` |
 | `journal-<agent>` (one per night agent) | the host, with the agent key (its first transaction) | the agent key | `born` (always first), `decision`, `action`, `refusal`, `alert`, `order-ack`, `approval-request`, `error` |
@@ -132,6 +132,104 @@ One message per verification report (spec S5 § 8): `skill`, `version`, `status`
   "measuredPackageHash": "0x9999999999999999999999999999999999999999999999999999999999999999",
   "findings": ["network", "reads-outside-in"],
   "setStatusTxId": "0.0.7019001-1796380100-000000000"
+}
+```
+
+## `rewards-epoch` (on the `skills` topic, added 5/12)
+
+One message per epoch of the creators' pool (rule v1, [`docs/tokenomics.md`](../tokenomics.md)),
+written by the platform account with `node ops/scripts/rewards-epoch.ts --send`, right after the
+payout transfer (or alone when nothing is paid). It is not an HCS-2 operation (no `p`, no `op`):
+HCS-2 readers and the indexer's skill directory skip it. Schema: `RewardsEpochMessageSchema` in
+`ops/src/rewards/message.ts` (to move to `@am/sdk` if another lane reads it); canonical JSON, in
+several HCS chunks when long. A reader counts only the messages the platform account paid for.
+
+| Field | Meaning |
+|---|---|
+| `epoch` | 1 + the highest epoch already on the topic |
+| `from`, `to` | the window, consensus timestamps, `[from, to)`: `from` is the previous epoch's `to` (for epoch 1, the topic's first message); a revenue line counts in the epoch whose window holds its consensus timestamp |
+| `rule` | `v1` |
+| `token`, `platform` | Circle USDC `0.0.429274`; the platform account that pays |
+| `pool` | `balance` (the platform's Circle USDC when planned), `reserve`, `shareBps`, `cap`, `amount` = min(cap, (balance − reserve)⁺ × shareBps / 10 000), `paid`, `remainder` = amount − paid (stays with the platform). Base units (6 decimals), strings |
+| `skills` | every skill ever published on `SkillRegistry`, by id: its latest `version` and `status`, `creator` (`creatorOf`) and its `creatorAccount`, `votes` and `averageRatingX100` (`ReceiptVotes`), `paidCalls` (settled `revenue` lines of its machines in the window, the creator's own payments left out), `weight` = votes × averageRatingX100 × paidCalls when eligible, else 0, `share` = amount × weight / total weight (rounded down), `recipient` (null when not paid), `excluded` (null when paid) |
+| `excluded` | `flagged`, `not-verified`, `no-paid-call`, `no-vote` (no weight); `ours` (the creator is one of our accounts), `no-creator-account`, `usdc-not-receivable` (weighted, its share stays in the pool) |
+| `payouts` | one line per paid account (its skills summed), ascending: exactly the credits of the transfer |
+| `transferTxId` | the HTS transfer (memo `sealcell rewards-epoch <epoch> from <from>`), null exactly when `payouts` is empty |
+
+The schema checks that `paid` is the sum of the payouts and `paid + remainder = amount`, and that
+`from` is before `to`.
+
+<!-- ops schema: RewardsEpochMessageSchema -->
+```json
+{
+  "v": 1,
+  "type": "rewards-epoch",
+  "epoch": 2,
+  "rule": "v1",
+  "from": "1796427302.948771104",
+  "to": "1796486400.000000000",
+  "token": "0.0.429274",
+  "platform": "0.0.11735479",
+  "pool": {
+    "balance": "4000000",
+    "reserve": "0",
+    "shareBps": 5000,
+    "cap": "5000000",
+    "amount": "2000000",
+    "paid": "1687500",
+    "remainder": "312500"
+  },
+  "skills": [
+    {
+      "id": "pdf-summary",
+      "version": "1.0.0",
+      "status": "verified",
+      "creator": "0x5b38da6a701c568545dcfcb03fcb875f56beddc4",
+      "creatorAccount": "0.0.7019300",
+      "votes": "2",
+      "averageRatingX100": "450",
+      "paidCalls": 3,
+      "weight": "2700",
+      "share": "1687500",
+      "recipient": "0.0.7019300",
+      "excluded": null
+    },
+    {
+      "id": "trapped-demo",
+      "version": "1.0.0",
+      "status": "flagged",
+      "creator": "0x1082686c956d559c41aadb03cc0032240dbe560f",
+      "creatorAccount": "0.0.11735545",
+      "votes": "1",
+      "averageRatingX100": "100",
+      "paidCalls": 2,
+      "weight": "0",
+      "share": "0",
+      "recipient": null,
+      "excluded": "flagged"
+    },
+    {
+      "id": "video-cut",
+      "version": "1.0.0",
+      "status": "verified",
+      "creator": "0x1082686c956d559c41aadb03cc0032240dbe560f",
+      "creatorAccount": "0.0.11735545",
+      "votes": "1",
+      "averageRatingX100": "500",
+      "paidCalls": 1,
+      "weight": "500",
+      "share": "312500",
+      "recipient": null,
+      "excluded": "ours"
+    }
+  ],
+  "payouts": [
+    {
+      "account": "0.0.7019300",
+      "amount": "1687500"
+    }
+  ],
+  "transferTxId": "0.0.11735479-1796486401-000000000"
 }
 ```
 
