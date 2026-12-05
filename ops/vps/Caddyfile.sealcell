@@ -24,7 +24,7 @@
 # checks it), imported by the three static blocks of the site (the front's pages, the front's files,
 # the explorer), never by /attacker/ (its page sends its own, hash-only policy) nor by the services.
 (site_csp) {
-	header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; media-src 'self'; connect-src 'self' https://testnet.hashio.io https://296.rpc.thirdweb.com; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+	header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; media-src 'self'; connect-src 'self' https://testnet.hashio.io https://296.rpc.thirdweb.com https://testnet.mirrornode.hedera.com; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 }
 
 (to_service) {
@@ -134,7 +134,7 @@
 	#   file is a 404 (no fallback);
 	# - the explorer (web/dist, /srv/site): every other path, its files (/app-assets/*, /favicon.svg,
 	#   /measurement/results.json) or its index.html (SPA fallback).
-	@front_pages path / /market /market/ /technology /technology/ /proofs /proofs/ /skills /skills/* /agents /agents/* /templates /templates/ /data-seller /data-seller/ /inference /inference/ /trapped /trapped/ /measurement /measurement/
+	@front_pages path / /market /market/ /technology /technology/ /publish /publish/ /proofs /proofs/ /skills /skills/* /agents /agents/* /templates /templates/ /data-seller /data-seller/ /inference /inference/ /trapped /trapped/ /measurement /measurement/
 	handle @front_pages {
 		import site_csp
 		encode gzip

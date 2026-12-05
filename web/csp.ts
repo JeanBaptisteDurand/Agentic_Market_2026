@@ -17,7 +17,7 @@
  * recording of the trapped page hosted elsewhere than this site needs its origin added to
  * `media-src` here (and in the Caddyfile), or it is refused.
  */
-import { PUBLIC_RELAYS } from "@am/sdk";
+import { HEDERA_TESTNET, PUBLIC_RELAYS } from "@am/sdk";
 
 const origin = (url: string): string => new URL(url).origin;
 
@@ -30,7 +30,8 @@ export const SITE_CSP_DIRECTIVES: ReadonlyArray<readonly [string, readonly strin
   ["img-src", ["'self'", "data:"]],
   ["font-src", ["'self'"]],
   ["media-src", ["'self'"]],
-  ["connect-src", ["'self'", ...PUBLIC_RELAYS.map((r) => origin(typeof r === "string" ? r : r.url))]],
+  // the public relays (the Proofs page's "Ask Hedera", the chat's admission check) and the mirror node (the Publish page reads a connected wallet's account)
+  ["connect-src", ["'self'", ...PUBLIC_RELAYS.map((r) => origin(typeof r === "string" ? r : r.url)), origin(HEDERA_TESTNET.mirrorNodeUrl)]],
   ["object-src", ["'none'"]],
   ["frame-src", ["'none'"]],
   ["worker-src", ["'none'"]],
