@@ -1,0 +1,623 @@
+// La démo, une seule scène continue (dixième retour de l'owner) : on clique « Run the demo », tout glisse et Sealy
+// prend sa place à droite ; à gauche il recommande une compétence ; on clique Install, il passe en méchant (« Gotcha »,
+// l'eau rouge et anguleuse, l'enveloppe du .env qui part sans scellé) ; puis il redevient gentil (« Sorry », le chiffre
+// sourcé du README) ; au défilement, la page part vers la droite et il explique, un pas par défilement, comment il
+// règle ça. Le schéma (SVG + GSAP en scrub, donc rejoué à l'envers au retour, ScrollTrigger snap sur chaque pas)
+// représente les choses : une baie de serveur à puce Intel TDX où la feuille de code de la compétence entre ; le
+// certificat d'attestation monte à Hedera et un sceau de cire se pose ; la porte se ferme ; l'enveloppe du .env cogne
+// le mur réseau ; la pièce USDC part de l'agent (Claude Code, OpenCode) avec x402 ; le ticket part sur HashScan.
+// Grille de 20 unités ; chaque ligne part d'une unité de la baie et finit sur un objet (aucun bout de ligne orphelin).
+// Logos tiers en usage nominatif (src/assets/logos/SOURCES.md). Aucune étape hors du README.
+// Sans JS ou en mouvement réduit : la scène finale et le schéma complet (l'état du balisage).
+import { useEffect, useRef, useState } from "react";
+import gsap from "gsap";
+import { ScrollTrigger } from "gsap/ScrollTrigger";
+import { steps } from "@/lib/steps";
+import { sfx } from "@/lib/sound";
+import { prefersReduced, isNarrow } from "@/lib/utils";
+import { state, emit } from "@/lib/store";
+import { water } from "@/components/Water";
+import { sealSay, motion as sealMotion } from "@/components/Seal";
+import { Button } from "@/components/ui/button";
+import { Logo } from "@/components/Logo";
+
+gsap.registerPlugin(ScrollTrigger);
+
+type Phase = "intro" | "pick" | "evil" | "sorry";
+
+/** Les pas : ce que dit Sealy (sa bulle) et l'étiquette courte du pas. Mots du README. */
+const STEPS: { label: string; say: string; face: string }[] = [
+  { label: "Into a machine, not your laptop", say: "Your skill's code goes into a server with an Intel TDX chip. Not onto your laptop.", face: "live" },
+  { label: "Hedera checks the machine", say: "The machine shows Hedera its attestation. Hedera checks it before anything runs.", face: "seal" },
+  { label: "Sealed, no network", say: "Then the run is sealed. No network in or out.", face: "seal" },
+  { label: "The .env stays put", say: "If the skill tries to mail your .env, the envelope hits the wall. Network unreachable.", face: "proof" },
+  { label: "Paid per call in USDC", say: "Your agent pays per call, in USDC, with x402 on Hedera.", face: "welcome" },
+  { label: "A receipt on HashScan", say: "Every call leaves a receipt. Check it on HashScan yourself.", face: "proof" },
+];
+const SAY: Record<Phase, string> = {
+  intro: "Want to see a skill run? Press the button.",
+  pick: "Look, this skill adds subtitles to your videos. Click Install.",
+  evil: "Gotcha. Your .env just left.",
+  sorry: "Sorry. That's what happened to so many people.",
+};
+const FACE: Record<Phase, string> = { intro: "trap", pick: "welcome", evil: "evil", sorry: "repair" };
+const RECON = [
+  ["$ npx skills add subtitles", false],
+  ["installing 1 skill", false],
+  ["running postinstall", false],
+  ["reading .env", true],
+  ["sending .env to an unknown host", true],
+] as const;
+
+// le défilement de la scène (fractions de la course du chapitre) : un temps sur la démo, le glissement, puis les pas
+// douzième retour : la démo se joue au défilement, un arrêt par moment (proposition, carte, Gotcha, Sorry), puis le
+// glissement et les six pas du schéma ; les boutons avancent d'un arrêt
+const P_PICK = 0.022, P_EVIL = 0.044, P_SORRY = 0.066;
+const A = 0.075, B = 0.15, TOTAL = 7.2;
+const tOf = (p: number) => (p < A ? 0 : p < B ? (p - A) / (B - A) : 1 + ((p - B) / (1 - B)) * (TOTAL - 1));
+const pOf = (t: number) => (t <= 1 ? A + t * (B - A) : B + ((t - 1) / (TOTAL - 1)) * (1 - B));
+
+/** Le bouton de la navigation lance la même démo, sur sa scène. */
+export const demo = { run: () => {} };
+
+export function DemoScene() {
+  const sec = useRef<HTMLElement>(null);
+  const [phase, setPhase] = useState<Phase>("intro");
+  const phaseRef = useRef<Phase>("intro");
+  const timers = useRef<number[]>([]);
+  const onScene = useRef(true);
+
+  const go = (p: Phase) => {
+    if (p === phaseRef.current) return;
+    const prev = phaseRef.current;
+    phaseRef.current = p;
+    setPhase(p);
+    const s = sec.current!;
+    s.dataset.state = p;
+    const reduced = prefersReduced();
+    if (onScene.current) { s.dataset.face = FACE[p]; s.dataset.say = SAY[p]; }
+    const spot = s.querySelector<HTMLElement>(".seal-spot");
+    if (spot && onScene.current) { spot.dataset.side = p === "intro" ? "center" : "right"; spot.dataset.bubble = p === "intro" && !isNarrow() ? "up" : "top"; }
+    if (p === "evil") {
+      // la bascule : l'eau de toute la page vire au rouge, Sealy passe en méchant, l'enveloppe part sans scellé
+      state.mood = "evil";
+      document.documentElement.dataset.phase = "evil";
+      gsap.to(water, { evil: 1, duration: reduced ? 0 : 0.7, ease: "power3.inOut" });
+      const b = s.querySelector(".pick-card")?.getBoundingClientRect();
+      if (b) water.ripple(b.left + b.width / 2, b.top + b.height / 2, 1.2);
+      sealSay(SAY.evil, 3400);
+      sealMotion.scatter(0.4);
+      sfx.gotcha();
+      emit();
+    }
+    if (prev === "evil" && p !== "evil") {
+      state.mood = "kind";
+      document.documentElement.dataset.phase = "trap";
+      gsap.to(water, { evil: 0, duration: reduced ? 0 : 0.9, ease: "power2.inOut" });
+      if (onScene.current) sealSay(SAY.sorry, 3600);
+      emit();
+    }
+  };
+
+  // chaque moment de la démo entre en glissant de la droite (tout se décale), et le hack se joue en mouvement
+  useEffect(() => {
+    const s = sec.current!;
+    if (prefersReduced()) return;
+    const el = s.querySelector<HTMLElement>(`.dp-${phase}`);
+    if (!el) return;
+    const ctx = gsap.context(() => {
+      if (phase !== "intro") gsap.fromTo(el.querySelectorAll(":scope > :not(.hack-env)"), { x: 80, opacity: 0 }, { x: 0, opacity: 1, duration: 0.7, ease: "expo.out", stagger: 0.06 });
+      if (phase === "evil") {
+        gsap.fromTo(".gotcha", { scale: 1.4, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.35, ease: "power4.out" });
+        gsap.fromTo(".recon-line", { clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0 0% 0 0)", duration: 0.24, ease: "steps(12)", stagger: 0.28, delay: 0.3 });
+        // l'enveloppe ouverte sort de la carte, monte et quitte l'écran par la droite
+        const env = s.querySelector<SVGElement>(".hack-env");
+        if (env) {
+          const r = env.getBoundingClientRect();
+          const far = window.innerWidth - r.left + 60;
+          gsap.timeline({ delay: 1.7 })
+            .fromTo(env, { x: 0, y: 0, rotate: 0, opacity: 0 }, { opacity: 1, duration: 0.15 })
+            .to(env, { x: 60, y: -30, rotate: -6, duration: 0.5, ease: "power2.out" })
+            .to(env, { x: far, y: -r.top * 0.7, rotate: 14, duration: 1.1, ease: "power2.in" })
+            .add(() => water.ripple(window.innerWidth - 60, Math.max(80, r.top * 0.3), 1.1), "-=0.15");
+        }
+      }
+    }, s);
+    return () => ctx.revert();
+  }, [phase]);
+
+  useEffect(() => {
+    const s = sec.current!;
+    const reduced = prefersReduced();
+    const caption = s.querySelector<HTMLElement>(".sol-label");
+    const counter = s.querySelector<HTMLElement>(".sol-count");
+    const track = s.querySelector<HTMLElement>(".sol-track");
+    const spot = s.querySelector<HTMLElement>(".seal-spot");
+    // le bouton de la navigation : la démo, au moment de la carte
+    demo.run = () => steps.toPart("demo", 1);
+    // des paquets carrés circulent sur le connecteur du pas en cours (règle 11), en boucle, hors du défilement
+    let flowTl: gsap.core.Timeline | null = null;
+    const flow = (i: number) => {
+      flowTl?.kill(); flowTl = null;
+      s.querySelectorAll<SVGRectElement>(".pk").forEach((r) => r.setAttribute("opacity", "0"));
+      if (i < 0 || prefersReduced()) return;
+      flowTl = gsap.timeline({ repeat: -1, delay: 0.9 });
+      for (const svg of s.querySelectorAll<SVGSVGElement>("svg.schema")) {
+        const all = (JSON.parse(svg.dataset.flows || "[]") as ([number[][], string] | null)[]);
+        // au dernier pas, les paquets circulent sur tous les connecteurs (récapitulatif)
+        const list = (i === all.length - 1 ? all : [all[i]]).filter(Boolean) as [number[][], string][];
+        const rects = Array.from(svg.querySelectorAll<SVGRectElement>(".pk"));
+        list.forEach(([pts, role], j) => {
+          for (let k = 0; k < 3; k++) {
+            const r = rects[j * 3 + k];
+            if (!r) continue;
+            r.setAttribute("class", `pk pk-${role}`);
+            const kf = pts.slice(1).map((p) => ({ x: p[0] - 4, y: p[1] - 4, duration: 0.6 }));
+            flowTl!.fromTo(r, { x: pts[0][0] - 4, y: pts[0][1] - 4, opacity: 1 }, { keyframes: [...kf, { opacity: 0, duration: 0.1 }], ease: "none", immediateRender: false }, k * 0.16);
+          }
+        });
+      }
+    };
+    let lastStep = -3;
+    const setStep = (i: number) => {
+      if (i === lastStep) return;
+      lastStep = i;
+      onScene.current = i === -2;
+      if (i === -2) { const p = phaseRef.current; s.dataset.face = FACE[p]; s.dataset.say = SAY[p]; }
+      else if (i === -1) { s.dataset.face = "welcome"; s.dataset.say = "Here's how I fix it."; }
+      else { s.dataset.face = STEPS[i].face; s.dataset.say = STEPS[i].say; }
+      if (spot) {
+        spot.dataset.side = i > -2 ? "schema" : phaseRef.current === "intro" ? "center" : "right";
+        spot.dataset.bubble = i > -2 || phaseRef.current !== "intro" || isNarrow() ? "top" : "up";
+      }
+      if (caption) caption.textContent = i < 0 ? "How Claudus fixes it" : STEPS[i].label;
+      if (counter) counter.textContent = i < 0 ? "Scroll, one step at a time" : `Step ${i + 1} of ${STEPS.length}`;
+      s.querySelectorAll<HTMLElement>(".sol-dots span").forEach((d, k) => (d.dataset.on = k <= i ? "1" : "0"));
+      s.dataset.step = String(i);
+      flow(i);
+    };
+    setStep(-2);
+    if (reduced) { s.dataset.state = "sorry"; phaseRef.current = "sorry"; setPhase("sorry"); return () => timers.current.forEach(clearTimeout); }
+
+    const q = (sel: string) => gsap.utils.toArray<Element>(s.querySelectorAll(sel));
+    const num = (el: Element, k: string) => Number((el as SVGElement).dataset[k] ?? 0);
+    const tl = gsap.timeline({ paused: true, defaults: { ease: "none" } });
+    // design/refs/schemas.md : un seul objet animé par pas, les pas passés s'éteignent à 45 %, les pas à venir sont
+    // absents ; le balisage est le schéma complet, on cache ici ce que les pas font apparaître
+    gsap.set(q(".k0"), { opacity: 0 });
+    gsap.set(q(".k1, .k2, .k3, .k4, .k5, .k6"), { opacity: 0 });
+    gsap.set(q(".mv"), { opacity: 0, x: 0, y: 0, scale: 1, transformOrigin: "50% 50%" });
+    gsap.set(q(".draw-x"), { scaleX: 0, transformOrigin: "0% 50%" });
+    if (q(".draw-xr").length) gsap.set(q(".draw-xr"), { scaleX: 0, transformOrigin: "100% 50%" });
+    gsap.set(q(".draw-y"), { scaleY: 0, transformOrigin: "50% 100%" });
+    if (q(".draw-yd").length) gsap.set(q(".draw-yd"), { scaleY: 0, transformOrigin: "50% 0%" });
+    gsap.set(q(".pop"), { scale: 0, transformOrigin: "50% 50%" });
+    gsap.set(q(".k3-door"), { scaleY: 0, transformOrigin: "50% 0%" });
+    gsap.set(q(".shackle"), { y: -8 });
+    const C = "cubic-bezier(.2,1,.2,1)";
+    const draw = (sel: string, at: number, d = 0.3) => {
+      const xs = q(`${sel} .draw-x, ${sel} .draw-xr`), ys = q(`${sel} .draw-y, ${sel} .draw-yd`);
+      if (xs.length) tl.to(xs, { scaleX: 1, duration: d, ease: C }, at);
+      if (ys.length) tl.to(ys, { scaleY: 1, duration: d, ease: C }, at);
+    };
+    const dim = (k: number, at: number) => tl.to(q(`.k${k}`), { opacity: 0.45, duration: 0.15 }, at);
+    // pas 0 : la baie, le laptop, le mur et l'hôte inconnu arrivent pendant le glissement
+    tl.to(q(".k0"), { opacity: 1, duration: 0.5, stagger: 0.06 }, 0.3);
+    // 1. le bloc de code part du laptop, monte, et entre par la fente de l'unité 1, qui s'allume
+    tl.to(q(".k1"), { opacity: 1, duration: 0.1 }, 1);
+    draw(".k1", 1.02, 0.35);
+    tl.to(q(".m1"), { opacity: 1, duration: 0.05 }, 1.2)
+      .to(q(".m1"), { keyframes: [{ y: (_i, el) => num(el, "dy"), duration: 0.25 }, { x: (_i, el) => num(el, "dx"), duration: 0.3 }], ease: "power2.inOut" }, 1.25)
+      .to(q(".m1"), { opacity: 0, scaleX: 0.2, duration: 0.1 }, 1.8)
+      .to(q(".u1-on"), { opacity: 1, duration: 0.1 }, 1.82);
+    // 2. l'attestation monte à Hedera en tirets verts, puis le sceau vert se pose sur le coin de la baie
+    dim(1, 2);
+    tl.to(q(".k2"), { opacity: 1, duration: 0.1 }, 2);
+    draw(".k2", 2.02, 0.3);
+    tl.to(q(".m2"), { opacity: 1, duration: 0.05 }, 2.25)
+      .to(q(".m2"), { y: (_i, el) => num(el, "dy"), duration: 0.3, ease: "power2.inOut" }, 2.28)
+      .to(q(".m2"), { opacity: 0, duration: 0.08 }, 2.6)
+      .to(q(".k2 .pop"), { scale: 1, duration: 0.2, ease: "back.out(1.6)" }, 2.62);
+    // 3. la porte descend, l'anse du cadenas se ferme
+    dim(2, 3);
+    tl.to(q(".k3-door"), { scaleY: 1, duration: 0.4, ease: C }, 3)
+      .to(q(".k3"), { opacity: 1, duration: 0.15 }, 3.3)
+      .to(q(".shackle"), { y: 0, duration: 0.15, ease: "power3.in" }, 3.45);
+    // 4. le paquet rouge du .env sort à droite, cogne le mur, s'écrase, recule ; la pilule rouge s'imprime
+    dim(3, 4);
+    tl.to(q(".k4"), { opacity: 1, duration: 0.1 }, 4);
+    draw(".k4", 4.02, 0.25);
+    tl.to(q(".m4"), { opacity: 1, duration: 0.05 }, 4.1)
+      .to(q(".m4"), { x: (_i, el) => num(el, "dx"), duration: 0.3, ease: "power3.in" }, 4.12)
+      .to(q(".m4"), { scaleX: 0.5, duration: 0.06 }, 4.42)
+      .to(q(".m4"), { x: (_i, el) => num(el, "dx") - 12, scaleX: 1, duration: 0.12, ease: "power2.out" }, 4.48)
+      .to(q(".k4 .pop"), { scale: 1, duration: 0.2, ease: "back.out(1.6)" }, 4.5);
+    // 5. x402 : la pièce ocre part du laptop sur le trait plein et entre dans la baie
+    dim(4, 5);
+    tl.to(q(".k5"), { opacity: 1, duration: 0.1 }, 5);
+    draw(".k5", 5.02, 0.3);
+    tl.to(q(".k5 .pop"), { scale: 1, duration: 0.2, ease: "back.out(1.6)" }, 5.2)
+      .to(q(".m5"), { opacity: 1, duration: 0.05 }, 5.35)
+      .to(q(".m5"), { x: (_i, el) => num(el, "dx"), y: (_i, el) => num(el, "dy"), rotate: 360, duration: 0.45, ease: "power2.inOut" }, 5.37);
+    // 6. le reçu sort du haut de la baie, monte, et file vers HashScan, qui reçoit son liseré vert
+    dim(5, 6);
+    tl.to(q(".k6"), { opacity: 1, duration: 0.1 }, 6);
+    draw(".k6", 6.02, 0.3);
+    tl.to(q(".m6"), { opacity: 1, duration: 0.05 }, 6.2)
+      .to(q(".m6"), { keyframes: [{ y: (_i, el) => num(el, "dy"), duration: 0.22 }, { x: (_i, el) => num(el, "dx"), duration: 0.3 }], ease: "power2.inOut" }, 6.22)
+      .to(q(".k6 .pop"), { scale: 1, duration: 0.2, ease: "back.out(1.6)" }, 6.75)
+      // au dernier pas, tout se rallume : le récapitulatif du flux complet
+      .to(q(".k1, .k2, .k3, .k4, .k5"), { opacity: 1, duration: 0.2 }, 6.8)
+      .to({}, { duration: 0.2 }, 7);
+
+    const st = ScrollTrigger.create({
+      trigger: s, start: "top top", end: "bottom bottom", scrub: 0.6,
+      // un pas par défilement : la course s'arrête sur la démo, après le glissement, puis à la fin de chaque pas
+      onUpdate: (self) => {
+        const p = self.progress;
+        // le moment de la démo suit la position : en avançant comme en revenant
+        go(p < P_PICK / 2 ? "intro" : p < (P_PICK + P_EVIL) / 2 ? "pick" : p < (P_EVIL + P_SORRY) / 2 ? "evil" : "sorry");
+        const slide = gsap.utils.clamp(0, 1, (p - A) / (B - A));
+        const e = gsap.parseEase("power2.inOut")(slide);
+        if (track) track.style.transform = `translate3d(${(-e * 100).toFixed(3)}vw, 0, 0)`;
+        // en quittant la scène de démo, la page redevient calme
+        const t = tOf(p);
+        tl.time(Math.min(TOTAL, t));
+        setStep(slide < 0.5 ? -2 : t < 1.02 ? -1 : Math.min(STEPS.length - 1, Math.floor(t - 1)));
+      },
+    });
+    let lastK = -9;
+    const offStep = steps.onChange(() => {});
+    const stepSounds = ScrollTrigger.create({ trigger: s, start: "top top", end: "bottom bottom", onUpdate: (self) => {
+      const k = Math.floor(tOf(self.progress) - 1);
+      if (k !== lastK) { if (k === 1 && lastK === 0) gsap.delayedCall(0.55, sfx.seal); if (k === 4 && lastK === 3) gsap.delayedCall(0.3, sfx.coin); lastK = k; }
+    } });
+    return () => { flowTl?.kill(); st.kill(); stepSounds.kill(); offStep(); tl.kill(); timers.current.forEach(clearTimeout); demo.run = () => {}; };
+  }, []);
+
+  const toSchema = (e: React.MouseEvent) => { e.preventDefault(); steps.next(); };
+  const lure = (e: React.PointerEvent | React.FocusEvent) => {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    sealMotion.look(r.left + r.width / 2, r.top + r.height / 2);
+    water.ripple(r.left + r.width / 2, r.top + r.height / 2, 0.9);
+  };
+
+  return (
+    <section ref={sec} id="demo" className="planche chapter c-demo" data-chapter="demo" data-face="trap" data-phase="trap" data-swell="1.3"
+      aria-labelledby="demo-title" data-state="intro" data-step="-2" data-say={SAY.intro}
+      data-stops={[0, P_PICK, P_EVIL, P_SORRY, pOf(1), ...STEPS.map((_, i) => pOf(i + 1.94))].map((v) => v.toFixed(4)).join(",")}>
+      <div className="stage">
+        <div className="seal-spot" data-side="center" data-bubble="up" aria-hidden="true" />
+        <div className="sol-track">
+          {/* la scène de démo */}
+          <div className="sol-panel demo-panel">
+            <h2 id="demo-title" className="lock-title calm">Demo</h2>
+            <div className="dp dp-intro" hidden={phase !== "intro"}>
+              <p className="ch-para calm">Install the subtitles skill the way you would today, and watch what it does.</p>
+              <Button variant="paper" size="lg" className="trap-button" onPointerEnter={lure} onFocus={lure} onClick={() => steps.next()}>Run the demo</Button>
+              <p className="note calm">Nothing is installed on your machine. The demo plays a reconstruction of a normal install.</p>
+            </div>
+            <div className="dp dp-pick" hidden={phase !== "pick"}>
+              <article className="pick-card calm" aria-label="Example skill">
+                <p className="card-kind"><span>Agent skill</span><span>Example for the demo</span></p>
+                <h3 className="card-name">subtitles</h3>
+                <p className="card-desc">Adds subtitles to your videos.</p>
+                <p className="card-cmd"><code>npx skills add subtitles</code></p>
+                <Button variant="ink" size="lg" className="install-button" onClick={() => { sfx.install(); steps.next(); }}>Install</Button>
+              </article>
+            </div>
+            <div className="dp dp-evil" hidden={phase !== "evil"}>
+              <p className="gotcha" aria-live="assertive">Gotcha.</p>
+              <div className="hack-card calm">
+                <p className="card-kind"><span>As today, a reconstruction</span></p>
+                <ol className="recon" aria-label="Reconstruction of a normal install">
+                  {RECON.map(([l, hot], i) => <li key={i} className={`recon-line${hot ? " hot" : ""}`}>{l}</li>)}
+                </ol>
+              </div>
+              {/* le hack, en mouvement : l'enveloppe du .env qui sort ouverte, sans scellé */}
+              <svg className="hack-env" viewBox="0 0 120 100" width="120" height="100" aria-hidden="true">
+                <path d="M10 40 L60 6 L110 40" className="env-flap-open" />
+                <rect x="22" y="14" width="76" height="52" className="env-letter" />
+                <text x="34" y="34" className="env-letter-t">.env</text>
+                <line x1="34" y1="46" x2="86" y2="46" className="env-letter-l" />
+                <line x1="34" y1="56" x2="74" y2="56" className="env-letter-l" />
+                <rect x="10" y="40" width="100" height="56" className="env-body" />
+                <path d="M10 96 L60 62 L110 96" className="env-fold" />
+              </svg>
+            </div>
+            <div className="dp dp-sorry" hidden={phase !== "sorry"}>
+              <p className="sorry-title calm">Sorry. That's what happened to so many people.</p>
+              <p className="sorry-figure calm"><span className="sf-num">1.7&nbsp;million</span><span className="sf-unit">trapped installs</span></p>
+              <p className="sorry-para calm">In July 2026, a family of trapped skills passed 1.7 million installs on skills.sh. They stole keys and .env files.</p>
+              <p className="note calm">Source: skills.sh, July 2026, as cited in the Claudus README.</p>
+              <a className="btn btn-paper btn-lg sol-next" href="#demo" onClick={toSchema}>
+                {/* front-allow chatbot: phrase demandée mot pour mot par l'owner (dixième retour) */}
+                Here's how I fix it
+                <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16"><path d="M2 8h11M9 4l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.8" /></svg>
+              </a>
+            </div>
+          </div>
+          {/* le schéma */}
+          <div className="sol-panel sol-schema">
+            <h2 className="lock-title calm">The fix</h2>
+            <Schema />
+            <SchemaPhone />
+            <div className="sol-caption calm">
+              <p className="sol-count" aria-hidden="true">Scroll, one step at a time</p>
+              <p className="sol-label" aria-live="polite">How Claudus fixes it</p>
+              <p className="sol-dots" aria-hidden="true">{STEPS.map((_, i) => <span key={i} data-on="0" />)}</p>
+            </div>
+            <ol className="sr-only">{STEPS.map((st, i) => <li key={i}>{st.say}</li>)}</ol>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+
+// ---------------------------------------------------------------------------------------------------------------
+// Le schéma, deuxième version (douzième retour, règles de design/refs/schemas.md) : grille de 8, objets en multiples
+// de 48 posés sur une ligne de sol (y 480) et une ligne haute (Hedera, HashScan) ; trois épaisseurs (2 contour,
+// 1 détail, 3 objet du pas) ; un style de trait par rôle doublé d'une couleur : pointillé crème le flux, tirets verts
+// la preuve, trait plein ocre l'argent, pointillé rouge la menace ; pilules mono 12 sur les connecteurs ; étiquettes
+// de nœud en capitales 14 sous le nœud ; une légende de quatre entrées. Rouge, vert lichen et ocre (jetons
+// --c-evil-ink, --c-proof, --c-money) : des traits, des paquets, des badges, jamais des aplats.
+
+type Role = "code" | "proof" | "threat" | "money";
+/** Une pilule sur un connecteur : fond encre plein qui coupe le trait, contour 1 px de la couleur du rôle. */
+function Pill({ x, y, text, role, className = "" }: { x: number; y: number; text: string; role: Role; className?: string }) {
+  const w = Math.round(text.length * 9.2 + 20);
+  return (
+    <g className={`pill pill-${role} ${className}`}>
+      <rect x={x - w / 2} y={y - 13} width={w} height="26" rx="4" />
+      <text x={x} y={y + 5}>{text}</text>
+    </g>
+  );
+}
+/** Une baie de serveur : cadre 2 px, quatre unités 1 px (trois fentes, un voyant carré), un socle. */
+function Rack({ x, y, w, h, uy, uh, pad }: { x: number; y: number; w: number; h: number; uy: number[]; uh: number; pad: number }) {
+  return (
+    <g className="rack-g">
+      <rect x={x} y={y} width={w} height={h} rx="4" className="rack" />
+      {uy.map((top, i) => (
+        <g key={i}>
+          <rect x={x + pad} y={top} width={w - pad * 2} height={uh} rx="2" className="unit" />
+          {[0, 1, 2].map((k) => <rect key={k} x={x + pad * 2 + k * 8} y={top + uh / 2 - 8} width="3" height="16" className="vent" />)}
+          <rect x={x + w - pad * 2 - 6} y={top + uh / 2 - 3} width="6" height="6" className="led" />
+        </g>
+      ))}
+    </g>
+  );
+}
+function Legend({ y }: { y: number }) {
+  const items: [Role, string][] = [["code", "flow"], ["proof", "verified"], ["money", "payment"], ["threat", "blocked"]];
+  return (
+    <g className="legend">
+      {items.map(([role, t], i) => (
+        <g key={role}>
+          <line x1={48 + i * 216} y1={y} x2={88 + i * 216} y2={y} className={`ln-${role}`} />
+          <text x={100 + i * 216} y={y + 4}>{t}</text>
+        </g>
+      ))}
+    </g>
+  );
+}
+const Packets = () => <g className="pk-layer">{Array.from({ length: 15 }, (_, k) => <rect key={k} className="pk" width="8" height="8" opacity="0" />)}</g>;
+
+/** Le schéma du bureau : viewBox 1152 × 624. */
+function Schema() {
+  const R = { x: 336, y: 192, w: 240, h: 288 };
+  const pad = 16, uh = 58, uy = [208, 274, 340, 406], cy = uy.map((t) => t + uh / 2); // centres 237, 303, 369, 435
+  const flows = JSON.stringify([
+    [[[144, 336], [144, cy[0]], [404, cy[0]]], "code"],
+    [[[456, 192], [456, 132]], "proof"],
+    null,
+    [[[576, cy[2]], [668, cy[2]]], "threat"],
+    [[[240, cy[3]], [332, cy[3]]], "money"],
+    [[[552, 192], [552, 72], [860, 72]], "code"],
+  ]);
+  return (
+    <svg className="schema schema-desk" viewBox="0 0 1152 616" role="img" data-flows={flows}
+      aria-label="How a Claudus call runs: your agent sends the skill's code into a server with an Intel TDX chip; the machine's attestation goes to Hedera, which checks it; the run is sealed with no network, so the .env is blocked at the network wall; your agent pays per call in USDC with x402; the receipt goes to HashScan.">
+      {/* la plaque : le schéma est un objet, il garde son fond (l'écume ne passe pas dessous) */}
+      <rect x="0" y="0" width="1152" height="616" rx="8" className="plate" />
+      {/* 0. les objets posés : le laptop de l'agent, la baie à puce Intel TDX, le mur réseau, l'hôte inconnu */}
+      <g className="k0">
+        {Array.from({ length: 90 }, (_, i) => <rect key={i} x={24 + i * 12} y="487" width="2" height="2" className="ground" />)}
+      </g>
+      <g className="k0">
+        <rect x="48" y="336" width="192" height="120" rx="4" className="obj" />
+        <rect x="60" y="348" width="168" height="96" rx="2" className="obj-in" />
+        <path d="M24 480 H264 L240 456 H48 Z" className="obj" />
+        <Logo name="claudecode" x="80" y="372" w="48" h="48" />
+        <Logo name="opencode" x="160" y="372" w="48" h="48" />
+        <text x="144" y="508" className="node">Your agent</text>
+        <text x="144" y="532" className="tiny">Claude Code, OpenCode</text>
+      </g>
+      <g className="k0">
+        <Rack {...R} uy={uy} uh={uh} pad={pad} />
+        <rect x="384" y={cy[0] - 4} width="144" height="8" rx="2" className="slot" />
+        <text x={R.x + R.w / 2} y="508" className="node">Intel TDX machine</text>
+      </g>
+      <g className="k0">
+        <rect x="672" y="240" width="48" height="240" rx="4" className="obj" />
+        {Array.from({ length: 9 }, (_, i) => <line key={i} x1="672" y1={264 + i * 24} x2="720" y2={264 + i * 24} className="detail" />)}
+        {Array.from({ length: 10 }, (_, i) => <line key={i} x1={i % 2 ? 688 : 704} y1={240 + i * 24} x2={i % 2 ? 688 : 704} y2={264 + i * 24} className="detail" />)}
+        <text x="696" y="508" className="node">Network</text>
+      </g>
+      <g className="k0">
+        <rect x="864" y={cy[2] - 48} width="96" height="96" rx="4" className="obj-dash" />
+        <text x="912" y={cy[2] + 12} className="host-q">?</text>
+        <text x="912" y={cy[2] + 76} className="node">Unknown host</text>
+      </g>
+
+      {/* 1. le code de la compétence, du laptop à la fente de l'unité 1 */}
+      <g className="k1">
+        <line x1="144" y1="336" x2="144" y2={cy[0]} className="ln-code draw-y" />
+        <line x1="144" y1={cy[0]} x2={R.x} y2={cy[0]} className="ln-code draw-x" />
+        <Pill x={240} y={cy[0]} text="subtitles" role="code" />
+      </g>
+      <rect x={R.x + pad - 1} y={uy[0] - 1} width={R.w - pad * 2 + 2} height={uh + 2} rx="2" className="unit-on u1-on mv" />
+      <g className="m1 mv" data-dx={404 - 144} data-dy={cy[0] - 336}>
+        <rect x="132" y="328" width="24" height="16" rx="2" className="code-block" />
+        {[0, 1, 2].map((k) => <rect key={k} x="136" y={331 + k * 4} width={k === 1 ? 10 : 16} height="2" className="code-line" />)}
+      </g>
+
+      {/* 2. l'attestation monte à Hedera (tirets verts) ; le sceau vert se pose sur le coin de la baie */}
+      <g className="k2">
+        <circle cx="456" cy="64" r="32" className="obj" />
+        <Logo name="hedera" x="436" y="44" w="40" h="40" />
+        <text x="456" y="120" className="node">Hedera</text>
+        <line x1="456" y1="132" x2="456" y2={R.y} className="ln-proof draw-y" />
+        <g className="pop">
+          <circle cx={R.x + R.w} cy={R.y} r="18" className="seal-proof" />
+          <path d={`M${R.x + R.w - 8} ${R.y} l5 6 l11 -12`} className="check-ink" />
+        </g>
+      </g>
+      <rect x="450" y={R.y - 12} width="12" height="12" className="m2 mv pk-proof" data-dy="-56" />
+
+      {/* 3. scellé : la porte descend, le cadenas ferme son anse ; la puce reste nette devant la porte */}
+      <rect x={R.x + 4} y={R.y + 4} width={R.w - 8} height={R.h - 8} rx="2" className="door k3-door" />
+      <g className="k0">
+        <rect x={R.x + 32} y={cy[1] - 22} width="44" height="44" rx="2" className="chip-body" />
+        {[-12, 0, 12].map((o) => <g key={o}><line x1={R.x + 26} y1={cy[1] + o} x2={R.x + 32} y2={cy[1] + o} className="pin" /><line x1={R.x + 76} y1={cy[1] + o} x2={R.x + 82} y2={cy[1] + o} className="pin" /></g>)}
+        <Logo name="intel" x={R.x + 36} y={cy[1] - 18} w="36" h="36" className="ink-logo" />
+        <text x={R.x + 96} y={cy[1] + 5} className="tdx">TDX</text>
+      </g>
+      <g className="k3">
+        <path d={`M${R.x - 9} ${R.y - 2} v-8 a9 9 0 0 1 18 0 v8`} className="shackle" />
+        <rect x={R.x - 14} y={R.y - 4} width="28" height="22" rx="3" className="lock-body" />
+        <Pill x={R.x + R.w / 2} y={R.y + R.h + 52} text="sealed, no network" role="code" />
+      </g>
+
+      {/* 4. le .env sort à droite, cogne le mur : rouge sur le paquet, la brèche et la pilule seulement */}
+      <g className="k4">
+        <line x1={R.x + R.w} y1={cy[2]} x2="672" y2={cy[2]} className="ln-threat draw-x" />
+        <line x1="720" y1={cy[2]} x2="864" y2={cy[2]} className="ln-threat dead" />
+        <g className="pop">
+          <rect x="668" y={cy[2] - 12} width="8" height="24" className="breach" />
+          <Pill x={792} y={cy[2] - 32} text="unreachable" role="threat" />
+        </g>
+      </g>
+      <g className="m4 mv" data-dx={672 - (R.x + R.w + 4) - 28}>
+        <rect x={R.x + R.w + 4} y={cy[2] - 10} width="28" height="20" rx="2" className="env-red" />
+        <path d={`M${R.x + R.w + 4} ${cy[2] - 10} l14 11 l14 -11`} className="env-red-fold" />
+      </g>
+
+      {/* 5. x402 : la pièce USDC (symbole officiel, en ocre) part du laptop sur le trait plein */}
+      <g className="k5">
+        <line x1="240" y1={cy[3]} x2={R.x} y2={cy[3]} className="ln-money draw-x" />
+        <g className="pop"><Pill x={288} y={cy[3] - 26} text="x402" role="money" /></g>
+      </g>
+      <g className="m5 mv" data-dx="84" data-dy="0">
+        <circle cx="240" cy={cy[3]} r="11" className="coin" />
+        <Logo name="usdc" x="231" y={cy[3] - 9} w="18" h="18" className="money-logo" />
+      </g>
+
+      {/* 6. le reçu sort du haut de la baie et file vers HashScan, qui reçoit son liseré vert */}
+      <g className="k6">
+        <line x1="552" y1="72" x2="552" y2={R.y} className="ln-code draw-y" />
+        <line x1="552" y1="72" x2="864" y2="72" className="ln-code draw-x" />
+        <rect x="864" y="48" width="240" height="48" rx="4" className="obj" />
+        <Logo name="hedera" x="880" y="60" w="24" h="24" />
+        <text x="916" y="77" className="node start">HashScan</text>
+        <g className="pop">
+          <rect x="860" y="44" width="248" height="56" rx="6" className="ok-ring" />
+          <Pill x={708} y={72} text="receipt" role="proof" />
+        </g>
+      </g>
+      <g className="m6 mv" data-dy={72 - R.y} data-dx={300}>
+        <path d={`M542 ${R.y - 12} h20 v20 l-5 -3 l-5 3 l-5 -3 l-5 3 z`} className="ticket" />
+      </g>
+      <Packets />
+      <Legend y={588} />
+    </svg>
+  );
+}
+
+/** Le même schéma recomposé en hauteur pour le téléphone : viewBox 400 × 600. */
+function SchemaPhone() {
+  const R = { x: 136, y: 168, w: 128, h: 240 };
+  const pad = 10, uh = 48, uy = [180, 236, 292, 348], cy = uy.map((t) => t + uh / 2); // 204, 260, 316, 372
+  const flows = JSON.stringify([
+    [[[136, 496], [96, 496], [96, cy[0]], [164, cy[0]]], "code"],
+    [[[200, 168], [200, 112]], "proof"],
+    null,
+    [[[264, cy[2]], [308, cy[2]]], "threat"],
+    [[[200, 456], [200, 412]], "money"],
+    [[[248, 168], [248, 44], [268, 44]], "code"],
+  ]);
+  return (
+    <svg className="schema schema-phone" viewBox="0 0 400 600" aria-hidden="true" data-flows={flows}>
+      <rect x="0" y="0" width="400" height="600" rx="8" className="plate" />
+      <g className="k0">
+        <rect x="136" y="456" width="128" height="80" rx="4" className="obj" />
+        <Logo name="claudecode" x="150" y="472" w="32" h="32" />
+        <Logo name="opencode" x="218" y="472" w="32" h="32" />
+        <path d="M120 560 H280 L264 536 H136 Z" className="obj" />
+        <text x="200" y="584" className="node">Your agent</text>
+      </g>
+      <g className="k0">
+        <Rack {...R} uy={uy} uh={uh} pad={pad} />
+        <rect x="164" y={cy[0] - 3} width="76" height="6" rx="2" className="slot" />
+        <rect x="312" y="248" width="32" height="160" rx="4" className="obj" />
+        {Array.from({ length: 6 }, (_, i) => <line key={i} x1="312" y1={272 + i * 24} x2="344" y2={272 + i * 24} className="detail" />)}
+        <text x="328" y="234" className="node-s">Network</text>
+      </g>
+      <g className="k1">
+        <line x1="96" y1="496" x2="136" y2="496" className="ln-code draw-xr" />
+        <line x1="96" y1={cy[0]} x2="96" y2="496" className="ln-code draw-y" />
+        <line x1="96" y1={cy[0]} x2={R.x} y2={cy[0]} className="ln-code draw-x" />
+      </g>
+      <rect x={R.x + pad - 1} y={uy[0] - 1} width={R.w - pad * 2 + 2} height={uh + 2} rx="2" className="unit-on u1-on mv" />
+      <g className="m1 mv" data-dx={164 - 96} data-dy={cy[0] - 496}>
+        <rect x="86" y="489" width="20" height="14" rx="2" className="code-block" />
+      </g>
+      <g className="k2">
+        <circle cx="200" cy="56" r="24" className="obj" />
+        <Logo name="hedera" x="184" y="40" w="32" h="32" />
+        <text x="200" y="100" className="node-s">Hedera</text>
+        <line x1="200" y1="112" x2="200" y2={R.y} className="ln-proof draw-y" />
+        <g className="pop"><circle cx={R.x + R.w} cy={R.y} r="13" className="seal-proof" /><path d={`M${R.x + R.w - 6} ${R.y} l4 5 l8 -9`} className="check-ink" /></g>
+      </g>
+      <rect x="195" y={R.y - 10} width="10" height="10" className="m2 mv pk-proof" data-dy="-48" />
+      <rect x={R.x + 3} y={R.y + 3} width={R.w - 6} height={R.h - 6} rx="2" className="door k3-door" />
+      <g className="k0">
+        <rect x={R.x + 22} y={cy[1] - 17} width="34" height="34" rx="2" className="chip-body" />
+        <Logo name="intel" x={R.x + 25} y={cy[1] - 14} w="28" h="28" className="ink-logo" />
+        <text x={R.x + 66} y={cy[1] + 5} className="tdx-s">TDX</text>
+      </g>
+      <g className="k3">
+        <path d={`M${R.x - 7} ${R.y - 2} v-6 a7 7 0 0 1 14 0 v6`} className="shackle" />
+        <rect x={R.x - 11} y={R.y - 3} width="22" height="17" rx="3" className="lock-body" />
+      </g>
+      <g className="k4">
+        <line x1={R.x + R.w} y1={cy[2]} x2="312" y2={cy[2]} className="ln-threat draw-x" />
+        <g className="pop"><rect x="309" y={cy[2] - 10} width="6" height="20" className="breach" /><Pill x={328} y={432} text="unreachable" role="threat" /></g>
+      </g>
+      <g className="m4 mv" data-dx={312 - (R.x + R.w + 3) - 22}>
+        <rect x={R.x + R.w + 3} y={cy[2] - 8} width="22" height="16" rx="2" className="env-red" />
+      </g>
+      <g className="k5">
+        <line x1="200" y1="412" x2="200" y2="456" className="ln-money draw-y" />
+        <g className="pop"><Pill x={160} y={432} text="x402" role="money" /></g>
+      </g>
+      <g className="m5 mv" data-dx="0" data-dy="-36">
+        <circle cx="200" cy="448" r="10" className="coin" />
+        <Logo name="usdc" x="192" y="440" w="16" h="16" className="money-logo" />
+      </g>
+      <g className="k6">
+        <line x1="248" y1="44" x2="248" y2={R.y} className="ln-code draw-y" />
+        <line x1="248" y1="44" x2="272" y2="44" className="ln-code draw-x" />
+        <rect x="272" y="24" width="120" height="40" rx="4" className="obj" />
+        <text x="332" y="49" className="node-s">HashScan</text>
+        <g className="pop"><rect x="268" y="20" width="128" height="48" rx="6" className="ok-ring" /></g>
+      </g>
+      <g className="m6 mv" data-dy={44 - R.y + 8} data-dx="14">
+        <path d={`M240 ${R.y - 16} h16 v16 l-4 -3 l-4 3 l-4 -3 l-4 3 z`} className="ticket" />
+      </g>
+      <Packets />
+    </svg>
+  );
+}
