@@ -125,13 +125,16 @@
 
 	# One site, two apps on one origin (web/README.md "One site"; web/scripts/serve-site.ts serves the
 	# same routes locally, and its test checks them against this file):
-	# - Florent's front (front/dist, mounted at /srv/front): the landing at / and the Market at
-	#   /market, with or without a final /, both its index.html (it picks the page from the path);
+	# - Florent's front (front/dist, mounted at /srv/front): the landing at /, the Market at
+	#   /market, and since December 5 the Proofs page (eight tabs) at the explorer's old URLs
+	#   (/proofs, /skills, /skills/<id>, /agents, /agents/<name>, /templates, /data-seller,
+	#   /inference, /trapped, /measurement), with or without a final /, all its index.html (it picks
+	#   the page and the tab from the path);
 	# - its files: /assets/* (its Vite build), /seal/*, /phoque.glb, /water-still.png; a missing
 	#   file is a 404 (no fallback);
-	# - the explorer (web/dist, /srv/site): every other path, its files (/app-assets/*, /favicon.svg)
-	#   or its index.html (SPA fallback: /proofs, /skills/<id>, /agents/<name>?owner=…, …).
-	@front_pages path / /market /market/
+	# - the explorer (web/dist, /srv/site): every other path, its files (/app-assets/*, /favicon.svg,
+	#   /measurement/results.json) or its index.html (SPA fallback).
+	@front_pages path / /market /market/ /proofs /proofs/ /skills /skills/* /agents /agents/* /templates /templates/ /data-seller /data-seller/ /inference /inference/ /trapped /trapped/ /measurement /measurement/
 	handle @front_pages {
 		import site_csp
 		encode gzip

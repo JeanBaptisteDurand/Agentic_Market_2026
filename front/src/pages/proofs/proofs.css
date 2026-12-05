@@ -1,0 +1,150 @@
+/* La page Proofs (5/12) : le dessin du marché (src/styles/market.css) sur une page qui défile. Le titre en pixels, la
+   barre d'onglets (de vrais liens), des panneaux de verre teinté sur l'eau tramée, des cartes en lames de verre, la
+   palette vérifié (lichen) / argent (ocre) / menace (rouge), toujours doublée d'un mot. Classes communes aux huit
+   onglets : pf-panel, pf-card, pf-chip-*, pf-facts, pf-state, pf-code, pf-table, pf-list, pf-bullets. */
+.pf {
+  position: relative; z-index: 10; box-sizing: border-box; min-height: 100svh;
+  padding: calc(var(--nav-h) + 12px) var(--margin) 64px; color: var(--c-cream);
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start;
+}
+.pf-head { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--s-5); flex-wrap: wrap; }
+.pf-title { margin: 0; font-size: clamp(2.5rem, calc(96 * var(--u)), 5.5rem); font-weight: 800; font-variation-settings: "wdth" 62; text-transform: uppercase; line-height: 0.86; letter-spacing: -0.01em; }
+.pf-sub { margin: 0; max-width: 62ch; font-family: var(--f-mono); font-size: 14px; line-height: 1.5; color: var(--c-paper-soft); }
+.pf-sub a { color: var(--c-cream); }
+
+/* la barre d'onglets : de vrais liens, qui défilent au téléphone */
+.pf-tabs { position: sticky; top: var(--nav-h); z-index: 20; margin-inline: calc(-1 * var(--margin)); padding-inline: var(--margin); background: color-mix(in oklab, var(--c-ink) 92%, transparent); box-shadow: inset 0 -1px 0 color-mix(in oklab, var(--c-cream) 16%, transparent); }
+.pf-tablist { min-width: 0; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+.pf-tablist::-webkit-scrollbar { display: none; }
+.pf-tab {
+  flex: none; display: inline-flex; align-items: baseline; gap: 8px; min-height: 44px; box-sizing: border-box; padding: 12px 12px 10px;
+  color: var(--c-paper-soft); text-decoration: none; font-size: 14px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap;
+  border-bottom: 3px solid transparent; transition: color 0.18s var(--e-out), border-color 0.18s var(--e-out);
+}
+.pf-tab-n { font-family: var(--f-mono); font-weight: 400; font-size: 12px; letter-spacing: 0; opacity: 0.7; }
+.pf-tab:hover { color: var(--c-cream); border-bottom-color: color-mix(in oklab, var(--c-cream) 40%, transparent); }
+.pf-tab[aria-selected="true"] { color: var(--c-cream); border-bottom-color: var(--c-cream); }
+.pf-tab:focus-visible { outline: 2px solid var(--c-cream); outline-offset: -2px; }
+
+.pf-body { min-width: 0; }
+.pf-stack { display: grid; gap: 16px; min-width: 0; }
+.pf-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 1100px) { .pf-two { grid-template-columns: minmax(0, 1fr); } }
+
+/* le chiffre et la phrase en tête d'un onglet */
+.pf-figure { display: grid; gap: 8px; padding: 8px 0 4px; }
+.pf-big { margin: 0; font-size: clamp(1.6rem, calc(52 * var(--u)), 3rem); font-weight: 800; font-variation-settings: "wdth" 70; text-transform: uppercase; line-height: 0.95; text-wrap: balance; }
+.pf-big-n { color: var(--c-proof); font-variant-numeric: tabular-nums; }
+.pf-lead { margin: 0; max-width: 72ch; font-size: 17px; line-height: 1.5; color: var(--c-paper-soft); text-wrap: pretty; }
+.pf-lead a, .pf-line a, .pf-desc a, .pf-facts a { color: var(--c-cream); }
+
+/* le panneau : le verre teinté du marché, posé sur l'eau */
+.pf-panel {
+  position: relative; isolation: isolate; box-sizing: border-box; min-width: 0; padding: 16px; display: grid; gap: 12px; align-content: start;
+  /* front-allow glass: les panneaux de travail, comme le marché (quinzième retour) */
+  backdrop-filter: blur(14px) saturate(1.1);
+  /* front-allow glass: la même chose pour Safari */
+  -webkit-backdrop-filter: blur(14px) saturate(1.1);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 16%, transparent), inset 0 1px 0 color-mix(in oklab, var(--c-cream) 34%, transparent), 0 26px 50px -18px rgb(6 10 22 / 0.6);
+}
+.pf-panel::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: color-mix(in oklab, var(--c-glass) 64%, transparent); }
+/* front-allow glass: le repli sans flou garde un verre assez dense pour le texte */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .pf-panel::before { background: color-mix(in oklab, var(--c-glass) 90%, transparent); }
+}
+.pf-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.pf-h2 { margin: 0; font-size: 22px; font-weight: 800; font-variation-settings: "wdth" 70; text-transform: uppercase; letter-spacing: 0.01em; line-height: 1; }
+.pf-h3 { margin: 8px 0 0; font-size: 16px; font-weight: 800; font-variation-settings: "wdth" 70; text-transform: uppercase; letter-spacing: 0.02em; }
+.pf-line, .pf-desc, .pf-note { margin: 0; font-size: 16px; line-height: 1.5; max-width: 80ch; text-wrap: pretty; }
+.pf-desc, .pf-note { color: var(--c-paper-soft); }
+.pf-soft { color: var(--c-paper-soft); }
+.pf-soft a { color: var(--c-cream); }
+p.pf-soft { margin: 0; font-size: 15px; line-height: 1.45; }
+.pf-proof { color: var(--c-proof); }
+.pf-threat { color: var(--c-threat-text); }
+.pf-money { color: var(--c-money); }
+.pf-strong { font-weight: 700; }
+.pf-num { font-variant-numeric: tabular-nums; }
+.pf code, .pf pre { font-family: var(--f-mono); font-size: 0.92em; }
+
+/* listes et cartes : des lames de verre plus claires, un filet de couleur à gauche pour l'état */
+.pf-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.pf-card {
+  padding: 12px 14px; display: grid; gap: 8px; min-width: 0;
+  background: color-mix(in oklab, var(--c-glass) 35%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 11%, transparent), inset 0 1px 0 color-mix(in oklab, var(--c-cream) 20%, transparent);
+}
+.pf-card-proof { box-shadow: inset 2px 0 0 var(--c-proof), inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 11%, transparent); }
+.pf-card-threat { box-shadow: inset 2px 0 0 var(--c-evil-ink), inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 11%, transparent); }
+.pf-card-money { box-shadow: inset 2px 0 0 var(--c-money), inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 11%, transparent); }
+.pf-card-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pf-name { margin: 0; font-weight: 700; font-size: 17px; }
+.pf-chip { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 600; white-space: nowrap; }
+.pf-chip::before { content: ""; width: 8px; height: 8px; flex: none; background: currentColor; }
+.pf-chip-proof { color: var(--c-proof); }
+.pf-chip-soft { color: var(--c-paper-soft); }
+.pf-chip-soft::before { background: none; box-shadow: inset 0 0 0 1.5px currentColor; }
+.pf-chip-threat { color: var(--c-threat-text); }
+.pf-chip-money { color: var(--c-money); }
+.pf-details > summary { cursor: pointer; font-weight: 600; font-size: 15px; margin-bottom: 10px; }
+
+/* les faits : un nom, une valeur */
+.pf-facts { margin: 0; display: grid; gap: 4px; }
+.pf-fact { display: grid; grid-template-columns: minmax(9rem, 12rem) minmax(0, 1fr); gap: 12px; font-size: 15px; line-height: 1.45; }
+.pf-fact dt { color: var(--c-paper-soft); }
+.pf-fact dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 760px) { .pf-fact { grid-template-columns: minmax(0, 1fr); gap: 0; } .pf-fact + .pf-fact { margin-top: 6px; } }
+.pf-hash { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pf .btn-md { height: 38px; padding-inline: 14px; font-size: 15px; }
+.pf-btn-sm { height: 28px; padding-inline: 8px; font-size: 13px; }
+
+/* les états honnêtes */
+.pf-state { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.pf-state p { margin: 0; }
+.pf-ghost { align-self: stretch; display: grid; gap: 8px; padding: 12px; background: color-mix(in oklab, var(--c-cream) 5%, transparent); animation: pf-read 1.2s steps(3, jump-none) infinite; }
+.pf-ghost i { display: block; height: 12px; background: color-mix(in oklab, var(--c-cream) 14%, transparent); }
+.pf-ghost i:nth-child(1) { width: 56%; } .pf-ghost i:nth-child(2) { width: 36%; } .pf-ghost i:nth-child(3) { width: 72%; }
+.pf-ghost:nth-child(3) { animation-delay: 0.2s; } .pf-ghost:nth-child(4) { animation-delay: 0.4s; }
+@keyframes pf-read { from { opacity: 1; } to { opacity: 0.45; } }
+.pf-notice { padding: 14px 16px; font-size: 15px; line-height: 1.45; color: var(--c-paper-soft); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 16%, transparent); }
+.pf-notice-caution { box-shadow: inset 3px 0 0 var(--c-money), inset 0 0 0 1px color-mix(in oklab, var(--c-money) 30%, transparent); }
+.pf-notice-error { box-shadow: inset 3px 0 0 var(--c-threat-text), inset 0 0 0 1px color-mix(in oklab, var(--c-threat-text) 30%, transparent); }
+.pf-state-h { color: var(--c-cream); font-weight: 650; font-size: 16px; }
+.pf-notice-error .pf-state-h { color: var(--c-threat-text); }
+.pf-stale { margin: 0; font-family: var(--f-mono); font-size: 13px; color: var(--c-money); }
+
+/* les commandes et les blocs de code */
+.pf-code { display: grid; gap: 8px; justify-items: start; min-width: 0; }
+.pf-code pre { box-sizing: border-box; width: 100%; margin: 0; padding: 12px 14px; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.5; background: color-mix(in oklab, black 22%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 20%, transparent); }
+.pf-code pre:focus-visible { outline: 2px solid var(--c-cream); outline-offset: 2px; }
+
+/* les étapes et les listes à puces */
+.pf-steps { margin: 0; padding-left: 1.4em; display: grid; gap: 16px; }
+.pf-steps > li::marker { font-family: var(--f-mono); color: var(--c-paper-soft); }
+.pf-step-h { margin: 0 0 4px; font-weight: 700; font-size: 16px; }
+.pf-steps .pf-desc + .pf-desc, .pf-steps .pf-ask, .pf-steps .pf-code, .pf-steps .pf-answer { margin-top: 8px; }
+.pf-ask { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.pf-select { height: 38px; max-width: 100%; box-sizing: border-box; padding: 0 10px; background: color-mix(in oklab, black 22%, transparent); border: 1.5px solid color-mix(in oklab, var(--c-cream) 30%, transparent); color: var(--c-cream); font: inherit; font-size: 15px; }
+.pf-select option { background: var(--c-ink); color: var(--c-cream); }
+.pf-answer { margin: 0; min-height: 1.5em; font-size: 15px; }
+.pf-bullets { margin: 0; padding-left: 1.2em; display: grid; gap: 6px; font-size: 16px; line-height: 1.5; max-width: 80ch; }
+.pf-bullets li::marker { color: var(--c-paper-soft); }
+.pf-numbered { list-style: decimal; }
+
+/* les tableaux */
+.pf-table-wrap { overflow-x: auto; min-width: 0; }
+.pf-table-wrap:focus-visible { outline: 2px solid var(--c-cream); outline-offset: 2px; }
+.pf-table { width: 100%; min-width: 40rem; border-collapse: collapse; text-align: left; font-size: 15px; }
+.pf-table th, .pf-table td { padding: 8px 12px 8px 0; border-bottom: 1px solid color-mix(in oklab, var(--c-cream) 14%, transparent); vertical-align: top; }
+.pf-table thead th { font-size: 13px; font-weight: 600; color: var(--c-paper-soft); text-transform: uppercase; letter-spacing: 0.04em; }
+.pf-table tbody th { font-weight: 600; }
+
+@media (max-width: 760px) {
+  .pf { padding-top: calc(var(--nav-h) + 8px); gap: 12px; }
+  .pf-title { font-size: 40px; }
+  .pf-sub { font-size: 12.5px; }
+  .pf-panel { padding: 12px; }
+  .pf-tab { font-size: 13px; padding-inline: 10px; }
+}
+@media (prefers-reduced-motion: reduce) { .pf-ghost { animation: none; } }
+html[data-phase="evil"] .pf-panel::before { background: color-mix(in oklab, var(--c-evil-ground) 90%, transparent); }

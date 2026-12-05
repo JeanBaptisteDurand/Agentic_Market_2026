@@ -25,8 +25,14 @@ describe("the site's routing table", () => {
     for (const p of ["/assets/index-abc.js", "/assets/archivo-wdth-x.woff2", "/seal/favicon.png", "/phoque.glb", "/water-still.png"]) expect(routeOf(p), p).toEqual({ kind: "front-file", file: p });
   });
 
-  it("keeps every explorer URL on the explorer (its files and its SPA fallback)", () => {
-    for (const p of ["/proofs", "/skills", "/skills/video-cut", "/agents", "/agents/dca-1", "/templates", "/data-seller", "/inference", "/trapped", "/measurement", "/app-assets/index-x.js", "/favicon.svg", "/nowhere", "/market/x", "/marketplace", "/index.html", "/api"]) {
+  it("sends the ten proof URLs (the front's Proofs page, one tab each) to the front's page", () => {
+    for (const p of ["/proofs", "/proofs/", "/PROOFS", "/skills", "/skills/", "/skills/video-cut", "/agents", "/agents/dca-1", "/agents/dca-1/", "/templates", "/data-seller", "/data-seller/", "/inference", "/trapped", "/measurement", "/measurement/"]) {
+      expect(routeOf(p), p).toEqual({ kind: "front-page" });
+    }
+  });
+
+  it("keeps every other path on the explorer (its files and its SPA fallback)", () => {
+    for (const p of ["/app-assets/index-x.js", "/favicon.svg", "/nowhere", "/market/x", "/marketplace", "/index.html", "/api", "/proofsx", "/skillset", "/agentsx", "/templates/x", "/measurement/results.json", "/trapped/x"]) {
       expect(routeOf(p), p).toEqual({ kind: "site", file: p });
     }
   });
@@ -69,7 +75,8 @@ describe("the site's routing table", () => {
     expect(routeOf("/.well-known/..%2findex.html")).toEqual({ kind: "site", file: "/index.html" });
     expect(routeOf("/assets/..%2findex.html")).toEqual({ kind: "site", file: "/index.html" });
     expect(routeOf("/%61pi/health")).toEqual({ kind: "proxy", upstream: "api", path: "/api/health" });
-    expect(routeOf("/api/..%2fproofs")).toEqual({ kind: "site", file: "/proofs" });
+    expect(routeOf("/api/..%2fproofs")).toEqual({ kind: "front-page" });
+    expect(routeOf("/api/..%2fnowhere")).toEqual({ kind: "site", file: "/nowhere" });
     expect(routeOf("/%E0%A4%A")).toEqual({ kind: "bad-request" });
   });
 
@@ -183,13 +190,13 @@ describe("the local server, on temporary builds", () => {
     return { status: r.status, body: await r.text(), csp: r.headers.get("content-security-policy"), type: r.headers.get("content-type"), headers: r.headers };
   };
 
-  it("answers / and /market with the front, every explorer page with the explorer, both under the site's policy", async () => {
-    for (const p of ["/", "/?demo=1", "/market", "/market/"]) {
+  it("answers /, /market and the proof pages with the front, every other page with the explorer, both under the site's policy", async () => {
+    for (const p of ["/", "/?demo=1", "/market", "/market/", "/proofs", "/skills/video-cut", "/agents/dca-1?owner=0.0.7019100&demo=1", "/measurement"]) {
       const r = await get(p);
       expect([p, r.status, r.body, r.csp]).toEqual([p, 200, "FRONT", SITE_CSP]);
       expect(r.type).toBe("text/html; charset=utf-8");
     }
-    for (const p of ["/proofs", "/skills/video-cut", "/agents/dca-1?owner=0.0.7019100&demo=1", "/nowhere"]) {
+    for (const p of ["/nowhere", "/proofsx", "/index.html"]) {
       const r = await get(p);
       expect([p, r.status, r.body, r.csp]).toEqual([p, 200, "EXPLORER", SITE_CSP]);
     }
