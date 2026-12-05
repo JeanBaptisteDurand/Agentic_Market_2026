@@ -5,3 +5,5 @@ export { loadConfig, type DemoRunnerConfig } from "./config.ts";
 export { guardedFetch, runLeftSide, LeftRefused, type LeftOutcome } from "./left.ts";
 export { cliSealedRunner, readTrappedResult, DemoRunError, DEMO_README, SKILL_ID, type SealedRunner, type SealedRunOutcome, type SealedResult } from "./sealed.ts";
 export { startDemoRunner, socketClient, forwardedClient, type RunningDemoRunner } from "./server.ts";
+export { createAiRelay, createAiRoutes, aiCreditProofMessage, AiRelayError, AI_SEALED_MAX, AI_CREDIT_BODY_MAX, RELAY_TIMEOUT_MS, RELAYS_PER_CREDIT, RELAY_WINDOW_MS, type AiRelay, type AiRelayDeps, type AiGrant, type AiRoutesOptions } from "./ai.ts";
+export { createAiBudget, fileDayCounter, AI_DAY_REFUSAL, TOTAL_REFUSAL, type AiBudget } from "./budget.ts";

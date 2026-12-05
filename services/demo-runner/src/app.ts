@@ -10,7 +10,9 @@
  *   reason}, paymentLink?, receiptHash?, error?}`, or `404`;
  * - `POST /left/run` → the left side, run locally now: `200 {runId, side: "left", status: "done",
  *   result}` (same limits per client, its own lock; nothing is paid);
- * - `GET /health` → `{ok, configured, account, spent, cap, perRun}` (public values only).
+ * - `GET /health` → `{ok, configured, account, spent, cap, perRun}` (public values only);
+ * - `/ai/health`, `POST /ai/credit`, `POST /ai/sealed`: the site's AI chat, sealed in the browser
+ *   (`ai.ts`); mounted when `ai` is given.
  *
  * `runId` is the attacker's run id (32 lowercase hex digits, 128 random bits): the site reads
  * `<attacker>/feed?run=<runId>` for what really arrived.
@@ -24,6 +26,7 @@ import { formatUsdc } from "@am/sdk";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { Context } from "hono";
+import { createAiRoutes, type AiRoutesOptions } from "./ai.ts";
 import type { DemoBudget } from "./budget.ts";
 import { runLeftSide, type LeftOutcome } from "./left.ts";
 import { DemoRunError, type SealedResult, type SealedRunner } from "./sealed.ts";
@@ -64,6 +67,8 @@ export type DemoRunnerDeps = {
   newRunId?: () => string;
   leftFetch?: Parameters<typeof runLeftSide>[0]["fetch"];
   maxRuns?: number;
+  /** The site's AI chat (`/ai/*`); absent: those routes are not served. */
+  ai?: AiRoutesOptions;
 };
 
 /** Removes any secret (and its hex variants) from a text that may leave the service. */
@@ -107,6 +112,7 @@ export function createDemoRunnerApp(deps: DemoRunnerDeps): Hono {
 
   app.onError((_error, c) => c.json({ error: "internal error" }, 500));
   app.notFound((c) => c.json({ error: "not found" }, 404));
+  if (deps.ai) app.route("/ai", createAiRoutes({ ...deps.ai, clientKey: deps.clientKey, now, redact }));
 
   app.get("/health", async (c) => {
     let spent: bigint | null = null;

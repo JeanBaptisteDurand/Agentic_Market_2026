@@ -87,6 +87,12 @@ docker run --rm -v "$PWD/ops/vps/Caddyfile.sealcell:/etc/caddy/Caddyfile:ro" \
   attacker, which anyone can post to, never holds a key. The fixed settings (listen address, ports,
   `*_TRUST_PROXY=1`, state folders, the deployments file) are in `compose.yaml` and override the
   env files.
+- **The demo runner's AI chat** (`/demo-runner/ai/*`, the Market's chat) reads, in
+  `env/demo-runner.env`: `DEMO_RUNNER_GATEWAY_URL` (the gateway machine's public URL; without it
+  `/ai/credit` answers 503) and, optional, `DEMO_RUNNER_AI_MODEL`, `DEMO_RUNNER_AI_DAILY_USDC`
+  (0.75), `DEMO_RUNNER_AI_PER_CLIENT` (8), `DEMO_RUNNER_AI_PER_HOUR` (40). Its day's spending is in
+  `ai-budget.json`, in the same volume as `budget.json`. The relay holds a request up to 100 s
+  (the gateway's own limit is 90 s): the edge and the front Caddy have no shorter response timeout.
 - **Client addresses:** the front Caddy replaces any `X-Forwarded-For` a visitor sends with the
   visitor's address; the edge trusts only private addresses as proxies (`trusted_proxies_strict`),
   and sends each service exactly one `X-Forwarded-For` entry, the client, and nothing else a
@@ -118,6 +124,7 @@ Checks from the VPS shell (ports from `compose.env`):
 curl -s http://127.0.0.1:18790/api/health          # the indexer, deployment read
 curl -s http://127.0.0.1:18788/health               # the faucet: configured true (host port 18788 → its 8790)
 curl -s http://127.0.0.1:18789/health               # the demo runner: configured true, cap 2
+curl -s http://127.0.0.1:18789/ai/health            # the AI chat: configured true, the gateway's address
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18787/   # the attacker page: 200
 curl -s -H 'Host: x' http://<edge bind>:18780/api/health            # through the edge
 ```
