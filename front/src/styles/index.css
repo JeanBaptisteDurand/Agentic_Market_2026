@@ -184,3 +184,55 @@ html[data-phase="evil"] .nav { color: var(--c-evil-ink); }
 html[data-phase="evil"] .nav .nav-action { background: var(--c-evil-ink); color: var(--c-evil-ground); }
 .nav-menu { display: none; }
 .menu-sheet[hidden] { display: none; }
+
+/* ---------- boutons (shadcn/ui button redessiné) ---------- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border: 0;
+  border-radius: 0;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  font-variation-settings: "wdth" 100;
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    font-variation-settings var(--d-hover) var(--e-out),
+    translate var(--d-lift) var(--e-lift),
+    background-color var(--d-phase) var(--e-phase),
+    color var(--d-phase) var(--e-phase);
+}
+.btn:hover { font-variation-settings: "wdth" 84; translate: 0 -2px; }
+.btn:active { font-variation-settings: "wdth" 70; translate: 0 1px; transition-duration: var(--d-press); }
+.btn-md { height: 44px; padding-inline: 20px; }
+.btn-lg { height: 56px; padding-inline: 28px; font-size: 17px; }
+.btn-icon { height: 44px; min-width: 88px; padding-inline: 16px; }
+.btn-ink { background: var(--ink); color: var(--paper); }
+.btn-paper { background: var(--paper); color: var(--ink); }
+.below .btn-ink { background: var(--paper); color: var(--ink); }
+.btn kbd { font-size: inherit; opacity: 0.8; }
+
+/* ---------- commande ---------- */
+.command {
+  display: flex;
+  align-items: stretch;
+  width: min(100%, 520px);
+  background: var(--c-cream);
+  color: var(--c-ink);
+  transition: background-color var(--d-phase) var(--e-phase);
+}
+.command-text {
+  flex: 1;
+  display: block;
+  line-height: 52px;
+  padding-inline: 18px;
+  font-size: 16px;
+  min-height: 52px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.command .btn.command-copy { background: var(--c-sand); color: var(--c-ink); height: auto; margin: 0; }
