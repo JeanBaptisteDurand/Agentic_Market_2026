@@ -1,6 +1,6 @@
 /**
  * The explorer as part of the one site: its header leads to Florent's front (the wordmark to the
- * landing, "Market" to the Market, "Technology" to the Technology page) with plain links, never through the explorer's own router;
+ * landing, "Chat" to the Chat, "Technology" to the Technology page) with plain links, never through the explorer's own router;
  * it has no "Home" of its own; the product name is BRAND everywhere; its build never writes under
  * the front's `/assets/`.
  */
@@ -22,7 +22,7 @@ function files(dir: string): string[] {
 }
 
 describe("the explorer's header on the one site", () => {
-  it("shows the product's wordmark, linking to the front's landing, and the Market, with no Home of its own", () => {
+  it("shows the product's wordmark, linking to the front's landing, and the Chat, with no Home of its own", () => {
     history.replaceState(null, "", "/proofs");
     render(<App client={createDemoClient()} />);
     const header = screen.getAllByRole("banner")[0]!; // the site header comes first
@@ -30,8 +30,9 @@ describe("the explorer's header on the one site", () => {
     expect(mark.getAttribute("href")).toBe("/");
     const nav = within(header).getByRole("navigation", { name: "Main" });
     const links = within(nav).getAllByRole("link");
-    expect(links[0]!.textContent).toBe("Market");
-    expect(links[0]!.getAttribute("href")).toBe("/market");
+    expect(links[0]!.textContent).toBe("Chat");
+    expect(links[0]!.getAttribute("href")).toBe("/chat");
+    expect(links.map((l) => l.textContent)).not.toContain("Market");
     expect(links[1]!.textContent).toBe("Technology");
     expect(links[1]!.getAttribute("href")).toBe("/technology");
     expect(links.map((l) => l.textContent)).not.toContain("Home");
@@ -42,12 +43,12 @@ describe("the explorer's header on the one site", () => {
     history.replaceState(null, "", "/skills");
     render(<App client={createDemoClient()} />);
     const header = screen.getAllByRole("banner")[0]!; // the site header comes first
-    const market = within(header).getByRole("link", { name: "Market" });
+    const chat = within(header).getByRole("link", { name: "Chat" });
     // a link of the router would prevent the default action and push the path itself
-    expect(fireEvent.click(market)).toBe(true);
+    expect(fireEvent.click(chat)).toBe(true);
     expect(fireEvent.click(within(header).getByRole("link", { name: BRAND.displayName }))).toBe(true);
     expect(fireEvent.click(within(header).getByRole("link", { name: "Technology" }))).toBe(true);
-    expect(FRONT_LINKS).toEqual({ landing: "/", market: "/market", technology: "/technology" });
+    expect(FRONT_LINKS).toEqual({ landing: "/", chat: "/chat", technology: "/technology" });
   });
 
   it("'Show live data' stays on the same page (/ is the front's landing now)", () => {

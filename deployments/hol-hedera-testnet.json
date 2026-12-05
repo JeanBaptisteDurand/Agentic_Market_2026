@@ -1,0 +1,22 @@
+{
+  "network": "hedera-testnet",
+  "chainId": 296,
+  "updatedAt": "2026-12-05T21:57:14.524Z",
+  "sdk": "@hashgraphonline/standards-sdk@0.1.192",
+  "registry": "https://moonscape.tech",
+  "baseAccount": "0.0.11752339",
+  "listings": {
+    "skill:video-cut": {
+      "account": "0.0.11752348",
+      "accountTx": "0.0.11752339-1796507824-639570525",
+      "outboundTopicId": "0.0.11752349",
+      "inboundTopicId": "0.0.11752350",
+      "uaid": "uaid:aid:3AFGJxvrF7QrRanB4gz6qTUDrsMy6QhZrmozAqnNFmZcJYXuwBa1Q7pouYqTsEyMUS;uid=0.0.11752350@0.0.11752348;registry=hol;proto=hcs-10;nativeId=hedera:testnet:0.0.11752348",
+      "profileTopicId": "0.0.11752351",
+      "profileSha256": "2ee46c4bfa963ad051466a185a148f92e1c0d29886c552438358fd6b0c98514a",
+      "updatedAt": "2026-12-05T21:57:14.524Z",
+      "memoProfileTopicId": "0.0.11752351",
+      "memoTx": "0.0.11752339-1796507827-090799795"
+    }
+  }
+}

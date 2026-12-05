@@ -137,8 +137,9 @@ One message per verification report (spec S5 § 8): `skill`, `version`, `status`
 
 ## `rewards-epoch` (on the `skills` topic, added 5/12)
 
-One message per epoch of the creators' pool (rule v1, [`docs/tokenomics.md`](../tokenomics.md)),
-written by the platform account with `node ops/scripts/rewards-epoch.ts --send`, right after the
+One message per epoch of the creators' pool ([`docs/tokenomics.md`](../tokenomics.md)): epoch 1
+was written under rule v1 (skills only); since December 5 the script writes rule v2 (skills **and**
+agent templates, below). Written by the platform account with `node ops/scripts/rewards-epoch.ts --send`, right after the
 payout transfer (or alone when nothing is paid). It is not an HCS-2 operation (no `p`, no `op`):
 HCS-2 readers and the indexer's skill directory skip it. Schema: `RewardsEpochMessageSchema` in
 `ops/src/rewards/message.ts` (to move to `@am/sdk` if another lane reads it); canonical JSON, in
@@ -148,7 +149,7 @@ several HCS chunks when long. A reader counts only the messages the platform acc
 |---|---|
 | `epoch` | 1 + the highest epoch already on the topic |
 | `from`, `to` | the window, consensus timestamps, `[from, to)`: `from` is the previous epoch's `to` (for epoch 1, the topic's first message); a revenue line counts in the epoch whose window holds its consensus timestamp |
-| `rule` | `v1` |
+| `rule` | `v1` (this table and the example below); `v2` adds the fields listed after the example |
 | `token`, `platform` | Circle USDC `0.0.429274`; the platform account that pays |
 | `pool` | `balance` (the platform's Circle USDC when planned), `reserve`, `shareBps`, `cap`, `amount` = min(cap, (balance − reserve)⁺ × shareBps / 10 000), `paid`, `remainder` = amount − paid (stays with the platform). Base units (6 decimals), strings |
 | `skills` | every skill ever published on `SkillRegistry`, by id: its latest `version` and `status`, `creator` (`creatorOf`) and its `creatorAccount`, `votes` and `averageRatingX100` (`ReceiptVotes`), `paidCalls` (settled `revenue` lines of its machines in the window, the creator's own payments left out), `weight` = votes × averageRatingX100 × paidCalls when eligible, else 0, `share` = amount × weight / total weight (rounded down), `recipient` (null when not paid), `excluded` (null when paid) |
@@ -158,6 +159,9 @@ several HCS chunks when long. A reader counts only the messages the platform acc
 
 The schema checks that `paid` is the sum of the payouts and `paid + remainder = amount`, and that
 `from` is before `to`.
+
+The example below is a rule v1 message; it stays valid (`RewardsEpochMessageSchema` still parses
+it, and epoch 1 on the topic is one). A reader tells the two rules apart by `rule`.
 
 <!-- ops schema: RewardsEpochMessageSchema -->
 ```json
@@ -232,6 +236,26 @@ The schema checks that `paid` is the sum of the payouts and `paid + remainder = 
   "transferTxId": "0.0.11735479-1796486401-000000000"
 }
 ```
+
+### Under rule v2 (from December 5)
+
+`"rule": "v2"`, schema `RewardsEpochV2MessageSchema` (same file). Every rule v1 field stays, with
+these changes and additions (the full rule, how to recompute it and a checked example are in
+[`docs/tokenomics.md`](../tokenomics.md) § 2 and § 4):
+
+| Field | Meaning |
+|---|---|
+| `pool.templateShareBps` | the templates' part of the pool, in basis points (`REWARDS_TEMPLATE_SHARE`, default 0.3 = `3000`) |
+| `pool.templatesAmount` | amount × templateShareBps / 10 000, rounded down |
+| `pool.skillsAmount` | amount − templatesAmount; each skill's `share` is now skillsAmount × weight / total weight of the skills |
+| `templates` | every agent template some vault registered an agent of, and every listed one: `id` (null when nothing names its hash), `templateHash` (keccak256 of the id), `creatorAccount` (from the list), `validatedBy` (the fleet host key found admitted when planned, null when not validated), `agents`, `paidDecisions` (its agents' AI decisions paid to the gateway in the window, the creator's own agents left out), `weight` = paidDecisions when validated, else 0, `share` = templatesAmount × weight / total weight of the templates, `recipient`, `excluded` |
+| `templates[].excluded` | `not-validated`, `no-paid-decision` (no weight); `ours`, `no-creator-account`, `usdc-not-receivable` (weighted, its share stays in the pool) |
+| `templateCreators` | keccak256 of the exact bytes of the list of template creators the epoch read (`deployments/template-creators.hedera-testnet.json` by default, `--templates`) |
+
+A part nobody earns stays with the platform: it never goes to the other group. The schema also
+checks that each part pays at most its amount, and that `payouts` are exactly the paid lines (a
+creator with skills and templates gets one credit, their sum).
+
 
 ## `ledger-<agent>`
 

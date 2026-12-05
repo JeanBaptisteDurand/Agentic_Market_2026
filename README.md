@@ -246,7 +246,7 @@ Times are from fresh clones on an Apple M5 laptop: `install`, `typecheck` and `i
 the 23 line; `npx` comes with it and fetches pnpm 10.26.2, the repository's pinned version) and the assistant you choose. The npm
 package is not published yet, so each line starts from a fresh clone.
 
-With **OpenCode**, recommended for privacy: it is open source; its model calls go only to the sealed bridge (OpenCode itself may still check the npm registry and its model list, with no prompt in them). If it is missing, the installer installs it for you: `opencode-ai` 1.18.35 in `~/.sealy/opencode`, no sudo. Run in a terminal, this line asks which assistant to use, OpenCode by default (with no terminal, as in CI or a coding agent's shell, it installs only and says so):
+With **OpenCode**, recommended for privacy: it is open source; its model calls go only to the sealed bridge, and `sealy opencode` starts it with its self-update, its model list download and its language server downloads turned off (unless you set those switches yourself). If it is missing, the installer installs it for you: `opencode-ai` 1.18.35 in `~/.sealy/opencode`, no sudo. Run in a terminal, this line asks which assistant to use, OpenCode by default (with no terminal, as in CI or a coding agent's shell, it installs only and says so):
 
 ```sh
 curl -fsSL https://sealy-ia-harness.xyz/install.sh | sh
@@ -282,7 +282,14 @@ Step by step:
 
 **What it costs you:** nothing. The demo credit is test money on Hedera testnet; the first pack of 10 AI
 requests costs 0.15 USDC of it. More test USDC: the Circle faucet steps `init` prints (20 USDC every 2
-hours). **The manual path**, if you prefer it: `node packages/cli/src/cli.ts init`, then
+hours).
+
+**When the demo credit is refused:** it is given once per address, per device and per IP address in 24 h,
+and to at most 3 clients of one network (an IPv4 /24, an IPv6 /48) in 24 h. When it is refused, `init`
+says why and prints the faucet steps instead: the Hedera portal's ([portal.hedera.com/faucet](https://portal.hedera.com/faucet), HBAR
+for the wallet's `0x` address, with a captcha) and, once the account exists, Circle's
+([faucet.circle.com](https://faucet.circle.com), "Hedera Testnet", USDC for its `0.0.x` id). Then run
+`sealy init` again, and `sealy opencode` (or `sealy claude`): nothing is lost. **The manual path**, if you prefer it: `node packages/cli/src/cli.ts init`, then
 `node packages/cli/src/cli.ts up` in a terminal you keep open, then OpenCode as usual
 (`opencode -m sealcell/deepseek/deepseek-v4.1-flash-1017`) or `node packages/cli/src/cli.ts claude` in
 another. Details: [`packages/cli/README.md`](packages/cli/README.md).

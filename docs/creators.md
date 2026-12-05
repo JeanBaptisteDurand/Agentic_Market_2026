@@ -46,9 +46,11 @@ A skill an AI agent can call (Claude Code, OpenCode) **without trusting its code
   code, whose image fingerprint is the one approved on Hedera (`SkillRegistry`, I13).
 - **Your account must be associated with Circle USDC** (token `0.0.429274` on testnet), or have a
   free automatic association slot. Otherwise Hedera refuses the transfer
-  (`TOKEN_NOT_ASSOCIATED_TO_ACCOUNT`): the machine tries 3 times, then **keeps** your part (it is
-  listed in `failedSplits` of the machine's `GET /skill`) until it is retried; it is never dropped
-  silently.
+  (`TOKEN_NOT_ASSOCIATED_TO_ACCOUNT`): the machine tries 3 times, then **keeps** the split (it is
+  listed in `failedSplits` of the machine's `GET /skill`, the last 20); it is never dropped
+  silently, but **nothing retries it automatically**: it stays there, in the machine's memory
+  only, so a restart of the machine forgets it (the payment's `revenue` line on its ledger stays).
+  Associate your account with USDC **before** you publish, and tell us if a split was kept.
 
 ## 3. The 15-minute path
 

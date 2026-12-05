@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { BRIDGE_NONCE_HEADER, BRIDGE_PROOF_HEADER, bridgeProof } from "../src/bridge/proof.ts";
 import { runClaude } from "../src/commands/claude.ts";
-import { OPENCODE_INSTALL_HINT, openCodeArgs, openCodeEnv, runOpenCode } from "../src/commands/opencode.ts";
+import { OPENCODE_INSTALL_HINT, OPENCODE_QUIET_ENV, openCodeArgs, openCodeEnv, runOpenCode } from "../src/commands/opencode.ts";
 import { envName, resolveConfig, type ResolvedConfig } from "../src/config.ts";
 import { commandRunner } from "../src/init/exec.ts";
 import { ensureBridgeToken, readBridgeToken } from "../src/wallets.ts";
@@ -184,6 +184,8 @@ describe("sealcell opencode", () => {
         expect(args).toEqual(["--continue"]);
         expect(JSON.parse(env.OPENCODE_CONFIG_CONTENT as string)).toEqual({ model: `sealcell/${MODEL}` });
       }
+      // every OpenCode started through the bridge is quiet
+      expect(env).toMatchObject(OPENCODE_QUIET_ENV);
       // the token reaches OpenCode only through its config's file reference, never its environment
       expect(Object.values(env)).not.toContain(s.token);
       const written = JSON.parse(await readFile(join(s.dir, "xdg", "opencode", "opencode.json"), "utf8")) as Record<string, Record<string, unknown>>;
@@ -210,10 +212,25 @@ describe("sealcell opencode", () => {
     // OpenCode 2.x: never -m; the model goes in OPENCODE_CONFIG_CONTENT, unless the person chose one or set that variable
     expect(openCodeArgs([], MODEL, "2.x")).toEqual([]);
     expect(openCodeArgs(["run", "hello"], MODEL, "2.x")).toEqual(["run", "hello"]);
-    expect(openCodeEnv({ PATH: "/bin" }, [], MODEL, "2.x")).toEqual({ PATH: "/bin", OPENCODE_CONFIG_CONTENT: JSON.stringify({ model: `sealcell/${MODEL}` }) });
-    expect(openCodeEnv({ PATH: "/bin" }, ["-m", "other/x"], MODEL, "2.x")).toEqual({ PATH: "/bin" });
-    expect(openCodeEnv({ OPENCODE_CONFIG_CONTENT: "{}" }, [], MODEL, "2.x")).toEqual({ OPENCODE_CONFIG_CONTENT: "{}" });
-    expect(openCodeEnv({ PATH: "/bin" }, [], MODEL, "1.x")).toEqual({ PATH: "/bin" });
+    expect(openCodeEnv({ PATH: "/bin" }, [], MODEL, "2.x")).toEqual({ ...OPENCODE_QUIET_ENV, PATH: "/bin", OPENCODE_CONFIG_CONTENT: JSON.stringify({ model: `sealcell/${MODEL}` }) });
+    expect(openCodeEnv({ PATH: "/bin" }, ["-m", "other/x"], MODEL, "2.x")).toEqual({ ...OPENCODE_QUIET_ENV, PATH: "/bin" });
+    expect(openCodeEnv({ OPENCODE_CONFIG_CONTENT: "{}" }, [], MODEL, "2.x")).toEqual({ ...OPENCODE_QUIET_ENV, OPENCODE_CONFIG_CONTENT: "{}" });
+    expect(openCodeEnv({ PATH: "/bin" }, [], MODEL, "1.x")).toEqual({ ...OPENCODE_QUIET_ENV, PATH: "/bin" });
+  });
+
+  it("keeps OpenCode quiet (no self-update, no model catalogue, no language server download) unless the person set those switches", () => {
+    expect(OPENCODE_QUIET_ENV).toEqual({ OPENCODE_DISABLE_AUTOUPDATE: "1", OPENCODE_DISABLE_MODELS_FETCH: "1", OPENCODE_DISABLE_LSP_DOWNLOAD: "1" });
+    for (const format of ["1.x", "2.x"] as const) {
+      const env = openCodeEnv({ PATH: "/bin" }, [], MODEL, format);
+      expect(env.OPENCODE_DISABLE_AUTOUPDATE).toBe("1");
+      expect(env.OPENCODE_DISABLE_MODELS_FETCH).toBe("1");
+      expect(env.OPENCODE_DISABLE_LSP_DOWNLOAD).toBe("1");
+      // the person's own value wins, even "0"
+      const own = openCodeEnv({ OPENCODE_DISABLE_AUTOUPDATE: "0", OPENCODE_DISABLE_LSP_DOWNLOAD: "" }, ["--version"], MODEL, format);
+      expect(own.OPENCODE_DISABLE_AUTOUPDATE).toBe("0");
+      expect(own.OPENCODE_DISABLE_LSP_DOWNLOAD).toBe("");
+      expect(own.OPENCODE_DISABLE_MODELS_FETCH).toBe("1");
+    }
   });
 });
 

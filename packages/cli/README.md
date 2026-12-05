@@ -10,7 +10,7 @@ The npm package is not published yet: the CLI runs from a clone of the repositor
 Node 22.18 or later, 23.6 or later in the 23 line (`npx` comes with Node; it fetches pnpm 10.26.2, the repository's
 pinned version).
 
-OpenCode, recommended for privacy: open source; its model calls go only to the sealed bridge (OpenCode itself may still check the npm registry and its model list, with no prompt in them). If it is missing, the installer installs it for you: `opencode-ai` 1.18.35 in `~/.sealy/opencode`, no sudo. In a terminal, this line asks which assistant to use, OpenCode by default (with no terminal, as in CI or a coding agent's shell, it installs only and says so):
+OpenCode, recommended for privacy: open source; its model calls go only to the sealed bridge, and `sealy opencode` starts it with its self-update, its model list download and its language server downloads turned off (unless you set those switches yourself). If it is missing, the installer installs it for you: `opencode-ai` 1.18.35 in `~/.sealy/opencode`, no sudo. In a terminal, this line asks which assistant to use, OpenCode by default (with no terminal, as in CI or a coding agent's shell, it installs only and says so):
 
 ```
 curl -fsSL https://sealy-ia-harness.xyz/install.sh | sh
@@ -46,6 +46,13 @@ What each step does:
 What it costs you: nothing. The demo credit pays the first calls (a pack of 10 requests to DeepSeek
 V4.1 Flash is 0.15 USDC); it is test money on Hedera testnet. More USDC: the Circle faucet steps `init`
 prints (20 USDC every 2 hours).
+
+When the demo credit is refused: our faucet gives it once per address, per device and per IP address in
+24 h, and to at most 3 clients of one network (an IPv4 /24, an IPv6 /48) in 24 h (`services/faucet`).
+`init` then says why and prints the faucet steps instead: the Hedera portal's
+(`https://portal.hedera.com/faucet`, HBAR for the wallet's `0x` address, with a captcha) and, once the
+account exists, Circle's (`https://faucet.circle.com`, "Hedera Testnet", USDC for its `0.0.x` id). Then
+run `sealy init` again, and `sealy opencode` (or `sealy claude`): nothing is lost.
 
 The manual path, for those who prefer it: `node packages/cli/src/cli.ts init`, then
 `node packages/cli/src/cli.ts up` in one terminal (the bridge stays up), then `opencode -m
@@ -101,8 +108,12 @@ assistant starts only once the bridge has proved itself on its port. Something e
 starts ("it is not your bridge"). The assistant is looked up on `PATH` before any bridge starts (for
 OpenCode: `opencode --version`, which also picks its config format); missing, one line says how to
 install it. `opencode` writes our entries to OpenCode's config the same way `init` does (idempotent,
-backed up when changed) and adds `-m sealcell/<model>` unless your arguments choose a model. An
-interrupt typed in the terminal is the assistant's; when it exits, the bridge stops.
+backed up when changed) and chooses the model unless your arguments do: `-m sealcell/<model>` for
+OpenCode 1.x, `OPENCODE_CONFIG_CONTENT` for 2.x, whose interactive root has no `-m` (PR #124). It
+also sets `OPENCODE_DISABLE_AUTOUPDATE`, `OPENCODE_DISABLE_MODELS_FETCH` and
+`OPENCODE_DISABLE_LSP_DOWNLOAD` to `1` (a value you set wins), so OpenCode fetches nothing on its
+own; running `opencode` yourself, without `sealy`, does not set them. An interrupt typed in the
+terminal is the assistant's; when it exits, the bridge stops.
 
 ## In OpenCode: `/sealy` and its commands
 

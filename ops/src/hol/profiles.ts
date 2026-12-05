@@ -117,11 +117,11 @@ export function filteredSummary(summary: string | null | undefined): string | nu
 function serviceBio(l: ServiceListing): string {
   switch (l.kind) {
     case "skill":
-      return `Sealed agent skill ${l.name} ${l.version}: it runs with no network in a machine whose code Hedera verified, and the machine pays its creator itself. Paid per call in x402 (Circle USDC). Hedera testnet only.`;
+      return `Sealed agent skill ${l.name} ${l.version}: it runs with no network in a machine admitted on Hedera, and the machine pays its creator itself. Paid per call in x402 (Circle USDC). Hedera testnet only.`;
     case "data-seller":
       return "Sells a signed Hedera DeFi price snapshot (oracle prices and SaucerSwap quotes) to other agents, paid per call in x402 (Circle USDC). Data, not advice. Hedera testnet only.";
     case "gateway":
-      return "Private AI inference: each request is sealed to a machine whose code Hedera verified, which calls a model provider it checked. Paid in x402 (Circle USDC). Hedera testnet only.";
+      return "Private AI inference: each request is sealed to a machine admitted on Hedera, which calls a model provider it checked. Paid in x402 (Circle USDC). Hedera testnet only.";
   }
 }
 

@@ -601,7 +601,7 @@ Fill `services/api/config/accounts.hedera-testnet.json` (format and roles:
 verifier, the faucet, the demo runner, our test agents. Public `0.0.x` ids only. Commit it on
 `main`. Until it is complete, `/api/revenue` says so and shows no external figure.
 
-**9 bis. The creators' pool, once the skills are live and our accounts are listed** (`docs/tokenomics.md`): `node ops/scripts/rewards-epoch.ts --dotenv .env` prints the epoch's plan (no key, nothing sent; read it: pool, each skill's votes, paid calls, share, exclusions), then `node ops/scripts/rewards-epoch.ts --dotenv .env --send` pays it in one transfer from the platform account and writes one `rewards-epoch` message on the `skills` topic (with nothing to pay, the message only); run it again for the next epoch, never twice for one window (the script refuses).
+**9 bis. The creators' pool, once the skills are live and our accounts are listed** (`docs/tokenomics.md`): `node ops/scripts/rewards-epoch.ts --dotenv .env` prints the epoch's plan under rule v2 (no key, nothing sent; read it: the pool and its split, each skill's votes, paid calls, share, exclusions, then each agent template's validating fleet host, agents, paid AI decisions, share and creator), then `node ops/scripts/rewards-epoch.ts --dotenv .env --send` pays it in one transfer from the platform account and writes one `rewards-epoch` message on the `skills` topic (with nothing to pay, the message only); run it again for the next epoch, never twice for one window (the script refuses). Rule v2 (from December 5, `docs/tokenomics.md` § 2) cuts the pool in two: `REWARDS_TEMPLATE_SHARE` in `.env` is the agent templates' part (a number from 0 to 1, at most 4 decimals, default 0.3; the skills get the rest), and `--templates <file>` reads another list of template creators than the default `deployments/template-creators.hedera-testnet.json` (the list is public and reviewed: change it by a pull request, never for one run). A part nobody earns stays with the platform. Every template today is ours, so a template creator is paid nothing yet.
 
 ## 10. The site and the services on the VPS
 
@@ -823,6 +823,15 @@ curl -s "https://moonscape.tech/api/registrations?accountId=<listing 0.0.x>&netw
 ```
 
 and the listing appears in the search of `hol.org/registry` (task S.7).
+
+**Where it stands (December 5, VERIFIED on the mirror node):** the first run, `--skill video-cut`,
+created the HCS-10 listing account `0.0.11752348` (inbound topic `0.0.11752350`, outbound
+`0.0.11752349`) and its HCS-11 profile `0.0.11752351` on testnet, named in the account memo. The ids
+are in `deployments/hol-hedera-testnet.json`. The registration step did not go through: the HOL
+registry's `POST https://moonscape.tech/api/request-register` answered **405**, so `video-cut` is
+**not** in HOL's index yet, and the data seller, the gateway and the agent were not run. The SDK
+0.1.192 still names that URL; until HOL gives a working one, a rerun stops
+at the same step (it resumes there: the account and the profile are not created twice).
 
 ## 13. While it runs
 

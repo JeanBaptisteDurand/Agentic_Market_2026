@@ -164,11 +164,13 @@ describe("the three argument chapters", () => {
 describe("the Technology page's open market block", () => {
   it("says what is live, the first epoch with its proofs, and what is not built", () => {
     const html = renderToStaticMarkup(createElement(Tokenomics));
-    for (const fact of ["Open market and tokenomics", "Anyone can publish a sealed skill", "85 % to the creator, 10 % to the operator, 5 % to the platform", "only the payer votes, once per receipt", "votes × rating × paid calls", "Our own accounts are never paid", "Epoch 1, on Hedera", EPOCH_1.pool, "nothing was paid", "our own test wallet", "Not built yet", "Agent templates", "A contract that holds the platform"]) expect(html, fact).toContain(fact);
+    for (const fact of ["Open market and tokenomics", "Anyone can publish a sealed skill", "85 % to the creator, 10 % to the operator, 5 % to the platform", "only the payer votes, once per receipt", "votes × rating × paid calls", "Our own accounts are never paid", "Epoch 1, on Hedera", EPOCH_1.pool, "nothing was paid", "our own test wallet", "Not built yet", "Under rule v2, 70 %", "The other 30 % goes to the agent templates", "AI decisions their agents paid for", "no template creator is paid", "an admitted fleet host image", "A registry contract for templates", "A contract that holds the platform"]) expect(html, fact).toContain(fact);
     expect(html).toContain(`href="${EPOCH_1.href}"`);
     expect(html).toContain(`href="${EPOCH_1_VOTE.href}"`);
     expect(html).toContain(`href="${TOKENOMICS_URL}"`);
     expect(html).toContain('id="open-market"');
+    // rule v2 is live: template creators are no longer "not built yet"
+    expect(html).not.toContain("join the pool once they have creators outside the team");
   });
 
   it("is the eighth block of the Technology page, after the two Hedera agents", () => {

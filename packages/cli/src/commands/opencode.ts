@@ -13,6 +13,8 @@
  * has no `-m` any more ("Unrecognized flag: -m", seen on 2.4.5), with a config for this launch only,
  * `OPENCODE_CONFIG_CONTENT={"model":"<name>/<model>"}` (read by 2.4.4 as one more config document), so
  * the person's own default model is never changed. A person's own `OPENCODE_CONFIG_CONTENT` is kept.
+ * Every launch also turns off OpenCode's self-update, model catalogue and language server downloads
+ * (`OPENCODE_QUIET_ENV`), unless the person set those variables.
  */
 import { BRAND } from "@am/sdk";
 import type { Env, ResolvedConfig } from "../config.ts";
@@ -39,10 +41,22 @@ export function openCodeArgs(args: string[], model: string, format: OpenCodeForm
   return [...args, "-m", `${BRAND.name}/${model}`];
 }
 
-/** OpenCode's environment: on 2.x, the sealed model as a config for this launch only, unless the person chose. */
+/**
+ * OpenCode's switches for a launch through the bridge (1.x and 2.x): no self-update, no download of the
+ * model catalogue, no language server download, so OpenCode only talks to the bridge (the rehearsal ran
+ * with the same ones). A value the person set is kept.
+ */
+export const OPENCODE_QUIET_ENV = {
+  OPENCODE_DISABLE_AUTOUPDATE: "1",
+  OPENCODE_DISABLE_MODELS_FETCH: "1",
+  OPENCODE_DISABLE_LSP_DOWNLOAD: "1",
+} as const;
+
+/** OpenCode's environment: the quiet switches, then, on 2.x, the sealed model as a config for this launch only, unless the person chose. */
 export function openCodeEnv(base: Env, args: string[], model: string, format: OpenCodeFormat): Env {
-  if (format !== "2.x" || choosesItself(args) || base.OPENCODE_CONFIG_CONTENT !== undefined) return base;
-  return { ...base, OPENCODE_CONFIG_CONTENT: JSON.stringify({ model: `${BRAND.name}/${model}` }) };
+  const env: Env = { ...OPENCODE_QUIET_ENV, ...base };
+  if (format !== "2.x" || choosesItself(args) || base.OPENCODE_CONFIG_CONTENT !== undefined) return env;
+  return { ...env, OPENCODE_CONFIG_CONTENT: JSON.stringify({ model: `${BRAND.name}/${model}` }) };
 }
 
 export async function runOpenCode(config: ResolvedConfig, args: string[], deps: OpenCodeDeps): Promise<number> {
