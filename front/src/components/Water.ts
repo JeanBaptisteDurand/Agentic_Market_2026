@@ -85,10 +85,13 @@ void main() {
       float w = drop ? 10.0 : 14.0;
       float k = (dist - front) / w;
       float a = exp(-k * k) * (1.0 - age / life) * e.w;
-      disp += normalize(d + 0.001) * a * (drop ? 14.0 : 22.0) * cos(k * 1.6);
+      disp += normalize(d + 0.001) * a * (drop ? 8.0 : 22.0) * cos(k * 1.6);
       stir += a;
       if (m.z > 1.0 && drop) v += exp(-pow((triDist(d, (m.z - 1.0) * 6.28) * 1.15 - front) / 8.0, 2.0)) * (1.0 - age / life);
-      else { v += a * (drop ? 1.0 : 1.05); ring += a; }
+      // 6/12 : la ride du curseur ne s'allume plus en crème (le texte crème devenait illisible dessus) ; elle reste dans
+      // le bleu de l'écume, comme le fond que le texte a toujours eu derrière lui
+      else if (drop) v += a * 0.85;
+      else { v += a * 1.05; ring += a; }
     } else if (m.x < 1.5) {
       // éclaboussure : un petit amas qui éclot et se dissout
       float life = 1.6;
@@ -198,6 +201,10 @@ void main() {
 
 type Ev = { x: number; y: number; t0: number; amp: number; type: number; size: number; seed: number };
 
+/** Ce qui n'est pas l'eau : un texte, un contrôle, une feuille, un panneau. Le curseur n'y fait aucune ride (6/12). */
+const NOT_WATER = "p, h1, h2, h3, h4, h5, li, dt, dd, a, button, input, textarea, select, label, code, pre, svg, img, figure, table, .sheet, .receipt, .bubble, .command, .hero, .live-intro, .verify, .ch-left, .ch-right, .ch-note, [data-seal-hit], [role=dialog], [class*='panel'], [class*='card']";
+export const overText = (t: EventTarget | null) => typeof Element !== "undefined" && t instanceof Element && !!t.closest(NOT_WATER);
+
 export const water = {
   /** anneau rond (r0 : rayon de départ en px) ; au piège, il devient un éclat */
   ripple: (_x: number, _y: number, _amp = 1, _sharp = false, _r0 = 30) => {},
@@ -305,20 +312,23 @@ export function startWater(canvas: HTMLCanvasElement, opts: { reduced: boolean }
   water.ok = true;
 
   // le curseur (ou le doigt) trempé dans l'eau : une ride tous les 70 px parcourus, donc plus nombreuses quand il
-  // va vite, et une seule quand il s'arrête
+  // va vite, et une seule quand il s'arrête. 6/12 (testeurs : « l'effet autour de la souris rend le texte
+  // illisible ») : aucune ride ne naît sur un texte, un lien, un bouton, une feuille ou un panneau, seulement sur l'eau
   let lx = -1, ly = -1, acc = 0, stopTimer = 0;
   const drop = (x: number, y: number, a: number) =>
     push({ x, y, amp: a, type: DROP, size: 0, seed: 0 });
   const onMove = (e: PointerEvent) => {
+    if (overText(e.target)) { lx = e.clientX; ly = e.clientY; acc = 0; window.clearTimeout(stopTimer); return; }
     if (lx >= 0) acc += Math.hypot(e.clientX - lx, e.clientY - ly);
     lx = e.clientX; ly = e.clientY;
     if (acc > 60) { acc = 0; drop(lx, ly, 1); }
     window.clearTimeout(stopTimer);
     stopTimer = window.setTimeout(() => drop(lx, ly, 0.9), 160);
   };
+  // un clic sur l'eau : la même ride, un peu plus forte (plus d'anneau crème qui passait sous le texte)
   const onDown = (e: PointerEvent) => {
-    if ((e.target as HTMLElement).closest("a,button,input,[data-seal-hit],.sheet")) return;
-    water.ripple(e.clientX, e.clientY, 1, false, 12);
+    if (overText(e.target)) return;
+    drop(e.clientX, e.clientY, 1.2);
   };
   window.addEventListener("pointermove", onMove, { passive: true });
   window.addEventListener("pointerdown", onDown, { passive: true });

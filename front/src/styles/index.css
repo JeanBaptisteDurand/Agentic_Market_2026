@@ -208,13 +208,17 @@ html[data-phase="evil"] .nav .nav-action { background: var(--c-evil-ink); color:
   text-decoration: none;
   white-space: nowrap;
   transition:
-    font-variation-settings var(--d-hover) var(--e-out),
+    box-shadow var(--d-hover) var(--e-out),
     translate var(--d-lift) var(--e-lift),
     background-color var(--d-phase) var(--e-phase),
     color var(--d-phase) var(--e-phase);
 }
-.btn:hover { font-variation-settings: "wdth" 84; translate: 0 -2px; }
-.btn:active { font-variation-settings: "wdth" 70; translate: 0 1px; transition-duration: var(--d-press); }
+/* 6/12 (testeurs : « le libellé se tord, on dirait un bug ») : la largeur des lettres ne change plus au survol ni à
+   l'appui. Le bouton monte de 2 px et un cadre de l'encre de son libellé se pose à l'intérieur : crème sur un bouton
+   encre, encre sur un bouton crème, rouge au piège, la même règle pour toutes les pages */
+.btn:hover { translate: 0 -2px; box-shadow: inset 0 0 0 2px currentColor; }
+.btn:hover:focus-visible { box-shadow: inset 0 0 0 2px currentColor, 0 0 0 3px var(--c-ink); }
+.btn:active { translate: 0 1px; transition-duration: var(--d-press); }
 .btn-md { height: 44px; padding-inline: 20px; }
 .btn-lg { height: 56px; padding-inline: 28px; font-size: 17px; }
 .btn-icon { height: 44px; min-width: 88px; padding-inline: 16px; }
@@ -486,3 +490,54 @@ html[data-phase="evil"] :focus-visible { outline-color: var(--c-evil-ink); box-s
   50% { color: color-mix(in oklab, var(--c-cream) 82%, var(--c-paper-soft)); text-shadow: 0 0 10px color-mix(in oklab, var(--c-cream) 45%, transparent); border-bottom-color: color-mix(in oklab, var(--c-cream) 60%, transparent); }
 }
 @media (prefers-reduced-motion: reduce) { .cmd-tab[aria-selected="false"] { animation: none; } }
+
+/* ---------- 6/12 (lane landing2) : les bugs visuels de l'accueil relevés par les testeurs ---------- */
+
+/* 17. « On ne voit pas le logo en blanc » : la marque SEALY et les liens de la navigation restaient crème sur la
+   feuille crème du pied de page. Sur une feuille, la navigation passe à l'encre, avec un liseré crème qui la garde
+   lisible quand elle croise les grandes lettres encre du mot « Sealy » */
+.nav { transition: color var(--d-nav) var(--e-out); }
+.nav[data-on="paper"] { color: var(--c-ink); text-shadow: 0 0 2px var(--c-cream), 0 0 6px var(--c-cream); }
+.nav[data-on="paper"] svg { filter: drop-shadow(0 0 2px var(--c-cream)); }
+
+/* 11. L'accueil tient dans l'écran au bureau (1280 × 720 à 1920 × 1080) : la note sous la commande passait sous le
+   bas de l'écran. Le titre suit la hauteur, les textes prennent la largeur de leur colonne, la note s'étale sous la
+   bande au lieu de s'empiler sur quatre lignes */
+@media (min-width: 761px) {
+  .hero { top: max(calc(var(--nav-h) + 8px), 11vh); gap: max(16px, 2.6vh); }
+  .c-welcome .h1 { font-size: min(var(--fs-h1), 13vh); }
+  .hero-body { gap: max(12px, 1.4vh); }
+  .hero-body .rule { max-width: 64ch; }
+  .welcome-command.command-wrap { width: 100%; }
+  .welcome-command .command { width: min(100%, 600px); }
+  .welcome-command .command-note { max-width: none; }
+}
+@media (min-width: 1024px) { .hero-body { max-width: min(50vw, 760px); } }
+@media (min-width: 761px) and (max-height: 700px) {
+  .c-welcome .h1 { font-size: min(var(--fs-h1), 11.5vh); }
+  .hero { top: calc(var(--nav-h) + 4px); }
+  .c-welcome .continue { display: none; }
+}
+
+/* 15. « Install it. Keep your keys. » : deux lignes, de vrais espaces entre les mots, un interligne qui respire ; la
+   bulle de Sealy ne recouvre plus la fin du titre */
+.end-title { word-spacing: 0.16em; line-height: 1.06; }
+.end-line { display: block; }
+
+/* 16. et 7. Le pied de page : quatre colonnes alignées sur les quatre grands liens ; sous « Verify », le bouton
+   « Back to the top » remplit le vide qui y restait */
+@media (min-width: 761px) {
+  .footer-big { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-2) var(--gutter); }
+  .footer-big a { justify-self: start; }
+  .footer-big a:last-child { justify-self: end; }
+  .footer-cols { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+.footer-top { display: flex; align-items: flex-start; }
+/* le jambage du « y » géant descendait sur la troisième colonne : la place de sa descente sous le mot */
+.end-sheet .wordmark { margin-bottom: 0.15em; }
+.to-top { gap: 10px; }
+@media (max-width: 760px) {
+  .footer-big { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); justify-content: stretch; }
+  /* plus de bande d'eau vide sous la feuille du pied de page */
+  .chapter.c-end { padding-bottom: 0; }
+}

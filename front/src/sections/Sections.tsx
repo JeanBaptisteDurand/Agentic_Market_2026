@@ -11,6 +11,9 @@ import { Receipts } from "@/components/Receipts";
 import { Logo } from "@/components/Logo";
 import { Continue } from "@/sections/Continue";
 import { steps } from "@/lib/steps";
+import { lenis } from "@/lib/clock";
+import { prefersReduced } from "@/lib/utils";
+import { BackToTop, goToTop } from "@/components/BackToTop";
 import { api } from "@/data/api";
 import type { Reading } from "@/data/live";
 import { BRAND, REPO_URL, cliCommand } from "@/lib/brand";
@@ -19,6 +22,16 @@ const go = (id: string) => (e: React.MouseEvent) => {
   e.preventDefault();
   steps.toPart(id);
 };
+
+/** « Back to the top » (6/12) : le focus passe au titre de l'accueil, la page y remonte d'un pas (doux), d'un coup en
+ *  mouvement réduit. */
+const toTop = () => goToTop({
+  stepsEnabled: steps.enabled,
+  toPart: (part) => steps.toPart(part),
+  scrollTop: (smooth) => { if (smooth && lenis) lenis.scrollTo(0, { duration: 0.8, force: true }); else window.scrollTo(0, 0); },
+  reduced: prefersReduced(),
+  focusTarget: document.getElementById("h1"),
+});
 
 /** Légende technique sous filet pointillé (Oryzo : « * ADOBE ILLUSTRATOR »). */
 function Note({ children, className = "" }: { children: React.ReactNode; className?: string }) {
@@ -33,7 +46,7 @@ export function Welcome() {
       <div className="stage">
         <div className="seal-spot" aria-hidden="true" />
         <div className="hero">
-          <h1 id="h1" className="h1 calm">
+          <h1 id="h1" className="h1 calm" tabIndex={-1}>
             <span className="h1-line">Private AI in</span>
             <span className="h1-line">Claude Code</span>
           </h1>
@@ -51,7 +64,7 @@ export function Welcome() {
 
 export function Live() {
   return (
-    <section id="live" className="planche chapter c-live" data-chapter="live" data-stops="0" data-face="live" data-phase="live" data-swell="1.2" aria-labelledby="live-title"
+    <section id="live" className="planche chapter c-live" data-chapter="live" data-stops="0,1" data-face="live" data-phase="live" data-swell="1.2" aria-labelledby="live-title"
       data-say="Every call here has a receipt. Click one.">
       <div className="stage">
         <h2 id="live-title" className="lock-title calm">Receipts</h2>
@@ -126,7 +139,7 @@ export function End() {
       </div>
       <div className="annex">
         <div className="end-water">
-          <h2 id="end-title" className="ch-title end-title calm">Install it. Keep your keys.</h2>
+          <h2 id="end-title" className="ch-title end-title calm"><span className="end-line">Install it.</span> <span className="end-line">Keep your keys.</span></h2>
           <CommandBand className="end-command calm" />
         </div>
         <div className="sheet end-sheet">
@@ -154,11 +167,12 @@ export function End() {
                 <li><a href={REPO_URL} target="_blank" rel="noreferrer">Docs: the repository</a></li>
                 <li><a href="#welcome" onClick={go("welcome")}>Install: <code>{cliCommand("init")}</code></a></li>
               </ul>
+              {/* 6/12 : le bouton remplit la place vide sous « Verify » */}
+              <div className="footer-top"><BackToTop onClick={toTop} /></div>
               <ul>
                 <li><a href="https://hashscan.io/testnet" target="_blank" rel="noreferrer">HashScan, Hedera testnet</a></li>
                 <li>Type: Archivo, Commit Mono (OFL)</li>
                 <li>Built with GSAP, Lenis, Motion, three</li>
-                <li><a href="#welcome" onClick={go("welcome")}>Back to top</a></li>
               </ul>
             </div>
             <p className="legal">{BRAND.displayName} runs on Hedera testnet only. Sealy is its mascot. ETHGlobal Agentic Markets, 2026.</p>
