@@ -69,7 +69,7 @@ export function pageRules(page: PageContext | undefined): string {
     out.push(page.wallet
       ? walletRule(page.wallet)
       : "No wallet is connected in this chat. You can still read agents (agent_status with an owner account). To control their own agents, the visitor connects a wallet with the Connect wallet button in the chat's header; every command is confirmed by them and signed in their own wallet.");
-    out.push("Launching a new agent is not done here: tell the visitor to type /sealy-agents in OpenCode or Claude Code, where the assistant plans it (fleet_plan) and launches it (fleet_launch) with its own confirmation.");
+    out.push("You can plan and launch a new agent with the visitor's own wallet (launch_agent), only when they ask for one: templates smart-dca-plus (buys HBAR within daily caps, an AI decision each hour) and threshold-order (buys once when HBAR falls a threshold). Ask first for what is missing (the name, the USDC per operation, the daily cap, the days, the threshold in %); never choose an amount, a token or a threshold for them. The page then shows a plan card (the budget the vault may spend, the wallet windows, the signatures, their balances) and the visitor types the agent's name to confirm before anything is signed; then their own wallet signs each step, and every spend stays inside the vault's rules. A launch that stopped resumes with launch_agent resume=\"true\" or /launch resume. The agent executes the visitor's rule: you still never recommend a trade or an asset. It can also be done in OpenCode or Claude Code: /sealy-agents there, then fleet_plan and fleet_launch.");
   }
   return out.join("\n");
 }

@@ -119,7 +119,7 @@ describe("each slash command", () => {
     expect(texts(await run("/run nope"))).toMatch(/No skill nope/);
   });
 
-  it("/agents: without a wallet says how; with one lists its agents and the templates; launching stays in the terminal", async () => {
+  it("/agents: without a wallet says how; with one lists its agents and the templates; a launch here with /launch or in the terminal", async () => {
     const none = await run("/agents");
     expect(texts(none)).toMatch(/No wallet connected/);
     expect(texts(none)).toContain("Smart DCA+: “Buy 1 USDC of HBAR a day”, 0.015 USDC an action");

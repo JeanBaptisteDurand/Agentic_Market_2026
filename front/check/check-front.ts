@@ -14,7 +14,8 @@
  * folder picker is replaced by an in-memory folder (`showDirectoryPicker`, the Chrome and Edge API): the folder opens
  * to edit, the fake gateway proposes an `edit_file`, its change card is shown (a screenshot), Apply writes the change
  * into that in-memory folder, and the answer comes back with its receipts checked. In `market-code`, the chat works like
- * a coding assistant in a terminal: "/" opens the command menu (a screenshot), /help and /model answer in the thread,
+ * a coding assistant in a terminal: "/" opens the command menu (a screenshot), /help, /model, /agents and /launch answer
+ * in the thread (a launch with no fleet host behind the fake demo runner says browser launches are closed),
  * then a question gets a plan, glob and grep rows (one compact row each, one expanded), a proposed edit applied, the
  * status line counting the sealed answers; Escape on a question waiting for the gateway stops it.
  *
@@ -429,6 +430,13 @@ async function main() {
             await page.fill("#mk-q", "/agents");
             await page.keyboard.press("Enter");
             await page.waitForSelector(".tr-cmd >> text=Templates you can launch", { timeout: 10_000 });
+            // /launch: the templates and their questions; a launch with no relay host here says browser launches are closed
+            await page.fill("#mk-q", "/launch");
+            await page.keyboard.press("Enter");
+            await page.waitForSelector(".tr-cmd >> text=Launch an agent", { timeout: 10_000 });
+            await page.fill("#mk-q", "/launch dca dca-9 0.5");
+            await page.keyboard.press("Enter");
+            await page.waitForSelector(".mk-sys >> text=browser launches are closed right now", { timeout: 15_000 });
             await page.fill("#mk-q", "Find the TODO and fix it");
             await page.keyboard.press("Enter");
             await page.waitForSelector('[data-change="pending"]', { timeout: 90_000 });
