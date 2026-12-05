@@ -237,3 +237,30 @@ html[data-phase="evil"] .receipt { background: var(--c-evil-frame); color: var(-
   .receipt { flex: 0 0 76vw; scroll-snap-align: center; }
   .c-proof .figure,   .verify-actions { flex-direction: column; align-items: flex-start; }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .c-demo { min-height: 0 !important; }
+  .c-demo .stage { position: relative !important; height: auto !important; overflow: visible; }
+  .sol-track { position: relative; transform: none !important; flex-direction: column; width: 100vw; }
+  .sol-panel { height: 100svh; }
+  .vs-beam { animation: none; }
+}
+
+
+/* douzième retour : un titre qui se construit en pixels garde son texte dans le DOM, caché le temps du dessin */
+/* (treizième retour) le vrai texte est révélé par un masque en cases : rien à cacher ici */
+
+/* le bouton son, dans la navigation */
+.sound-toggle { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 6px; border: 0; background: none; color: inherit; font: inherit; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; cursor: pointer; }
+.sound-toggle[aria-pressed="false"] .sound-label { text-decoration: line-through; text-decoration-thickness: 1.5px; }
+@media (max-width: 760px) { .sound-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .sound-toggle { padding: 0 4px; } }
+
+/* douzième retour : le symbole USDC des reçus passe en ocre (ocre foncé sur le crème), comme dans le schéma */
+.rc-usdc.logo-mono { color: var(--c-money-ink); }
+
+/* treizième retour : quatre liens ; Docs n'a pas encore de page et le dit */
+.nav-links { margin-right: var(--s-4); }
+.soon { font-size: max(11.5px, 0.95em); font-weight: 500; letter-spacing: 0; text-transform: none; opacity: 0.75; }
+.menu-sheet .soon { font-size: 0.5em; vertical-align: middle; }
+/* USDC en une encre : le disque bleu d'origine devient un simple anneau, le symbole reste plein */
+.logo-usdc.logo-mono > path:first-child { fill: none; stroke: currentColor; stroke-width: 6; }
