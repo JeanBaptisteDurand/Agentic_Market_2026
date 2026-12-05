@@ -101,3 +101,29 @@
   --cell: 3px;
   --nav-h: 76px;
 }
+
+@media (max-width: 760px) {
+  :root { --nav-h: 60px; }
+}
+
+/* Thèmes de planche : le papier dit la phase. */
+[data-theme="cream"] { --paper: var(--c-cream); }
+[data-theme="sand"] { --paper: var(--c-sand); }
+[data-theme="cold"] { --paper: var(--c-cold); }
+[data-theme="ink"] { --paper: var(--c-ink); --ink: var(--c-cream); --ink-soft: var(--c-paper-soft); --on-ink: var(--c-ink); }
+
+/* Le fond de carrés de pixels prend l'encre de sa planche ; au piège, l'encre rouge. */
+[data-theme], .demo-field { --field: var(--ink); --field-evil: var(--c-evil-ink); }
+
+/* Phase evil : toute la feuille change d'encre. */
+html[data-phase="evil"] {
+  --dither-light: var(--c-evil-ink);
+  --dither-dark: var(--c-evil-ground);
+}
+html[data-phase="evil"] [data-theme] {
+  --paper: var(--c-evil-ground);
+  --ink: var(--c-evil-ink);
+  --ink-soft: var(--c-evil-text);
+  --on-ink: var(--c-evil-ground);
+  --on-ink-soft: var(--c-evil-ground);
+}
