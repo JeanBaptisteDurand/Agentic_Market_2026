@@ -26,7 +26,8 @@ export const SITE_CSP_DIRECTIVES: ReadonlyArray<readonly [string, readonly strin
   ["default-src", ["'self'"]],
   ["script-src", ["'self'"]],
   ["style-src", ["'self'"]],
-  ["img-src", ["'self'"]],
+  // data: images only: the front's pixel titles and textures are drawn in the browser (Firefox and Safari have no paint worklet); an image cannot run code
+  ["img-src", ["'self'", "data:"]],
   ["font-src", ["'self'"]],
   ["media-src", ["'self'"]],
   ["connect-src", ["'self'", ...PUBLIC_RELAYS.map((r) => origin(typeof r === "string" ? r : r.url))]],

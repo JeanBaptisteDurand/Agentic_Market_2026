@@ -1,6 +1,6 @@
 # Logos (usage nominatif, aucun partenariat)
 
-Logos tiers utilisés seulement pour nommer les technologies que le README de Claudus cite. Aucun ne signifie un
+Logos tiers utilisés seulement pour nommer les technologies que le README de Sealcell cite. Aucun ne signifie un
 partenariat, une approbation ou un parrainage. Rendus en une seule encre (crème ou encre nuit), sauf USDC, gardé dans
 ses couleurs d'origine.
 

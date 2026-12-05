@@ -20,6 +20,7 @@ import { water } from "@/components/Water";
 import { sealSay, motion as sealMotion } from "@/components/Seal";
 import { Button } from "@/components/ui/button";
 import { Logo } from "@/components/Logo";
+import { BRAND } from "@/lib/brand";
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -182,7 +183,7 @@ export function DemoScene() {
         spot.dataset.side = i > -2 ? "schema" : phaseRef.current === "intro" ? "center" : "right";
         spot.dataset.bubble = i > -2 || phaseRef.current !== "intro" || isNarrow() ? "top" : "up";
       }
-      if (caption) caption.textContent = i < 0 ? "How Claudus fixes it" : STEPS[i].label;
+      if (caption) caption.textContent = i < 0 ? `How ${BRAND.displayName} fixes it` : STEPS[i].label;
       if (counter) counter.textContent = i < 0 ? "Scroll, one step at a time" : `Step ${i + 1} of ${STEPS.length}`;
       s.querySelectorAll<HTMLElement>(".sol-dots span").forEach((d, k) => (d.dataset.on = k <= i ? "1" : "0"));
       s.dataset.step = String(i);
@@ -335,7 +336,7 @@ export function DemoScene() {
             <div className="dp dp-intro" hidden={!still && phase !== "intro"}>
               <p className="ch-para calm">Install the subtitles skill the way you would today, and watch what it does.</p>
               <Button variant="paper" size="lg" className="trap-button" onPointerEnter={lure} onFocus={lure} onClick={(e) => advance(e, "pick")}>Run the demo</Button>
-              <p className="note calm">Nothing is installed on your machine. The demo plays a reconstruction of a normal install.</p>
+              <p className="note calm">Nothing is installed on your machine. The demo plays a reconstruction of a normal install. <a className="real-link" href="/trapped">Run it for real</a>: the same trapped skill, on a real sealed machine.</p>
             </div>
             <div className="dp dp-pick" hidden={!still && phase !== "pick"}>
               <article className="pick-card calm" aria-label="Example skill">
@@ -369,8 +370,9 @@ export function DemoScene() {
             <div className="dp dp-sorry" hidden={!still && phase !== "sorry"}>
               <p className="sorry-title calm">Sorry. That's what happened to so many people.</p>
               <p className="sorry-figure calm"><span className="sf-num">1.7&nbsp;million</span><span className="sf-unit">trapped installs</span></p>
-              <p className="sorry-para calm">In July 2026, a family of trapped skills passed 1.7 million installs on skills.sh. They stole keys and .env files.</p>
-              <p className="note calm">Source: skills.sh, July 2026, as cited in the Claudus README.</p>
+              <p className="sorry-para calm">This summer, a family of cloned, then trojanized agent skills gained 1.7 million installs. They stole keys and .env files.</p>
+              <p className="note calm">Cumulative installs, not distinct victims. Source: Zenity Labs at Black Hat, reported on 7 Aug 2026.</p>
+              <p className="note calm real-note">Our trapped skill, sealed, on a real machine: <a className="real-link" href="/trapped">Run it for real</a></p>
               <a className="btn btn-paper btn-lg sol-next" href="#demo" onClick={(e) => advance(e, "schema")}>
                 This is how I fix it
                 <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16"><path d="M2 8h11M9 4l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.8" /></svg>
@@ -384,7 +386,7 @@ export function DemoScene() {
             <SchemaPhone />
             <div className="sol-caption calm">
               <p className="sol-count" aria-hidden="true">Scroll, one step at a time</p>
-              <p className="sol-label" aria-live="polite">How Claudus fixes it</p>
+              <p className="sol-label" aria-live="polite">How {BRAND.displayName} fixes it</p>
               <p className="sol-dots" aria-hidden="true">{STEPS.map((_, i) => <span key={i} data-on="0" />)}</p>
             </div>
             <ol className="sr-only">{STEPS.map((st, i) => <li key={i}>{st.say}</li>)}</ol>
@@ -460,7 +462,7 @@ function Schema() {
   ]);
   return (
     <svg className="schema schema-desk" viewBox="0 0 1152 616" role="img" data-flows={flows}
-      aria-label="How a Claudus call runs. Your agent sends the skill's code into a server with an Intel TDX chip. The machine's attestation goes to Hedera, which checks it. The run is sealed with no network, so the .env is blocked at the network wall. Your agent pays per call in USDC with x402. The receipt goes to HashScan.">
+      aria-label={`How a ${BRAND.displayName} call runs. Your agent sends the skill's code into a server with an Intel TDX chip. The machine's attestation goes to Hedera, which checks it. The run is sealed with no network, so the .env is blocked at the network wall. Your agent pays per call in USDC with x402. The receipt goes to HashScan.`}>
       {/* la plaque : le schéma est un objet, il garde son fond (l'écume ne passe pas dessous) */}
       <rect x="0" y="0" width="1152" height="616" rx="8" className="plate" />
       {/* 0. les objets posés : le laptop de l'agent, la baie à puce Intel TDX, le mur réseau, l'hôte inconnu */}

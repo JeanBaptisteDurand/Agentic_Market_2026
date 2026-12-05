@@ -4,6 +4,7 @@ packages:
   - enclave/*
   - skills/*
   - web
+  - front
   - ops
   - ops/load
   - demo/*

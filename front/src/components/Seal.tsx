@@ -14,6 +14,7 @@ import { isNarrow, prefersReduced } from "@/lib/utils";
 import { createSealGL, webglAvailable, type Pose, type SealGL } from "@/components/SealGL";
 import { water } from "@/components/Water";
 import { sfx } from "@/lib/sound";
+import { BRAND } from "@/lib/brand";
 
 const CW = 125;
 const CH = 106;
@@ -657,7 +658,7 @@ export function Seal() {
       <canvas ref={glCanvas} className="seal-canvas" data-seal-hit aria-hidden="true" />
       <canvas ref={canvas} className="seal-canvas" data-seal-hit aria-hidden="true" />
       <canvas ref={zCanvas} className="seal-z" aria-hidden="true" />
-      <button ref={hit} className="seal-hit" data-seal-hit aria-label="Claudus mascot, press Enter to wave" onClick={() => { motion.hop(); }} />
+      <button ref={hit} className="seal-hit" data-seal-hit aria-label={`${BRAND.displayName} mascot, press Enter to wave`} onClick={() => { motion.hop(); }} />
       <div ref={bubble} className="bubble" data-show="0">
         <span className="b-typed" aria-hidden="true" /><span className="b-rest" aria-hidden="true" />
         <span ref={bubbleText} className="sr-only" aria-live="polite" />

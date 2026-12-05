@@ -24,7 +24,7 @@ COPY . .
 # a clear reason in the build log (runbook step 4: the fleet host is built after step 2 is committed)
 RUN { test -f deployments/hedera-testnet.json || { echo "deployments/hedera-testnet.json is missing: build the fleet host image after runbook steps 2 and 3 are committed" >&2; exit 1; }; } \
  && pnpm install --frozen-lockfile --prod --filter "@am/fleet-host..." \
- && rm -rf .git .github .claude .claude-plugin contracts docs web services skills packages/claude-plugin \
+ && rm -rf .git .github .claude .claude-plugin contracts docs web front services skills packages/claude-plugin \
            enclave/gateway enclave/deploy
 
 FROM ${NODE_IMAGE}

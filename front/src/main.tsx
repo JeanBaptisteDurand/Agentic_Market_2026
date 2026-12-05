@@ -5,6 +5,7 @@ import "./styles/market.css";
 import fontUrl from "./fonts/archivo-wdth.woff2?url";
 import App from "./App";
 import Market from "./pages/Market";
+import { BRAND } from "./lib/brand";
 
 // la face display est préchargée (stack.md, « Polices et CLS »)
 const l = document.createElement("link");
@@ -17,5 +18,5 @@ if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) document.doc
 window.setTimeout(() => document.documentElement.classList.add("px-timeout"), 4000);
 // deux pages, sans routeur : /market affiche le marché, tout le reste l'accueil (treizième retour)
 const isMarket = /^\/market\/?$/.test(location.pathname);
-document.title = isMarket ? "Claudus Market" : document.title;
+document.title = isMarket ? `${BRAND.displayName} Market` : document.title;
 createRoot(document.getElementById("root")!).render(isMarket ? <Market /> : <App />);

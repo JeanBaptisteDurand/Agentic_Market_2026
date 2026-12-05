@@ -99,6 +99,8 @@ One line per limit. Where a limit comes from an agent's journal, the journal is 
 
 ## Site and workstation
 
+- **The site's policy allows `data:` images** (`img-src 'self' data:`, `web/csp.ts`, and the edge's copy): the front draws its pixel titles and textures in the browser, and Firefox and Safari have no CSS paint worklet to do it without an image. A `data:` image runs no code and makes no request; scripts, styles and connections keep their `'self'` (plus the two relays) rules (front journal, 5/12).
+
 - **External revenue is not published until our account list is complete:** the site shows "not published yet" instead (site journal, review 1).
 - **The faucet's money is followed 3 hops, in Circle USDC only, over 500 accounts at most**, through our own machines' payouts too (PR #79): past the third hop, or through another asset (sold for HBAR and bought back), faucet money counts as external, and USDC that a team member or an operator gives an outsider is not followed at all. The exact fix (subtract the taint that left the followed accounts from the external figure) is written, not made ([`security-review-2.md`](security-review-2.md), goal 3).
 - **The faucet keeps out for 24 hours an asker whose own account refused the USDC** (a transfer that failed at consensus, PR #79): otherwise anyone could make the faucet pay fees in a loop (redteam2 journal, goal 6).

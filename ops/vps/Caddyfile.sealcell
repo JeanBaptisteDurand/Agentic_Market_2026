@@ -24,7 +24,7 @@
 # checks it), imported by the three static blocks of the site (the front's pages, the front's files,
 # the explorer), never by /attacker/ (its page sends its own, hash-only policy) nor by the services.
 (site_csp) {
-	header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; media-src 'self'; connect-src 'self' https://testnet.hashio.io https://296.rpc.thirdweb.com; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+	header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; media-src 'self'; connect-src 'self' https://testnet.hashio.io https://296.rpc.thirdweb.com; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 }
 
 (to_service) {

@@ -1,11 +1,15 @@
 {
-  "name": "claudus-front",
+  "name": "@am/front",
+  "version": "0.0.1",
   "private": true,
   "type": "module",
+  "description": "The public face: the landing and the Market page, on the indexer's live testnet data (Florent's design).",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "typecheck": "tsc -p tsconfig.json && tsc -p test/tsconfig.json",
+    "test": "vitest run"
   },
   "dependencies": {
     "@fontsource-variable/archivo": "5.3.0",
@@ -24,6 +28,8 @@
     "three": "0.187.0"
   },
   "devDependencies": {
+    "@am/api": "workspace:*",
+    "@am/sdk": "workspace:*",
     "@tailwindcss/vite": "4.3.5",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
