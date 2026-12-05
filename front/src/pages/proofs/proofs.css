@@ -148,3 +148,10 @@ p.pf-soft { margin: 0; font-size: 15px; line-height: 1.45; }
 }
 @media (prefers-reduced-motion: reduce) { .pf-ghost { animation: none; } }
 html[data-phase="evil"] .pf-panel::before { background: color-mix(in oklab, var(--c-evil-ground) 90%, transparent); }
+
+/* au téléphone (5/12) : le choix d'une machine a un nom long ; les colonnes d'un panneau et des étapes ne
+   s'élargissent jamais au-delà de l'écran, et la liste se resserre à leur largeur */
+.pf-panel, .pf-steps { grid-template-columns: minmax(0, 1fr); }
+.pf-steps > li, .pf-ask > * { min-width: 0; }
+.pf-select { min-width: 0; text-overflow: ellipsis; }
+@media (max-width: 760px) { .pf-select { width: 100%; } }
