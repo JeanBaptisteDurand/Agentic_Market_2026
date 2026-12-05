@@ -15,6 +15,7 @@ import { createSealGL, webglAvailable, type Pose, type SealGL } from "@/componen
 import { water } from "@/components/Water";
 import { sfx } from "@/lib/sound";
 import { BRAND } from "@/lib/brand";
+import { bubbleShown, typedCount, SYLLABLE_EVERY } from "@/lib/bubble";
 
 const CW = 125;
 const CH = 106;
@@ -358,9 +359,10 @@ export function Seal() {
 
     // ----- une image -----
     let lastBubble = "";
-    // la bulle s'écrit lettre par lettre (douzième retour) : 36 caractères par seconde, une syllabe de babil par
-    // paire de lettres ; un clic, une touche ou un geste termine l'écriture d'un coup ; le texte complet est lu par
-    // les lecteurs d'écran (aria-live poli) ; la place de la bulle est réservée dès le début (le reste en invisible)
+    // la bulle s'écrit lettre par lettre (douzième retour) : 90 caractères par seconde depuis le 6/12 (36 avant : trop
+    // lent pour les testeurs), une syllabe de babil toutes les quatre lettres (src/lib/bubble.ts) ; un clic, une touche
+    // ou un geste termine l'écriture d'un coup ; le texte complet est lu par les lecteurs d'écran (aria-live poli) ; la
+    // place de la bulle est réservée dès le début (le reste en invisible)
     const typed = bb.querySelector<HTMLElement>(".b-typed")!, rest = bb.querySelector<HTMLElement>(".b-rest")!;
     const tw = { text: "", start: 0, n: -1, finish: false };
     const finishTyping = () => { if (tw.n >= 0 && tw.n < tw.text.length) tw.finish = true; };
@@ -592,7 +594,7 @@ export function Seal() {
       hb.style.transform = `translate3d(${x + w * 0.2}px, ${y + h * 0.1}px, 0)`;
       hb.style.width = `${w * 0.6}px`; hb.style.height = `${h * 0.6}px`;
 
-      // bulle (cachée pendant le sommeil)
+      // bulle : elle reste pendant le sommeil (6/12 : la cacher coupait la lecture), jusqu'à ce que la suivante la remplace
       if (override && override.until < now) override = null;
       const chEl = sw < 0.5 ? wh.chA : wh.chB ?? wh.chA;
       const text = override?.text ?? chEl?.dataset.say ?? BUBBLES[v.anchor] ?? "";
@@ -600,11 +602,11 @@ export function Seal() {
         bt.textContent = text; lastBubble = text; bb.classList.remove("pop"); void bb.offsetWidth; bb.classList.add("pop");
         tw.text = text; tw.start = now; tw.n = -1; tw.finish = reduced;
       }
-      const show = v.dive < 0.12 && !!text && !v.sleeping;
+      const show = bubbleShown({ dive: v.dive, text, sleeping: v.sleeping });
       if (!show) tw.start = now; // l'écriture commence quand la bulle paraît
-      const n = tw.finish ? tw.text.length : Math.min(tw.text.length, Math.floor(((now - tw.start) / 1000) * 36));
+      const n = typedCount(now - tw.start, tw.text.length, tw.finish);
       if (n !== tw.n) {
-        if (!tw.finish && n > 0 && Math.floor(n / 2) !== Math.floor(Math.max(0, tw.n) / 2)) {
+        if (!tw.finish && n > 0 && Math.floor(n / SYLLABLE_EVERY) !== Math.floor(Math.max(0, tw.n) / SYLLABLE_EVERY)) {
           const pair = tw.text.slice(Math.max(0, n - 2), n);
           if (/[a-z0-9]/i.test(pair)) sfx.syllable(pair, evil);
         }
@@ -623,12 +625,14 @@ export function Seal() {
       let by = up ? y + h * 0.12 : narrow ? y + h * 1.02 : y + h * 0.74;
       if (above && !narrow) { bx = x + w * 0.12; by = y - bh - 14; } // au-dessus de la tête, loin du schéma
       if (above && narrow) { bx = x + w * 0.92; by = y + h * 0.12; } // au téléphone, à droite de la tête, sous le schéma
+      // 6/12 : au téléphone, une place peut garder libre le bas de l'écran (les flèches des schémas, data-bubble-floor en px)
+      const floor = narrow ? Number(anchor.dataset.bubbleFloor || 0) : 0;
       // au téléphone, dans l'enclave de la console : la bulle se pose au pied de l'écran, sous la plaque du schéma
-      if (bmode === "foot" && narrow) { bx = m; by = window.innerHeight - bh - 20; }
+      if (bmode === "foot" && narrow) { bx = m; by = window.innerHeight - bh - Math.max(20, floor); }
       const leftOf = bmode === "left" && !narrow;
       if (leftOf) { bx = x + w * 0.12 - bw - 16; by = y + h * 0.2; } // à gauche de la tête, loin des yeux
       bx = Math.min(Math.max(bx, m), window.innerWidth - m - bw);
-      by = Math.min(by, window.innerHeight - bh - 12);
+      by = Math.min(by, window.innerHeight - bh - Math.max(12, floor));
       // jamais sous la navigation : la bulle reste lisible entière (build-1)
       by = Math.max(by, (parseFloat(rootStyle.getPropertyValue("--nav-h")) || 60) + 6);
       bb.style.translate = `${Math.round(bx)}px ${Math.round(by)}px`;
