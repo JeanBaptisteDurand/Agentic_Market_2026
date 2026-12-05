@@ -8,14 +8,17 @@
  * reads the local token itself, from the 0600 file its config references (`{file:…}`): the token is
  * never in its environment nor on its command line.
  *
- * The sealed model is selected with `-m <name>/<model>` unless the arguments already choose a model
- * (or ask for help or the version), or contain `--`.
+ * The sealed model is selected unless the arguments already choose a model (or ask for help or the
+ * version), or contain `--`: with `-m <name>/<model>` on OpenCode 1.x; on 2.x, whose interactive command
+ * has no `-m` any more ("Unrecognized flag: -m", seen on 2.4.5), with a config for this launch only,
+ * `OPENCODE_CONFIG_CONTENT={"model":"<name>/<model>"}` (read by 2.4.4 as one more config document), so
+ * the person's own default model is never changed. A person's own `OPENCODE_CONFIG_CONTENT` is kept.
  */
 import { BRAND } from "@am/sdk";
-import type { ResolvedConfig } from "../config.ts";
+import type { Env, ResolvedConfig } from "../config.ts";
 import { detectVersion, type RunCommand } from "../init/exec.ts";
 import { openCodeEntries } from "../init/index.ts";
-import { applyOpenCodePlan, formatFor, openCodeConfigDir, planOpenCode } from "../init/opencode.ts";
+import { applyOpenCodePlan, formatFor, openCodeConfigDir, planOpenCode, type OpenCodeFormat } from "../init/opencode.ts";
 import { runAssistant, type LaunchDeps } from "./launch.ts";
 
 export type OpenCodeDeps = LaunchDeps & {
@@ -28,10 +31,18 @@ export const OPENCODE_INSTALL_HINT = "OpenCode is not installed (no opencode on 
 
 const CHOOSES_ITSELF = new Set(["-m", "--model", "-h", "--help", "-v", "--version", "--"]);
 
-/** OpenCode's arguments: the person's, then `-m <name>/<model>` unless they choose otherwise. */
-export function openCodeArgs(args: string[], model: string): string[] {
-  if (args.some((a) => CHOOSES_ITSELF.has(a) || a.startsWith("--model="))) return [...args];
+const choosesItself = (args: string[]): boolean => args.some((a) => CHOOSES_ITSELF.has(a) || a.startsWith("--model="));
+
+/** OpenCode's arguments: the person's, then, on 1.x, `-m <name>/<model>` unless they choose otherwise. */
+export function openCodeArgs(args: string[], model: string, format: OpenCodeFormat = "1.x"): string[] {
+  if (format === "2.x" || choosesItself(args)) return [...args];
   return [...args, "-m", `${BRAND.name}/${model}`];
+}
+
+/** OpenCode's environment: on 2.x, the sealed model as a config for this launch only, unless the person chose. */
+export function openCodeEnv(base: Env, args: string[], model: string, format: OpenCodeFormat): Env {
+  if (format !== "2.x" || choosesItself(args) || base.OPENCODE_CONFIG_CONTENT !== undefined) return base;
+  return { ...base, OPENCODE_CONFIG_CONTENT: JSON.stringify({ model: `${BRAND.name}/${model}` }) };
 }
 
 export async function runOpenCode(config: ResolvedConfig, args: string[], deps: OpenCodeDeps): Promise<number> {
@@ -54,8 +65,8 @@ export async function runOpenCode(config: ResolvedConfig, args: string[], deps: 
       label: "OpenCode",
       subcommand: "opencode",
       command: "opencode",
-      args: openCodeArgs(args, config.model),
-      env: () => ({ ...deps.env }),
+      args: openCodeArgs(args, config.model, plan.format),
+      env: () => openCodeEnv({ ...deps.env }, args, config.model, plan.format),
       startLine: `Starting OpenCode ${version.text} through the bridge (127.0.0.1:${config.bridgePort}, model ${BRAND.name}/${config.model}).`,
       notFound: OPENCODE_INSTALL_HINT,
     },

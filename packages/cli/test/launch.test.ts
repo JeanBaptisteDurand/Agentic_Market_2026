@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { BRIDGE_NONCE_HEADER, BRIDGE_PROOF_HEADER, bridgeProof } from "../src/bridge/proof.ts";
 import { runClaude } from "../src/commands/claude.ts";
-import { OPENCODE_INSTALL_HINT, openCodeArgs, runOpenCode } from "../src/commands/opencode.ts";
+import { OPENCODE_INSTALL_HINT, openCodeArgs, openCodeEnv, runOpenCode } from "../src/commands/opencode.ts";
 import { envName, resolveConfig, type ResolvedConfig } from "../src/config.ts";
 import { commandRunner } from "../src/init/exec.ts";
 import { ensureBridgeToken, readBridgeToken } from "../src/wallets.ts";
@@ -176,7 +176,14 @@ describe("sealcell opencode", () => {
       expect(events).toEqual(["bridge started", "opencode ran", "bridge stopped"]);
       const [command, args, env] = start.mock.calls[0] as unknown as [string, string[], Record<string, string>];
       expect(command).toBe("opencode");
-      expect(args).toEqual(["--continue", "-m", `sealcell/${MODEL}`]);
+      if (format === "1.x") {
+        expect(args).toEqual(["--continue", "-m", `sealcell/${MODEL}`]);
+        expect(env.OPENCODE_CONFIG_CONTENT).toBeUndefined();
+      } else {
+        // 2.x's interactive command has no -m (2.4.5: "Unrecognized flag: -m"): the model comes from a launch-only config
+        expect(args).toEqual(["--continue"]);
+        expect(JSON.parse(env.OPENCODE_CONFIG_CONTENT as string)).toEqual({ model: `sealcell/${MODEL}` });
+      }
       // the token reaches OpenCode only through its config's file reference, never its environment
       expect(Object.values(env)).not.toContain(s.token);
       const written = JSON.parse(await readFile(join(s.dir, "xdg", "opencode", "opencode.json"), "utf8")) as Record<string, Record<string, unknown>>;
@@ -200,6 +207,13 @@ describe("sealcell opencode", () => {
     expect(openCodeArgs(["--model=other/x"], MODEL)).toEqual(["--model=other/x"]);
     expect(openCodeArgs(["--version"], MODEL)).toEqual(["--version"]);
     expect(openCodeArgs(["run", "--", "-m"], MODEL)).toEqual(["run", "--", "-m"]);
+    // OpenCode 2.x: never -m; the model goes in OPENCODE_CONFIG_CONTENT, unless the person chose one or set that variable
+    expect(openCodeArgs([], MODEL, "2.x")).toEqual([]);
+    expect(openCodeArgs(["run", "hello"], MODEL, "2.x")).toEqual(["run", "hello"]);
+    expect(openCodeEnv({ PATH: "/bin" }, [], MODEL, "2.x")).toEqual({ PATH: "/bin", OPENCODE_CONFIG_CONTENT: JSON.stringify({ model: `sealcell/${MODEL}` }) });
+    expect(openCodeEnv({ PATH: "/bin" }, ["-m", "other/x"], MODEL, "2.x")).toEqual({ PATH: "/bin" });
+    expect(openCodeEnv({ OPENCODE_CONFIG_CONTENT: "{}" }, [], MODEL, "2.x")).toEqual({ OPENCODE_CONFIG_CONTENT: "{}" });
+    expect(openCodeEnv({ PATH: "/bin" }, [], MODEL, "1.x")).toEqual({ PATH: "/bin" });
   });
 });
 
