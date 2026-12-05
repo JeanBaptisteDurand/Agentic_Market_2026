@@ -99,8 +99,8 @@ describe("GET /api/ledger (the books of the sealed agents)", () => {
       account: ID.videoCut,
       machineVerified: true,
       revenue: { external: "0.05", fundedByUs: "0.10", ours: "0.05", total: "0.20" },
-      costs: { usdc: "0.0575", hbar: "0.05", offchainUsd: "1.46" },
-      netUsdc: "0.1425",
+      costs: { usdc: "0.05", hbar: "0.05", offchainUsd: "1.46" },
+      netUsdc: "0.15",
       lines: 8,
       invalidMessages: 1,
     });
@@ -117,7 +117,7 @@ describe("GET /api/ledger (the books of the sealed agents)", () => {
     const ledger = LedgerResponseSchema.parse((await s.get("/api/ledger?agent=video-cut&kind=usdc-cost&limit=1")).json);
     expect(ledger.total).toBe(2);
     expect(ledger.lines).toHaveLength(1);
-    expect(ledger.lines[0]).toMatchObject({ kind: "usdc-cost", counterparty: ID.creator, amount: "0.0425" });
+    expect(ledger.lines[0]).toMatchObject({ kind: "usdc-cost", counterparty: ID.creator, amount: "0.035" });
     expect(ledger.agents.map((a) => a.name)).toEqual(["video-cut"]);
     expect((await s.get(`/api/ledger?agent=${ID.gatewayLedger}`)).status).toBe(200);
     expect((await s.get("/api/ledger?agent=nobody")).status).toBe(404);

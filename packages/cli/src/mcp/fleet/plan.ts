@@ -105,7 +105,7 @@ function dataSellerRefusal(siteUrl: string | null | undefined): PlanError {
 }
 
 const RECOMMENDATION =
-  /\b(?:what|which)\b[^.?!]*\b(?:should|to|do you)\b[^.?!]*\b(?:buy|sell|invest|hold)\b|\brecommend|\badvi[cs]e\b|\bbest\s+(?:coin|token|asset|investment|crypto|trade)s?\b|\bshould\s+i\s+(?:buy|sell|invest|hold)\b/i;
+  /\b(?:what|which)\b[^.?!]*\b(?:should|to|do you)\b[^.?!]*\b(?:buy|sell|invest|hold)(?:s|ing)?\b|\brecommend|\badvi[cs]e\b|\bbest\s+(?:coin|token|asset|investment|crypto|trade)s?\b|\bshould\s+(?:i|we)\b[^.?!]*\b(?:buy|sell|invest|hold)(?:s|ing)?\b|\bworth\s+(?:buying|holding)\b|\bgood\s+(?:time|moment|idea)\s+to\s+(?:\w+\s+)?buy(?:ing)?\b/i;
 
 const NUMBER = "(\\d+(?:\\.\\d{1,6})?)";
 
@@ -360,7 +360,7 @@ function transcribeThresholdOrder(text: string, ctx: PlanContext, id: string, ex
   const now = Math.floor(ctx.nowMs / 1000);
   if (!/\bhbar\b/i.test(text)) return { ok: false, error: { code: "not-supported", message: "The threshold order buys HBAR with SaucerSwap USDC only." } };
   const amountText = firstMatch(text, [
-    new RegExp(`\\bbuy\\s+\\$?${NUMBER}\\s*(?:usdc|\\$|dollars?)`, "i"),
+    new RegExp(`\\bbuy(?:s|ing)?\\s+\\$?${NUMBER}\\s*(?:usdc|\\$|dollars?)`, "i"),
     new RegExp(`\\$?${NUMBER}\\s*(?:usdc|\\$|dollars?)\\s+(?:of|worth of|in)\\s+hbar\\b`, "i"),
   ]);
   if (amountText === null) {
@@ -477,14 +477,19 @@ export function transcribe(instruction: string, ctx: PlanContext): { ok: true; s
     };
   }
 
-  if (/\bsell\b|\bstop[- ]loss\b|\btake[- ]profit\b|\bif it (?:rises|goes up|climbs)\b/i.test(text)) {
+  if (/\bsell(?:s|ing)?\b|\bstop[- ]loss\b|\btake[- ]profit\b|\bif it (?:rises|goes up|climbs)\b/i.test(text)) {
     return { ok: false, error: { code: "not-supported", message: "Only buying HBAR is delivered (Smart DCA+, the threshold order) and the Sentinel; selling is not." } };
   }
+  // "stop buying", "pause the agent that buys…": an order for an agent that exists, never a new draft
+  if (/^(?:please\s+)?(?:pause|stop|kill|cancel|halt)\b|\b(?:stop|quit|cease|halt|pause|done|no(?:\s+more)?)\s+buying\b/i.test(text)) {
+    return { ok: false, error: { code: "invalid-input", message: "This drafts a new agent. To pause or stop one, use fleet_pause or fleet_stop with its name." } };
+  }
   if (/\bif\s+(?:it|hbar|the\s+price(?:\s+of\s+hbar)?|its\s+price)\s+(?:drops|falls|dips|goes\s+down)\b|\bwhen\s+(?:it|hbar|the\s+price)\s+(?:drops|falls|dips)\b|\bbelow\b|\blimit order\b|\bthreshold\b/i.test(text)) {
-    if (!/\bbuy\b/i.test(text)) return { ok: false, error: { code: "invalid-input", message: "Say what to buy and how much, e.g. \"Buy 1 USDC of HBAR if it drops 1 % below now, until Sunday\"." } };
+    if (!/\bbuy(?:s|ing)?\b/i.test(text)) return { ok: false, error: { code: "invalid-input", message: "Say what to buy and how much, e.g. \"Buy 1 USDC of HBAR if it drops 1 % below now, until Sunday\"." } };
     return transcribeThresholdOrder(text, ctx, id, expiresAt);
   }
-  if (!/\bbuy\b|\bdca\b|\baccumulate\b/i.test(text) || !/\bhbar\b/i.test(text)) {
+  // "buy", and "an agent that buys" / "buying": the sentence the product shows and the demo types (5/12)
+  if (!/\bbuy(?:s|ing)?\b|\bdca\b|\baccumulate\b/i.test(text) || !/\bhbar\b/i.test(text)) {
     return { ok: false, error: { code: "invalid-input", message: "Say what to buy (HBAR), the most per day in USDC, and for how long, e.g. \"buy HBAR every hour when it's cheap, max 2 USDC a day, for a week\"." } };
   }
 

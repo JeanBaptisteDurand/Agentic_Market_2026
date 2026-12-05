@@ -50,6 +50,7 @@ describe("a split line that kept the plan price (plan-reserve)", () => {
     expect(now.invalidMessages).toBe(was.invalidMessages + 1);
     expect(now.revenue).toEqual(was.revenue);
     const earnedNow = await earnings(s);
-    expect(Number(earnedNow) - Number(earnedBefore)).toBeCloseTo(0.035, 9);
+    // the creator's part of the 0.035 paid out: 85 %, rounded down as the machine splits it
+    expect(Number(earnedNow) - Number(earnedBefore)).toBeCloseTo(0.02975, 9);
   });
 });

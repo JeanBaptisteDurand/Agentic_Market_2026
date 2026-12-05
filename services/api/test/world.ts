@@ -283,7 +283,8 @@ function populate(m: FakeMirror): void {
   m.addMessage(vc, line("revenue", "50000", "USDC", ID.served, tx(ID.served, 1796410100), 1796410100), ts(1796410110), ID.videoCut);
   m.addMessage(vc, line("revenue", "50000", "USDC", ID.demoRunner, tx(ID.demoRunner, 1796410200), 1796410200), ts(1796410210), ID.videoCut);
   m.addMessage(vc, line("revenue", "50000", "USDC", "0.0.7019101", tx("0.0.7019101", 1796410300), 1796410300), ts(1796410310), ID.videoCut);
-  m.addMessage(vc, line("usdc-cost", "42500", "USDC", ID.creator, tx(ID.videoCut, 1796410020), 1796410020), ts(1796410030), ID.videoCut);
+  // a split line carries the total paid out (the net of the plan: 0.05 - 0.015), the creator as counterparty (skill-base split.ts)
+  m.addMessage(vc, line("usdc-cost", "35000", "USDC", ID.creator, tx(ID.videoCut, 1796410020), 1796410020), ts(1796410030), ID.videoCut);
   m.addMessage(vc, line("usdc-cost", "15000", "USDC", ID.gateway, tx(ID.videoCut, 1796410005), 1796410005), ts(1796410040), ID.videoCut);
   m.addMessage(vc, line("hbar-fee", "5000000", "HBAR", null, null, 1796410400, { period: { from: 1796400000, to: 1796410400 } }), ts(1796410410), ID.videoCut);
   m.addMessage(vc, line("offchain-cost", "1460000", "USD", null, "offchain", 1796410500, { vendor: "phala", period: { from: 1796400000, to: 1796410500 } }), ts(1796410510), ID.videoCut);
