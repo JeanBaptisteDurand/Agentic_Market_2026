@@ -143,3 +143,97 @@ html[data-phase="evil"] .lock-title { color: var(--c-evil-ink); }
 .vs-wax { fill: var(--c-cream); stroke: var(--c-ink); stroke-width: 2; }
 .vs-check { fill: none; stroke: var(--c-ink); stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; }
 .vs-stamp { transform-box: fill-box; transform-origin: 50% 50%; }
+
+/* ---------- reçus : des tickets de caisse qui défilent sous le titre verrouillé ---------- */
+.c-live { min-height: 260svh; }
+.c-live .seal-spot { left: 70vw; translate: none; top: calc(var(--nav-h) + 9vh); width: 22vw; height: 28vh; }
+.live-intro { position: absolute; left: var(--margin); top: var(--below-lock); width: min(44vw, 680px); display: flex; flex-direction: column; gap: var(--s-4); }
+.receipts { position: absolute; left: 0; right: 0; bottom: 5vh; top: auto; margin: 0; list-style: none; padding: 0 var(--margin); display: flex; gap: clamp(14px, 1.4vw, 24px); align-items: flex-end; box-sizing: border-box; pointer-events: auto; will-change: transform; }
+.receipt {
+  position: relative; flex: 0 0 clamp(250px, 18vw, 310px); min-width: 0; box-sizing: border-box; scale: var(--stx, 1) var(--sty, 1); transform-origin: 50% 100%;
+  background: var(--c-cream); color: var(--c-ink); padding: 22px 18px 24px; display: flex; flex-direction: column; gap: 10px;
+  font-size: 14px; line-height: 1.3;
+}
+.rc-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.rc-brand { display: flex; flex-direction: column; font-weight: 800; font-size: 22px; line-height: 1; font-variation-settings: "wdth" 62; letter-spacing: 0.02em; text-transform: uppercase; }
+.rc-kind { margin-top: 4px; font-family: var(--f-mono); font-size: 13px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--c-ink-soft); }
+.rc-rule { border: 0; border-top: 2px dotted var(--c-ink-soft); margin: 0; }
+.rc-rows { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; font-family: var(--f-mono); font-size: 13px; }
+.rc-rows dt { color: var(--c-ink-soft); }
+.rc-rows dd { margin: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rc-total { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.rc-total-l { font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; font-size: 13px; }
+.rc-amount { display: inline-flex; align-items: center; gap: 8px; font-size: 26px; font-weight: 700; font-variation-settings: "wdth" 80; font-variant-numeric: tabular-nums; }
+.rc-amount small { font-size: 13px; font-weight: 600; }
+.rc-tx { margin: 0; font-family: var(--f-mono); font-size: 13px; color: var(--c-ink-soft); word-break: break-all; line-height: 1.35; }
+.rc-bars { display: block; height: 30px; width: 100%; }
+.rc-bars rect { fill: var(--c-ink); }
+.rc-link { font-weight: 600; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; display: inline-flex; gap: 6px; align-items: center; }
+.rc-sim { rotate: -6deg; border: 2px solid var(--c-ink-soft); color: var(--c-ink-soft); padding: 2px 6px; font-family: var(--f-mono); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; }
+html[data-phase="evil"] .receipt { background: var(--c-evil-frame); color: var(--c-evil-text); }
+
+/* ---------- vérifier : le chiffre énorme, la loupe passe dessus ---------- */
+.c-proof .seal-spot { left: 64vw; translate: none; top: 30vh; width: 26vw; height: 46vh; }
+.verify { position: absolute; left: var(--margin); top: var(--below-lock); width: 60vw; display: flex; flex-direction: column; align-items: flex-start; gap: 2.2vh; }
+.verify-kicker { margin: 0; font-family: var(--f-mono); font-size: var(--fs-small); color: var(--c-paper-soft); border-top: 2px dotted currentColor; padding-top: 10px; }
+.verify-figure { position: relative; }
+.c-proof .figure { font-size: clamp(8rem, min(24vw, 40vh), 28rem); line-height: 0.76; margin: 0; }
+.fig-unit { color: var(--c-paper-soft); }
+.verify-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4) var(--s-6); }
+.verify-link { gap: 12px; }
+.verify-link .logo { flex: none; }
+.verify-actions .note { border-top: 0; padding-top: 0; max-width: 30ch; }
+
+/* ---------- moins de 1024 px ---------- */
+@media (max-width: 1023px) and (min-width: 761px) {
+  .pick-card, .hack-card { width: min(56vw, 560px); }
+  .versus, .verify { width: 64vw; }
+}
+
+/* ---------- téléphone ---------- */
+@media (max-width: 760px) {
+  :root { --lock-fs: 34px; --lock-top: calc(var(--nav-h) + 6px); }
+  /* au téléphone, le titre ouvre sa partie sans coller : Sealy, sur son calque fixe, passerait par-dessus */
+  .lock-title { position: static; order: -1; padding-top: calc(var(--nav-h) + 12px); }
+  .chapter .lock-title + .seal-spot { margin-top: 28px !important; }
+
+  .c-demo { min-height: 760svh !important; display: block; padding-bottom: 0; }
+  .c-demo .stage { position: sticky !important; top: 0; height: 100svh; display: block; padding: 0; }
+  .c-demo .lock-title { position: absolute; top: var(--lock-top); left: var(--margin); margin: 0; padding: 0; background: none; }
+  .c-demo .seal-spot[data-side] { position: absolute !important; left: 2vw !important; right: auto !important; translate: none !important; top: calc(var(--nav-h) + 50px) !important; width: 46vw !important; height: 25svh !important; margin: 0; }
+  .c-demo .seal-spot[data-side="schema"] { left: 4vw !important; right: auto !important; top: calc(100svh - 180px) !important; width: 30vw !important; height: 150px !important; }
+  .dp, .dp-intro { left: var(--margin); right: var(--margin); top: calc(var(--nav-h) + 50px + 25svh + 16px); translate: none; width: auto; gap: var(--s-4); }
+  .pick-card, .hack-card { width: 100%; padding: 18px; gap: 12px; }
+  .card-name { font-size: 52px; }
+  .card-kind { font-size: 12px; }
+  .gotcha { font-size: 64px; }
+  .hack-card .recon { font-size: 14px; }
+  .hack-env { left: auto; right: 8vw; top: -12px; width: 88px; }
+  .sorry-title { font-size: 24px; }
+  .sf-num { font-size: 60px; }
+  .sf-unit { font-size: 17px; }
+  .sorry-para { font-size: 16px; }
+  .dp-sorry .note { font-size: 13px; padding-top: 8px; }
+  .dp .btn-lg { height: 50px; }
+  .schema:not(.schema-phone) { display: none; }
+  .schema-phone { display: block; left: 50%; translate: -50% 0; top: calc(var(--nav-h) + 48px); width: min(94vw, calc((100svh - var(--nav-h) - 48px - 200px) * 400 / 600)); }
+  .schema-phone .lbl-s { font-size: 15px; }
+  .schema-phone .sub { font-size: 14px; }
+  .sol-caption { left: auto; right: var(--margin); top: calc(var(--lock-top) + 2px); bottom: auto; width: auto; gap: 6px; align-items: flex-end; }
+  .sol-count { border-top: 0; padding-top: 0; font-size: 12px; }
+  .sol-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .sol-dots span { width: 14px; }
+
+  .c-seal .stage, .c-live .stage, .c-proof .stage { gap: var(--s-5); }
+  .chapter.c-seal .seal-spot, .chapter.c-proof .seal-spot { height: 36svh !important; width: 80vw !important; }
+  .chapter.c-live .seal-spot { height: 30svh !important; width: 70vw !important; }
+  .versus, .live-intro, .verify { position: static; width: auto; order: 2; }
+  .versus { gap: var(--s-6); }
+  .vs-row { grid-template-columns: 30vw minmax(0, 1fr); gap: 16px; }
+  .vs-art { width: 30vw; }
+  .vs-big { font-size: 44px; }
+  .vs-sub { font-size: 17px; }
+  .receipts { position: relative; bottom: auto; order: 3; margin: var(--s-4) calc(-1 * var(--margin)) 0; overflow-x: auto; scroll-snap-type: x mandatory; }
+  .receipt { flex: 0 0 76vw; scroll-snap-align: center; }
+  .c-proof .figure,   .verify-actions { flex-direction: column; align-items: flex-start; }
+}
