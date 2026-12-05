@@ -139,3 +139,48 @@ html[data-phase="evil"] .receipt { background: var(--c-evil-frame); color: var(-
 .receipt-amount small { font-size: 0.8em; }
 .receipt-machine { color: var(--c-ink-soft); }
 .receipt-link { margin-top: var(--s-2); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+
+/* preuve : le chiffre à gauche, Sealy fier dans le cadre de visée */
+.figure { margin: 0; font-size: clamp(5rem, 11vw, 12rem); line-height: 0.8; font-weight: 800; font-variation-settings: "wdth" 62; letter-spacing: -0.03em; color: var(--c-cream); will-change: filter, transform; transform-origin: 0 100%; }
+.proof-meta { max-width: none; }
+
+/* fin : Sealy fait un clin d'œil, la feuille du pied de page */
+/* douzième retour : à la fin, Sealy se pose juste au-dessus du titre final et y reste, dans le flux de la page ; on
+   défile ensuite vers le pied de page sans qu'il suive (plus caché derrière le mot « Claudus ») */
+.c-end { min-height: 0; }
+.c-end .stage { position: relative; height: max(46vh, 360px); }
+.c-end .seal-spot { top: calc(var(--nav-h) + 3vh); height: min(36vh, 360px); width: 28vw; }
+.end-water { margin-top: 0; padding-top: 0; padding-bottom: 14vh; display: flex; flex-direction: column; gap: var(--s-6); align-items: flex-start; }
+.end-title { font-size: clamp(2rem, calc(96 * var(--u)), 6rem); }
+.end-sheet { margin-inline: calc(-1 * var(--margin)); padding: 8vh var(--margin) 4vh; display: flex; flex-direction: column; gap: 6vh; }
+.wordmark { margin: 0; font-size: calc((100vw - 2 * var(--margin)) / 2.9); line-height: 0.78; font-weight: 800; font-variation-settings: "wdth" 62; letter-spacing: -0.035em; white-space: nowrap; color: var(--c-ink); }
+.footer { display: flex; flex-direction: column; gap: var(--s-7); font-size: var(--fs-small); }
+.footer-big { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--s-2) var(--s-7); font-size: var(--fs-h2); font-weight: 700; font-variation-settings: "wdth" 86; letter-spacing: -0.02em; line-height: 1; }
+.footer-big a, .footer-cols a { text-decoration: none; }
+.footer-big a:hover, .footer-cols a:hover { text-decoration: underline; }
+.footer-cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gutter); }
+.footer-cols ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-2); }
+.footer-cols ul:last-child { text-align: right; }
+.legal { margin: 0; color: var(--c-ink-soft); }
+
+/* l'ascenseur maison : une barre crème fine à droite (Oryzo) */
+.scrollbar { position: fixed; right: 0; top: 0; width: 6px; height: 100vh; z-index: 55; pointer-events: none; }
+.scrollbar span { position: absolute; right: 0; width: 6px; background: var(--c-cream); min-height: 40px; }
+html[data-phase="evil"] .scrollbar span { background: var(--c-evil-ink); }
+@media (min-width: 1024px) { html { scrollbar-width: none; } html::-webkit-scrollbar { display: none; } }
+
+/* ---------- navigation : capitales 12 px, soulignement pointillé sous le chapitre actif (Oryzo) ---------- */
+.nav {
+  position: fixed; inset: 0 0 auto 0; z-index: 50; height: var(--nav-h); display: flex; align-items: center; gap: var(--s-6);
+  padding-inline: var(--margin); color: var(--c-cream);
+}
+html[data-phase="evil"] .nav { color: var(--c-evil-ink); }
+.nav-mark { font-size: 20px; font-weight: 700; font-variation-settings: "wdth" 70; text-decoration: none; letter-spacing: 0.02em; text-transform: uppercase; }
+.nav-links { display: flex; gap: 26px; margin-left: auto; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+.nav-links a { text-decoration: none; padding-block: 14px; border-bottom: 1.5px dotted transparent; }
+.nav-links a[aria-current] { border-bottom-color: currentColor; }
+.nav-links a:hover { border-bottom-color: currentColor; }
+.nav .nav-action { background: var(--c-cream); color: var(--c-ink); height: 36px; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; padding-inline: 16px; }
+html[data-phase="evil"] .nav .nav-action { background: var(--c-evil-ink); color: var(--c-evil-ground); }
+.nav-menu { display: none; }
+.menu-sheet[hidden] { display: none; }
