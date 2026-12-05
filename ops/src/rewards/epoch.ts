@@ -15,7 +15,8 @@
  */
 import { isEntityId } from "@am/sdk";
 
-export const REWARDS_RULE = "v1";
+/** Rule v1 (skills only), kept to read and recompute the epochs written under it. */
+export const REWARDS_RULE_V1 = "v1";
 export const BPS = 10_000;
 
 export type SkillStatusName = "none" | "pending" | "verified" | "flagged" | "rejected" | "revoked";
@@ -119,41 +120,8 @@ function weightExclusion(s: SkillFacts): ExclusionReason | null {
 /** Rule v1: the plan of one epoch (pure, deterministic: same input, same plan). */
 export function planEpoch(input: EpochInput): EpochPlan {
   const amount = poolAmount(input.platformBalance, input.settings);
-  const ids = new Set<string>();
-  for (const s of input.skills) {
-    if (ids.has(s.id)) throw new RewardsRuleError(`skill ${s.id} listed twice`);
-    ids.add(s.id);
-    if (!Number.isInteger(s.paidCalls) || s.paidCalls < 0) throw new RewardsRuleError(`skill ${s.id}: bad paid call count`);
-    if (s.votes < 0n || s.averageRatingX100 < 0n) throw new RewardsRuleError(`skill ${s.id}: bad tally`);
-    if (s.creatorAccount !== null && !isEntityId(s.creatorAccount)) throw new RewardsRuleError(`skill ${s.id}: bad creator account`);
-  }
-  // sorted by id: the plan (and the message) never depends on the order of the reads
-  const sorted = [...input.skills].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  const weighted = sorted.map((s) => {
-    const excluded = weightExclusion(s);
-    const weight = excluded === null ? s.votes * s.averageRatingX100 * BigInt(s.paidCalls) : 0n;
-    return { s, excluded, weight };
-  });
-  const total = weighted.reduce((sum, w) => sum + w.weight, 0n);
-  const skills: SkillLine[] = weighted.map(({ s, excluded, weight }) => {
-    const share = total > 0n && weight > 0n ? (amount * weight) / total : 0n;
-    let reason = excluded;
-    let note: string | null = null;
-    if (reason === null) {
-      const ourRole = s.creatorAccount !== null ? input.ours.get(s.creatorAccount) : undefined;
-      if (ourRole !== undefined) {
-        reason = "ours";
-        note = ourRole;
-      } else if (s.creatorAccount === null) reason = "no-creator-account";
-      else if (!s.creatorCanReceive) reason = "usdc-not-receivable";
-    }
-    return { ...s, weight, share, recipient: reason === null && share > 0n ? s.creatorAccount : null, excluded: reason, note };
-  });
-  const byAccount = new Map<string, bigint>();
-  for (const l of skills) if (l.recipient !== null) byAccount.set(l.recipient, (byAccount.get(l.recipient) ?? 0n) + l.share);
-  const payouts = [...byAccount.entries()]
-    .map(([account, value]) => ({ account, amount: value }))
-    .sort((a, b) => compareEntityIds(a.account, b.account));
+  const skills = planSkills(amount, input.skills, input.ours);
+  const payouts = sumPayouts(skills);
   const paid = payouts.reduce((sum, p) => sum + p.amount, 0n);
   if (paid > amount) throw new RewardsRuleError("internal: paid more than the pool");
   return {
@@ -161,6 +129,50 @@ export function planEpoch(input: EpochInput): EpochPlan {
     skills,
     payouts,
   };
+}
+
+/** Rule v1's skill lines for a given amount (rule v2 gives it the skills' part of the pool). */
+export function planSkills(amount: bigint, skills: readonly SkillFacts[], ours: ReadonlyMap<string, string>): SkillLine[] {
+  const ids = new Set<string>();
+  for (const s of skills) {
+    if (ids.has(s.id)) throw new RewardsRuleError(`skill ${s.id} listed twice`);
+    ids.add(s.id);
+    if (!Number.isInteger(s.paidCalls) || s.paidCalls < 0) throw new RewardsRuleError(`skill ${s.id}: bad paid call count`);
+    if (s.votes < 0n || s.averageRatingX100 < 0n) throw new RewardsRuleError(`skill ${s.id}: bad tally`);
+    if (s.creatorAccount !== null && !isEntityId(s.creatorAccount)) throw new RewardsRuleError(`skill ${s.id}: bad creator account`);
+  }
+  // sorted by id: the plan (and the message) never depends on the order of the reads
+  const sorted = [...skills].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const weighted = sorted.map((s) => {
+    const excluded = weightExclusion(s);
+    const weight = excluded === null ? s.votes * s.averageRatingX100 * BigInt(s.paidCalls) : 0n;
+    return { s, excluded, weight };
+  });
+  const total = weighted.reduce((sum, w) => sum + w.weight, 0n);
+  return weighted.map(({ s, excluded, weight }) => {
+    const share = total > 0n && weight > 0n ? (amount * weight) / total : 0n;
+    const payee = excluded === null ? payeeExclusion(s.creatorAccount, s.creatorCanReceive, ours) : { reason: excluded, note: null };
+    return { ...s, weight, share, recipient: payee.reason === null && share > 0n ? s.creatorAccount : null, excluded: payee.reason, note: payee.note };
+  });
+}
+
+/**
+ * Why a weighted line's creator is not paid (null reason: paid). The order is the documented one:
+ * one of our accounts (`note` = its role), no account, an account that cannot hold Circle USDC.
+ */
+export function payeeExclusion(account: string | null, canReceive: boolean, ours: ReadonlyMap<string, string>): { reason: "ours" | "no-creator-account" | "usdc-not-receivable" | null; note: string | null } {
+  const ourRole = account !== null ? ours.get(account) : undefined;
+  if (ourRole !== undefined) return { reason: "ours", note: ourRole };
+  if (account === null) return { reason: "no-creator-account", note: null };
+  if (!canReceive) return { reason: "usdc-not-receivable", note: null };
+  return { reason: null, note: null };
+}
+
+/** One payout per recipient account (its lines summed), accounts in ascending order; never a zero amount. */
+export function sumPayouts(lines: ReadonlyArray<{ recipient: string | null; share: bigint }>): Payout[] {
+  const byAccount = new Map<string, bigint>();
+  for (const l of lines) if (l.recipient !== null && l.share > 0n) byAccount.set(l.recipient, (byAccount.get(l.recipient) ?? 0n) + l.share);
+  return [...byAccount.entries()].map(([account, value]) => ({ account, amount: value })).sort((a, b) => compareEntityIds(a.account, b.account));
 }
 
 /** Orders `0.0.x` ids by their numbers. */

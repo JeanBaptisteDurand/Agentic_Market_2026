@@ -1,9 +1,12 @@
 /**
- * `node ops/scripts/rewards-epoch.ts [--dotenv .env] [--dry-run | --send] [--deployments <file>] [--accounts <file>]`
+ * `node ops/scripts/rewards-epoch.ts [--dotenv .env] [--dry-run | --send] [--deployments <file>] [--accounts <file>] [--templates <file>]`
  *
- * One epoch of the creators' pool, rule v1 (docs/tokenomics.md): reads the platform account's
+ * One epoch of the creators' pool, rule v2 (docs/tokenomics.md): reads the platform account's
  * Circle USDC, `SkillRegistry`, `ReceiptVotes`, the skill machines' ledger topics and their
- * settlements (mirror node and JSON-RPC relay, read-only), and prints the plan. The dry run is the
+ * settlements (rule v1, for the skills' part), then the agent templates: the vaults of
+ * `AgentVaultFactory` and their registered agents, the fleet hosts admitted now, the agents'
+ * journals and the gateway's ledger (mirror node and JSON-RPC relay, read-only), with the public
+ * list of template creators (`deployments/template-creators.hedera-testnet.json`); and prints the plan. The dry run is the
  * default and needs no key. With `--send`: one HTS transfer from the platform account paying every
  * share (memo `sealcell rewards-epoch <n> from <ts>`), then one `rewards-epoch` message on the
  * platform's `skills` topic; with nothing to pay, the message only (empty payouts, no transfer).
@@ -14,7 +17,7 @@
  *
  * Settings: `PLATFORM_ACCOUNT_ID`, `PLATFORM_PRIVATE_KEY` (`--send` only; never printed),
  * `REWARDS_RESERVE_USDC` (default 0), `REWARDS_POOL_SHARE` (default 0.5), `REWARDS_MAX_USDC`
- * (default 5), `MIRROR_NODE_URL`, `HEDERA_JSON_RPC_URL`. Exit: 0 done (or a plan), 1 refused or
+ * (default 5), `REWARDS_TEMPLATE_SHARE` (the templates' part of the pool, default 0.3), `MIRROR_NODE_URL`, `HEDERA_JSON_RPC_URL`. Exit: 0 done (or a plan), 1 refused or
  * failed, 2 bad usage.
  */
 import { readFileSync } from "node:fs";
@@ -25,12 +28,13 @@ import { DEFAULT_DEPLOYMENTS_FILE, readDeployments } from "../deploymentsFile.ts
 import { OpsError, Redactor, assertTestnet, assertTestnetChainId, isSecretName, loadEnv, redactingPrinter, setting, type Env, type Printer } from "../env.ts";
 import { HederaStepError, safeReason, submitTopicMessage, testnetClient } from "../hiero.ts";
 import { readAccountId, readPrivateKey, type LoadedKey } from "../keys.ts";
-import { parseShareBps, planEpoch, type EpochPlan, type Payout, type PoolSettings } from "./epoch.ts";
-import { encodeRewardsEpoch, nextWindow, payoutMemo, rewardsEpochDraft, rewardsEpochMessage, type EpochWindow } from "./message.ts";
-import { gatherSkillFacts, hederaRewardsChain, type RewardsChain, type SkillEvidence } from "./reads.ts";
+import { parseShareBps, type Payout } from "./epoch.ts";
+import { encodeRewardsEpochV2, nextWindow, payoutMemo, rewardsEpochV2Draft, rewardsEpochV2Message, type EpochWindow } from "./message.ts";
+import { gatherSkillFacts, gatherTemplateFacts, hederaRewardsChain, type GatewayEvidence, type RewardsChain, type RewardsContracts, type SkillEvidence } from "./reads.ts";
+import { DEFAULT_TEMPLATE_CREATORS_FILE, planEpochV2, readTemplateCreators, type EpochPlanV2, type PoolSettingsV2, type TemplateEvidence } from "./templates.ts";
 
 export const DEFAULT_ACCOUNTS_FILE = "services/api/config/accounts.hedera-testnet.json";
-export const DEFAULT_REWARDS = { reserve: "0", share: "0.5", max: "5" } as const;
+export const DEFAULT_REWARDS = { reserve: "0", share: "0.5", max: "5", templateShare: "0.3" } as const;
 
 export type CliIo = { env?: Env; out?: (text: string) => void; err?: (text: string) => void };
 
@@ -42,13 +46,13 @@ export interface RewardsWriter {
 }
 
 export type RewardsEpochDeps = {
-  chain?: (env: Env, contracts: { skillRegistry: string; receiptVotes: string; enclaveRegistry: string }) => RewardsChain;
+  chain?: (env: Env, contracts: RewardsContracts) => RewardsChain;
   writer?: (env: Env, platform: string, key: LoadedKey) => RewardsWriter;
   /** Unix milliseconds (the end of the window). */
   now?: () => number;
 };
 
-const USAGE = "usage: rewards-epoch [--dotenv <file>] [--dry-run | --send] [--deployments <file>] [--accounts <file>]\n";
+const USAGE = "usage: rewards-epoch [--dotenv <file>] [--dry-run | --send] [--deployments <file>] [--accounts <file>] [--templates <file>]\n";
 
 class Refused extends OpsError {
   override name = "Refused";
@@ -72,7 +76,7 @@ export function readOurAccounts(path: string): Map<string, string> {
 }
 
 /** The pool settings from the environment (USDC amounts as decimals: `REWARDS_MAX_USDC=5`). */
-export function poolSettings(env: Env): PoolSettings {
+export function poolSettings(env: Env): PoolSettingsV2 {
   const usdc = (name: string, fallback: string): bigint => {
     const text = setting(env, name) ?? fallback;
     let v: bigint;
@@ -84,7 +88,18 @@ export function poolSettings(env: Env): PoolSettings {
     if (v < 0n) throw new OpsError(`${name} must not be negative`);
     return v;
   };
-  return { reserve: usdc("REWARDS_RESERVE_USDC", DEFAULT_REWARDS.reserve), shareBps: parseShareBps(setting(env, "REWARDS_POOL_SHARE") ?? DEFAULT_REWARDS.share), cap: usdc("REWARDS_MAX_USDC", DEFAULT_REWARDS.max) };
+  let templateShareBps: number;
+  try {
+    templateShareBps = parseShareBps(setting(env, "REWARDS_TEMPLATE_SHARE") ?? DEFAULT_REWARDS.templateShare);
+  } catch {
+    throw new OpsError("REWARDS_TEMPLATE_SHARE must be a number from 0 to 1 with at most 4 decimals (0.3)");
+  }
+  return {
+    reserve: usdc("REWARDS_RESERVE_USDC", DEFAULT_REWARDS.reserve),
+    shareBps: parseShareBps(setting(env, "REWARDS_POOL_SHARE") ?? DEFAULT_REWARDS.share),
+    cap: usdc("REWARDS_MAX_USDC", DEFAULT_REWARDS.max),
+    templateShareBps,
+  };
 }
 
 /** The public key (compressed hex) of a key setting read as a private or a public key; null when neither. */
@@ -114,20 +129,41 @@ export function otherSettingWithKey(env: Env, key: LoadedKey): string | null {
 
 const usdc = (v: bigint): string => `${formatUnits(v, USDC_DECIMALS, { minFractionDigits: 2 })} USDC`;
 
-function printPlan(print: Printer, window: EpochWindow, plan: EpochPlan, evidence: readonly SkillEvidence[], platform: string): void {
+function printPlan(
+  print: Printer,
+  window: EpochWindow,
+  plan: EpochPlanV2,
+  evidence: { skills: readonly SkillEvidence[]; templates: readonly TemplateEvidence[]; gateway: GatewayEvidence },
+  platform: string,
+): void {
   const p = plan.pool;
-  print.line(`epoch ${window.epoch}, rule v1, window ${window.from} to ${window.to}`);
+  const kept = (share: bigint) => (share > 0n ? `, its ${usdc(share)} stays in the pool` : "");
+  print.line(`epoch ${window.epoch}, rule v2, window ${window.from} to ${window.to}`);
   print.line(`pool: platform ${platform} holds ${usdc(p.balance)}; reserve ${usdc(p.reserve)}; share ${p.shareBps / 100} %; cap ${usdc(p.cap)} => pool ${usdc(p.amount)}`);
+  print.line(`split: skills ${usdc(p.skillsAmount)} (rule v1), agent templates ${usdc(p.templatesAmount)} (${p.templateShareBps / 100} %)`);
+  print.line("skills:");
   if (plan.skills.length === 0) print.line("  no skill on SkillRegistry");
   for (const s of plan.skills) {
-    const ev = evidence.find((e) => e.id === s.id);
+    const ev = evidence.skills.find((e) => e.id === s.id);
     const rating = s.votes > 0n ? (Number(s.averageRatingX100) / 100).toFixed(2) : "-";
-    const verdict = s.recipient !== null ? `paid ${usdc(s.share)} to ${s.recipient}` : s.excluded === "ours" ? `excluded (ours: ${s.note ?? "listed"})${s.share > 0n ? `, its ${usdc(s.share)} stays in the pool` : ""}` : s.excluded !== null ? `excluded (${s.excluded})${s.share > 0n ? `, its ${usdc(s.share)} stays in the pool` : ""}` : "share rounds to 0";
+    const verdict = s.recipient !== null ? `paid ${usdc(s.share)} to ${s.recipient}` : s.excluded === "ours" ? `excluded (ours: ${s.note ?? "listed"})${kept(s.share)}` : s.excluded !== null ? `excluded (${s.excluded})${kept(s.share)}` : "share rounds to 0";
     print.line(`  ${s.id} ${s.version || "-"}: ${s.status}; votes ${s.votes}, average rating ${rating}; paid calls ${s.paidCalls}; weight ${s.weight}; creator ${s.creatorAccount ?? s.creator} => ${verdict}`);
     if (ev) {
       const machines = ev.machines.length ? ev.machines.map((m) => `${m.account ?? m.key}${m.ledgerTopic ? ` (ledger ${m.ledgerTopic})` : " (no ledger topic)"}`).join(", ") : "none admitted";
       print.line(`      machines: ${machines}; revenue lines in the window ${ev.revenueLines}, not settled ${ev.unsettled}, paid by the creator ${ev.selfPaid}`);
     }
+  }
+  print.line("agent templates:");
+  const gw = evidence.gateway;
+  const gwMachines = gw.machines.length ? gw.machines.map((m) => `${m.account ?? m.key}${m.ledgerTopic ? ` (ledger ${m.ledgerTopic})` : " (no ledger topic)"}`).join(", ") : "none admitted";
+  print.line(`  gateway: ${gwMachines}; revenue lines in the window ${gw.revenueLines}, not settled ${gw.unsettled}`);
+  if (plan.templates.length === 0) print.line("  no template listed and no agent registered");
+  for (const t of plan.templates) {
+    const ev = evidence.templates.find((e) => e.templateHash === t.templateHash);
+    const verdict = t.recipient !== null ? `paid ${usdc(t.share)} to ${t.recipient}` : t.excluded === "ours" ? `excluded (ours: ${t.note ?? "listed"})${kept(t.share)}` : t.excluded !== null ? `excluded (${t.excluded})${kept(t.share)}` : "share rounds to 0";
+    const validated = t.validatedBy ? `validated (host ${t.validatedBy} admitted now)` : "not validated (no agent registered by a host admitted now)";
+    print.line(`  ${t.id ?? t.templateHash}: ${validated}; agents ${t.agents}; paid AI decisions ${t.paidDecisions}; weight ${t.weight}; creator ${t.creatorAccount ?? "not listed"} => ${verdict}`);
+    if (ev && ev.agents.length) print.line(`      agents: ${ev.agents.join(", ")}; hosts ${ev.hosts.join(", ")}; the creator's own ${ev.selfUse}, paid lines without a journal decision ${ev.notInJournal}`);
   }
   print.line(`payouts: ${plan.payouts.length ? plan.payouts.map((x) => `${x.account} ${usdc(x.amount)}`).join(", ") : "none"}; paid ${usdc(p.paid)}, stays in the pool ${usdc(p.remainder)}`);
 }
@@ -144,6 +180,7 @@ export async function rewardsEpochCli(argv: string[], io: CliIo = {}, deps: Rewa
         send: { type: "boolean", default: false },
         deployments: { type: "string" },
         accounts: { type: "string" },
+        templates: { type: "string" },
         dotenv: { type: "string" },
       },
     }));
@@ -172,12 +209,13 @@ export async function rewardsEpochCli(argv: string[], io: CliIo = {}, deps: Rewa
     assertTestnet(env, raw);
     const c = deployments.contracts as Record<string, { address: string } | undefined>;
     const skillsTopic = (deployments.topics as Record<string, string | undefined> | undefined)?.["skills"];
-    const contracts = { skillRegistry: c["SkillRegistry"]?.address, receiptVotes: c["ReceiptVotes"]?.address, enclaveRegistry: c["EnclaveRegistry"]?.address };
+    const contracts = { skillRegistry: c["SkillRegistry"]?.address, receiptVotes: c["ReceiptVotes"]?.address, enclaveRegistry: c["EnclaveRegistry"]?.address, agentVaultFactory: c["AgentVaultFactory"]?.address };
     const missing = [...Object.entries(contracts).filter(([, v]) => !v).map(([k]) => `contracts.${k}`), ...(skillsTopic && isEntityId(skillsTopic) ? [] : ["topics.skills"])];
     if (missing.length) throw new Refused(`the deployments file lacks ${missing.join(", ")}`);
     const tokenId = deployments.external.usdc.tokenId;
     const ours = readOurAccounts(values.accounts ?? DEFAULT_ACCOUNTS_FILE);
     const settings = poolSettings(env);
+    const creators = readTemplateCreators(values.templates ?? DEFAULT_TEMPLATE_CREATORS_FILE);
 
     let platform = readAccountId(env, "PLATFORM_ACCOUNT_ID");
     let key: LoadedKey | null = null;
@@ -194,7 +232,7 @@ export async function rewardsEpochCli(argv: string[], io: CliIo = {}, deps: Rewa
     }
     ours.set(platform, ours.get(platform) ?? "platform");
 
-    const chain = (deps.chain ?? ((e, k) => hederaRewardsChain(e, k)))(env, contracts as { skillRegistry: string; receiptVotes: string; enclaveRegistry: string });
+    const chain = (deps.chain ?? ((e, k) => hederaRewardsChain(e, k)))(env, contracts as RewardsContracts);
     assertTestnetChainId(await chain.chainId());
     const nowMs = (deps.now ?? Date.now)();
     const now = formatConsensusTimestamp(Math.floor(nowMs / 1000));
@@ -203,14 +241,15 @@ export async function rewardsEpochCli(argv: string[], io: CliIo = {}, deps: Rewa
     const window = nextWindow({ messages: await chain.topicMessages(skillsTopic as string), platform, now });
     const balance = await chain.tokenBalance(platform, tokenId);
     const { skills, evidence } = await gatherSkillFacts(chain, window, tokenId);
-    const plan = planEpoch({ platformBalance: balance, settings, skills, ours });
-    printPlan(print, window, plan, evidence, platform);
+    const tpl = await gatherTemplateFacts(chain, window, tokenId, creators.templates);
+    const plan = planEpochV2({ platformBalance: balance, settings, skills, templates: tpl.templates, ours });
+    printPlan(print, window, plan, { skills: evidence, templates: tpl.evidence, gateway: tpl.gateway }, platform);
     const memo = payoutMemo(window);
-    const input = { window, plan, token: tokenId, platform };
+    const input = { window, plan, token: tokenId, platform, templateCreators: creators.hash };
 
     if (!send) {
       print.line(`message (${plan.payouts.length ? "transferTxId: the transfer's id, known after it" : "nothing to pay: no transfer"}):`);
-      print.line(canonicalJson(rewardsEpochDraft(input, plan.payouts.length ? "<the transfer's id>" : null)));
+      print.line(canonicalJson(rewardsEpochV2Draft(input, plan.payouts.length ? "<the transfer's id>" : null)));
       print.line(`dry run: nothing sent. With --send: ${plan.payouts.length ? `one transfer (memo "${memo}") and ` : ""}one message on ${hashscanTopicUrl(skillsTopic as string)}`);
       return 0;
     }
@@ -228,7 +267,7 @@ export async function rewardsEpochCli(argv: string[], io: CliIo = {}, deps: Rewa
       ({ txId: transferTxId } = await writer.transfer({ tokenId, from: platform, payouts: plan.payouts, memo }));
       print.line(`transfer: ${hashscanTransactionUrl(transferTxId)}`);
     } else print.line("nothing to pay: no transfer");
-    const bytes = encodeRewardsEpoch(rewardsEpochMessage({ ...input, transferTxId }));
+    const bytes = encodeRewardsEpochV2(rewardsEpochV2Message({ ...input, transferTxId }));
     const posted = await writer.submit(skillsTopic as string, bytes);
     print.line(`rewards-epoch ${window.epoch}: sequence ${posted.sequenceNumber} on ${hashscanTopicUrl(skillsTopic as string)} (${hashscanTransactionUrl(posted.txId)})`);
     return 0;

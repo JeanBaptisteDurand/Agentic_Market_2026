@@ -9,7 +9,16 @@
 import { LedgerLineMessageSchema, compareConsensusTimestamps, decodeHcsMessage, isEntityId, isTransactionId, toDashTransactionId } from "@am/sdk";
 import type { TopicMessage } from "./message.ts";
 
-export type RevenueLine = { machineAccount: string; consensusTimestamp: string; sequenceNumber: number; txId: string; payer: string; amount: bigint };
+export type RevenueLine = {
+  machineAccount: string;
+  consensusTimestamp: string;
+  sequenceNumber: number;
+  txId: string;
+  payer: string;
+  amount: bigint;
+  /** The EIP-712 hash of the receipt behind the line, lowercase; null when the line names none. */
+  receiptHash: string | null;
+};
 
 /** What the mirror node shows of one transaction (null: not found). */
 export type Settlement = { success: boolean; credited: ReadonlyMap<string, bigint>; debited: ReadonlyMap<string, bigint> };
@@ -31,21 +40,24 @@ export function revenueLines(messages: readonly TopicMessage[], machineAccount: 
     if (typeof line.txId !== "string" || !isTransactionId(line.txId) || !isEntityId(line.counterparty)) continue;
     const amount = BigInt(line.amount);
     if (amount <= 0n) continue;
-    out.push({ machineAccount, consensusTimestamp: m.consensusTimestamp, sequenceNumber: m.sequenceNumber, txId: toDashTransactionId(line.txId), payer: line.counterparty, amount });
+    out.push({ machineAccount, consensusTimestamp: m.consensusTimestamp, sequenceNumber: m.sequenceNumber, txId: toDashTransactionId(line.txId), payer: line.counterparty, amount, receiptHash: line.receiptHash ? line.receiptHash.toLowerCase() : null });
   }
   return out;
 }
 
 export type PaidCallCount = { paidCalls: number; unsettled: number; selfPaid: number };
 
-/** Counts the settled paid calls among `lines` (any machines of one skill), in consensus order. */
-export function countPaidCalls(lines: readonly RevenueLine[], settlements: ReadonlyMap<string, Settlement | null>, creatorAccount: string | null): PaidCallCount {
+/**
+ * The settled lines among `lines` (any machines), in consensus order: a line is settled when its
+ * transaction succeeded and, with the settled lines before it naming that transaction, stays within
+ * what it credited the line's machine and debited the line's payer.
+ */
+export function settledLines(lines: readonly RevenueLine[], settlements: ReadonlyMap<string, Settlement | null>): { settled: RevenueLine[]; unsettled: number } {
   const sorted = [...lines].sort((a, b) => compareConsensusTimestamps(a.consensusTimestamp, b.consensusTimestamp) || a.sequenceNumber - b.sequenceNumber);
   const creditUsed = new Map<string, bigint>();
   const debitUsed = new Map<string, bigint>();
-  let paidCalls = 0;
+  const settled: RevenueLine[] = [];
   let unsettled = 0;
-  let selfPaid = 0;
   for (const l of sorted) {
     const s = settlements.get(l.txId) ?? null;
     const creditKey = `${l.txId}|${l.machineAccount}`;
@@ -58,11 +70,14 @@ export function countPaidCalls(lines: readonly RevenueLine[], settlements: Reado
     }
     creditUsed.set(creditKey, credit);
     debitUsed.set(debitKey, debit);
-    if (creatorAccount !== null && l.payer === creatorAccount) {
-      selfPaid++;
-      continue;
-    }
-    paidCalls++;
+    settled.push(l);
   }
-  return { paidCalls, unsettled, selfPaid };
+  return { settled, unsettled };
+}
+
+/** Counts the settled paid calls among `lines` (any machines of one skill), in consensus order; the creator's own are `selfPaid`. */
+export function countPaidCalls(lines: readonly RevenueLine[], settlements: ReadonlyMap<string, Settlement | null>, creatorAccount: string | null): PaidCallCount {
+  const { settled, unsettled } = settledLines(lines, settlements);
+  const selfPaid = creatorAccount === null ? 0 : settled.filter((l) => l.payer === creatorAccount).length;
+  return { paidCalls: settled.length - selfPaid, unsettled, selfPaid };
 }

@@ -5,9 +5,11 @@
  */
 import {
   HEDERA_TESTNET,
+  JournalMessageSchema,
   assembleChunks,
   createJsonRpcClient,
   createMirrorNodeClient,
+  decodeHcsMessage,
   fromLongZeroAddress,
   isConsensusTimestamp,
   isEntityId,
@@ -17,16 +19,21 @@ import {
 } from "@am/sdk";
 import { decodeEventLog, decodeFunctionResult, encodeFunctionData, type Abi, type Hex } from "viem";
 import { z } from "zod";
+import agentVaultAbiJson from "../../../contracts/abi/AgentVault.json" with { type: "json" };
+import agentVaultFactoryAbiJson from "../../../contracts/abi/AgentVaultFactory.json" with { type: "json" };
 import enclaveRegistryAbiJson from "../../../contracts/abi/EnclaveRegistry.json" with { type: "json" };
 import receiptVotesAbiJson from "../../../contracts/abi/ReceiptVotes.json" with { type: "json" };
 import { mirrorNodeUrl, setting, type Env } from "../env.ts";
 import { SKILL_REGISTRY_ABI, SKILL_STATUS } from "../skills.ts";
-import { countPaidCalls, revenueLines, type RevenueLine, type Settlement } from "./calls.ts";
+import { countPaidCalls, revenueLines, settledLines, type RevenueLine, type Settlement } from "./calls.ts";
 import type { SkillFacts, SkillStatusName } from "./epoch.ts";
 import type { TopicMessage } from "./message.ts";
+import { templateFacts, type RegisteredAgent, type TemplateCreator, type TemplateEvidence, type TemplateFacts } from "./templates.ts";
 
 const ENCLAVE_REGISTRY_ABI = enclaveRegistryAbiJson as unknown as Abi;
 const RECEIPT_VOTES_ABI = receiptVotesAbiJson as unknown as Abi;
+const AGENT_VAULT_ABI = agentVaultAbiJson as unknown as Abi;
+const AGENT_VAULT_FACTORY_ABI = agentVaultFactoryAbiJson as unknown as Abi;
 const ZERO_ADDRESS = `0x${"0".repeat(40)}`;
 
 export type Tally = { votes: bigint; totalWeight: bigint; weightedRatingSum: bigint };
@@ -58,6 +65,12 @@ export interface RewardsChain {
   settlement(txId: string, tokenId: string): Promise<Settlement | null>;
   /** The id of a successful transaction the account paid for with exactly this memo, since `from`; null when none. */
   transferWithMemo(account: string, memo: string, from: string): Promise<string | null>;
+  /** Every vault `AgentVaultFactory` created (`VaultCreated`), addresses lowercase. */
+  vaults(): Promise<Array<{ vault: string; owner: string }>>;
+  /** A vault's `AgentRegistered` events (agent, host, template hash), lowercase. */
+  agentRegistrations(vault: string): Promise<Array<{ agent: string; host: string; templateHash: string }>>;
+  /** `EnclaveRegistry.isAdmitted(key, role)` now. */
+  isAdmitted(key: string, role: string): Promise<boolean>;
 }
 
 /** What the plan shows besides the rule's inputs: the machines and lines behind each skill's count. */
@@ -99,6 +112,69 @@ export async function gatherSkillFacts(chain: RewardsChain, window: { from: stri
     evidence.push({ id, machines, revenueLines: lines.length, unsettled: count.unsettled, selfPaid: count.selfPaid });
   }
   return { skills, evidence };
+}
+
+/** What the plan shows of the gateway's books: its machines and its revenue lines in the window. */
+export type GatewayEvidence = { machines: Array<{ key: string; account: string | null; ledgerTopic: string | null }>; revenueLines: number; unsettled: number };
+
+/**
+ * Reads every agent template's facts for the window (rule v2's inputs): the vaults of the factory,
+ * their registered agents (template hash, host), the hosts admitted now for `fleet-host`, each
+ * agent's journal (its AI decisions' receipts), and the gateway's settled revenue lines.
+ */
+export async function gatherTemplateFacts(
+  chain: RewardsChain,
+  window: { from: string; to: string },
+  tokenId: string,
+  list: readonly TemplateCreator[],
+): Promise<{ templates: TemplateFacts[]; evidence: TemplateEvidence[]; gateway: GatewayEvidence }> {
+  // the gateway's revenue lines in the window, settled (every machine ever admitted for inference)
+  const gateway: GatewayEvidence = { machines: [], revenueLines: 0, unsettled: 0 };
+  const lines: RevenueLine[] = [];
+  for (const key of await chain.admittedKeys("inference")) {
+    const account = await chain.accountOf(key);
+    const ledgerTopic = account ? await chain.ledgerTopicOf(account) : null;
+    gateway.machines.push({ key, account, ledgerTopic });
+    if (!account || !ledgerTopic) continue;
+    lines.push(...revenueLines(await chain.topicMessages(ledgerTopic, window.from), account, window));
+  }
+  const settlements = new Map<string, Settlement | null>();
+  for (const txId of new Set(lines.map((l) => l.txId))) settlements.set(txId, await chain.settlement(txId, tokenId));
+  const { settled, unsettled } = settledLines(lines, settlements);
+  gateway.revenueLines = lines.length;
+  gateway.unsettled = unsettled;
+
+  // the agents registered on the factory's vaults, with their journals
+  const agents: RegisteredAgent[] = [];
+  const hosts = new Set<string>();
+  for (const { vault, owner } of await chain.vaults()) {
+    const registrations = await chain.agentRegistrations(vault);
+    if (registrations.length === 0) continue;
+    const ownerAccount = await chain.accountOf(owner);
+    for (const r of registrations) {
+      hosts.add(r.host);
+      const account = await chain.accountOf(r.agent);
+      const journal = account ? await chain.ledgerTopicOf(account) : null; // its first topic is its journal
+      const aiReceipts = new Set<string>();
+      let bornTemplate: string | null = null;
+      if (account && journal) {
+        for (const m of await chain.topicMessages(journal)) {
+          if (m.payerAccountId !== account) continue;
+          const d = decodeHcsMessage(JournalMessageSchema, m.bytes);
+          if (!d.ok) continue;
+          if (d.message.type === "born" && bornTemplate === null) bornTemplate = d.message.template;
+          if (d.message.type === "decision" && d.message.aiModel && d.message.aiReceiptHash) aiReceipts.add(d.message.aiReceiptHash.toLowerCase());
+        }
+      }
+      agents.push({ agent: r.agent, account, host: r.host, templateHash: r.templateHash, ownerAccount, aiReceipts, bornTemplate });
+    }
+  }
+  const admittedNow = new Set<string>();
+  for (const h of hosts) if (await chain.isAdmitted(h, "fleet-host")) admittedNow.add(h);
+  const canReceive = new Map<string, boolean>();
+  for (const e of list) if (e.creator !== null && !canReceive.has(e.creator)) canReceive.set(e.creator, await chain.canReceive(e.creator, tokenId));
+  const { templates, evidence } = templateFacts({ list, agents, admittedNow, settledGatewayLines: settled, canReceive });
+  return { templates, evidence, gateway };
 }
 
 // ------------------------------------------------------------------ the real reads
@@ -151,11 +227,14 @@ const RawMessagesSchema = z.object({
   links: z.object({ next: z.string().nullable().optional() }).optional(),
 });
 
+/** The contracts an epoch reads. */
+export type RewardsContracts = { skillRegistry: string; receiptVotes: string; enclaveRegistry: string; agentVaultFactory: string };
+
 /** How many mirror node pages one read may follow (100 rows each). */
 const MAX_PAGES = 50;
 
 /** The real reads: the mirror node of the environment and the relays (testnet; nothing is signed). */
-export function hederaRewardsChain(env: Env, contracts: { skillRegistry: string; receiptVotes: string; enclaveRegistry: string }, fetchFn?: (url: string, init?: RequestInit) => Promise<Response>): RewardsChain {
+export function hederaRewardsChain(env: Env, contracts: RewardsContracts, fetchFn?: (url: string, init?: RequestInit) => Promise<Response>): RewardsChain {
   const mirror = createMirrorNodeClient({ baseUrl: mirrorNodeUrl(env), ...(fetchFn ? { fetch: fetchFn } : {}) });
   const rpc = createJsonRpcClient({ relays: relaysOf(env), ...(fetchFn ? { fetch: fetchFn } : {}) });
   const call = async (abi: Abi, to: string, functionName: string, args: readonly unknown[]): Promise<unknown> => {
@@ -280,5 +359,14 @@ export function hederaRewardsChain(env: Env, contracts: { skillRegistry: string;
       }
       return null;
     },
+    vaults: async () => {
+      const args = await decodeLogs(contracts.agentVaultFactory, AGENT_VAULT_FACTORY_ABI, "VaultCreated");
+      return args.map((a) => ({ vault: String(a["vault"]).toLowerCase(), owner: String(a["owner"]).toLowerCase() }));
+    },
+    agentRegistrations: async (vault) => {
+      const args = await decodeLogs(vault, AGENT_VAULT_ABI, "AgentRegistered");
+      return args.map((a) => ({ agent: String(a["agent"]).toLowerCase(), host: String(a["host"]).toLowerCase(), templateHash: String(a["templateHash"]).toLowerCase() }));
+    },
+    isAdmitted: async (key, role) => Boolean(await call(ENCLAVE_REGISTRY_ABI, contracts.enclaveRegistry, "isAdmitted", [key, role])),
   };
 }
