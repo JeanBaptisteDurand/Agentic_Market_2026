@@ -1,0 +1,105 @@
+/* The tabs "Online agents", "Agent templates" and "Data seller" of the Proofs page, in Florent's style: the glass
+   panels of the Market page (.mk-col), cream ink on night glass, lichen for what is verified, ochre for money, the
+   threat red for a refusal. Only what the Market page has not already: the panels grow with their content here. */
+.pa { display: grid; gap: 20px; color: var(--c-cream); }
+.pa-lead { margin: 0; max-width: 72ch; font-size: 17px; line-height: 1.5; color: var(--c-paper-soft); text-wrap: pretty; }
+.pa-lead strong { color: var(--c-cream); }
+.pa-panel.mk-col { height: auto; min-height: 0; max-height: none; overflow: visible; padding: 18px; gap: 14px; }
+.pa-panel-head { align-items: baseline; }
+.pa-aside { font-size: 14px; color: var(--c-paper-soft); }
+.pa-aside a { color: var(--c-cream); }
+.pa-cols { display: grid; gap: 20px; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); align-items: start; }
+.pa-stack { display: grid; gap: 20px; min-width: 0; }
+@media (max-width: 1000px) { .pa-cols { grid-template-columns: 1fr; } }
+
+.pa a { color: var(--c-cream); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.pa a:focus-visible, .pa button:focus-visible, .pa input:focus-visible { outline: 2px solid var(--c-cream); outline-offset: 2px; }
+.pa-out::after { content: " ↗"; font-size: 0.85em; color: var(--c-paper-soft); }
+.pa-id { font-family: var(--f-mono); font-size: 15px; }
+.pa-mono { font-family: var(--f-mono); font-size: 0.95em; overflow-wrap: anywhere; }
+.pa-soft { color: var(--c-paper-soft); }
+.pa-block { display: block; }
+.pa-small { font-size: 14px; color: var(--c-paper-soft); }
+.pa-num { font-variant-numeric: tabular-nums; }
+.pa-threat { color: var(--c-threat-text); }
+.pa-proof { color: var(--c-proof); }
+.pa-money { color: var(--c-money); }
+.pa p { margin: 0; }
+.pa-fresh { display: flex; flex-wrap: wrap; gap: 4px 16px; font-family: var(--f-mono); font-size: 13px; color: var(--c-paper-soft); }
+.pa-btn.btn-md { height: 38px; padding-inline: 14px; font-size: 15px; }
+
+/* labels: a shape as well as a colour (a border for proof, dashes for caution) */
+.pa-tag { display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; font-size: 13px; font-weight: 650; white-space: nowrap; box-shadow: inset 0 0 0 1px currentColor; }
+.pa-tag-proof { color: var(--c-proof); }
+.pa-tag-caution { color: var(--c-money); box-shadow: none; outline: 1px dashed currentColor; outline-offset: -1px; }
+.pa-tag-threat { color: var(--c-threat-text); }
+.pa-tag-money { color: var(--c-money); }
+.pa-tag-quiet { color: var(--c-paper-soft); }
+
+.pa-note { padding: 10px 12px; font-size: 15px; line-height: 1.45; background: color-mix(in oklab, var(--c-cream) 5%, transparent); box-shadow: inset 2px 0 0 var(--c-paper-soft); }
+.pa-note-caution { box-shadow: inset 2px 0 0 var(--c-money); }
+.pa-note-threat { box-shadow: inset 2px 0 0 var(--c-evil-ink); }
+.pa-note strong { display: block; margin-bottom: 2px; }
+
+/* rows: the light glass blades of the Market page */
+.pa-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.pa-row { padding: 12px 14px; display: grid; gap: 6px; min-width: 0; }
+.pa-row.mk-agent { gap: 6px; }
+.pa-row-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.pa-row-refusal { box-shadow: inset 2px 0 0 var(--c-evil-ink), inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 11%, transparent); }
+.pa-fleet-row { display: grid; gap: 8px 20px; grid-template-columns: minmax(0, 13rem) minmax(0, 1fr) minmax(0, 15rem); align-items: start; }
+@media (max-width: 900px) { .pa-fleet-row { grid-template-columns: 1fr; } }
+.pa-agent-name { font-family: var(--f-mono); font-size: 18px; font-weight: 700; }
+.pa-strike { text-decoration: line-through; color: var(--c-paper-soft); }
+
+/* the owner form */
+.pa-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; }
+.pa-form label { display: grid; gap: 6px; font-size: 14px; font-weight: 600; color: var(--c-paper-soft); }
+.pa-form input.mk-search { width: 13rem; font-family: var(--f-mono); }
+.pa-form-error { flex-basis: 100%; font-size: 14px; color: var(--c-threat-text); }
+
+/* figures */
+.pa-figures { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); margin: 0; }
+.pa-figures div { display: grid; gap: 2px; }
+.pa-figures dt { font-size: 13px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.04em; color: var(--c-paper-soft); }
+.pa-figures dd { margin: 0; }
+.pa-big { font-size: 28px; font-weight: 800; font-variation-settings: "wdth" 70; font-variant-numeric: tabular-nums; line-height: 1.1; }
+
+.pa-facts { margin: 0; display: grid; gap: 8px; }
+.pa-facts div { display: grid; grid-template-columns: minmax(8rem, 11rem) minmax(0, 1fr); gap: 12px; align-items: baseline; }
+.pa-facts dt { font-size: 14px; color: var(--c-paper-soft); }
+.pa-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+
+/* the meter of a cap */
+.pa-meter { display: grid; gap: 4px; }
+.pa-meter-top { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.pa-meter-top strong { font-size: 16px; }
+.pa-meter-bar { height: 6px; background: color-mix(in oklab, var(--c-cream) 12%, transparent); overflow: hidden; }
+.pa-meter-fill { display: block; height: 100%; }
+.pa-meter-proof { background: var(--c-proof); }
+.pa-meter-caution { background: var(--c-money); }
+.pa-meter-threat { background: var(--c-evil-ink); }
+
+/* the books table */
+.pa-table-wrap { overflow-x: auto; scrollbar-width: thin; }
+.pa-table { width: 100%; min-width: 46rem; border-collapse: collapse; font-size: 15px; font-variant-numeric: tabular-nums; text-align: left; }
+.pa-table caption { text-align: left; padding-bottom: 8px; font-size: 14px; color: var(--c-paper-soft); }
+.pa-table th { padding: 8px 12px 8px 0; font-size: 13px; font-weight: 650; color: var(--c-paper-soft); border-bottom: 1px solid color-mix(in oklab, var(--c-cream) 20%, transparent); }
+.pa-table td { padding: 8px 12px 8px 0; border-bottom: 1px solid color-mix(in oklab, var(--c-cream) 10%, transparent); vertical-align: baseline; }
+
+/* the templates */
+.pa-template { display: grid; gap: 10px 28px; grid-template-columns: minmax(0, 14rem) minmax(0, 1fr); padding: 16px; }
+@media (max-width: 760px) { .pa-template { grid-template-columns: 1fr; } }
+.pa-template h3 { margin: 0; font-size: 22px; font-weight: 800; font-variation-settings: "wdth" 70; text-transform: uppercase; line-height: 1.05; }
+.pa-label { font-size: 13px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.04em; color: var(--c-paper-soft); }
+.pa-sentence { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
+.pa-sentence q { font-weight: 650; }
+.pa-list { margin: 0; padding-left: 1.2em; display: grid; gap: 2px; }
+.pa-cmd { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.pa-cmd code { font-family: var(--f-mono); font-size: 14px; overflow-wrap: anywhere; }
+
+@media (max-width: 760px) {
+  .pa-panel.mk-col { padding: 14px; }
+  .pa-big { font-size: 24px; }
+  .pa-facts div { grid-template-columns: 1fr; gap: 2px; }
+}
