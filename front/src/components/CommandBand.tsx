@@ -15,7 +15,7 @@ export function CommandBand({ className = "" }: { className?: string }) {
     window.setTimeout(() => setCopied(false), 1600);
   };
   return (
-    <div ref={ref} className={`command ${className}`}>
+    <div ref={ref} className={`command ${className}`} data-front-free>
       <code className="command-text"><span aria-hidden="true">$ </span>npx claudus init</code>
       <Button variant="ink" size="icon" className="command-copy" onClick={copy} aria-live="polite">
         {copied ? "Copied" : "Copy"}
