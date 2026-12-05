@@ -34,7 +34,8 @@ import {
   type CompleteAccount,
 } from "./funding.ts";
 import { MCP_COMMAND_FILE, mcpCommand, writeMcpCommand } from "./mcpCommand.ts";
-import { applyOpenCodePlan, applyEntries, formatFor, openCodeConfigDir, planOpenCode, tokenFileReference, type OpenCodeEntries, type OpenCodePlan } from "./opencode.ts";
+import { AGENT_NAME, COMMAND_NAMES } from "../opencode/commands.ts";
+import { OWNED_ENTRIES_FILE, applyOpenCodePlan, applyEntries, formatFor, openCodeConfigDir, planOpenCode, tokenFileReference, type OpenCodeEntries, type OpenCodePlan } from "./opencode.ts";
 
 export type InitOptions = {
   dryRun?: boolean;
@@ -88,8 +89,14 @@ export function openCodeEntries(config: ResolvedConfig, env: Record<string, stri
     apiKey: tokenFileReference(configPath(config.configDir, "bridgeToken")),
     mcpEnvironment: dirOverride ? { [envName("CONFIG_DIR")]: config.configDir } : {},
     mcpCommand: mcpCommand({ env }),
+    // The person's entry points in OpenCode: `/sealy…` commands and the `sealy` agent.
+    sealy: { apiBaseUrl: config.apiBaseUrl, skillsDir: config.skillsDir, installedDir: configPath(config.configDir, "skills"), model: config.model },
+    ownedPath: join(config.configDir, OWNED_ENTRIES_FILE),
   };
 }
+
+/** One line naming the commands and the agent `init` writes into OpenCode. */
+export const OPENCODE_COMMANDS_LINE = `${COMMAND_NAMES.map((n) => `/${n}`).join(", ")} and the agent "${AGENT_NAME}" (a command or agent of those names that you changed is kept)`;
 
 async function detectTools(deps: InitDeps): Promise<{ opencode: Version | null; claude: Version | null }> {
   const [opencode, claude] = await Promise.all([detectVersion(deps.run, "opencode"), detectVersion(deps.run, ASSISTANT_BIN)]);
@@ -123,9 +130,10 @@ async function dryRun(deps: InitDeps, options: InitOptions, tools: { opencode: V
     log(`  OpenCode (if found): its config in ${openCodeConfigDir(deps.env, config.home)}, in the format of its version (both below), with a backup`);
   }
   log("  OpenCode 2.x format:");
-  for (const line of JSON.stringify(applyEntries({}, "2.x", entries), null, 2).split("\n")) log(`    ${line}`);
+  for (const line of JSON.stringify(applyEntries({}, "2.x", entries, { sealy: false }), null, 2).split("\n")) log(`    ${line}`);
   log("  OpenCode 1.x format:");
-  for (const line of JSON.stringify(applyEntries({}, "1.x", entries), null, 2).split("\n")) log(`    ${line}`);
+  for (const line of JSON.stringify(applyEntries({}, "1.x", entries, { sealy: false }), null, 2).split("\n")) log(`    ${line}`);
+  log(`  With, in OpenCode: ${OPENCODE_COMMANDS_LINE}`);
   log(`  Write the MCP server command (this CLI by its absolute path, never an npm name) to ${join(config.configDir, MCP_COMMAND_FILE)} (0600), for OpenCode and the Claude Code module:`);
   log(`    ${entries.mcpCommand.join(" ")}`);
   log("  Claude Code module:");
@@ -255,6 +263,8 @@ export async function runInit(deps: InitDeps, options: InitOptions = {}): Promis
       for (const line of plan.snippet.split("\n")) log(`  ${line}`);
     } else {
       log(`OpenCode (${plan.format}): ${plan.action === "unchanged" ? "already set" : plan.action === "create" ? "created" : "updated"} ${plan.path}${plan.action === "update" && plan.backupPath ? `, backup ${plan.backupPath}` : ""}`);
+      log(`  In OpenCode: ${COMMAND_NAMES.map((n) => `/${n}`).join(", ")} and the agent "${AGENT_NAME}"`);
+      if (plan.kept.length > 0) log(`  Kept as you changed them: ${plan.kept.join(", ")}`);
     }
   }
 
@@ -281,6 +291,7 @@ export async function runInit(deps: InitDeps, options: InitOptions = {}): Promis
   log(`  ${BRAND.name} claude    Claude Code through the bridge; the same`);
   log(`  ${BRAND.name} up        only the bridge, to keep it running for OpenCode or other tools`);
   log(`  /${BRAND.name}          in Claude Code: the Online agents panel`);
+  log(`  /sealy            in OpenCode: what ${BRAND.displayName} is there, and its commands (/sealy-skills, /sealy-agents, /sealy-run, /sealy-proofs)`);
   return {
     dryRun: false,
     opencode: { version: tools.opencode?.text ?? null, action: opencodeAction },
