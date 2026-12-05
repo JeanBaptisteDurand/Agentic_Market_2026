@@ -37,6 +37,10 @@ export type DemoRunnerConfig = {
   aiPerClient: number;
   /** Questions per hour, all clients together. */
   aiPerHour: number;
+  /** The fleet host's public URL, for the launch relay (`/launch/sealed`); null until set (503). */
+  fleetHostUrl: string | null;
+  /** The launch relay's caps (`launch.ts`). */
+  launchCaps: { topicsPerOwnerHour: number; topicsPerHour: number; ordersPerTopicHour: number; sealedPerClientHour: number; sealedPerHour: number };
   /** The dedicated demo account; null while not configured (POST /run answers 503). */
   account: { accountId: string; privateKey: `0x${string}` } | null;
 };
@@ -95,6 +99,14 @@ export function loadConfig(env: Env): DemoRunnerConfig {
     aiDailyCap,
     aiPerClient: int(env, "DEMO_RUNNER_AI_PER_CLIENT", 8, 1, 1000),
     aiPerHour: int(env, "DEMO_RUNNER_AI_PER_HOUR", 40, 1, 10_000),
+    fleetHostUrl: httpsOrLocal("DEMO_RUNNER_FLEET_HOST_URL", env.DEMO_RUNNER_FLEET_HOST_URL),
+    launchCaps: {
+      topicsPerOwnerHour: int(env, "DEMO_RUNNER_LAUNCH_TOPICS_PER_OWNER", 3, 1, 50),
+      topicsPerHour: int(env, "DEMO_RUNNER_LAUNCH_TOPICS_PER_HOUR", 20, 1, 500),
+      ordersPerTopicHour: int(env, "DEMO_RUNNER_LAUNCH_ORDERS_PER_TOPIC", 30, 1, 500),
+      sealedPerClientHour: int(env, "DEMO_RUNNER_LAUNCH_SEALED_PER_CLIENT", 30, 1, 1000),
+      sealedPerHour: int(env, "DEMO_RUNNER_LAUNCH_SEALED_PER_HOUR", 200, 1, 10_000),
+    },
     account: accountId && key ? { accountId, privateKey: (key.startsWith("0x") ? key : `0x${key}`).toLowerCase() as `0x${string}` } : null,
   };
 }

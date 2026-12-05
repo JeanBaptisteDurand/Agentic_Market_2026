@@ -7,3 +7,5 @@ export { cliSealedRunner, readTrappedResult, DemoRunError, DEMO_README, SKILL_ID
 export { startDemoRunner, socketClient, forwardedClient, type RunningDemoRunner } from "./server.ts";
 export { createAiRelay, createAiRoutes, aiCreditProofMessage, AiRelayError, AI_SEALED_MAX, AI_CREDIT_BODY_MAX, RELAY_TIMEOUT_MS, RELAYS_PER_CREDIT, RELAY_WINDOW_MS, type AiRelay, type AiRelayDeps, type AiGrant, type AiRoutesOptions } from "./ai.ts";
 export { createAiBudget, fileDayCounter, AI_DAY_REFUSAL, TOTAL_REFUSAL, type AiBudget } from "./budget.ts";
+export { createLaunchRoutes, topicRequestMessage, orderAuthMessage, ordersTopicMemo, ownerOfMemo, DEFAULT_LAUNCH_CAPS, RELAY_TOPIC_DOMAIN, LAUNCH_SEALED_MAX, type LaunchRelayDeps, type LaunchCaps, type RelayHcs } from "./launch.ts";
+export { ecdsaAddress, hieroRelayHcs, mirrorLaunchReads, ownerKeyFromMirror, realLaunchRelay } from "./launchWire.ts";

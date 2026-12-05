@@ -17,10 +17,18 @@
  *
  * The vault's `owner()` must then be that account (its EVM address or its long-zero address):
  * `fleetHost.ts`, after its first chain read.
+ *
+ * A browser wallet (EIP-1193: MetaMask on Hedera testnet) cannot sign raw bytes with the account
+ * key: it signs EIP-191 (`personal_sign`, with its prefix) only. So `auth.scheme` may be `"eip191"`:
+ * the same canonical bytes, signed with `personal_sign` (the bytes given as hex), a 65-byte
+ * signature `r ‖ s ‖ v`. The host recovers the signer with viem and takes it only when it is the EVM
+ * address of the ECDSA key the mirror node shows for `ownerAccount` now (a key rotated since is
+ * refused: an alias stays forever, the key does not). An ED25519 account, a key list or a threshold
+ * key cannot sign this way. Same domain, host, validity and one-use rule as the raw signature.
  */
 import { PublicKey } from "@hiero-ledger/sdk";
 import { canonicalJsonBytes, keccak256CanonicalJson, toLongZeroAddress } from "@am/sdk";
-import { hexToBytes, type Hex } from "viem";
+import { hexToBytes, recoverMessageAddress, type Hex } from "viem";
 import { z } from "zod";
 import { lower, type Address } from "../chain/evm.ts";
 
@@ -34,8 +42,15 @@ export const LaunchAuthSchema = z.strictObject({
   host: z.string().regex(/^0x[0-9a-fA-F]{40}$/),
   /** Unix seconds. */
   expiresAt: z.number().int().positive(),
-  /** 64 bytes: ECDSA `r ‖ s` or ED25519. */
-  signature: z.string().regex(/^0x[0-9a-fA-F]{128}$/),
+  /**
+   * `hedera` (absent = `hedera`): the raw signature of the account key, 64 bytes (ECDSA `r ‖ s` or
+   * ED25519), as the MCP signs. `eip191`: a browser wallet's `personal_sign`, 65 bytes `r ‖ s ‖ v`.
+   */
+  scheme: z.enum(["hedera", "eip191"]).optional(),
+  signature: z.string().regex(/^0x(?:[0-9a-fA-F]{128}|[0-9a-fA-F]{130})$/),
+}).refine((a) => (a.scheme === "eip191" ? a.signature.length === 132 : a.signature.length === 130), {
+  message: "a raw signature is 64 bytes, an eip191 one 65",
+  path: ["signature"],
 });
 export type LaunchAuth = z.infer<typeof LaunchAuthSchema>;
 
@@ -97,4 +112,34 @@ export function ownerIsAccount(owner: Address, accountId: string, key: OwnerAcco
 /** The id under which a used message is remembered (any second use is refused until it expires). */
 export function launchMessageId(launch: Record<string, unknown>, host: string, expiresAt: number): Hex {
   return keccak256CanonicalJson({ domain: LAUNCH_AUTH_DOMAIN, host: lower(host), expiresAt, launch });
+}
+
+/** The EVM address of an ECDSA account key (`0x` + 40 lowercase hex), or null for any other key. */
+export function ecdsaKeyAddress(key: OwnerAccountKey): Address | null {
+  if (key.keyType !== "ecdsa" || key.publicKey === null) return null;
+  try {
+    return lower(`0x${PublicKey.fromStringECDSA(key.publicKey).toEvmAddress().replace(/^0x/, "")}`);
+  } catch {
+    return null;
+  }
+}
+
+/** The address that signed `message` with EIP-191 (`personal_sign` of the bytes), or null. */
+export async function eip191Signer(message: Uint8Array, signature: Hex): Promise<Address | null> {
+  if (!/^0x[0-9a-fA-F]{130}$/.test(signature)) return null;
+  try {
+    return lower(await recoverMessageAddress({ message: { raw: message }, signature }));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * True when `signature` is an EIP-191 signature of `message` by the account's current ECDSA key
+ * (its EVM address, recovered). An account with another key type never matches.
+ */
+export async function verifyOwnerEip191(key: OwnerAccountKey, message: Uint8Array, signature: Hex): Promise<boolean> {
+  const expected = ecdsaKeyAddress(key);
+  if (expected === null) return false;
+  return (await eip191Signer(message, signature)) === expected;
 }
