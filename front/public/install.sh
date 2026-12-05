@@ -7,11 +7,13 @@
 # It clones the public repository (or updates it) into ~/.sealy/app, installs the CLI's
 # dependencies, adds a `sealy` command in ~/.local/bin, runs `init` against our live deployment
 # (two wallets on this computer, test money from our faucet, the AI gateway checked on Hedera),
-# then starts the coding assistant through the local bridge. Read it before you run it:
+# then starts the coding assistant through the local bridge. macOS, Linux and WSL; on Windows, use WSL.
+# Read it before you run it:
 #   https://github.com/JeanBaptisteDurand/Agentic_Market_2026/blob/main/front/public/install.sh
 set -eu
 
 CLIENT="${1:-}"
+HERE="$(pwd)"
 SITE="${SEALY_SITE:-https://sealy-ia-harness.xyz}"
 DIR="${SEALY_DIR:-$HOME/.sealy/app}"
 REPO="https://github.com/JeanBaptisteDurand/Agentic_Market_2026"
@@ -19,6 +21,14 @@ PNPM="pnpm@10.26.2"
 
 say() { printf 'sealy: %s\n' "$*"; }
 die() { printf 'sealy: %s\n' "$*" >&2; exit 1; }
+
+# The system: macOS, Linux and WSL (Linux on Windows) run this script; native Windows shells do not.
+case "$(uname -s 2>/dev/null)" in
+  Darwin) SYSTEM=macOS ;;
+  Linux) if grep -qi microsoft /proc/version 2>/dev/null; then SYSTEM="WSL (Linux on Windows)"; else SYSTEM=Linux; fi ;;
+  MINGW*|MSYS*|CYGWIN*) die "on Windows, run this line in WSL, the Linux inside Windows (https://learn.microsoft.com/windows/wsl/install), with Node.js and the assistant installed there" ;;
+  *) SYSTEM="$(uname -s 2>/dev/null || echo unknown) (untested: it may work with git, Node.js 22.18+ and the assistant)" ;;
+esac
 
 # The line names no assistant: ask on the terminal, OpenCode by default (and without a terminal).
 if [ -z "$CLIENT" ]; then
@@ -71,11 +81,20 @@ chmod 755 "$HOME/.local/bin/sealy"
 case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) say "add ~/.local/bin to your PATH to type 'sealy' later" ;; esac
 
 export SEALCELL_API_URL="${SEALCELL_API_URL:-$SITE}"
-say "setting up: two wallets on this computer, test money from our faucet, the AI gateway checked on Hedera"
+say "on $SYSTEM; setting up: two wallets on this computer, test money from our faucet, the AI gateway checked on Hedera"
 node packages/cli/src/cli.ts init
 
 case "$CLIENT" in
-  opencode) say "starting OpenCode through the sealed bridge (sealy opencode)"; exec node packages/cli/src/cli.ts opencode </dev/tty ;;
-  claude) say "starting Claude Code through the sealed bridge (sealy claude)"; exec node packages/cli/src/cli.ts claude </dev/tty ;;
-  none) say "done: run 'sealy opencode' or 'sealy claude'" ;;
+  opencode) say "starting OpenCode through the sealed bridge (sealy opencode), in $HERE"; set -- node "$DIR/packages/cli/src/cli.ts" opencode ;;
+  claude) say "starting Claude Code through the sealed bridge (sealy claude), in $HERE"; set -- node "$DIR/packages/cli/src/cli.ts" claude ;;
+  none) say "done: run 'sealy opencode' or 'sealy claude'"; exit 0 ;;
 esac
+# The assistant works in the folder the line was run from, not in our copy of the repository.
+cd "$HERE"
+# The assistant needs the terminal as its input. Under `curl | sh` the input is the pipe, so hand it the
+# terminal's own device, read from stderr (/dev/ttys004, /dev/pts/3): both assistants are built with Bun,
+# which cannot watch /dev/tty itself on macOS (its kqueue answers EINVAL and the assistant exits at once).
+if [ -t 0 ]; then exec "$@"; fi
+term=$(tty <&2 2>/dev/null) || term=/dev/tty
+case "$term" in /dev/tty[a-z0-9]*|/dev/pts/*) ;; *) term=/dev/tty ;; esac
+exec "$@" <"$term"

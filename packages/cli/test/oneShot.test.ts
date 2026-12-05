@@ -40,7 +40,10 @@ describe("the one-line install", () => {
     const sh = read("front/public/install.sh");
     expect(sh).toContain(`PNPM="pnpm@${PNPM}"`);
     expect(sh).toContain('--filter "@am/cli..."');
-    for (const assistant of ["init", "opencode", "claude"]) expect(sh).toContain(`node packages/cli/src/cli.ts ${assistant}`);
+    expect(sh).toContain("node packages/cli/src/cli.ts init");
+    // the assistant starts in the folder the line was run from, with the CLI by its full path
+    for (const assistant of ["opencode", "claude"]) expect(sh).toContain(`node "$DIR/packages/cli/src/cli.ts" ${assistant}`);
+    expect(sh).toContain('cd "$HERE"');
   });
 
   // The installer run with only git, node and npx on its PATH, and no terminal (a new session: /dev/tty cannot open):
