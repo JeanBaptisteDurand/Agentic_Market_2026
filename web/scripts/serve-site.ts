@@ -1,6 +1,7 @@
 /**
  * The whole site on one local origin, routed as the VPS's edge routes it (`ops/vps/Caddyfile.sealcell`):
- * Florent's front (`front/dist`: the landing at `/`, the Market at `/market`, the Proofs page at
+ * Florent's front (`front/dist`: the landing at `/`, the Market at `/market`, the Technology page at
+ * `/technology`, the Proofs page at
  * `/proofs`, `/skills`, `/skills/<id>`, `/agents`, `/agents/<name>?owner=…`, `/templates`,
  * `/data-seller`, `/inference`, `/trapped`, `/measurement`, its files), the explorer (`web/dist`:
  * its own files and every other path, SPA fallback), the discovery files, and the local services behind their prefixes. Every response
@@ -53,7 +54,7 @@ export type SiteRoute =
  */
 export const PROOF_PAGES = ["/proofs", "/proofs/", "/skills", "/skills/*", "/agents", "/agents/*", "/templates", "/templates/", "/data-seller", "/data-seller/", "/inference", "/inference/", "/trapped", "/trapped/", "/measurement", "/measurement/"] as const;
 /** The front's pages (one `index.html`; it picks the page from the path). Caddyfile: `@front_pages`. */
-export const FRONT_PAGES = ["/", "/market", "/market/", ...PROOF_PAGES] as const;
+export const FRONT_PAGES = ["/", "/market", "/market/", "/technology", "/technology/", ...PROOF_PAGES] as const;
 /** The front's files (Caddyfile: `@front_files`); a missing one is a 404, never a fallback. */
 export const FRONT_FILES = ["/assets/*", "/seal/*", "/phoque.glb", "/water-still.png", "/install.sh"] as const;
 

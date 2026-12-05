@@ -11,7 +11,7 @@ visitor ──https──> front Caddy (the other project's container, certifica
                      ▼
                    edge (ours, plain HTTP, Caddyfile.sealcell) ──> api, attacker, faucet, demo-runner
                      │                                              (our compose network only)
-                     └─ static: front/dist (/, /market, /assets/, …), web/dist (the explorer),
+                     └─ static: front/dist (/, /market, /technology, /assets/, …), web/dist (the explorer),
                                /.well-known/, /verify-reports/
 ```
 
@@ -19,7 +19,7 @@ visitor ──https──> front Caddy (the other project's container, certifica
 |---|---|
 | `compose.yaml` | the five services, hardened (below); the edge mounts `web/dist` and `front/dist` read-only |
 | `services.Dockerfile` | one image for the four Node services (same image, another command) |
-| `Caddyfile.sealcell` | the edge's routes: the front's `/` and `/market` and its files, `/api/`, `/attacker/`, `/collect/`, `/demo-runner/`, `/faucet`, `/verify-reports/`, `/.well-known/` (`ucp` as `application/json`), the explorer with its SPA fallback `try_files {path} /index.html` |
+| `Caddyfile.sealcell` | the edge's routes: the front's `/`, `/market` and `/technology` and its files, `/api/`, `/attacker/`, `/collect/`, `/demo-runner/`, `/faucet`, `/verify-reports/`, `/.well-known/` (`ucp` as `application/json`), the explorer with its SPA fallback `try_files {path} /index.html` |
 | `Caddyfile.front` | the block the team adds to the front Caddy (the only change there) |
 | `compose.env.example` | the compose variables (no secret) |
 | `env/`, `compose.env`, `data/` | written on the server, git-ignored |
@@ -36,7 +36,7 @@ visitor ──https──> front Caddy (the other project's container, certifica
 | `/faucet` (POST), `/faucet/*` | faucet `faucet:8790` | stripped (`/faucet` → `/`) |
 | `/verify-reports/*` | the verifier's reports (`SEALCELL_VERIFY_REPORTS_DIR`) | static |
 | `/.well-known/*` | the discovery files, copied into `web/dist/.well-known/` by `web/scripts/well-known.ts`; `ucp` as `application/json`, `SKILL.md` as `text/markdown`; a missing file is a 404 (no SPA fallback) | static |
-| `/`, `/market`, `/market/` | Florent's front: `front/dist/index.html` (mounted at `/srv/front`) | static, site CSP |
+| `/`, `/market`, `/market/`, `/technology`, `/technology/` | Florent's front: `front/dist/index.html` (mounted at `/srv/front`) | static, site CSP |
 | `/assets/*`, `/seal/*`, `/phoque.glb`, `/water-still.png` | the front's files, `front/dist`; a missing one is a 404 | static, site CSP |
 | anything else | the explorer, `web/dist` (its files under `/app-assets/`, `/favicon.svg`): `/proofs`, `/skills/<id>`, `/agents/<name>?owner=…`, … and unknown paths answered with its `index.html` | static, site CSP |
 
@@ -134,6 +134,7 @@ Then the front Caddy (`Caddyfile.front`, by hand, after review), and from outsid
 ```sh
 curl -sI https://<site domain>/ | head -1                          # 200, the front's landing
 curl -sI https://<site domain>/market | grep -i content-security-policy   # the site's CSP
+curl -sI https://<site domain>/technology | head -1                # 200, the front's Technology page
 curl -s https://<site domain>/proofs | grep -o '/app-assets/[^"]*\.js'     # the explorer's script
 curl -s https://<site domain>/api/health
 curl -sI https://<site domain>/.well-known/ucp | grep -i content-type   # application/json

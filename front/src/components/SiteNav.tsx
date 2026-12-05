@@ -2,7 +2,7 @@
 // Market, à la page docs et à la page install, le hero de l'accueil »). Le 5/12, les pages de l'explorateur (servies
 // sur le même domaine : /skills, /agents, /proofs) remplacent « Docs soon » ; la doc est le dépôt, au pied de page.
 // Sur l'accueil, les liens de l'accueil passent par le défilement verrouillé (steps) ; ailleurs, ce sont de vraies
-// adresses (/#demo, /market, /#welcome).
+// adresses (/#demo, /market, /#welcome). Le 5/12 (lane tourtech), la page Technologie (/technology) entre dans la liste.
 import { useEffect, useRef, useState } from "react";
 import gsap from "gsap";
 import { state, subscribe } from "@/lib/store";
@@ -32,14 +32,15 @@ const ITEMS: Item[] = [
   { key: "skills", label: "Skills", href: "/skills" },
   { key: "agents", label: "Agents", href: "/agents" },
   { key: "proofs", label: "Proofs", href: "/proofs" },
+  { key: "technology", label: "Technology", href: "/technology" },
   { key: "install", label: "Install", href: "/#welcome", part: "welcome" },
 ];
 // le chapitre actif de l'accueil, rapporté aux entrées
 const ACTIVE_OF: Record<string, string> = { welcome: "install", trap: "demo" };
 
-export function SiteNav({ page }: { page: "landing" | "market" }) {
+export function SiteNav({ page }: { page: "landing" | "market" | "technology" | "proofs" }) {
   const [menu, setMenu] = useState(false);
-  const [active, setActive] = useState(page === "market" ? "market" : "install");
+  const [active, setActive] = useState(page === "landing" ? "install" : page);
   const ref = useRef<HTMLElement>(null);
   useEffect(() => {
     if (page !== "landing") return;

@@ -1,0 +1,82 @@
+/* La visite guidée du marché (Tour.ts) : la bulle de driver.js 1.14.0 repeinte en feuille crème de Florent, posée
+   sur l'encre (« la feuille à deux encres »), titre en capitales étroites, filet pointillé, boutons carrés. Chargée
+   après driver.css (Tour.ts l'importe ensuite) : ces règles l'emportent à spécificité égale. */
+
+/* le bouton de l'en-tête et sa place à côté de la phrase « Live from Hedera testnet » */
+.mk-head-side { display: flex; align-items: flex-end; gap: 12px 18px; flex-wrap: wrap; justify-content: flex-end; }
+.mk-tour { gap: 10px; height: 40px; padding-inline: 16px; font-size: 13px; letter-spacing: 0.06em; text-transform: uppercase; }
+@media (max-width: 760px) {
+  .mk-head { align-items: center; }
+  .mk-head-side { justify-content: flex-start; }
+  .mk-tour { height: 36px; padding-inline: 12px; }
+}
+
+.driver-popover.tour {
+  --driver-popover-font-family: var(--f-sans);
+  font-family: var(--f-sans);
+  background: var(--c-cream);
+  color: var(--c-ink);
+  border-radius: 0;
+  padding: 18px 20px 16px;
+  min-width: 0;
+  width: min(360px, calc(100vw - 24px));
+  max-width: min(360px, calc(100vw - 24px));
+  box-shadow: 0 0 0 1.5px var(--c-ink), 0 26px 50px -18px rgb(6 10 22 / 0.7);
+}
+.driver-popover.tour .driver-popover-title {
+  margin: 0 28px 0 0;
+  font-family: var(--f-sans);
+  font-size: 22px;
+  font-weight: 800;
+  font-variation-settings: "wdth" 66;
+  text-transform: uppercase;
+  letter-spacing: 0.005em;
+  line-height: 0.98;
+  color: var(--c-ink);
+}
+.driver-popover.tour .driver-popover-title + .driver-popover-description { margin-top: 10px; }
+.driver-popover.tour .driver-popover-description { font-size: 16px; font-weight: 450; line-height: 1.45; color: var(--c-ink); text-wrap: pretty; }
+.driver-popover.tour .driver-popover-description p { margin: 0 0 8px; }
+.driver-popover.tour .driver-popover-description p:last-child { margin-bottom: 0; }
+.driver-popover.tour .driver-popover-description a { color: var(--c-ink); text-decoration-thickness: 2px; text-underline-offset: 4px; font-weight: 600; }
+.driver-popover.tour .tour-cmd { padding: 8px 10px; background: var(--c-ink); color: var(--c-cream); overflow-wrap: anywhere; }
+.driver-popover.tour .tour-cmd code { font-family: var(--f-mono); font-size: 13.5px; }
+.driver-popover.tour .tour-small { font-family: var(--f-mono); font-size: 13px; color: var(--c-ink-soft); }
+
+.driver-popover.tour .driver-popover-close-btn {
+  width: 40px; height: 40px; top: 6px; right: 6px; font-size: 24px; line-height: 40px; color: var(--c-ink-soft);
+}
+.driver-popover.tour .driver-popover-close-btn:hover,
+.driver-popover.tour .driver-popover-close-btn:focus-visible { color: var(--c-ink); outline: 2px solid var(--c-ink); outline-offset: -4px; }
+
+.driver-popover.tour .driver-popover-footer { margin-top: 16px; padding-top: 12px; border-top: 2px dotted var(--c-ink-soft); gap: 12px; }
+.driver-popover.tour .driver-popover-progress-text { font-family: var(--f-mono); font-size: 13px; color: var(--c-ink-soft); }
+.driver-popover.tour .driver-popover-navigation-btns { gap: 8px; }
+.driver-popover.tour .driver-popover-navigation-btns button + button { margin-inline-start: 0; }
+.driver-popover.tour .driver-popover-footer-btn {
+  display: inline-flex; align-items: center; justify-content: center; height: 40px; padding: 0 16px;
+  border: 0; border-radius: 0; font-family: var(--f-sans); font-size: 13px; font-weight: 600; letter-spacing: 0.06em;
+  text-transform: uppercase; text-shadow: none; line-height: 1; cursor: pointer;
+  background: transparent; color: var(--c-ink); box-shadow: inset 0 0 0 1.5px var(--c-ink);
+  transition: font-variation-settings var(--d-hover) var(--e-out), translate var(--d-lift) var(--e-lift), background-color var(--d-hover) var(--e-out);
+}
+.driver-popover.tour .driver-popover-footer-btn:hover { font-variation-settings: "wdth" 84; translate: 0 -2px; background: color-mix(in oklab, var(--c-ink) 8%, transparent); }
+.driver-popover.tour .driver-popover-footer-btn:focus-visible { outline: 2px solid var(--c-ink); outline-offset: 3px; }
+.driver-popover.tour .driver-popover-next-btn { background: var(--c-ink); color: var(--c-cream); }
+.driver-popover.tour .driver-popover-next-btn:hover { background: color-mix(in oklab, var(--c-ink) 88%, var(--c-cream)); }
+.driver-popover.tour .driver-popover-footer .driver-popover-btn-disabled { opacity: 0.4; }
+
+/* la flèche, à la couleur de la feuille */
+.driver-popover.tour .driver-popover-arrow { border-width: 7px; border-color: var(--c-cream); }
+.driver-popover.tour .driver-popover-arrow-side-left { border-top-color: transparent; border-bottom-color: transparent; border-right-color: transparent; }
+.driver-popover.tour .driver-popover-arrow-side-right { border-top-color: transparent; border-bottom-color: transparent; border-left-color: transparent; }
+.driver-popover.tour .driver-popover-arrow-side-top { border-bottom-color: transparent; border-left-color: transparent; border-right-color: transparent; }
+.driver-popover.tour .driver-popover-arrow-side-bottom { border-top-color: transparent; border-left-color: transparent; border-right-color: transparent; }
+
+/* ce que la visite montre : un cadre crème net, pas l'anneau bleu par défaut */
+.driver-active .driver-active-element { outline: 2px solid var(--c-cream); outline-offset: 4px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .driver-popover.tour .driver-popover-footer-btn { transition: none; }
+  .driver-popover.tour .driver-popover-footer-btn:hover { translate: none; }
+}

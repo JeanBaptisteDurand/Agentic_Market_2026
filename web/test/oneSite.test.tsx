@@ -1,6 +1,6 @@
 /**
  * The explorer as part of the one site: its header leads to Florent's front (the wordmark to the
- * landing, "Market" to the Market) with plain links, never through the explorer's own router;
+ * landing, "Market" to the Market, "Technology" to the Technology page) with plain links, never through the explorer's own router;
  * it has no "Home" of its own; the product name is BRAND everywhere; its build never writes under
  * the front's `/assets/`.
  */
@@ -32,6 +32,8 @@ describe("the explorer's header on the one site", () => {
     const links = within(nav).getAllByRole("link");
     expect(links[0]!.textContent).toBe("Market");
     expect(links[0]!.getAttribute("href")).toBe("/market");
+    expect(links[1]!.textContent).toBe("Technology");
+    expect(links[1]!.getAttribute("href")).toBe("/technology");
     expect(links.map((l) => l.textContent)).not.toContain("Home");
     expect(within(nav).getByRole("link", { name: "Proofs" }).getAttribute("aria-current")).toBe("page");
   });
@@ -44,7 +46,8 @@ describe("the explorer's header on the one site", () => {
     // a link of the router would prevent the default action and push the path itself
     expect(fireEvent.click(market)).toBe(true);
     expect(fireEvent.click(within(header).getByRole("link", { name: BRAND.displayName }))).toBe(true);
-    expect(FRONT_LINKS).toEqual({ landing: "/", market: "/market" });
+    expect(fireEvent.click(within(header).getByRole("link", { name: "Technology" }))).toBe(true);
+    expect(FRONT_LINKS).toEqual({ landing: "/", market: "/market", technology: "/technology" });
   });
 
   it("'Show live data' stays on the same page (/ is the front's landing now)", () => {

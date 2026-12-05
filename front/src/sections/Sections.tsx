@@ -119,7 +119,7 @@ export function Live() {
         <h2 id="live-title" className="lock-title calm">Receipts</h2>
         <div className="seal-spot" data-bubble="left" data-bubble-narrow="below" aria-hidden="true" />
         <div className="live-intro">
-          <p className="ch-para calm">Every call is a receipt on Hedera. Click one to open it on HashScan.</p>
+          <p className="ch-para calm">Every call is a receipt on Hedera: sealed skills, the private AI, the data seller. Click one to open it on HashScan.</p>
           <Note>{api.demo ? "Example data, not read from Hedera." : "Live: the newest paid calls on Hedera testnet, from each sealed machine's own books."}</Note>
         </div>
         <Receipts />
@@ -172,7 +172,7 @@ function Verify() {
         </a>
         <Note>
           {r ? <>{api.demo ? "Example data, not read from Hedera" : <>EnclaveRegistry {r.registryId}, read by our indexer at {at} UTC</>}. </> : null}
-          <a href="/proofs">Each machine and its proof</a>
+          <a href="/proofs">Each machine and its proof</a>. <a href="/technology">How the check works</a>
         </Note>
       </div>
     </div>
@@ -209,6 +209,7 @@ export function End() {
                 <li><a href="/data-seller">The data seller</a></li>
               </ul>
               <ul aria-label="Use it">
+                <li><a href="/technology">How it works: the technology</a></li>
                 <li><a href="/inference">Private AI for your agent</a></li>
                 <li><a href="/templates">Agent templates</a></li>
                 <li><a href="/measurement">The measurement</a></li>

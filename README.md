@@ -100,7 +100,7 @@ A Claude Code module (mod, MCP server declaration, skills) shows your agents nex
 
 One site on one origin, served locally by `pnpm --filter @am/web site` and by our edge on the VPS ([`ops/vps/README.md`](ops/vps/README.md)), whose public address answers once one block is added to the VPS's front Caddy ([`docs/status.md`](docs/status.md#what-is-still-open)), with the same routes and the same Content-Security-Policy:
 
-- **The landing, `/`**, and **the Market, `/market`**: Florent's front ([`front/`](front/README.md)), the product's face.
+- **The landing, `/`**, **the Market, `/market`** (with a guided tour of the page) and **the Technology page, `/technology`** (each piece, how it works and its proof, with live figures from the indexer): Florent's front ([`front/`](front/README.md)), the product's face.
 - **The explorer** ([`web/`](web/README.md)), the pages a judge checks, each figure read from Hedera with its proof on HashScan: `/proofs` (the machines admitted on Hedera, and "Verify it yourself" from the browser), `/skills` and `/skills/<id>` (the sealed skill store), `/agents` and `/agents/<name>?owner=<0.0.x>` (the agents' books and one agent's page), `/templates`, `/data-seller`, `/inference` (private inference for your coding agent), `/trapped` (same trapped skill, two fates) and `/measurement`. Its header carries the product's wordmark (back to the landing) and the Market, in the front's colours and type.
 
 ## Hedera prizes
@@ -331,7 +331,7 @@ enclave/        kit, gateway, deploy, fleet-host (+ recipes/), skill-base, data-
 skills/         video-cut, trapped-demo, _template (for outside creators)
 packages/       sdk (shared formats), cli (init, bridge, MCP server, wallets), claude-plugin (the pane)
 services/       api (indexer), verifier, attacker, demo-runner, faucet, well-known
-front/          the site's face: the landing (/) and the Market (/market)
+front/          the site's face: the landing (/), the Market (/market), the Technology page (/technology)
 web/            the explorer: proofs, store, agents, templates, the data seller, the trapped page; the local server of the whole site
 ops/            testnet scripts (preflight, topics, publish-skill, register-hol), VPS compose and Caddy, the local rehearsal and its faults, load tests (ops/load), mutation runner (ops/mutation)
 demo/           measurement: what one coding session sends in clear, before and after the bridge

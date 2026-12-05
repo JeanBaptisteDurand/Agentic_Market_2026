@@ -23,6 +23,7 @@ import { PROMPTS, replyTo, type Agent, type Service, type Attestation, type Repl
 import { api, type ApiState, type RunOutcome } from "@/data/api";
 import { CLI_FROM_CLONE, cliCommand, oneShotCommand } from "@/lib/brand";
 import { UnpublishedNote } from "@/components/Unpublished";
+import { TourButton } from "@/components/TourButton";
 import { ChatsDrawer, FolderDrawer } from "@/components/ChatDrawers";
 import { readFolder, folderMemo, type Folder, type FolderMemo } from "@/ai/folder";
 import { answerOrScript, answersLeftToday, createAiChat, exampleAnswer, failureLine, AiError, type AiHealth, type Outcome, type Proof } from "@/ai/chat";
@@ -706,11 +707,14 @@ export default function Market() {
       <canvas ref={waterCv} className="water" aria-hidden="true" />
       <SiteNav page="market" />
       <main className="mk" data-tab={tab}>
-        <header className="mk-head" data-front-free>
+        <header className="mk-head" data-front-free data-tour="market">
           <h1 className="mk-title calm">Market</h1>
-          {api.demo
-            ? <p className="mk-sim calm">Example data, not read from Hedera: every name, account and price here is made up. <a href="?demo=0">Show the live data</a></p>
-            : <p className="mk-sim calm">Live from Hedera testnet, read by our indexer: every account, call and price links to HashScan. <a href="/proofs">Check the machines yourself</a></p>}
+          <div className="mk-head-side">
+            {api.demo
+              ? <p className="mk-sim calm">Example data, not read from Hedera: every name, account and price here is made up. <a href="?demo=0">Show the live data</a></p>
+              : <p className="mk-sim calm">Live from Hedera testnet, read by our indexer: every account, call and price links to HashScan. <a href="/proofs">Check the machines yourself</a></p>}
+            <TourButton />
+          </div>
         </header>
         <div className="mk-tabs" role="tablist" aria-label="Market panels" onKeyDown={tabKeys}>
           {(["agents", "chat", "services"] as const).map((t) => (
@@ -723,7 +727,7 @@ export default function Market() {
         </div>
 
         {/* gauche : les agents on-chain, avec leur recherche */}
-        <section id="mk-panel-agents" className={`mk-col mk-agents${flash === "agents" ? " is-flash" : ""}`} aria-labelledby="mk-agents-h" tabIndex={-1} data-state={agentsState}>
+        <section id="mk-panel-agents" className={`mk-col mk-agents${flash === "agents" ? " is-flash" : ""}`} aria-labelledby="mk-agents-h" tabIndex={-1} data-state={agentsState} data-tour="agents">
           <div className="mk-col-head" data-front-free>
             <h2 id="mk-agents-h" className="mk-h2" data-pixel>Agents on-chain</h2>
             <label className="mk-check"><input type="checkbox" disabled={agentsState !== "ready"} checked={verifiedOnly} onChange={(e) => setVerifiedOnly(e.target.checked)} /> Verified only</label>
@@ -737,7 +741,7 @@ export default function Market() {
                 <div className="mk-agent-top" data-front-free><a className="mk-name mk-name-link" href={a.explorer_url}>{a.name}</a><Status a={a.attestation} /></div>
                 <p className="mk-desc mk-role">{a.detail}</p>
                 <a className="mk-acct" href={a.hashscan_url} target="_blank" rel="noreferrer">{a.account_id}</a>
-                <div className="mk-agent-foot">
+                <div className="mk-agent-foot" data-tour="hashscan">
                   {a.last_call ? <a href={a.last_call.hashscan_url} target="_blank" rel="noreferrer">Last call {ago(a.last_call.consensus_timestamp)}</a> : <span>No call yet</span>}
                   <a href={a.hashscan_url} target="_blank" rel="noreferrer">HashScan</a>
                 </div>
@@ -753,7 +757,7 @@ export default function Market() {
         </section>
 
         {/* centre : la console, où c'est toujours la tête de Sealy qui répond */}
-        <section ref={section} id="mk-panel-chat" className="mk-col mk-console" data-idle={panel || lines.some((l) => l.who === "you") ? "0" : "1"} data-panel={panel ?? undefined} data-chapter="market" data-face="welcome" data-say="" data-thinking={thinking ? "1" : "0"} aria-labelledby="mk-chat-h">
+        <section ref={section} id="mk-panel-chat" className="mk-col mk-console" data-idle={panel || lines.some((l) => l.who === "you") ? "0" : "1"} data-panel={panel ?? undefined} data-chapter="market" data-face="welcome" data-say="" data-thinking={thinking ? "1" : "0"} aria-labelledby="mk-chat-h" data-tour="chat">
           <h2 id="mk-chat-h" className="sr-only">Ask Sealy</h2>
           {/* la place de Sealy : elle se pose à côté de la réponse en cours ; lui y nage (Seal.tsx lisse le trajet) */}
           <div ref={dock} className="seal-spot mk-dock" data-seal-full="1" data-seal-fine="1" data-bubble="up" data-bubble-narrow="top" aria-hidden="true" />
@@ -833,7 +837,7 @@ export default function Market() {
         </section>
 
         {/* droite : les services */}
-        <section id="mk-panel-services" className={`mk-col mk-services${flash === "services" ? " is-flash" : ""}`} aria-labelledby="mk-services-h" tabIndex={-1} data-state={servicesState}>
+        <section id="mk-panel-services" className={`mk-col mk-services${flash === "services" ? " is-flash" : ""}`} aria-labelledby="mk-services-h" tabIndex={-1} data-state={servicesState} data-tour="services">
           <div className="mk-col-head" data-front-free>
             <h2 id="mk-services-h" className="mk-h2" data-pixel>Services</h2>
             <label className="mk-check"><input type="checkbox" disabled={servicesState !== "ready"} checked={sealedOnly} onChange={(e) => setSealedOnly(e.target.checked)} /> Sealed only</label>
@@ -848,7 +852,7 @@ export default function Market() {
           <div className="mk-svc-scroll" data-lenis-prevent hidden={servicesState !== "ready"}>
             <ul className="mk-list mk-svcs" aria-label="Services">
               {shownServices.map((s) => (
-                <li key={s.id} className={`mk-svc${s.sealed ? " is-sealed" : " is-open"}${runningSvc === s.id ? " is-running" : ""}`}>
+                <li key={s.id} className={`mk-svc${s.sealed ? " is-sealed" : " is-open"}${runningSvc === s.id ? " is-running" : ""}`} data-tour={s.trap ? "service-trapped" : s.kind === "skill" && s.status === "verified" ? "service-verified" : undefined}>
                   <div className="mk-card-top" data-front-free>
                     <a className="mk-name mk-name-link" href={s.explorer_url}>{s.name}</a>
                     <SvcStatus s={s} />
