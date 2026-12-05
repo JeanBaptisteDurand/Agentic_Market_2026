@@ -359,3 +359,44 @@ html[data-phase="evil"] .nav::before {
 /* bloc 2 : les étiquettes de nœud du schéma rejoignent la taille des légendes */
 .schema .node, .schema .node-s, .schema .tdx, .schema .tdx-s { font-size: 15px; }
 @media (min-width: 761px) { .ch-para, .sol-label { font-size: var(--fs-lead); } }
+
+/* ---------- 2026-12-05 : la console dans son enclave, après le schéma ----------
+   Le panneau se pose sur celui du schéma pendant le défilement ; la baie est celle du premier schéma, au même endroit,
+   et sa fenêtre accueille Sealy (la place « console » est calculée sur la même géométrie que la plaque). */
+.c-demo { --sw: min(68vw, calc((100svh - var(--below-lock) - 4vh) * 1152 / 616)); }
+.c-demo { min-height: 1100svh; }
+.sol-console { position: absolute; top: 0; left: 100vw; width: 100vw; height: 100%; pointer-events: none; }
+.schema-console-phone { display: none; }
+.schema .window { fill: color-mix(in oklab, var(--c-ink) 70%, black); stroke: var(--c-paper-soft); stroke-width: 1; }
+.schema .code-line-s { fill: var(--c-paper-soft); }
+.schema .env-seal { fill: var(--c-cream); }
+.schema .env-seal-fold { fill: none; stroke: var(--c-ink); stroke-width: 2; }
+.schema .env-seal-lock { fill: var(--c-ink); }
+.c-demo .seal-spot[data-side="console"] {
+  left: calc(var(--margin) + var(--sw) * 464 / 1152); top: calc(var(--below-lock) + var(--sw) * 284 / 1152);
+  width: calc(var(--sw) * 224 / 1152); height: calc(var(--sw) * 174 / 1152); translate: none;
+}
+.console-says { display: none; }
+
+@media (max-width: 760px) {
+  .c-demo { --swp: min(94vw, calc((100svh - var(--nav-h) - 48px - 200px) * 400 / 600)); min-height: 1020svh !important; }
+  .schema-console-desk { display: none; }
+  .schema.schema-console-phone { display: block; left: 50%; translate: -50% 0; top: calc(var(--nav-h) + 48px); width: var(--swp); }
+  .c-demo .seal-spot[data-side="console"] {
+    left: calc(50% - var(--swp) / 2 + var(--swp) * 112 / 400) !important; top: calc(var(--nav-h) + 48px + var(--swp) * 250 / 400) !important;
+    width: calc(var(--swp) * 176 / 400) !important; height: calc(var(--swp) * 150 / 400) !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* immobile : la console a son propre écran après le schéma, complet, et ses trois phrases à côté */
+  .c-demo.is-still .sol-console { position: relative; left: auto; height: 100svh; flex: none; }
+  .c-demo.is-still .console-says { display: flex; flex-direction: column; gap: var(--s-4); position: absolute; right: var(--margin); top: calc(var(--below-lock) + 4vh); width: min(24vw, 380px); margin: 0; padding: 0; list-style: none; font-size: var(--fs-body); line-height: 1.4; color: var(--c-cream); }
+  .c-demo.is-still .seal-spot[data-side="console"] { position: sticky; top: calc(var(--below-lock) + var(--sw) * 284 / 1152); margin: 0 0 calc(var(--sw) * -174 / 1152) calc(var(--margin) + var(--sw) * 464 / 1152); width: calc(var(--sw) * 224 / 1152); height: calc(var(--sw) * 174 / 1152); }
+}
+@media (prefers-reduced-motion: reduce) and (max-width: 760px) {
+  /* au téléphone immobile : les trois phrases sous la plaque, l'écran s'allonge pour elles */
+  .c-demo.is-still .sol-console { height: auto; min-height: 100svh; }
+  .c-demo.is-still .console-says { position: relative; left: auto; right: auto; top: auto; width: auto; margin: calc(var(--nav-h) + 72px + var(--swp) * 1.5) var(--margin) 0; padding-bottom: 180px; font-size: 16px; gap: 12px; }
+  .c-demo.is-still .seal-spot[data-side="console"] { top: calc(var(--nav-h) + 48px + var(--swp) * 250 / 400) !important; margin: 0 0 calc(var(--swp) * -150 / 400) calc(50vw - var(--swp) / 2 + var(--swp) * 112 / 400) !important; width: calc(var(--swp) * 176 / 400) !important; height: calc(var(--swp) * 150 / 400) !important; }
+}
