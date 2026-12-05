@@ -17,8 +17,8 @@ const ROOT = join(import.meta.dirname, "..", "..");
 const caddy = readFileSync(join(ROOT, "ops", "vps", "Caddyfile.sealcell"), "utf8");
 
 describe("the site's routing table", () => {
-  it("sends /, /market and /technology (with or without a final /) to the front's page", () => {
-    for (const p of ["/", "/market", "/market/", "/MARKET", "/technology", "/technology/", "/Technology", "/technology//"]) expect(routeOf(p), p).toEqual({ kind: "front-page" });
+  it("sends /, /chat, its alias /market and /technology (with or without a final /) to the front's page", () => {
+    for (const p of ["/", "/chat", "/chat/", "/CHAT", "/market", "/market/", "/MARKET", "/technology", "/technology/", "/Technology", "/technology//"]) expect(routeOf(p), p).toEqual({ kind: "front-page" });
   });
 
   it("sends the front's files to front/dist, without fallback", () => {
@@ -32,7 +32,7 @@ describe("the site's routing table", () => {
   });
 
   it("keeps every other path on the explorer (its files and its SPA fallback)", () => {
-    for (const p of ["/app-assets/index-x.js", "/favicon.svg", "/nowhere", "/market/x", "/marketplace", "/index.html", "/api", "/proofsx", "/skillset", "/agentsx", "/templates/x", "/measurement/results.json", "/trapped/x", "/technology/x", "/technologies"]) {
+    for (const p of ["/app-assets/index-x.js", "/favicon.svg", "/nowhere", "/market/x", "/marketplace", "/chat/x", "/chatroom", "/index.html", "/api", "/proofsx", "/skillset", "/agentsx", "/templates/x", "/measurement/results.json", "/trapped/x", "/technology/x", "/technologies"]) {
       expect(routeOf(p), p).toEqual({ kind: "site", file: p });
     }
   });

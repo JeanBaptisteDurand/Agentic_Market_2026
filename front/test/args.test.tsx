@@ -105,7 +105,7 @@ describe("the three argument chapters", () => {
 
   it("link each chapter to its Proofs tab, the tokenomics on GitHub and the outside buyer's payment", () => {
     const html = render(null);
-    for (const href of ["/inference", "/agents", "/data-seller", "/skills", "/market", "/technology#open-market"]) expect(html).toContain(`href="${href}"`);
+    for (const href of ["/inference", "/agents", "/data-seller", "/skills", "/chat", "/technology#open-market"]) expect(html).toContain(`href="${href}"`);
     expect(html).toContain(`href="${TOKENOMICS_URL}"`);
     expect(TOKENOMICS_URL).toBe(`${REPO_URL}/blob/main/docs/tokenomics.md`);
     expect(html).toContain(`href="${OUTSIDE_BUY.href}"`);

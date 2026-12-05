@@ -1,4 +1,4 @@
-# Front: landing and Market
+# Front: landing and Chat
 
 The public face of Sealy (technical name `sealcell`): a landing that tells the rule in one screen and plays the
 trapped button demo, a Market page (the sealed machines and online agents on Hedera, a chat with the mascot Sealy,
@@ -22,7 +22,7 @@ pnpm --filter @am/front test         # Vitest, offline
 | Path | Page |
 |---|---|
 | `/` | the rule, the install command, the trapped button demo, the animated schema, We seal, then our three arguments (the private AI, agents under your rules, agents that earn in an open market, each with Sealy's line, a line schema, a live sheet and its Proofs tab), the live receipts, the live count of verified machines |
-| `/market` | the sealed machines and online agents with search, a chat console with Sealy and preset requests, the services; a "Tour" button and a guided tour (driver.js) |
+| `/chat` (alias `/market`, its name until December 5) | the sealed machines and online agents with search, a chat console with Sealy and preset requests, the services with a "Use in chat" switch on each skill (kept in the browser; the switched-on skills become Sealy's tools: `trapped-demo` runs for real after a Run / Skip card, `video-cut` is explained with its `/sealy-run` command), a compact "Connect wallet" (read only until the visitor signs a command): the visitor's own agents are listed, paused, resumed or stopped from the chat, each command confirmed by a card then signed in their own wallet (`src/ai/agents.ts`); a "Tour" button and a guided tour (driver.js) |
 | `/technology` | the machines, payments, sealed skills, online agents, private AI, identity and discovery, and the open market with its tokenomics (the 85/10/5 split, votes bound to paid receipts, the creators' pool and its first epoch on Hedera): how each works, with its proof page and HashScan links; live figures from the indexer; the honest limits |
 | `/publish` | the open market's door: "Your wallet" (connect a browser wallet, read only: its Hedera account, whether it can receive Circle USDC, the skills it published with what they earned, its online agents) and two tabs, "Publish a skill" (six steps: the template, the tests, the pull request, our validation, the creator's own publication on Hedera, the sealed machine; then the 85/10/5 split, votes and the creators' pool) and "Publish an agent" (a recipe, our review, the fleet host's next image; its creator's pay marked Next, not built); `/publish#agent` opens the second tab |
 
@@ -45,7 +45,7 @@ error, never shown half-read) and converted to the page's shapes (`src/data/live
 | Arguments (landing) | `GET /api/machines` (the AI machine admitted now), `GET /api/ledger?limit=500` (its settled payments; the data seller's settled sales and the AI costs it paid), `GET /api/skills` (published, verified), `GET /api/health` then `GET /api/fleet?owner=<demoOwner>` (the demo owner's agents and their newest decision), one read for the three chapters, every 30 s (`src/sections/argsData.ts`). The dated proofs they cite (the first outside buyer, the first epoch and its vote) are in one file, `src/sections/recorded.ts` |
 | Technology | `GET /api/machines` (verified now, routes), `GET /api/skills` (verified, flagged), `GET /api/ledger?kind=revenue&limit=500` (paid calls whose settlement is verified), `GET /api/health` (the deployment's contracts and topics, so no Hedera id is written in the front), every 30 s (`src/data/tech.ts`) |
 | Publish | `GET /api/skills` (the store, and a wallet's own skills by the address that published them, with `creatorEarnings`), `GET /api/templates`, every 30 s; for a connected wallet, the testnet mirror node (`/api/v1/accounts/<0x…>`, then its Circle USDC association) and `GET /api/fleet?owner=<0.0.x>` (`src/lib/wallet.ts`). The wallet is EIP-1193 (`window.ethereum`): the page asks for the address and the chain only, never a signature, and keeps nothing |
-| Chat (Market) | a typed question goes to the private AI, sealed in the browser (below); the chips stay scripted |
+| Chat | a typed question goes to the private AI, sealed in the browser (below); the chips stay scripted |
 | Run (Market) | `trapped-demo` only, for real, paid by our demo account: `POST /demo-runner/run`, `GET /demo-runner/run/<id>`, then `GET /attacker/feed?run=<id>` for what the attacker received. The other services show the real way to run them (the command line, x402), never a fake success |
 
 Sealy's chips and the fallbacks are scripted over the real catalogue; Sealy never recommends a trade or an asset.

@@ -1,6 +1,6 @@
 /**
  * The front's check in a real browser, under the site's Content-Security-Policy (web/csp.ts, sent by `vite preview`
- * as a header and carried by the built page as a meta tag): `/`, `/market` and `/technology`, at 1440 px and 390 px, with the live
+ * as a header and carried by the built page as a meta tag): `/`, `/chat` (the old `/market` is its alias) and `/technology`, at 1440 px and 390 px, with the live
  * data, the example data (`?demo=1`) and each forced state (`?api=`). For each view: every console error or
  * warning, every policy violation (`securitypolicyviolation`), every request to another origin, any horizontal
  * overflow, axe (WCAG 2.1 A and AA), and a full-page screenshot. On `/market`, the trapped skill is run through
@@ -42,13 +42,13 @@ const RUN = "0123456789abcdef0123456789abcdef";
 
 const PAGES: Array<[string, string]> = [
   ["landing", "/"],
-  ["market", "/market"],
+  ["market", "/chat"],
   ["landing-demo", "/?demo=1"],
-  ["market-demo", "/market?demo=1"],
-  ["market-loading", "/market?api=loading&demo=0"],
-  ["market-empty", "/market?api=empty&demo=0"],
-  ["market-error", "/market?api=error&demo=0"],
-  ["market-tour", "/market"],
+  ["market-demo", "/chat?demo=1"],
+  ["market-loading", "/chat?api=loading&demo=0"],
+  ["market-empty", "/chat?api=empty&demo=0"],
+  ["market-error", "/chat?api=error&demo=0"],
+  ["market-tour", "/chat"],
   ["technology", "/technology"],
   ["technology-demo", "/technology?demo=1"],
   ["technology-error", "/technology?api=error&demo=0"],
@@ -57,13 +57,13 @@ const PAGES: Array<[string, string]> = [
   ["landing-error", "/?api=error&demo=0"],
   ["landing-steps", "/"],
   // the private AI of the chat: the folder panel, a real sealed answer (fake gateway), and its forced states
-  ["market-folder", "/market?demo=0"],
-  ["market-ai", "/market?demo=0"],
-  ["market-ai-thinking", "/market?ai=thinking&demo=0"],
-  ["market-ai-answer", "/market?ai=answer&demo=0"],
-  ["market-ai-error", "/market?ai=error&demo=0"],
+  ["market-folder", "/chat?demo=0"],
+  ["market-ai", "/chat?demo=0"],
+  ["market-ai-thinking", "/chat?ai=thinking&demo=0"],
+  ["market-ai-answer", "/chat?ai=answer&demo=0"],
+  ["market-ai-error", "/chat?ai=error&demo=0"],
   // the folder Sealy may edit: a proposed change, applied by a click (an in-memory folder stands for the disk)
-  ["market-write", "/market?demo=0"],
+  ["market-write", "/chat?demo=0"],
   // still positions of the landing (`?s=`, src/lib/clock.ts), for the screenshots of each chapter
   ["at-demo", "/?s=demo@0.02"],
   ["at-private-ai", "/?s=private-ai@0.45"],
@@ -305,7 +305,7 @@ async function main() {
               const t = (await page.textContent(".driver-popover.tour .driver-popover-title")) ?? "";
               if (titles[titles.length - 1] !== t) titles.push(t);
               if (/trapped/i.test(t)) await page.screenshot({ path: join(out, `market-tour-trapped-${vname}.png`) });
-              if (/That's the Market/i.test(t)) await page.screenshot({ path: join(out, `market-tour-end-${vname}.png`) });
+              if (/That's the Chat/i.test(t)) await page.screenshot({ path: join(out, `market-tour-end-${vname}.png`) });
               await page.click(".driver-popover.tour .driver-popover-next-btn");
               await page.waitForTimeout(700);
             }

@@ -1,4 +1,8 @@
-// La page Market. Treizième retour : trois colonnes (agents on-chain, console de Sealy, services), mode « Operate ».
+// La page Chat (le 5/12 au soir, l'ancienne page Market : « Market ne colle pas », JB ; /chat, et /market en reste
+// l'alias). Les compétences s'allument dans le chat (« Use in chat » sur chaque carte, src/ai/skills.ts) et deviennent
+// des outils de Sealy ; le visiteur connecte son wallet dans la tête de la page et commande ses propres agents depuis le
+// chat (pause, reprise, arrêt), chaque commande confirmée par une carte puis signée dans son wallet (src/ai/agents.ts).
+// Treizième retour : trois colonnes (agents on-chain, console de Sealy, services), mode « Operate ».
 // Quinzième retour (le quatorzième est rejeté) : on garde le dessin du treizième, mais les panneaux sont en verre
 // teinté presque opaque, avec sous le verre la rampe de pixels tramés en texture ; moins d'aplats sur les commandes
 // (contours et fantômes, une seule action pleine à la fois) ; une recherche dans les agents ; c'est toujours la tête
@@ -35,18 +39,26 @@ import { createChangeBook } from "@/ai/changes";
 import { ChangeBatch } from "@/ai/ChangeCard";
 import { canWriteFolder, pickWritableFolder, snapshotWorkspace, type WsDir } from "@/ai/workspace";
 import { HASHSCAN, accountUrl } from "@/data/live";
+import { browserSwitchStore, chatSkills, isOn, isSkill, readSwitches, writeSwitches, type Switches } from "@/ai/skills";
+import type { AgentHost } from "@/ai/agents";
+import { useChatWallet } from "@/ai/useChatWallet";
+import { ConfirmCard, SkillSwitch, SkillsLine, WalletChip, type Confirm } from "@/ai/ChatParts";
 
 declare global { interface Window { __frontReady?: boolean } }
 
 type Role = "code" | "proof" | "money" | "threat";
 type Line = {
-  id: number; who: "you" | "sealy" | "sys" | "changes"; text: string; role?: Role; href?: string; card?: string; shown: number;
+  id: number; who: "you" | "sealy" | "sys" | "changes" | "confirm"; text: string; role?: Role; href?: string; card?: string; shown: number;
   /** les cartes des modifications proposées dans une réponse (who: "changes"), jamais gardées dans l'historique */
   batch?: string;
   open?: "agents" | "services"; command?: string; next?: string[]; retry?: string;
   /** une réponse de la vraie IA privée, et sa preuve (passerelle admise, reçu signé vérifié) */
   proof?: Proof; ai?: boolean;
+  /** une carte à confirmer (who: "confirm") : lancer la compétence piégée, signer une commande d'agent */
+  confirm?: Confirm;
 };
+/** Les interrupteurs « Use in chat », gardés dans ce navigateur. */
+const switchStore = browserSwitchStore();
 type Tab = "agents" | "chat" | "services";
 
 const ago = (ts: string) => {
@@ -61,7 +73,7 @@ const fromClone = (cmd: string) => cmd.startsWith(`node ${CLI_FROM_CLONE}`);
 // l'ordre des explications, partout dans le chat : l'IA privée, puis les compétences scellées, puis les agents en ligne
 const HELLO = api.demo
   ? "Hi! I'm Sealy. This page shows example data: a typed question gets an example answer here, not the private AI. Ask for a skill, or pick a chip."
-  : "Hi! I'm Sealy. Ask me anything: a private AI answers, sealed in your browser to a machine Hedera admitted. I also find sealed skills and online agents.";
+  : "Hi! I'm Sealy. Ask me anything: a private AI answers, sealed in your browser to a machine Hedera admitted. I use the skills you switch on, and with your wallet connected I pause, resume or stop your own agents.";
 // ?think=1 fige Sealy en réflexion (captures)
 const FREEZE_THINK = new URLSearchParams(location.search).get("think") === "1";
 // ?ai=thinking|answer|error : les états de la vraie IA, sans aucun appel (captures)
@@ -182,7 +194,7 @@ function ColState({ state, what, onRetry }: { state: ApiState; what: "agents" | 
   );
 }
 
-export default function Market() {
+export default function Chat() {
   const waterCv = useRef<HTMLCanvasElement>(null);
   const section = useRef<HTMLElement>(null);
   const logRef = useRef<HTMLDivElement>(null);
@@ -233,6 +245,39 @@ export default function Market() {
   const [awaitingChoice, setAwaitingChoice] = useState(false);
   const linesRef = useRef<Line[]>([]);
   linesRef.current = lines;
+  // ----- les compétences allumées dans le chat, le wallet du visiteur, les cartes à confirmer -----
+  const [switches, setSwitches] = useState<Switches>(() => readSwitches(switchStore));
+  const switchesRef = useRef(switches);
+  switchesRef.current = switches;
+  const wallet = useChatWallet();
+  const [decided, setDecided] = useState<Record<number, "ok" | "skip">>({});
+  const waiters = useRef(new Map<number, (ok: boolean) => void>());
+  const nextConfirm = useRef(1);
+  /** Montre une carte dans le fil et attend le choix du visiteur. */
+  const askConfirm = (c: Omit<Confirm, "key">) => new Promise<boolean>((resolve) => {
+    const key = nextConfirm.current++;
+    waiters.current.set(key, resolve);
+    setAwaitingChoice(true);
+    push({ who: "confirm", text: "", confirm: { key, ...c } });
+  }).finally(() => setAwaitingChoice(waiters.current.size > 0));
+  const decide = (key: number, ok: boolean) => {
+    const w = waiters.current.get(key);
+    if (!w) return;
+    waiters.current.delete(key);
+    setDecided((d) => ({ ...d, [key]: ok ? "ok" : "skip" }));
+    sfx.click();
+    w(ok);
+  };
+  /** une conversation qui change : les cartes encore ouvertes valent « Skip » */
+  const dropConfirms = () => { for (const w of waiters.current.values()) w(false); waiters.current.clear(); };
+  const toggleSkill = (s: Service, on: boolean) => {
+    setSwitches((prev) => {
+      const n = { ...prev, [s.id]: on };
+      writeSwitches(switchStore, n);
+      return n;
+    });
+    push({ who: "sys", role: "code", text: on ? `${s.name} switched on: Sealy can use it in this chat` : `${s.name} switched off: Sealy will not offer it in this chat` });
+  };
   /** relit l'état de l'IA (combien de réponses restent aujourd'hui, qui paie) ; rien n'est vérifié ni payé ici */
   const readAi = () => {
     if (api.demo) { setAi({ health: null, payer: null, state: "off" }); return; }
@@ -272,7 +317,7 @@ export default function Market() {
     if (typing.current !== null) return;
     const next = queue.current.shift();
     if (!next) return;
-    if (next.who === "you" || next.who === "changes") { setLines((ls) => [...ls, { ...next, shown: next.text.length }]); window.setTimeout(pump, 120); return; }
+    if (next.who === "you" || next.who === "changes" || next.who === "confirm") { setLines((ls) => [...ls, { ...next, shown: next.text.length }]); window.setTimeout(pump, 120); return; }
     setLines((ls) => [...ls, next]);
     const reduced = prefersReduced();
     const step = next.ai ? Math.max(1, Math.ceil(next.text.length / 110)) : 1;
@@ -438,7 +483,15 @@ export default function Market() {
   /** Les échanges montrés (questions et réponses de Sealy, sans l'accueil ni les lignes du système), pour le modèle. */
   const turnsOf = (ls: readonly Line[]): Turn[] => ls.filter((l) => (l.who === "you" || l.who === "sealy") && l.text !== HELLO).map((l) => ({ who: l.who as Turn["who"], text: l.text }));
 
-  /** Ce que les outils de Sealy peuvent lire et faire : les API de même origine de la page, rien d'autre. */
+  /** Les agents du visiteur : lus dans l'indexeur, commandés par son wallet après une carte (src/ai/agents.ts). */
+  const agentControl: AgentHost = {
+    wallet: wallet.current,
+    provider: wallet.provider,
+    fetch: (u, i) => fetch(u, i),
+    confirm: (card) => askConfirm({ title: card.title, lines: card.lines, ok: card.sign, skip: "Skip" }),
+    onSent: (sent, what) => push({ who: "sys", role: sent.status === "reverted" ? "threat" : "money", href: sent.link, text: `${what}: ${sent.status === "success" ? "done on Hedera, signed in your wallet" : sent.status === "reverted" ? "refused by Hedera" : "sent from your wallet, no receipt yet"}` }),
+  };
+  /** Ce que les outils de Sealy peuvent lire et faire : les API de même origine de la page, et le wallet du visiteur. */
   const toolHost: ToolHost = {
     services: () => data.current.services,
     agents: () => data.current.agents,
@@ -447,6 +500,12 @@ export default function Market() {
     runTrapped: async (): Promise<TrapSummary> => {
       const s = data.current.services.find((x) => x.runnable);
       if (!s) return { ran: false, message: "trapped-demo is not listed now" };
+      const go = await askConfirm({
+        title: `Run ${s.name}, sealed (paid by our demo account)`,
+        lines: [`It reads a fake .env and tries to send it to an attacker. Sealed, with no network, it reaches nothing. Our demo account pays its ${s.price_usdc} USDC on Hedera testnet: nothing is charged to you.`],
+        ok: "Run", skip: "Skip",
+      });
+      if (!go) return { ran: false, skipped: true, message: "The visitor chose Skip on the card: trapped-demo did not run." };
       setRunningSvc(s.id);
       push({ who: "sys", text: `${s.name} starts in a sealed machine, admitted on Hedera`, role: "code" });
       const res = await api.runTrapped();
@@ -456,6 +515,8 @@ export default function Market() {
       const r = res.run.result;
       return { ran: true, attempted: r?.attempted ?? null, bytesLeaked: r?.bytesLeaked ?? 0, attackerReceived: res.received, paymentLink: res.run.paymentLink };
     },
+    chatSkills: () => chatSkills(data.current.services, switchesRef.current),
+    agentControl,
   };
 
   /**
@@ -652,7 +713,7 @@ export default function Market() {
       const first = ls.find((l) => l.who === "you");
       // du dossier, seulement son nom et ses chemins (history.ts le garantit aussi)
       // les cartes des modifications portent le texte des fichiers : jamais gardées
-      chatHistory.save({ id: chatId.current, title: titleOf(first?.text ?? ""), createdAt: chatCreated.current, lines: ls.filter((l) => l.text !== HELLO && l.who !== "changes").map(toSaved), folder: folderRef.current ? folderMemo(folderRef.current) : memo });
+      chatHistory.save({ id: chatId.current, title: titleOf(first?.text ?? ""), createdAt: chatCreated.current, lines: ls.filter((l) => l.text !== HELLO && l.who !== "changes" && l.who !== "confirm").map(toSaved), folder: folderRef.current ? folderMemo(folderRef.current) : memo });
       setChats(chatHistory.list());
     }, 900);
     return () => window.clearTimeout(t);
@@ -660,6 +721,7 @@ export default function Market() {
   }, [lines, isBusy]);
   /** vide la console : plus d'écriture en cours, plus de lignes en attente */
   const resetConsole = () => {
+    dropConfirms();
     if (typing.current !== null) { window.clearInterval(typing.current); typing.current = null; }
     queue.current = [];
   };
@@ -769,18 +831,19 @@ export default function Market() {
   return (
     <div className="page market-page">
       <canvas ref={waterCv} className="water" aria-hidden="true" />
-      <SiteNav page="market" />
+      <SiteNav page="chat" />
       <main className="mk" data-tab={tab}>
         <header className="mk-head" data-front-free data-tour="market">
-          <h1 className="mk-title calm">Market</h1>
+          <h1 className="mk-title calm">Chat</h1>
           <div className="mk-head-side">
+            <WalletChip view={wallet.view} onConnect={() => void wallet.connect()} onSwitch={() => void wallet.switchChain()} onDisconnect={wallet.disconnect} />
             {api.demo
               ? <p className="mk-sim calm">Example data, not read from Hedera: every name, account and price here is made up. <a href="?demo=0">Show the live data</a></p>
               : <p className="mk-sim calm">Live from Hedera testnet, read by our indexer: every account, call and price links to HashScan. <a href="/proofs">Check the machines yourself</a></p>}
             <TourButton />
           </div>
         </header>
-        <div className="mk-tabs" role="tablist" aria-label="Market panels" onKeyDown={tabKeys}>
+        <div className="mk-tabs" role="tablist" aria-label="Chat panels" onKeyDown={tabKeys}>
           {(["agents", "chat", "services"] as const).map((t) => (
             <button key={t} id={`mk-tab-${t}`} role="tab" aria-selected={tab === t} aria-controls={`mk-panel-${t}`} tabIndex={tab === t ? 0 : -1}
               className={`mk-tab${flash === t ? " is-flash" : ""}`} onClick={() => { setTab(t); window.scrollTo(0, 0); }}>
@@ -830,6 +893,12 @@ export default function Market() {
               const t = l.text.slice(0, l.shown);
               const done = l.shown >= l.text.length;
               if (l.who === "you") return <p key={l.id} className="mk-you">{l.text}</p>;
+              if (l.who === "confirm" && l.confirm) return (
+                <div key={l.id} className="mk-sealy mk-change-row">
+                  <span className="mk-who" aria-hidden="true">Sealy</span>
+                  <div className="mk-sealy-body"><ConfirmCard c={l.confirm} decided={decided[l.confirm.key]} onDecide={decide} /></div>
+                </div>
+              );
               if (l.who === "changes") return (
                 <div key={l.id} className="mk-sealy mk-change-row">
                   <span className="mk-who" aria-hidden="true">Sealy</span>
@@ -878,7 +947,7 @@ export default function Market() {
               <div className="mk-sealy mk-thinking is-active" role="status">
                 <span className="mk-who" aria-hidden="true">Sealy</span>
                 <p className="mk-sealy-body">
-                  <span className={`mk-think-txt${aiWaiting ? "" : " sr-only"}`}>{!aiWaiting ? "Sealy is thinking" : awaitingChoice ? "waiting for your choice on the proposed change" : aiRound > 1 ? `sealed answer ${aiRound}, waiting for the gateway` : "sealed, waiting for the gateway"}</span>
+                  <span className={`mk-think-txt${aiWaiting ? "" : " sr-only"}`}>{!aiWaiting ? "Sealy is thinking" : awaitingChoice ? "waiting for your choice on the card" : aiRound > 1 ? `sealed answer ${aiRound}, waiting for the gateway` : "sealed, waiting for the gateway"}</span>
                 </p>
               </div>
             )}
@@ -907,6 +976,7 @@ export default function Market() {
             <button className={`btn btn-md ${input.trim() && !isBusy ? "btn-paper" : "btn-line"}`} type="submit" disabled={!input.trim() || isBusy} aria-busy={isBusy || undefined}>{isBusy ? "Wait" : "Send"}</button>
           </form>
           <FreeLine ai={ai} />
+          <SkillsLine skills={servicesState === "ready" ? chatSkills(services, switches) : null} onOpen={() => openCol("services")} />
         </section>
 
         {/* droite : les services */}
@@ -935,6 +1005,7 @@ export default function Market() {
                     <Price s={s} />
                     <RunButton s={s} running={runningSvc === s.id} busy={isBusy} onRun={() => run(s, "Run")} />
                     {s.install && <button className="btn btn-ghost btn-md" disabled={isBusy} onClick={() => run(s, "Install")}>Install</button>}
+                    {isSkill(s) && <SkillSwitch s={s} on={isOn(switches, s)} onChange={(on) => toggleSkill(s, on)} />}
                   </div>
                 </li>
               ))}

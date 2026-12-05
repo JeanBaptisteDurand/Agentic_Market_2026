@@ -56,7 +56,7 @@ export default function Technology() {
         <TechBody live={live} failed={failed} />
         <section className="tk-end" aria-labelledby="tk-end-h">
           <h2 id="tk-end-h" className="tk-h2" data-pixel>Try it</h2>
-          <p className="ch-para tk-end-para">Run the trapped skill sealed from the <a href="/market">Market</a>, or install it for your own agent.</p>
+          <p className="ch-para tk-end-para">Run the trapped skill sealed from the <a href="/chat">Chat</a>, or install it for your own agent.</p>
           <CommandBand className="tk-command" />
         </section>
       </main>
