@@ -42,5 +42,7 @@ export default defineConfig({
     },
   },
   // One bundle of ~150 KB gzipped: the schemas (zod), viem and the sdk are needed on every page.
-  build: { sourcemap: true, target: "es2022", chunkSizeWarningLimit: 700 },
+  // Its files go to /app-assets/: /assets/ is the front's (Florent's landing and Market, front/dist),
+  // served from the same origin (ops/vps/Caddyfile.sealcell, scripts/serve-site.ts).
+  build: { sourcemap: true, target: "es2022", chunkSizeWarningLimit: 700, assetsDir: "app-assets" },
 });

@@ -7,13 +7,18 @@
  *
  *   node web/scripts/check-site.ts <screenshots folder, outside the repository>
  *
- * Needs the built site served with its proxies (`vite preview`) and `playwright-core` and
+ * Since the one site (December 5), `/` and `/market` are Florent's front (`front/dist`) and every
+ * other page the explorer's: the check opens both apps on one origin, as the edge serves them.
+ *
+ * Needs both builds served with their proxies by `pnpm --filter @am/web site`
+ * (`scripts/serve-site.ts`: the edge's routes and its CSP header; `vite preview` serves the
+ * explorer alone, without the front), and `playwright-core` and
  * `axe-core` installed in a folder of their own, given as `SITE_CHECK_TOOLS` (they are not
  * dependencies of the site). `SITE_URL` (default http://localhost:4173), `ONLY` (a regular
  * expression on the page names), `CHROME_PATH` (a Chromium; default: Playwright's own).
  *
  * Strict mode (`STRICT=1`, red team goal 2): every page must arrive with the site's
- * Content-Security-Policy header (`web/csp.ts`, which `vite preview` and the VPS's Caddyfile send),
+ * Content-Security-Policy header (`web/csp.ts`, which `scripts/serve-site.ts`, `vite preview` and the VPS's Caddyfile send),
  * and on the Proofs page the "Ask EnclaveRegistry" button is pressed, so that the browser's call
  * to the public relay runs under the policy (that one request to a relay of `connect-src` is then
  * expected; it is read-only). In every mode, a policy violation is a finding: the browser reports it
@@ -44,8 +49,13 @@ export function liveOwner(value: string | undefined): string {
   if (!/^0\.0\.[0-9]{1,15}$/.test(value)) throw new Error("SITE_CHECK_OWNER must be a Hedera account id such as 0.0.1234");
   return value;
 }
+/** Florent's front (`front/dist`), served at `/` and `/market` on the same origin: its findings go to the front's lane. */
+export const FRONT_PAGES: Array<[string, string]> = [
+  ["front-landing", "/"],
+  ["front-market", "/market"],
+];
 const PAGES: Array<[string, string]> = [
-  ["demo-home", "/?demo=1"],
+  ...FRONT_PAGES,
   ["demo-proofs", "/proofs?demo=1"],
   ["demo-skills", "/skills?demo=1"],
   ["demo-skill-verified", "/skills/video-cut?demo=1"],
@@ -62,7 +72,6 @@ const PAGES: Array<[string, string]> = [
   ["demo-trapped", "/trapped?demo=1"],
   ["demo-measurement", "/measurement?demo=1"],
   ["demo-404", "/nowhere?demo=1"],
-  ["nd-home", "/"],
   ["nd-proofs", "/proofs"],
   ["nd-skills", "/skills"],
   ["nd-skill", "/skills/video-cut"],
@@ -145,7 +154,7 @@ async function main(): Promise<number> {
           }).observe({ type: "layout-shift", buffered: true });
         });
         const response: { allHeaders(): Promise<Record<string, string>> } | null = await page.goto(BASE + path, { waitUntil: "networkidle" });
-        await page.waitForTimeout(2900); // the home seal draws for 2.9 s
+        await page.waitForTimeout(2900); // the seals draw for up to 2.9 s
         if (STRICT) {
           const header = (await response?.allHeaders())?.["content-security-policy"];
           if (!header) entry.issues.push("no Content-Security-Policy header on the page (strict mode)");
@@ -222,7 +231,7 @@ async function main(): Promise<number> {
   writeFileSync(join(out, "report.json"), JSON.stringify(report, null, 1));
   let bad = 0;
   for (const e of report) {
-    console.log(`${e.issues.length ? "!!" : "ok"} ${e.page} ${e.view} ${e.theme}${e.tabStops !== undefined ? ` (${e.tabStops} tab stops)` : ""}`);
+    console.log(`${e.issues.length ? "!!" : "ok"} ${e.page}${FRONT_PAGES.some(([n]) => n === e.page) ? " (front)" : ""} ${e.view} ${e.theme}${e.tabStops !== undefined ? ` (${e.tabStops} tab stops)` : ""}`);
     for (const i of e.issues) console.log(`   ${i}`);
     if (e.issues.length) bad++;
   }

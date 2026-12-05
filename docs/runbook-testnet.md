@@ -607,17 +607,28 @@ Our own Caddy ("edge") serves the site and proxies the services; the VPS's front
 project's container) only forwards the domain to it. Details and the safety rules:
 `ops/vps/README.md`.
 
+The site is one origin with two apps: Florent's front (`front/dist`: the landing at `/`, the Market
+at `/market`, its files under `/assets/`, `/seal/`, `/phoque.glb`, `/water-still.png`) and the
+explorer (`web/dist`: `/proofs`, `/skills`, `/agents`, … every other path, its files under
+`/app-assets/`). The edge mounts both builds read-only and sends the same Content-Security-Policy
+(`web/csp.ts`) on every answer of both; the routes table is in `web/README.md` ("One site").
+
 On the VPS, from the repository root (the server's `.env` holds the faucet's and the demo runner's
 settings, `SITE_DOMAIN`, `API_DEMO_OWNER`, `SEALCELL_EDGE_BIND`):
 
 ```sh
 git pull && pnpm install --frozen-lockfile
 node ops/scripts/preflight.ts --dotenv <server .env> --only network,faucet,demo-runner,site
-pnpm --filter @am/web build                                              # web/dist
+pnpm --filter @am/front build                                            # front/dist: the landing and the Market
+pnpm --filter @am/web build                                              # web/dist: the explorer
+ls front/dist/index.html web/dist/index.html                             # both present (else the edge serves an empty folder)
 node ops/scripts/vps-env.ts --dotenv <server .env> --out ops/vps          # env/<service>.env (0600) and compose.env; names only printed
 docker compose --env-file ops/vps/compose.env -f ops/vps/compose.yaml up -d --build
 docker compose --env-file ops/vps/compose.env -f ops/vps/compose.yaml ps  # 5 services running
 ```
+
+A new build of either app needs no restart: the edge reads the mounted folders on each request.
+After each `web` build, copy the discovery files into `web/dist/.well-known/` again (§ 11).
 
 The front Caddy: add the block of `ops/vps/Caddyfile.front` (one site block; `<site domain>` the
 chosen domain), by hand, after review; never any other change to that project's files. Reload it
@@ -630,12 +641,32 @@ curl -s http://127.0.0.1:18790/api/health          # the deployment is read, no 
 curl -s http://127.0.0.1:18788/health               # the faucet: "configured":true
 curl -s https://<site domain>/faucet/health         # the faucet through the edge (the CLI posts to /api/demo-credit, same service)
 curl -s http://127.0.0.1:18789/health               # the demo runner: "configured":true, "cap":"2.00"
-curl -sI https://<site domain>/ | head -1           # 200
 curl -s https://<site domain>/api/machines          # the gateway, the fleet host and the skill machines, verified
-curl -sI https://<site domain>/agents/x | head -1   # 200 (SPA fallback)
+# the landing and the Market (the front), with the site's policy
+curl -sI https://<site domain>/ | grep -iE '^HTTP|content-security-policy'          # 200, the policy
+curl -s https://<site domain>/market | grep -o '/assets/index-[^"]*\.js'            # the front's script
+curl -sI https://<site domain>/assets/nope.js | head -1                              # 404 (no fallback)
+# an explorer page, its script and the SPA fallback
+curl -sI https://<site domain>/proofs | grep -iE '^HTTP|content-security-policy'    # 200, the same policy
+curl -s https://<site domain>/proofs | grep -o '/app-assets/index-[^"]*\.js'       # the explorer's script
+curl -sI https://<site domain>/agents/x | head -1                                    # 200 (SPA fallback)
+```
+
+Then in a browser, from a workstation: the strict browser check against the public site
+(`web/README.md`, "How to check the site"; `SITE_URL=https://<site domain>`): `/`, `/market` and
+every explorer page, 0 policy violation, 0 console error, at 1440 and 390 px.
+
+```sh
+SITE_URL=https://<site domain> SITE_CHECK_OWNER=<demo owner 0.0.x> SITE_CHECK_TOOLS=/tmp/site-check STRICT=1 \
+  node web/scripts/check-site.ts /tmp/site-shots
 ```
 
 ## 11. The discovery files and the reports
+
+The generator reads the skills from the indexer (`--api`, default `https://<site domain>`: its
+`/api/skills` and `/api/skills/<id>/manifest`) and checks each manifest against `SkillRegistry` on
+Hedera. Its output still goes to the explorer's build, `web/dist/.well-known/` (the edge serves
+`/.well-known/*` from there, without fallback):
 
 ```sh
 node services/well-known/src/cli.ts --out /tmp/well-known --domain <site domain> --agent-id <id> \
@@ -643,6 +674,16 @@ node services/well-known/src/cli.ts --out /tmp/well-known --domain <site domain>
   --gateway-url <gateway URL>
 node web/scripts/well-known.ts /tmp/well-known      # into web/dist/.well-known/ (byte for byte, checked)
 mkdir -p ops/vps/data/verify-reports && cp <reports dir>/*.json ops/vps/data/verify-reports/
+```
+
+When the public site is not up yet (no domain, or the front Caddy's block not added), point the
+generator at the indexer directly with `--api`; `--domain` stays the public host the files name:
+
+```sh
+# on the VPS: the indexer's own port (SEALCELL_API_PORT, 18790 by default)
+node services/well-known/src/cli.ts --api http://127.0.0.1:18790 --out /tmp/well-known --domain <site domain> …
+# on a workstation: a local indexer (pnpm --filter @am/api start, API_PORT 8788 by default)
+node services/well-known/src/cli.ts --api http://127.0.0.1:8788 --out /tmp/well-known --domain <site domain> …
 ```
 
 Checks:
@@ -653,6 +694,9 @@ curl -s https://<site domain>/.well-known/agent-skills/index.json | head -c 300 
 curl -s https://<site domain>/.well-known/agent-registration.json | head -c 300
 curl -sI https://<site domain>/verify-reports/trapped-demo-1.0.0.json | head -1   # 200
 ```
+
+Locally, before the VPS: `pnpm --filter @am/web site` serves `web/dist/.well-known/` the same way
+(`curl -sI http://localhost:4173/.well-known/ucp`), and the reports from `VERIFY_REPORTS_DIR`.
 
 ## 12. The demo owner and the demo agent
 

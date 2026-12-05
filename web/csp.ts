@@ -1,9 +1,10 @@
 /**
  * The site's Content-Security-Policy (red team goal 2, "What remains" 1): one list, used three ways.
- * - `ops/vps/Caddyfile.sealcell` sends it as a header on the site's block (a test checks that the
- *   Caddyfile holds exactly `SITE_CSP`);
- * - `vite preview` sends the same header, so the browser check (`scripts/check-site.ts`) runs
- *   against the policy the VPS serves;
+ * - `ops/vps/Caddyfile.sealcell` sends it as a header on every answer of the site's two apps,
+ *   Florent's front (`/`, `/market`) and the explorer (a test checks that the Caddyfile holds
+ *   exactly `SITE_CSP`, once);
+ * - the local server of the whole site (`scripts/serve-site.ts`) and `vite preview` send the same
+ *   header, so the browser check (`scripts/check-site.ts`) runs against the policy the VPS serves;
  * - the built `index.html` carries it as a `<meta http-equiv>` fallback for a host that sends no
  *   header, without `frame-ancestors` (a browser ignores it in a meta tag and says so).
  *

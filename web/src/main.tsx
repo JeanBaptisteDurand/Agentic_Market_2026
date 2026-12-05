@@ -17,7 +17,7 @@ const client = demoMode() ? createDemoClient({ now: Date.now() }) : createApiCli
  */
 function fontsReady(): Promise<unknown> {
   if (typeof document === "undefined" || !document.fonts) return Promise.resolve();
-  const faces = ['400 1em "Atkinson Hyperlegible Next Variable"', '700 1em "Atkinson Hyperlegible Next Variable"', '400 1em "Atkinson Hyperlegible Mono Variable"'];
+  const faces = ['400 1em "Archivo Variable"', '700 1em "Archivo Variable"', '400 1em "Commit Mono"'];
   return Promise.race([Promise.all(faces.map((f) => document.fonts.load(f))).catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 400))]);
 }
 

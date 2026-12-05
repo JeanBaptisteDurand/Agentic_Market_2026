@@ -1,10 +1,15 @@
 /*
- * Security-paper palette: cool paper, intaglio ink, one seal colour that means "verified".
- * Caution and refusal colours are semantic (expiring, refused), never decoration.
+ * The explorer wears the front's sheet (front/src/styles/tokens.css, "la feuille à deux encres"):
+ * cream paper, navy ink, Archivo for the text and the wordmark, Commit Mono for hashes and code.
+ * The seal colour (lichen green) means "verified"; caution (ochre) and refusal (red) are semantic
+ * (expiring, refused), never decoration. Every pair used for text is at WCAG AA or above
+ * (measured in docs/ai/journal/2026-12-05-site.md); the dark theme is the front's ink sheet.
  */
 @import "tailwindcss";
-@import "@fontsource-variable/atkinson-hyperlegible-next/wght.css";
-@import "@fontsource-variable/atkinson-hyperlegible-mono/wght.css";
+/* Archivo: weight and width axes (the wordmark is set narrow, as the front's nav mark). */
+@import "@fontsource-variable/archivo/standard.css";
+@import "@fontsource/commit-mono/400.css";
+@import "@fontsource/commit-mono/700.css";
 
 @theme inline {
   --color-paper: var(--paper);
@@ -18,55 +23,58 @@
   --color-caution-soft: var(--caution-soft);
   --color-refused: var(--refused);
   --color-refused-soft: var(--refused-soft);
-  --font-sans: "Atkinson Hyperlegible Next Variable", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "Atkinson Hyperlegible Mono Variable", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-sans: "Archivo Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Commit Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 
 :root {
-  --paper: #f3f5f2;
-  --surface: #e7ebe6;
-  --ink: #152238;
-  --muted: #56627a;
-  --rule: #d0d7cf;
-  /* 4.9:1 on seal-soft, 5.6:1 on paper (WCAG AA for the small badge text). */
-  --seal: #09704f;
-  --seal-soft: #d6ece3;
-  --caution: #94580a;
-  --caution-soft: #f4e6cf;
-  --refused: #b3261e;
-  --refused-soft: #f7dcd9;
+  /* the front's cream paper and navy ink (--c-cream, --c-ink, --c-ink-soft) */
+  --paper: #efe4cf;
+  --surface: #e7dbc1;
+  --ink: #22304f;
+  --muted: #4a5875;
+  --rule: #c9b994;
+  /* the front's green, ochre and red "on cream" inks, a shade darker so that small text stays at
+     4.5:1 or more on their soft backgrounds (5.5, 5.4 and 5.3:1) and on the paper (5.6:1) */
+  --seal: #2a6340;
+  --seal-soft: #dbe7cd;
+  --caution: #7a4f0f;
+  --caution-soft: #f4dfb3;
+  --refused: #a2301b;
+  --refused-soft: #f5d9cc;
   color-scheme: light;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --paper: #0f1729;
-    --surface: #17223a;
-    --ink: #e3e8f1;
-    --muted: #9aa6bc;
-    --rule: #27344f;
-    --seal: #5ccfa5;
-    --seal-soft: #143a35;
-    --caution: #e5ad55;
-    --caution-soft: #3a2c14;
-    --refused: #f28b82;
-    --refused-soft: #3d1b1b;
+    --paper: #1b2640;
+    --surface: #22304f;
+    --ink: #efe4cf;
+    --muted: #b9c3d6;
+    --rule: #3a4a6d;
+    --seal: #8cc59a;
+    --seal-soft: #21402f;
+    --caution: #e3b04b;
+    --caution-soft: #3d3018;
+    --refused: #ff8a6e;
+    --refused-soft: #45201a;
     color-scheme: dark;
   }
 }
 
+/* the front's ink sheet ([data-theme="ink"] in its tokens): cream on navy */
 :root[data-theme="dark"] {
-  --paper: #0f1729;
-  --surface: #17223a;
-  --ink: #e3e8f1;
-  --muted: #9aa6bc;
-  --rule: #27344f;
-  --seal: #5ccfa5;
-  --seal-soft: #143a35;
-  --caution: #e5ad55;
-  --caution-soft: #3a2c14;
-  --refused: #f28b82;
-  --refused-soft: #3d1b1b;
+  --paper: #1b2640;
+  --surface: #22304f;
+  --ink: #efe4cf;
+  --muted: #b9c3d6;
+  --rule: #3a4a6d;
+  --seal: #8cc59a;
+  --seal-soft: #21402f;
+  --caution: #e3b04b;
+  --caution-soft: #3d3018;
+  --refused: #ff8a6e;
+  --refused-soft: #45201a;
   color-scheme: dark;
 }
 
@@ -112,6 +120,22 @@
   ::selection {
     background: var(--seal-soft);
   }
+}
+
+/* The product's wordmark, set as the front's nav mark (front/src/styles/index.css, .nav-mark). */
+@utility wordmark {
+  font-weight: 700;
+  font-stretch: 70%;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+/* The header's links, set as the front's (.nav-links): small capitals, a dotted rule under the current one. */
+@utility nav-link {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 /* Numbers line up in tables and budgets. */

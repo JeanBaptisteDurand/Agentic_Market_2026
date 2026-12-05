@@ -20,6 +20,13 @@
 	}
 }
 
+# The site's Content-Security-Policy: web/csp.ts's SITE_CSP, word for word (web/test/csp.test.ts
+# checks it), imported by the three static blocks of the site (the front's pages, the front's files,
+# the explorer), never by /attacker/ (its page sends its own, hash-only policy) nor by the services.
+(site_csp) {
+	header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; media-src 'self'; connect-src 'self' https://testnet.hashio.io https://296.rpc.thirdweb.com; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+}
+
 (to_service) {
 	header_up X-Forwarded-For {client_ip}
 	header_up -X-Real-IP
@@ -31,6 +38,19 @@
 		-Server
 		X-Content-Type-Options nosniff
 		Referrer-Policy strict-origin-when-cross-origin
+	}
+
+	# Caddy's own error answers (a missing front file, a POST to a static page, a service that is
+	# down) skip the deferred `header` above (it holds a deletion): the same headers here, and the
+	# status answered as is, with a short plain body. Headers the failing block had set (the CSP of
+	# the site's blocks) stay.
+	handle_errors {
+		header {
+			-Server
+			X-Content-Type-Options nosniff
+			Referrer-Policy strict-origin-when-cross-origin
+		}
+		respond "{err.status_code} {err.status_text}" {err.status_code}
 	}
 
 	# The demo credit at the CLI's default address (<apiBaseUrl>/api/demo-credit, packages/cli
@@ -103,11 +123,33 @@
 		file_server
 	}
 
-	# The site: real paths, every unknown path answered with index.html (SPA fallback).
-	# Its Content-Security-Policy is web/csp.ts's SITE_CSP, word for word (web/test/csp.test.ts checks
-	# it): only this block, never /attacker/ (its page sends its own, hash-only policy).
+	# One site, two apps on one origin (web/README.md "One site"; web/scripts/serve-site.ts serves the
+	# same routes locally, and its test checks them against this file):
+	# - Florent's front (front/dist, mounted at /srv/front): the landing at / and the Market at
+	#   /market, with or without a final /, both its index.html (it picks the page from the path);
+	# - its files: /assets/* (its Vite build), /seal/*, /phoque.glb, /water-still.png; a missing
+	#   file is a 404 (no fallback);
+	# - the explorer (web/dist, /srv/site): every other path, its files (/app-assets/*, /favicon.svg)
+	#   or its index.html (SPA fallback: /proofs, /skills/<id>, /agents/<name>?owner=…, …).
+	@front_pages path / /market /market/
+	handle @front_pages {
+		import site_csp
+		encode gzip
+		root * /srv/front
+		rewrite * /index.html
+		file_server
+	}
+	@front_files path /assets/* /seal/* /phoque.glb /water-still.png
+	handle @front_files {
+		import site_csp
+		encode gzip
+		root * /srv/front
+		file_server
+	}
+
+	# The explorer: real paths, every unknown path answered with index.html (SPA fallback).
 	handle {
-		header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; media-src 'self'; connect-src 'self' https://testnet.hashio.io https://296.rpc.thirdweb.com; object-src 'none'; frame-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+		import site_csp
 		encode gzip
 		root * /srv/site
 		try_files {path} /index.html
