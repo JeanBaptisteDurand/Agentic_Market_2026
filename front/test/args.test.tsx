@@ -99,8 +99,25 @@ describe("the three argument chapters", () => {
 
   it("explain the private AI, the agents under your rules and the open market, with the one-line install", () => {
     const html = render(null);
-    for (const fact of ["sealed, to an AI machine admitted on Hedera", "not even our servers", "from 0.015", "your own vault contract", "daily cap", "per-swap cap", "price floor", "on HCS", "from your wallet, without us", "signed snapshots", "pays its own AI from its sales", "85\u00a0% to its creator", "10\u00a0% to the operator", "5\u00a0% to the platform", "creators&#x27; pool", "one vote per paid receipt"]) expect(html, fact).toContain(fact);
+    for (const fact of ["sealed, to an AI machine admitted on Hedera", "Not even our servers can read them: they relay only ciphertext", "inside pinned TLS to the model provider, RedPill", "from 0.015", "your own vault contract", "daily cap", "per-swap cap", "price floor", "on HCS", "from your wallet, without us", "signed snapshots", "pays its own AI from its sales", "85\u00a0% to its creator", "10\u00a0% to the operator", "5\u00a0% to the platform", "creators&#x27; pool", "one vote per paid receipt"]) expect(html, fact).toContain(fact);
     expect(html).toContain(oneShotCommand("opencode"));
+  });
+
+  it("say who reads a prompt in the hero and the link preview: sealed on your machine, our servers relay only ciphertext", () => {
+    // route C : Hedera admet la machine sur la signature de notre vérificateur ; la passerelle passe la demande à RedPill
+    const sections = readFileSync(join(FRONT, "src/sections/Sections.tsx"), "utf8");
+    const page = readFileSync(join(FRONT, "index.html"), "utf8");
+    for (const text of [sections, page, renderToStaticMarkup(createElement(ArgChapters, { live: null, failed: false, now: NOW }))]) {
+      expect(text).not.toMatch(/nobody in between/i);
+      expect(text).not.toMatch(/Hedera verified|verified on Hedera first/);
+    }
+    expect(sections).toContain("every prompt is sealed on your machine for an AI machine admitted on Hedera, and our servers relay only ciphertext");
+    expect(sections).toContain("unless the machine was verified and its proof made public on Hedera first");
+    for (const prop of ["description", "og:description"]) {
+      const m = page.match(new RegExp(`(?:name|property)="${prop}" content="([^"]+)"`));
+      expect(m?.[1], prop).toContain("sealed on your machine for an AI machine admitted on Hedera");
+      expect(m?.[1], prop).toContain("our servers relay only ciphertext");
+    }
   });
 
   it("link each chapter to its Proofs tab, the tokenomics on GitHub and the outside buyer's payment", () => {

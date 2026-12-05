@@ -4,11 +4,11 @@ What is true on Hedera, page by page, each number with its HashScan link. Englis
 phone width, light and dark. It holds no key and asks for no wallet.
 
 Since December 5 the site is **one site on one origin**: Florent's front (`front/`, package
-`@am/front`) is its face, the landing at `/`, the Market at `/market` and the Technology page at
-`/technology`; this package, **the
+`@am/front`) is its face, the landing at `/`, the Chat at `/chat` (formerly the Market: `/market` still opens it),
+the Technology page at `/technology` and the Publish page at `/publish`; this package, **the
 explorer**, serves every other path; its pages the judges and the video need (`/proofs`, `/skills`, `/agents`, …) moved on December 5 into the front's Proofs page, at
 the same URLs as before. The explorer wears the front's sheet: the wordmark (linking to the landing),
-"Market" in its header, the cream paper and navy ink, Archivo and Commit Mono. See [One site](#one-site).
+"Market" in its header (a link to `/market`, which opens the Chat), the cream paper and navy ink, Archivo and Commit Mono. See [One site](#one-site).
 
 ```sh
 pnpm --filter @am/api start        # the indexer, http://127.0.0.1:8788 (proxied at /api in dev)
@@ -33,7 +33,8 @@ a banner, without it they say they cannot show their data (the indexer does not 
 | Path | Page | Reads |
 |---|---|---|
 | `/` | on the one site: **Florent's landing** (`front/`). The explorer's own home (the rule in one sentence, the one-line install, three live proofs) is still in the code and shown at `/` by `pnpm --filter @am/web dev` only | `/api/machines`, `/api/skills`, `/api/health` (demo owner), `/api/fleet` |
-| `/market` | on the one site: **Florent's Market** (`front/`), with its guided tour; the explorer's header links to it | (the front's own reads) |
+| `/chat`, `/market` | on the one site: **the Chat** (`front/`), Florent's Market renamed on December 5 (PR #121), with its guided tour, the sealed AI chat, the skills and the visitor's agents; the explorer's header links to it as "Market" | (the front's own reads) |
+| `/publish` | on the one site: **the Publish page** (`front/`): a read-only wallet, publishing a skill or an agent, how creators are paid | `/api/skills`, `/api/templates`, `/api/fleet`, the mirror node |
 | `/technology` | on the one site: **the Technology page** (`front/`), how each piece works with its proof; the explorer's header links to it | `/api/machines`, `/api/skills`, `/api/ledger`, `/api/health` |
 | `/proofs` | "Machines verified, proofs public on Hedera: N" (when every machine verified now came in by route C, as on testnet; otherwise "Machines verified on Hedera: N"), each admission on HashScan, expiry, compose hash, system image, and "Verify it yourself" (reads `EnclaveRegistry` from the browser through Hashio, then thirdweb) | `/api/machines`, Hashio |
 | `/skills`, `/skills/<id>` | the store and one skill: status (`flagged` included), price, split, receipts, votes, the creator (and the id given to another creator, `CreatorSet`) | `/api/skills`, `/api/skills/<id>` |
@@ -62,7 +63,7 @@ already on the machine).
 
 | Path | Served from | Notes |
 |---|---|---|
-| `/`, `/market`, `/market/`, `/technology`, `/technology/`; the Proofs page: `/proofs`, `/skills`, `/skills/<id>`, `/agents`, `/agents/<name>?owner=<0.0.x>`, `/templates`, `/data-seller`, `/inference`, `/trapped`, `/measurement` (each with or without a final `/`) | `front/dist/index.html` | the front picks the page (and the Proofs tab) from the path; site CSP |
+| `/`, `/chat`, `/chat/`, `/market`, `/market/`, `/technology`, `/technology/`, `/publish`, `/publish/`; the Proofs page: `/proofs`, `/skills`, `/skills/<id>`, `/agents`, `/agents/<name>?owner=<0.0.x>`, `/templates`, `/data-seller`, `/inference`, `/trapped`, `/measurement` (each with or without a final `/`) | `front/dist/index.html` | the front picks the page (and the Proofs tab) from the path; site CSP |
 | `/assets/*`, `/seal/*`, `/phoque.glb`, `/water-still.png`, `/install.sh` | `front/dist` | the front's files; a missing one is a 404; site CSP |
 | `/app-assets/*`, `/favicon.svg` | `web/dist` | the explorer's files (`build.assetsDir: "app-assets"`, so they never clash with the front's `/assets/`); site CSP |
 | any other path | `web/dist/index.html` (SPA fallback) | the explorer (its pages moved into the front's Proofs page on December 5); site CSP |

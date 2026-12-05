@@ -6,11 +6,11 @@ import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { HEDERA_TESTNET } from "@am/sdk";
-import { PublishBody, templatesOf, type PublishProps } from "@/components/publish/PublishBody";
+import { PublishBody, isTabHash, tabOfHash, templatesOf, type PublishProps } from "@/components/publish/PublishBody";
 import { pageOf } from "@/lib/route";
 import { REPO_URL } from "@/lib/brand";
 import {
-  HEDERA_TESTNET_CHAIN_ID, MIRROR_NODE, USDC_TOKEN_ID, connectWallet, countAgents, findWallet, knownWallet, onHedera,
+  HEDERA_TESTNET_CHAIN_ID, MIRROR_NODE, USDC_TOKEN_ID, connectWallet, countAgents, findWallet, forgetWallet, knownWallet, onHedera,
   parseStore, readAccount, skillsOf, switchToHedera, type Eip1193,
 } from "@/lib/wallet";
 import { skills } from "./fixtures";
@@ -35,6 +35,14 @@ function fakeWallet(answers: Record<string, unknown | ((params?: unknown[]) => u
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
 describe("the Publish page's route", () => {
+  it("opens the tab its address names, and the skip link (#pb-main) changes no tab", () => {
+    expect(tabOfHash("#agent")).toBe("agent");
+    expect(tabOfHash("#AGENT")).toBe("agent");
+    expect(tabOfHash("")).toBe("skill");
+    for (const h of ["", "#", "#skill", "#agent", "#Agent"]) expect(isTabHash(h), h).toBe(true);
+    for (const h of ["#pb-main", "#tokenomics", "#x"]) expect(isTabHash(h), h).toBe(false);
+  });
+
   it("shows the Publish page at /publish, with or without a final /", () => {
     expect(pageOf("/publish")).toBe("publish");
     expect(pageOf("/publish/")).toBe("publish");
@@ -89,6 +97,13 @@ describe("the wallet (read only)", () => {
     expect(declined.calls.map((x) => x.method)).toEqual(["wallet_switchEthereumChain"]);
   });
 
+  it("asks the wallet to forget the site on Disconnect, and says when it cannot", async () => {
+    const { p, calls } = fakeWallet({ wallet_revokePermissions: null });
+    expect(await forgetWallet(p)).toBe(true);
+    expect(calls).toEqual([{ method: "wallet_revokePermissions", params: [{ eth_accounts: {} }] }]);
+    expect(await forgetWallet(fakeWallet({}).p)).toBe(false);
+  });
+
   it("reads the account and its Circle USDC on the public mirror node, the sdk's own", async () => {
     expect(MIRROR_NODE).toBe(HEDERA_TESTNET.mirrorNodeUrl);
     const urls: string[] = [];
@@ -100,6 +115,26 @@ describe("the wallet (read only)", () => {
     };
     expect(await readAccount(ADDR, mirror("0.0.11735545", [{ token_id: USDC_TOKEN_ID }], 0))).toEqual({ account: "0.0.11735545", usdc: "associated" });
     expect(await readAccount(ADDR, mirror("0.0.11735545", [], -1))).toEqual({ account: "0.0.11735545", usdc: "auto" });
+    // a positive maximum counts slots, not free slots: the used ones are the relations marked automatic_association
+    const slotsMirror = (slots: number, pages: unknown[][]) => async (u: string) => {
+      if (u.startsWith(`${MIRROR_NODE}/api/v1/accounts/${addr}`)) return json({ account: "0.0.11735545", max_automatic_token_associations: slots });
+      if (u.includes(`token.id=${USDC_TOKEN_ID}&limit=1`)) return json({ tokens: [] });
+      const m = u.match(/\/tokens\?limit=100(?:&page=(\d+))?$/);
+      if (!u.startsWith(MIRROR_NODE) || !m) return json({}, 500);
+      const i = Number(m[1] ?? 0);
+      return json({ tokens: pages[i], links: { next: i + 1 < pages.length ? `/api/v1/accounts/0.0.11735545/tokens?limit=100&page=${i + 1}` : null } });
+    };
+    const auto = (on: boolean) => ({ token_id: "0.0.1", automatic_association: on });
+    expect((await readAccount(ADDR, slotsMirror(1, [[auto(false)]]))).usdc).toBe("auto");
+    expect((await readAccount(ADDR, slotsMirror(1, [[auto(true)]]))).usdc).toBe("missing");
+    expect((await readAccount(ADDR, slotsMirror(2, [[auto(true)], [auto(false)]]))).usdc).toBe("auto");
+    expect((await readAccount(ADDR, slotsMirror(2, [[auto(true)], [auto(true)]]))).usdc).toBe("missing");
+    // an unreadable relation list says "not read", never "auto"
+    const broken = async (u: string) => (u.includes("limit=100") ? json({}, 503) : slotsMirror(1, [[]])(u));
+    expect((await readAccount(ADDR, broken)).usdc).toBeNull();
+    // a next link to another origin is not followed
+    const away = async (u: string) => (u.endsWith("tokens?limit=100") ? json({ tokens: [auto(false)], links: { next: "https://evil.example/api/v1/x" } }) : slotsMirror(5, [[]])(u));
+    expect((await readAccount(ADDR, away)).usdc).toBe("auto");
     expect(await readAccount(ADDR, mirror("0.0.11735545", [], 0))).toEqual({ account: "0.0.11735545", usdc: "missing" });
     expect(await readAccount(ADDR, mirror(null, [], 0))).toEqual({ account: null, usdc: null });
     expect(urls.every((u) => u.startsWith(MIRROR_NODE))).toBe(true);
@@ -118,8 +153,10 @@ describe("the wallet (read only)", () => {
     expect(skillsOf(store, "0x" + "1".repeat(40))).toEqual([]);
     expect(() => parseStore({})).toThrow();
     expect(parseStore({ skills: [null, { id: 1 }, { id: "a", version: "1.0.0", status: "verified", price: "0.01", creator: { address: "x" } }] })).toEqual([
-      { id: "a", version: "1.0.0", status: "verified", price: "0.01", creatorAddress: null, creatorAccount: null, earned: null },
+      { id: "a", version: "1.0.0", status: "verified", price: "0.01", creatorAddress: null, creatorAccount: null, earned: null, external: null },
     ]);
+    expect(parseStore({ skills: [{ id: "b", version: "1.0.0", status: "verified", price: "0.01", creator: { external: true } }] })[0]!.external).toBe(true);
+    expect(parseStore({ skills: [{ id: "b", version: "1.0.0", status: "verified", price: "0.01", creator: { external: "yes" } }] })[0]!.external).toBeNull();
   });
 
   it("counts the owner's online agents from the indexer, and says nothing when it cannot", async () => {
@@ -154,11 +191,66 @@ describe("the Publish page", () => {
     expect(t).toContain("2 agents");
     const zero = text(render({ wallet: { state: "connected", address: addr, account: { account: "0.0.11735545", usdc: "associated" }, accountFailed: false, skills: [], agents: 0 } }));
     expect(zero).toContain("None yet: launch one from OpenCode or Claude Code.");
-    expect(zero).toContain("Ready: your account holds Circle USDC");
+    expect(zero).toContain("Ready: your account is associated with Circle USDC");
     expect(render({ wallet: { state: "connected", address: addr, account: { account: "0.0.11735545", usdc: "associated" }, accountFailed: false, skills: [], agents: null } })).toContain('href="/agents?owner=0.0.11735545"');
     const none = text(render({ wallet: { state: "connected", address: addr, account: { account: null, usdc: null }, accountFailed: false, skills: [], agents: null } }));
     expect(none).toContain("None yet: an account is created the first time HBAR is sent to this address");
     expect(text(render({ wallet: { state: "connected", address: addr, account: null, accountFailed: true, skills: null, agents: null } }))).toContain("the mirror node cannot be reached");
+  });
+
+  it("never promises a retry of a refused payout, and says when the mirror node could not be read, line by line", () => {
+    const missing = text(render({ wallet: { state: "connected", address: addr, account: { account: "0.0.11735545", usdc: "missing" }, accountFailed: false, skills: [], agents: 0 } }));
+    expect(missing).toContain("the machine lists your share in failedSplits (its GET /skill), and nothing pays it automatically");
+    expect(missing).not.toMatch(/until it can retry|keeps your share/);
+    const auto = text(render({ wallet: { state: "connected", address: addr, account: { account: "0.0.11735545", usdc: "auto" }, accountFailed: false, skills: [], agents: 0 } }));
+    expect(auto).toContain("a free automatic association slot");
+    // the account read failed: every line says so, none waits on "…" or shows a bare dash
+    const failed = text(render({ wallet: { state: "connected", address: addr, account: null, accountFailed: true, skills: [], agents: null } }));
+    expect(failed.match(/Not read: the mirror node cannot be reached right now/g)?.length).toBe(3);
+    expect(failed).not.toMatch(/<dd>[–…]<\/dd>/);
+    // the account was read, its tokens were not
+    const tokens = text(render({ wallet: { state: "connected", address: addr, account: { account: "0.0.11735545", usdc: null }, accountFailed: false, skills: [], agents: 0 } }));
+    expect(tokens).toMatch(/Payouts in USDCNot read: the mirror node cannot be reached right now/);
+    const noAccount = renderToStaticMarkup(createElement(PublishBody, { ...base, wallet: { state: "connected", address: addr, account: { account: null, usdc: null }, accountFailed: false, skills: [], agents: null } }));
+    expect(noAccount).not.toMatch(/<dd>[–…]<\/dd>/);
+  });
+
+  it("keeps a wallet that declined the network switch shown as connected elsewhere, and says what Disconnect did", () => {
+    const declined = text(render({ wallet: { state: "wrong-chain", address: addr, note: "You declined the network switch: still connected, on another network." } }));
+    expect(declined).toContain("You declined the network switch: still connected, on another network.");
+    expect(declined).toContain("Switch to Hedera testnet");
+    expect(declined).toContain("Disconnect");
+    expect(declined).not.toContain("Nothing was shared");
+    expect(text(render({ wallet: { state: "idle", note: "Disconnected: your wallet no longer allows this site." } }))).toContain("Disconnected: your wallet no longer allows this site.");
+  });
+
+  it("publishes a skill in the order of the creator's guide: our build and report, their publication with our final manifest, then our status", () => {
+    const t = text(render());
+    const at = (s: string) => { const i = t.indexOf(s); expect(i, s).toBeGreaterThan(-1); return i; };
+    // SkillRegistry.setStatus refuses an unpublished version: the status comes after the creator's publication
+    expect(at("We send you the report and your final manifest.json")).toBeLessThan(at("Put our final manifest.json in skills/<id>/ exactly as sent"));
+    expect(at("Put our final manifest.json in skills/<id>/ exactly as sent")).toBeLessThan(at("We write verified or flagged on SkillRegistry with the report's hash"));
+    expect(at("Nothing is on Hedera yet.")).toBeLessThan(at("You publish it on Hedera"));
+    expect(t).toContain("send us the HashScan link and the line the script prints");
+    expect(t).toContain("in the store, in the Chat and in OpenCode's /sealy-skills");
+    expect(t).not.toMatch(/in the Market\b/);
+    expect(t).toContain("a Hedera testnet ECDSA account with an EVM alias");
+    // what pays today, and what comes next: never a share for an agent template's creator
+    expect(t).toContain("Today a skill's creator gets 85 % of each paid call; agent creators come next.");
+    expect(t).not.toContain("you get a share of what they pay");
+  });
+
+  it("says how many skills come from outside creators only when the indexer can tell", () => {
+    const store = parseStore(skills);
+    expect(store.every((s) => s.external === false)).toBe(true);
+    expect(text(render({ store }))).toContain("No outside creator has published yet.");
+    const outside = store.map((s, i) => (i === 0 ? { ...s, external: true } : s));
+    const t = text(render({ store: outside }));
+    expect(t).toContain("1 of them from outside creators.");
+    expect(t).not.toContain("No outside creator");
+    const unknown = text(render({ store: store.map((s, i) => (i === 0 ? { ...s, external: null } : s)) }));
+    // while the indexer cannot classify a creator, the line gives the counts and nothing about outside creators
+    expect(unknown).toContain("In the store now: 3 skills, 1 verified and 1 flagged.Epoch 1 on HashScan");
   });
 
   it("publishes a skill in six steps, with the real commands, our validation and the 85/10/5 split", () => {

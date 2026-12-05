@@ -1,7 +1,8 @@
 // Le wallet du visiteur, sur la page Publish (5/12, JB : « une seule page avec la connexion du wallet, et le fait qu'il
 // faut se connecter avec le wallet pour profiter de tout »). Un wallet EVM de navigateur (EIP-1193 : MetaMask, Rabby…)
 // sur Hedera testnet (chaîne 296). La page Publish lit seulement l'adresse : elle ne demande aucune signature, n'envoie
-// aucune transaction et ne garde rien (ni stockage, ni envoi à nos serveurs). Depuis le 5/12 au soir, le Chat peut aussi
+// aucune transaction et ne garde rien (ni stockage, ni envoi à nos serveurs) ; « Disconnect » demande au wallet
+// d'oublier le site (`forgetWallet`). Depuis le 5/12 au soir, le Chat peut aussi
 // demander au wallet de signer les commandes des agents du visiteur (`sendCall`, plus bas) : chaque transaction passe
 // par une carte de confirmation dans le chat, puis par la fenêtre du wallet lui-même ; rien n'est signé par nous. Le compte 0.0.x et l'association à l'USDC de
 // Circle sont lus sur le mirror node public de Hedera, la seule origine de plus dans la politique du site (web/csp.ts).
@@ -58,6 +59,19 @@ export async function knownWallet(p: Eip1193): Promise<Connected | null> {
   return address ? { address, chainId: chainOf(await p.request({ method: "eth_chainId" })) } : null;
 }
 
+/**
+ * Demande au wallet d'oublier ce site (`wallet_revokePermissions`, EIP-2255 : MetaMask le prend) ; true s'il l'a fait.
+ * Un wallet qui ne le connaît pas garde son autorisation : la page le dit, et ne relit plus l'adresse d'elle-même.
+ */
+export async function forgetWallet(p: Eip1193): Promise<boolean> {
+  try {
+    await p.request({ method: "wallet_revokePermissions", params: [{ eth_accounts: {} }] });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export const onHedera = (chainId: string): boolean => chainId.toLowerCase() === HEDERA_TESTNET_CHAIN_ID;
 
 /** Demande au wallet de passer sur Hedera testnet ; s'il ne la connaît pas (erreur 4902), il la propose d'abord. */
@@ -74,9 +88,35 @@ export type FetchLike = (url: string) => Promise<Response>;
 
 /**
  * Ce que Hedera sait de l'adresse : son compte 0.0.x (null si aucun compte n'a cette adresse), et si ce compte peut
- * recevoir l'USDC de Circle : associé au jeton, ou avec des places d'association automatique (docs/creators.md § 2).
+ * recevoir l'USDC de Circle : associé au jeton, ou avec une place d'association automatique encore libre
+ * (docs/creators.md § 2). `usdc` vaut null quand le mirror node n'a pas pu le dire (la page le dit, « Not read »).
  */
 export type HederaAccount = { account: string | null; usdc: "associated" | "auto" | "missing" | null };
+
+/** Au plus 10 pages de 100 relations de jetons : au-delà, la page dit « missing », le cas sûr (associer). */
+const TOKEN_PAGES = 10;
+
+/**
+ * Les places d'association automatique déjà prises : le mirror node ne donne que le maximum
+ * (`max_automatic_token_associations`), alors on compte les relations marquées `automatic_association`.
+ * null si une lecture échoue ou s'il y a plus de pages que la limite.
+ */
+async function usedAutoSlots(account: string, f: FetchLike): Promise<number | null> {
+  let url: string | null = `${MIRROR_NODE}/api/v1/accounts/${account}/tokens?limit=100`;
+  let used = 0;
+  for (let page = 0; url !== null; page++) {
+    if (page === TOKEN_PAGES) return null;
+    const r = await f(url);
+    if (!r.ok) return null;
+    const j = (await r.json()) as { tokens?: unknown; links?: { next?: unknown } };
+    if (!Array.isArray(j.tokens)) return null;
+    used += j.tokens.filter((t) => typeof t === "object" && t !== null && (t as { automatic_association?: unknown }).automatic_association === true).length;
+    const next = j.links?.next;
+    // le lien suivant reste sur le mirror node : un chemin de son API, jamais une autre origine
+    url = typeof next === "string" && next.startsWith("/api/v1/") ? `${MIRROR_NODE}${next}` : null;
+  }
+  return used;
+}
 
 export async function readAccount(address: string, f: FetchLike): Promise<HederaAccount> {
   const a = address.toLowerCase();
@@ -87,16 +127,28 @@ export async function readAccount(address: string, f: FetchLike): Promise<Hedera
   const j = (await r.json()) as { account?: unknown; max_automatic_token_associations?: unknown };
   const account = typeof j.account === "string" && ENTITY.test(j.account) ? j.account : null;
   if (!account) return { account: null, usdc: null };
-  const t = await f(`${MIRROR_NODE}/api/v1/accounts/${account}/tokens?token.id=${USDC_TOKEN_ID}&limit=1`);
-  if (!t.ok) return { account, usdc: null };
-  const tokens = ((await t.json()) as { tokens?: unknown }).tokens;
-  if (Array.isArray(tokens) && tokens.length > 0) return { account, usdc: "associated" };
-  const slots = j.max_automatic_token_associations;
-  return { account, usdc: typeof slots === "number" && (slots === -1 || slots > 0) ? "auto" : "missing" };
+  try {
+    const t = await f(`${MIRROR_NODE}/api/v1/accounts/${account}/tokens?token.id=${USDC_TOKEN_ID}&limit=1`);
+    if (!t.ok) return { account, usdc: null };
+    const tokens = ((await t.json()) as { tokens?: unknown }).tokens;
+    if (Array.isArray(tokens) && tokens.length > 0) return { account, usdc: "associated" };
+    const slots = j.max_automatic_token_associations;
+    if (slots === -1) return { account, usdc: "auto" };
+    if (typeof slots !== "number" || slots <= 0) return { account, usdc: "missing" };
+    // un maximum positif compte des places, pas des places libres : une place déjà prise ne recevra rien
+    const used = await usedAutoSlots(account, f);
+    return { account, usdc: used === null ? null : used < slots ? "auto" : "missing" };
+  } catch {
+    return { account, usdc: null };
+  }
 }
 
 /** Une compétence du magasin, telle que `/api/skills` la donne, réduite à ce que la page montre. */
-export type StoreSkill = { id: string; version: string; status: string; price: string; creatorAddress: string | null; creatorAccount: string | null; earned: string | null };
+export type StoreSkill = {
+  id: string; version: string; status: string; price: string; creatorAddress: string | null; creatorAccount: string | null; earned: string | null;
+  /** Le créateur est-il hors de nos comptes : true, false, ou null tant que l'indexeur ne peut pas le dire (I12). */
+  external: boolean | null;
+};
 
 /** Les compétences de SkillRegistry, lues dans `/api/skills` ; une entrée mal formée est ignorée, jamais inventée. */
 export function parseStore(json: unknown): StoreSkill[] {
@@ -111,7 +163,8 @@ export function parseStore(json: unknown): StoreSkill[] {
     const addr = typeof c.address === "string" && ADDRESS.test(c.address.toLowerCase()) ? c.address.toLowerCase() : null;
     const acct = typeof c.account === "string" && ENTITY.test(c.account) ? c.account : null;
     const earned = typeof creatorEarnings === "string" && /^\d+(\.\d+)?$/.test(creatorEarnings) ? creatorEarnings : null;
-    out.push({ id, version, status, price, creatorAddress: addr, creatorAccount: acct, earned });
+    const external = typeof c.external === "boolean" ? c.external : null;
+    out.push({ id, version, status, price, creatorAddress: addr, creatorAccount: acct, earned, external });
   }
   return out;
 }
