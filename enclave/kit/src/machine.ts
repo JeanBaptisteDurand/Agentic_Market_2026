@@ -90,6 +90,12 @@ export type PrepaidUse = {
   chargedWhenCallerGone?: boolean;
 };
 
+/** The sealed message a request came in, as the kit opened it (given to `SealedRoute.prepaid`). */
+export type SealedEnvelope = {
+  /** Its HPKE `enc` (`0x` + 64 lowercase hex): the first 32 bytes of the message, unique per sealed request. */
+  enc: `0x${string}`;
+};
+
 /** What the kit gives a sealed route's work. */
 export type RouteContext = {
   payer: PayerIdentity | null;
@@ -103,8 +109,12 @@ export type SealedRoute = {
   price?(request: InnerRequest): Price | InnerResult;
   /** Checked before taking any payment (the gateway's provider check, I2): not ok → outer 503. */
   available?(): Promise<{ ok: true } | { ok: false; reason: string }>;
-  /** A prepaid payment carried by the request (`x-credit-token`): used instead of x402. */
-  prepaid?(request: InnerRequest, price: Price): Promise<{ use: PrepaidUse } | { refused: string } | null>;
+  /**
+   * A prepaid payment carried by the request (`x-credit-token`): used instead of x402. `envelope`
+   * is the sealed message the request came in (its `enc`, the replay guard's key), for a proof
+   * bound to that one message (the gateway's credit proof v2).
+   */
+  prepaid?(request: InnerRequest, price: Price, envelope: SealedEnvelope): Promise<{ use: PrepaidUse } | { refused: string } | null>;
   /**
    * The work. A status of 400 or more is not charged and gets no receipt. `signal` aborts when the
    * call's time is over; `timeLeftMs()` says how long until then (the request limit, counted from
@@ -944,7 +954,7 @@ export class Machine {
     let prepaid: PrepaidUse | null = null;
     let verified: VerifiedPayment | null = null;
     let payer: PayerIdentity | null = null;
-    const pre = route.prepaid ? await route.prepaid(request, price) : null;
+    const pre = route.prepaid ? await route.prepaid(request, price, { enc: opened.enc }) : null;
     if (pre && "use" in pre) {
       prepaid = pre.use;
       payer = prepaid.payer;

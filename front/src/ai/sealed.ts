@@ -2,23 +2,28 @@
 // viem, zod et HPKE restent hors du paquet de la page). Mêmes formats que le pont local du CLI
 // (packages/cli/src/sealed.ts, packages/cli/src/chain.ts) : HPKE de `@am/sdk` vers la clé admise lue sur Hedera,
 // `info` par défaut du sdk, `aad` = `POST /sealed/v1` ; le reçu signé est vérifié contre l'adresse admise.
+// Depuis le 6/12, une question ouvre son contexte HPKE avant son crédit (`prepareSeal`) : son `enc` part avec la demande
+// de crédit, la preuve v2 du lanceur le nomme, et la question est scellée avec ce même contexte (un seul usage).
 import "@/ai/zodJitless";
 import {
+  AI_SIZE_UNIT_BYTES,
   DEFAULT_HPKE_INFO,
   PUBLIC_RELAYS,
   SEALED_REQUEST_OVERHEAD_BYTES,
+  aiSizeUnits,
   createJsonRpcClient,
+  createRequestSealer,
   hashBody,
   parseHpkePublicKey,
   sealRequest,
   verifyReceipt,
   type SealedRequest,
 } from "@am/sdk";
-import { decodeFunctionResult, encodeFunctionData, parseAbi, type Hex } from "viem";
+import { bytesToHex, decodeFunctionResult, encodeFunctionData, parseAbi, type Hex } from "viem";
 
 export const SEALED_PATH = "/sealed/v1";
 export const SEALED_AAD = new TextEncoder().encode(`POST ${SEALED_PATH}`);
-export { SEALED_REQUEST_OVERHEAD_BYTES };
+export { SEALED_REQUEST_OVERHEAD_BYTES, aiSizeUnits };
 
 /** Les deux lectures d'`EnclaveRegistry` (contracts/abi/EnclaveRegistry.json ; packages/cli/src/chain.ts). */
 export const ENCLAVE_REGISTRY_ABI = parseAbi([
@@ -53,6 +58,45 @@ export async function sealInner(hpkeKey: `0x${string}`, inner: InnerRequest): Pr
   const plaintext = new TextEncoder().encode(JSON.stringify(inner));
   const sealed = await sealRequest(parseHpkePublicKey(hpkeKey), plaintext, { info: DEFAULT_HPKE_INFO, aad: SEALED_AAD });
   return { sealed, plaintext };
+}
+
+/** Une question dont le contexte HPKE existe avant le crédit (la preuve v2 nomme son `enc`). */
+export type QuestionSealer = {
+  /** L'`enc` HPKE de la question à venir (`0x` et 64 chiffres hexadécimaux minuscules) : les 32 premiers octets du message scellé. */
+  enc: `0x${string}`;
+  /** Scelle la demande intérieure avec ce contexte (une seule fois), complétée par des espaces jusqu'à `units` unités de taille. */
+  seal(inner: InnerRequest, units?: number): Promise<SealedMessage>;
+};
+
+/**
+ * Ouvre le contexte HPKE d'une question vers la clé admise, avant de demander son crédit : le lanceur signe une preuve v2
+ * sur cet `enc` et sur les unités de la question (docs/contracts/enclave-api.md), la passerelle la vérifie contre le
+ * message qu'elle ouvre, et sa garde contre le rejeu ne sert qu'un message par `enc` : la preuve ne sert qu'une fois.
+ */
+export async function prepareSeal(hpkeKey: `0x${string}`): Promise<QuestionSealer> {
+  const sealer = await createRequestSealer(parseHpkePublicKey(hpkeKey), { info: DEFAULT_HPKE_INFO, aad: SEALED_AAD });
+  return {
+    enc: bytesToHex(sealer.enc),
+    async seal(inner, units) {
+      const plaintext = padToUnits(new TextEncoder().encode(JSON.stringify(inner)), units);
+      return { sealed: await sealer.seal(plaintext), plaintext };
+    },
+  };
+}
+
+/**
+ * Complète une demande intérieure par des espaces après son JSON (permis par JSON : la passerelle lit la même demande, et
+ * le `requestHash` du reçu porte sur ces octets-là) pour que sa taille scellée prenne `units` unités. La preuve v2 nomme
+ * les unités que l'appel prend, et celles du crédit viennent d'une estimation un peu au-dessus de la vraie taille (le jeton
+ * n'est connu qu'après le crédit) : à moins de 2 Kio sous la frontière d'une unité, la question est complétée jusqu'à elle.
+ */
+export function padToUnits(plaintext: Uint8Array, units: number | undefined): Uint8Array {
+  if (units === undefined || !Number.isSafeInteger(units) || units <= 1) return plaintext;
+  const least = (units - 1) * AI_SIZE_UNIT_BYTES + 1 - SEALED_REQUEST_OVERHEAD_BYTES;
+  if (plaintext.length >= least) return plaintext;
+  const out = new Uint8Array(least).fill(0x20);
+  out.set(plaintext, 0);
+  return out;
 }
 
 export class SealedAnswerError extends Error {

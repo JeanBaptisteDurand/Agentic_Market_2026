@@ -37,35 +37,42 @@ account pays**, from the same 2 USDC total, under a cap per UTC day of its own.
 | Route (on the site: `/demo-runner/ai/...`) | Answer |
 |---|---|
 | `GET /ai/health` | `200 {ok: true, configured, model \| null, gateway: {address, role: "inference"} \| null, payer: {account, address} \| null, unitUsdc, today: {spentUsdc, capUsdc}, perClient: {max, windowSeconds: 3600}}`: public values only |
-| `POST /ai/credit` `{"bodySha256": "0x<64 lowercase hex>", "sealedBytes": n}` (JSON, 1 KB at most) | `200 {token, proof, packId, payer, model, units, gateway: {address}}`; `400` bad body; `413` body over 1 KB, or `sealedBytes` over 1 MB + 64 KiB; `429` + `Retry-After` (per visitor per hour, or all visitors per hour); `503` + `Retry-After` (not configured, the gateway not admitted now, its `payTo` refused by I16, the AI's day budget or the demo's total spent, or the gateway failed to sell a pack) |
+| `POST /ai/credit` `{"bodySha256": "0x<64 lowercase hex>", "sealedBytes": n, "enc": "0x<64 lowercase hex>"}` (JSON, 1 KB at most) | `200 {token, proof, packId, payer, model, units, gateway: {address}}`; `400` bad body (`enc` missing, or not exactly 32 bytes in lowercase hex); `413` body over 1 KB, or `sealedBytes` over 1 MB + 64 KiB; `429` + `Retry-After` (per visitor per hour, or all visitors per hour); `503` + `Retry-After` (not configured, the gateway not admitted now, its `payTo` refused by I16, the AI's day budget or the demo's total spent, the gateway failed to sell a pack, or it sells v1 packs only: an image from before 6/12) |
 | `POST /ai/sealed` (octet-stream, 1 MB + 64 KiB at most) | the gateway's answer to `POST /sealed/v1`, as it is: same status, same body bytes, and only `Content-Type`, `Retry-After`, `X-Credit-Refused`; `429` without an issued credit (each credit: 2 relays within 3 minutes, the call and one retry); `413` over the size its credit was issued for; `504` after 100 s; `503` not configured, the gateway not admitted now or unreachable |
 
-How the browser uses it (the "aichat" lane, `front/`): build the inner body (`{model, messages}`),
+How the browser uses it (the "aichat" lane, `front/src/ai/chat.ts`): build the inner body (`{model, messages}`),
 `bodySha256` = `"0x"` + the lowercase hex sha256 of the UTF-8 bytes of `JSON.stringify(body)` (the
 exact string the gateway hashes: `hashBody(JSON.stringify(body))` of `@am/sdk`), `sealedBytes` = the
 expected sealed size (the inner request's JSON with the token and proof, plus 48 bytes; an estimate
-with 9 KB for them is fine below 1 MB); `POST /ai/credit`; seal `{v: 1, method: "POST", path:
-"/v1/chat/completions", headers: {"x-credit-token": token, "x-credit-proof": proof}, body}` to the
-admitted HPKE key; `POST /ai/sealed`; open the answer with the request's own key.
+with 2 to 9 KB for them is fine); **open the request's HPKE context first** (`createRequestSealer`
+of `@am/sdk`, to the admitted HPKE key) and send its `enc` (`"0x"` + the 32-byte encapsulated key in
+lowercase hex) with `POST /ai/credit`; seal `{v: 1, method: "POST", path:
+"/v1/chat/completions", headers: {"x-credit-token": token, "x-credit-proof": proof}, body}` **with
+that same context** (padded with spaces after the JSON up to `units` when the estimate crossed a
+unit's boundary: the proof names the units the call takes); `POST /ai/sealed`; open the answer with
+the request's own key.
 
-- **What the runner sees:** a hash, a size and ciphertext. It never opens, logs or stores the
-  sealed bytes, the question, the folder or the answer, and logs nothing per request.
-- **The proof** is `signMessage` (EIP-191) by the demo account's key over exactly
-  `sealcell credit v1\n<pack id>\n0x<sha256 hex>` (the gateway's `creditProofMessage`, written
-  with `BRAND`): the runner pays for a call it cannot read, and the token is useless for any other
-  body. **Known gap (review of 5/12, open):** the proof is not single-use. It names the pack and the
-  body hash only, so a visitor can seal the same body again (a new `enc`) and send it straight to
-  the gateway's public `/sealed/v1`, past this runner's caps: one credit can then spend the rest of
-  its pack, or, by hanging up 5 times, make the gateway refuse the shared payer until 00:00 UTC
-  (its "unpaid work" rule counts a prepaid call whose caller hung up). The fix needs the gateway
-  and the site: a `v2` proof that also signs the sealed message's `enc` and the units (the gateway
-  checks them against the message, its replay guard then makes the proof single-use), and no
-  "unpaid work" for a prepaid call. Until then the money at risk is bounded by the caps below
-  (0.75 USDC a day), and the chat, not the trapped-skill demo, is what a hang-up attack stops.
-- **Packs:** bought in x402 from `POST <gateway>/v1/credits` (0.15 USDC for 10 size units of
-  DeepSeek V4.1 Flash), with the CLI's payer: the exact pack price, and **I16** (the `payTo` is the
-  key admitted now for `inference` and its ERC-8004 `agentWallet`, and the key verified on Hedera).
-  Kept in memory (a restart buys a new one). The runner counts the units it issued per pack (one
+- **What the runner sees:** a hash, a size, the sealed request's `enc` (a public value) and
+  ciphertext. It never opens, logs or stores the sealed bytes, the question, the folder or the
+  answer, and logs nothing per request.
+- **The proof (v2, single use, since 6/12)** is `signMessage` (EIP-191) by the demo account's key
+  over exactly `sealcell credit v2\n<pack id>\n0x<sha256 hex>\n0x<enc hex>\n<units>` (the
+  gateway's `creditProofMessageV2`, written with `BRAND`): the runner pays for a call it cannot
+  read, the token is useless for any other body, and the proof for any other sealed message. The
+  gateway checks the `enc` and the units against the message it opens, and its replay guard serves
+  one message per `enc` (the same bytes again: the kept answer, no new charge), so **one credit
+  spends once**: a visitor who seals the same body again (a new `enc`) and sends it straight to the
+  gateway's public `/sealed/v1` is refused (`402`, `credit proof v2 does not match this sealed call`).
+  This closes the gap found in the review of 5/12; its hang-up half was closed by #129 (a prepaid
+  call whose caller hung up is charged and never counts as unpaid work). The runner only buys packs
+  that require the v2 proof (`{"proof": "v2"}`, see below): on those, the gateway refuses any v1
+  proof (`credit proof v2 required`).
+- **Packs:** bought in x402 from `POST <gateway>/v1/credits` with `{"model": "…", "proof": "v2"}`
+  (0.15 USDC for 10 size units of DeepSeek V4.1 Flash), with the CLI's payer: the exact pack price,
+  and **I16** (the `payTo` is the key admitted now for `inference` and its ERC-8004 `agentWallet`,
+  and the key verified on Hedera). A pack whose token does not say `proof: "v2"` (a gateway image
+  from before 6/12) is never used: the runner answers `503` and buys nothing more from that gateway
+  (one pack lost, then nothing). Kept in memory (a restart buys a new one). The runner counts the units it issued per pack (one
   per started 1 MB + 16 KiB of `sealedBytes`, the gateway's `aiSizeUnits`: 1 below 1 016 384 bytes,
   2 above), spent when issued, so it never promises more than a pack has; a new pack is bought when
   none covers the call (one purchase at a time). A `402` relayed with "credit pack has N units

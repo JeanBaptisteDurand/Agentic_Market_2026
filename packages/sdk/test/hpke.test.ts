@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   HPKE_ENC_LENGTH,
   HpkeError,
+  createRequestSealer,
   deriveHpkeKeyPair,
   generateHpkeKeyPair,
   hpkeOpen,
@@ -84,6 +85,30 @@ describe("request and response (the bridge and the machine)", () => {
     await expect(request.openResponse(response.subarray(0, 20))).rejects.toThrow(HpkeError);
     await expect(openRequest(machine, request.message.map((b, i) => (i === 40 ? b ^ 1 : b)))).rejects.toThrow(HpkeError);
     await expect(openRequest(await generateHpkeKeyPair(), request.message)).rejects.toThrow(HpkeError);
+  });
+
+  it("a request sealer gives its enc before the plaintext, seals once with that context, and the machine answers it", async () => {
+    const machine = await generateHpkeKeyPair();
+    const aad = text("POST /sealed/v1");
+    const sealer = await createRequestSealer(machine.publicKey, { aad });
+    expect(sealer.enc.length).toBe(HPKE_ENC_LENGTH);
+    // the plaintext may name the enc (a credit proof v2 signs it): it is the head of the sealed message
+    const request = await sealer.seal(text(`{"enc":"${toHex(sealer.enc)}"}`));
+    expect(toHex(request.message.subarray(0, HPKE_ENC_LENGTH))).toBe(toHex(sealer.enc));
+    const opened = await openRequest(machine, request.message, { aad });
+    expect(read(opened.plaintext)).toBe(`{"enc":"${toHex(sealer.enc)}"}`);
+    expect(read(await request.openResponse(await opened.sealResponse(text("ok"))))).toBe("ok");
+    // one request per context: a second seal is refused (the machine would not open it)
+    await expect(sealer.seal(text("again"))).rejects.toThrow(HpkeError);
+    // the enc handed out is a copy: changing it changes nothing in the sealed message
+    sealer.enc.fill(0);
+    expect(toHex(request.message.subarray(0, HPKE_ENC_LENGTH))).not.toBe(toHex(sealer.enc));
+    // each sealer has its own ephemeral key, and sealRequest is unchanged (one step, a fresh enc each time)
+    const other = await createRequestSealer(machine.publicKey, { aad });
+    expect(toHex(other.enc)).not.toBe(toHex(request.message.subarray(0, HPKE_ENC_LENGTH)));
+    const direct = await sealRequest(machine.publicKey, text("q"), { aad });
+    expect(read((await openRequest(machine, direct.message, { aad })).plaintext)).toBe("q");
+    await expect(openRequest(machine, direct.message)).rejects.toThrow(HpkeError);
   });
 
   it("puts the 16-byte response nonce first", async () => {

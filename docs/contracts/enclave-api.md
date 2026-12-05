@@ -364,7 +364,9 @@ When the provider is not verified now: `503` with a signed `{ "v": 1, "provider"
 
 ### `POST /v1/credits` (x402)
 
-Body `{ "model": "<id>" }` (empty: the default model), 4 KB at most. Price: 0.15 USDC (10
+Body `{ "model": "<id>" }` (empty: the default model), or `{ "model": "<id>", "proof": "v2" }` for a
+pack whose calls each need a single-use proof v2 (below; any other `proof` value is a `400` before
+any payment), 4 KB at most. Price: 0.15 USDC (10
 size units, DeepSeek V4.1 Flash) or 0.50 USDC (10 units, GLM-5.3); a call takes one unit per
 started MB of its sealed body (below, "Price by size"). The provider is checked before the
 payment (I2: `503`, nothing charged), and so is the day's provider budget (`503` once it is
@@ -382,13 +384,32 @@ spent: no pack is sold that could not be served). Answer, once the payment settl
 
 - `token` = `base64url(canonical JSON of the pack).<EIP-191 signature by the machine key>`; the
   pack is `{ v, id, machine, payer, payerAccount, model, requests, perRequest, purchaseTx,
-  issuedAt, expiresAt }` (7 days); `requests` counts size units and `perRequest` is the price of
-  one unit.
+  issuedAt, expiresAt }` (7 days), plus `proof: "v2"` for a pack bought with that option (a v1
+  pack's token has no such field: byte for byte as before); `requests` counts size units and
+  `perRequest` is the price of one unit.
 - It rides in the inner header `x-credit-token`. Bound to the payer: every receipt of the pack
-  names the payer. Proof of possession: `x-credit-proof` = the payer's EIP-191 signature over
+  names the payer. Proof of possession, **v1** (a pack bought without the option: the bridge,
+  whose payer only spends its own pack): `x-credit-proof` = the payer's EIP-191 signature over
   `sealcell credit v1\n<pack id>\n<sha256 of JSON.stringify(inner body)>`; a proof by another key
   is refused, and with `CREDIT_PROOF=required` (the default) a token without proof too
   (`optional` accepts a bare token: only for a client that cannot sign).
+- **Proof v2, single use** (a pack bought with `{ "proof": "v2" }`, since 6/12: a payer that signs
+  for others, the site's chat and its shared demo payer). `x-credit-proof` = the payer's EIP-191
+  signature (`0x` + 130 hex, as v1) over
+  `sealcell credit v2\n<pack id>\n<sha256 of JSON.stringify(inner body)>\n<enc>\n<units>`, where
+  `<enc>` is the sealed message's HPKE `enc` (its first 32 bytes, `0x` + 64 lowercase hex) and
+  `<units>` the size units **this call takes** (decimal: the size the gateway measures on the
+  sealed bytes it reads, one per started 1 MB + 16 KiB). The gateway checks it against the message
+  it opened; the kit's replay guard serves one message per `enc` (the same bytes again get the
+  kept answer, no second charge; other bytes under that `enc` are refused as a replay), so a v2
+  proof spends once. The client opens the HPKE context first (`createRequestSealer` of `@am/sdk`),
+  has the proof signed over its `enc`, then seals the request with that same context; a client
+  whose estimate of the size is above the true size may pad its plaintext with spaces after the
+  JSON up to the units signed (the site's chat does, near a unit's boundary). Refused, before any
+  work and nothing taken (`402`, x402 requirements, `X-Credit-Refused`): a v1 proof or none on a v2
+  pack (`credit proof v2 required`, whatever `CREDIT_PROOF` says), and a v2 proof that does not name
+  this call: another message's `enc`, other units, another body or another key (`credit proof v2
+  does not match this sealed call`). A v1 pack reads only v1 proofs, as before.
 - Refused tokens (forged, of another machine, expired, for another model, used up) fall back to
   x402 (`402` with `X-Credit-Refused`). **A call larger than what is left in its pack** is refused
   the same way (`X-Credit-Refused: credit pack has 6 units left, this call needs 7 (one per started

@@ -4,19 +4,21 @@
  * demo account pays, under strict caps, as it pays the sealed `trapped-demo` runs.
  *
  * What this service sees: a hash (`bodySha256`, the sha256 of the inner body the browser will
- * seal), a size, and ciphertext. Never the question, the folder, the answer, nor the visitor's
- * address in a log (nothing is logged per request).
+ * seal), a size, the sealed request's HPKE `enc` (a public value), and ciphertext. Never the
+ * question, the folder, the answer, nor the visitor's address in a log (nothing is logged per request).
  *
  * - `GET /ai/health`: public values (configured, model, the gateway's admitted address, the shared
  *   test wallet that pays, the price of one unit, the day's AI spending and cap, the per-client limit).
- * - `POST /ai/credit` `{bodySha256, sealedBytes}`: the units of a credit pack for one question. The
- *   runner keeps the packs it bought (in memory: a restart buys a new one), counts the units it
- *   issued per pack (spent when issued: it never promises more than a pack has), buys a new pack in
- *   x402 when the current one cannot cover the call (the CLI's payer: I16 `payTo` = the admitted
- *   `inference` key and its ERC-8004 `agentWallet`, the exact pack price, the AI's day cap inside the
- *   demo's total), and signs the proof of possession over the hash only (EIP-191, the gateway's
- *   format byte for byte: `<name> credit v1\n<pack id>\n0x<sha256 hex>`, `creditProofMessage` of
- *   `enclave/gateway/src/credits.ts`). It can pay for a question it cannot read.
+ * - `POST /ai/credit` `{bodySha256, sealedBytes, enc}`: the units of a credit pack for one sealed
+ *   question. The runner keeps the packs it bought (in memory: a restart buys a new one), counts the
+ *   units it issued per pack (spent when issued: it never promises more than a pack has), buys a new
+ *   pack in x402 when the current one cannot cover the call (the CLI's payer: I16 `payTo` = the
+ *   admitted `inference` key and its ERC-8004 `agentWallet`, the exact pack price, the AI's day cap
+ *   inside the demo's total), always with `{ "proof": "v2" }`, and signs a **single-use** proof v2
+ *   (EIP-191, the gateway's format byte for byte: `<name> credit v2\n<pack id>\n0x<sha256 hex>\n
+ *   0x<enc hex>\n<units>`, `creditProofMessageV2` of `enclave/gateway/src/credits.ts`): it names the
+ *   one sealed message the browser will send (its `enc`) and its units, so the gateway's replay guard
+ *   serves it once. It can pay for a question it cannot read.
  * - `POST /ai/sealed`: the sealed bytes, forwarded as they are to `<gateway>/sealed/v1`; the answer
  *   returned as it is (status, body, and only `Content-Type`, `Retry-After`, `X-Credit-Refused`). A
  *   `402` is passed through, never paid. Two relays per issued credit within 3 minutes (one retry).
@@ -38,6 +40,8 @@ import { AI_DAY_REFUSAL, type AiBudget } from "./budget.ts";
 
 /** `POST /ai/credit` body: 1 KB at most. */
 export const AI_CREDIT_BODY_MAX = 1024;
+/** The sealed request's HPKE `enc` as `POST /ai/credit` takes it: `0x` and 64 lowercase hex digits (32 bytes, X25519). */
+export const AI_ENC = /^0x[0-9a-f]{64}$/;
 /** The largest sealed request relayed: 1 MB + 64 KiB (one or two size units: README). */
 export const AI_SEALED_MAX = 1_000_000 + 64 * 1024;
 /** The relay's limit (the gateway's own is 90 s). */
@@ -91,10 +95,28 @@ export function packUnitsLeft(refusal: string | null): number | null {
   return match ? Number(match[1]) : null;
 }
 
-/** The message the payer signs for one call: the gateway's `x-credit-proof` format, over the hash only. */
-export function aiCreditProofMessage(packId: string, bodySha256: string): string {
-  return `${BRAND.name} credit v1\n${packId}\n${bodySha256.toLowerCase()}`;
+/** True when a credit token's pack requires the proof v2 (`proof: "v2"` in its JSON, enclave/gateway/src/credits.ts). */
+export function creditPackRequiresV2(token: string): boolean {
+  const dot = token.lastIndexOf(".");
+  if (dot <= 0) return false;
+  try {
+    return (JSON.parse(Buffer.from(token.slice(0, dot), "base64url").toString("utf8")) as { proof?: unknown }).proof === "v2";
+  } catch {
+    return false;
+  }
 }
+
+/**
+ * The message the payer signs for one call, the gateway's proof v2 (`x-credit-proof`): the pack, the
+ * body's hash, the sealed message's HPKE `enc` and the units the call takes. Single use: the gateway
+ * serves one message per `enc`.
+ */
+export function aiCreditProofMessage(packId: string, bodySha256: string, enc: string, units: number): string {
+  return `${BRAND.name} credit v2\n${packId}\n${bodySha256.toLowerCase()}\n${enc.toLowerCase()}\n${units}`;
+}
+
+/** The refusal of a gateway whose packs are v1 only (an image from before 6/12): the runner buys nothing more from it. */
+export const AI_GATEWAY_V1_ONLY = "the AI gateway runs an older image without the single-use credit proof: the chat waits for its new image";
 
 /** A refusal the site may show: a status, a fixed short message, and maybe `Retry-After`. */
 export class AiRelayError extends Error {
@@ -144,8 +166,11 @@ export type AiRelayDeps = {
 export type AiRelay = {
   /** The admitted gateway (address and role), or null when it cannot be verified now (5 s at most). */
   gateway(): Promise<{ address: `0x${string}`; role: "inference" } | null>;
-  /** The units of a pack for one call whose inner body hashes to `bodySha256` and whose sealed size is `sealedBytes`. */
-  credit(bodySha256: string, sealedBytes: number): Promise<AiGrant>;
+  /**
+   * The units of a pack for one call whose inner body hashes to `bodySha256`, whose sealed size is
+   * `sealedBytes` and whose sealed message starts with `enc` (its HPKE `enc`): the proof v2 names it.
+   */
+  credit(bodySha256: string, sealedBytes: number, enc: string): Promise<AiGrant>;
   /**
    * Forwards sealed bytes to the gateway's `/sealed/v1` and returns its answer as it is (the three
    * headers only). A visitor who hangs up does not cut the call: every visitor shares one payer, and
@@ -171,6 +196,8 @@ export function createAiRelay(deps: AiRelayDeps): AiRelay {
   const gatewayUrl = deps.gatewayUrl.replace(/\/+$/, "");
   const ours = new Set([deps.payerAddress.toLowerCase(), toLongZeroAddress(deps.payerAccount), deps.payerAccount]);
   let packs: Pack[] = [];
+  /** A gateway that sold a pack without the proof v2 (an older image): nothing more is bought from it. */
+  let v1Only: `0x${string}` | null = null;
   let current: VerifiedMachine | null = null;
   let verifying: Promise<VerifiedMachine> | null = null;
   let buying: Promise<void> | null = null;
@@ -220,7 +247,8 @@ export function createAiRelay(deps: AiRelayDeps): AiRelay {
     try {
       paid = await deps.payer.fetchPaying(
         `${gatewayUrl}/v1/credits`,
-        { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ model: deps.model }) },
+        // `proof: "v2"`: every call on the pack needs a single-use proof bound to its sealed message
+        { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ model: deps.model, proof: "v2" }) },
         { role: "inference", agentId: machine.agentId, payee: machine.address, exactAmount: deps.packPrice, exactAmountSource: "of a credit pack of this model" },
       );
     } catch (error) {
@@ -243,6 +271,11 @@ export function createAiRelay(deps: AiRelayDeps): AiRelay {
     const expiresAt = Date.parse(c.expiresAt);
     if (id === null || c.model !== deps.model || !ours.has(c.payer.toLowerCase()) || expiresAt - now() <= PACK_MIN_LIFE_MS) {
       throw new AiRelayError(503, "the AI gateway's credit pack is not the one paid for", 30);
+    }
+    if (!creditPackRequiresV2(c.token)) {
+      // a v1 pack takes proofs that are not single-use: never used here, and no other pack is bought from this gateway
+      v1Only = machine.address;
+      throw new AiRelayError(503, AI_GATEWAY_V1_ONLY, 300);
     }
     packs.push({ id, token: c.token, gateway: machine.address, requests: c.requests, issued: 0, expiresAt, reports: new Set() });
   }
@@ -286,16 +319,18 @@ export function createAiRelay(deps: AiRelayDeps): AiRelay {
       }
     },
 
-    async credit(bodySha256, sealedBytes) {
+    async credit(bodySha256, sealedBytes, enc) {
       if (!/^0x[0-9a-f]{64}$/.test(bodySha256)) throw new AiRelayError(400, "bodySha256 must be 0x and 64 lowercase hex digits");
       if (!Number.isSafeInteger(sealedBytes) || sealedBytes < 1) throw new AiRelayError(400, "sealedBytes must be a positive integer");
+      if (!AI_ENC.test(enc)) throw new AiRelayError(400, "enc must be 0x and 64 lowercase hex digits (the sealed request's HPKE enc, 32 bytes)");
       if (sealedBytes > AI_SEALED_MAX) throw new AiRelayError(413, `the sealed request is larger than ${AI_SEALED_MAX} bytes (1 MB + 64 KiB): nothing was paid`);
       const machine = await verified();
+      if (machine.address === v1Only) throw new AiRelayError(503, AI_GATEWAY_V1_ONLY, 300);
       const units = aiSizeUnits(sealedBytes);
       const pack = await take(machine, units);
       let proof: `0x${string}`;
       try {
-        proof = await deps.signMessage(aiCreditProofMessage(pack.id, bodySha256));
+        proof = await deps.signMessage(aiCreditProofMessage(pack.id, bodySha256, enc, units));
       } catch {
         // the units stay counted as issued: the local count never runs ahead of the gateway's
         throw new AiRelayError(503, "the credit proof could not be signed", 30);
@@ -358,6 +393,8 @@ export type AiRoutesOptions = {
 const CreditBodySchema = z.strictObject({
   bodySha256: z.string().regex(/^0x[0-9a-f]{64}$/),
   sealedBytes: z.number().int().min(1),
+  /** The HPKE `enc` of the sealed request the browser will send (the proof v2 names it). */
+  enc: z.string().regex(AI_ENC),
 });
 
 /** The `/ai/*` routes, mounted by the app; `clientKey`, `now` and `redact` are the app's. */
@@ -417,7 +454,7 @@ export function createAiRoutes(options: AiRoutesOptions & { clientKey: (c: Conte
     let body: z.infer<typeof CreditBodySchema>;
     try {
       const parsed = CreditBodySchema.safeParse(JSON.parse(await c.req.text()));
-      if (!parsed.success) return c.json({ error: 'the body must be {"bodySha256": "0x<64 lowercase hex>", "sealedBytes": <positive integer>}' }, 400);
+      if (!parsed.success) return c.json({ error: 'the body must be {"bodySha256": "0x<64 lowercase hex>", "sealedBytes": <positive integer>, "enc": "0x<64 lowercase hex: the HPKE enc of the sealed request>"}' }, 400);
       body = parsed.data;
     } catch {
       return c.json({ error: "the body is not JSON" }, 400);
@@ -453,7 +490,7 @@ export function createAiRoutes(options: AiRoutesOptions & { clientKey: (c: Conte
     all.push(hit);
     let grant: AiGrant;
     try {
-      grant = await relay.credit(body.bodySha256, body.sealedBytes);
+      grant = await relay.credit(body.bodySha256, body.sealedBytes, body.enc);
     } catch (error) {
       // nothing was issued: the question does not count
       const hits = byClient.get(client)?.filter((h) => h !== hit) ?? [];
