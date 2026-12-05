@@ -68,6 +68,12 @@ export type Folder = {
   picked: number;
   /** Des fichiers choisis un à un (pas un dossier) : `name` est alors « picked files ». */
   loose: boolean;
+  /** Un dossier choisi en écriture (src/ai/workspace.ts) : le modèle peut lire le reste et proposer des modifications. */
+  writable?: boolean;
+  /** L'arbre entier d'un dossier en écriture (les fichiers texte possibles, avec leur taille). */
+  tree?: Array<{ path: string; size: number }>;
+  /** L'arbre s'est arrêté avant la fin (un dossier immense). */
+  treeCut?: boolean;
 };
 
 const pathOf = (f: PickedFile) => (f.webkitRelativePath && f.webkitRelativePath.length > 0 ? f.webkitRelativePath : f.name).replace(/\\/g, "/");
@@ -168,7 +174,13 @@ export function folderContext(f: Folder): string {
   const left = skippedCount(f);
   const head = `The visitor's working folder "${f.name}": ${f.files.length} text file${f.files.length === 1 ? "" : "s"}, ${sizeText(f.totalBytes)} of text${left ? `, ${left} other file${left === 1 ? "" : "s"} left out (${Object.entries(f.skipped).map(([r, n]) => `${n} ${SKIP_LABEL[r as SkipReason]}`).join("; ")})` : ""}.`;
   const body = f.files.map((x) => `=== ${x.path} (${sizeText(x.size)}${x.truncated ? `, truncated to the first ${sizeText(new TextEncoder().encode(x.text).length)}` : ""}) ===\n${x.text}`);
-  return [head, ...body].join("\n\n");
+  if (!f.tree) return [head, ...body].join("\n\n");
+  // un dossier en écriture : l'arbre entier, puis le texte des petits fichiers ; le reste se lit avec read_file
+  const shown = new Set(f.files.filter((x) => !x.truncated).map((x) => x.path));
+  const others = f.tree.filter((x) => !shown.has(x.path));
+  const tree = `The folder's tree (${f.tree.length} text file${f.tree.length === 1 ? "" : "s"}${f.treeCut ? ", the listing stopped early: the folder is very large" : ""}):\n${f.tree.map((x) => `${x.path} (${sizeText(x.size)})`).join("\n")}`;
+  const note = others.length ? `Not shown in full below (read them with read_file when needed): ${others.length} file${others.length === 1 ? "" : "s"}.` : "Every text file is shown in full below.";
+  return [head, tree, note, ...body].join("\n\n");
 }
 
 /** Ce qu'une conversation garde du dossier : son nom et la liste de ses chemins, jamais son texte. */

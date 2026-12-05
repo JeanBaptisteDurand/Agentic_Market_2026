@@ -64,9 +64,28 @@ A typed question is answered by the real private AI, sealed **in the browser** (
    `POST /demo-runner/ai/credit` gives a credit for that hash, the inner request is sealed with `sealRequest` of
    `@am/sdk` and posted to `/demo-runner/ai/sealed`; the answer is opened and its signed receipt checked (signer = the
    admitted gateway, role `inference`, payer = our demo account, request hash = what we sent);
-4. the model may call 5 tools, run in the browser with the page's own APIs (`src/ai/tools.ts`), 3 rounds at most;
+4. the model may call 5 tools, run in the browser with the page's own APIs (`src/ai/tools.ts`), and, with a folder
+   open to edit, the 4 file tools below; 8 sealed answers (8 paid rounds) at most per question, the count shown;
 5. any failure says why in one line and Sealy answers from its script. The chats are kept in this browser only
    (`localStorage`, keys `sealcell-chat-…`, `src/ai/history.ts`); a folder keeps its name and paths, never its text.
+
+### The folder Sealy can edit (`src/ai/workspace.ts`, `fileTools.ts`, `changes.ts`, `ChangeCard.tsx`)
+
+Where the browser has `window.showDirectoryPicker` (Chrome, Edge and other Chromium browsers, on https or
+localhost), the folder panel offers "Open a folder to edit": a directory handle in `readwrite` mode, kept in memory for
+the page's life (never stored, never sent). Elsewhere (Firefox, Safari, phones) the folder stays read-only and the panel
+says "Writing in the folder needs Chrome or Edge; here Sealy reads it only."
+
+- Each question carries the folder's tree and its text files up to 16 KB (same filters and caps as the read-only
+  folder: 300 files, 256 KB in all); the model reads the rest with `read_file`.
+- File tools (OpenAI `tools` format, run in the browser on the handle): `list_files`, `read_file {path}`,
+  `write_file {path, content}`, `edit_file {path, old_string, new_string}` (old string found exactly once). Refused:
+  `..`, absolute paths, ignored folders (`.git`, `node_modules`, dot-folders, build output), secrets (`.env`, keys),
+  lockfiles, binaries, a write over 256 KB.
+- A proposed write or edit never touches the disk: it is a change card in the chat (the file, a compact line diff,
+  "Apply" and "Skip", "Apply all in this answer" when there are several). The model's tool result says what the visitor
+  chose. An applied change can be undone for the page's life ("Undo"), unless the file changed since.
+- Change cards carry file text: they are never saved in the chat history.
 
 The encryption part (`src/ai/sealed.ts`: the sdk, viem, zod in jitless mode) is a separate chunk loaded at the first
 question; the page's own bundle does not carry it.

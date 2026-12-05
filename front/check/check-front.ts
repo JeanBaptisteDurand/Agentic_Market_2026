@@ -10,7 +10,10 @@
  * Also: the working folder panel is opened and fed files; and one
  * question goes to the private AI, sealed in the page to a fake gateway (test/fakeGateway.ts) whose admission the
  * page reads from Hedera's public relays: those two relays are answered here by Playwright (`page.route`, nothing
- * leaves this machine), and the answer must come back with its receipt checked.
+ * leaves this machine), and the answer must come back with its receipt checked. In `market-write`, the browser's
+ * folder picker is replaced by an in-memory folder (`showDirectoryPicker`, the Chrome and Edge API): the folder opens
+ * to edit, the fake gateway proposes an `edit_file`, its change card is shown (a screenshot), Apply writes the change
+ * into that in-memory folder, and the answer comes back with its receipts checked.
  *
  *   pnpm --filter @am/front build
  *   CHECK_TOOLS=<folder with playwright-core and axe-core> node front/check/check-front.ts <screenshots folder>
@@ -56,6 +59,8 @@ const PAGES: Array<[string, string]> = [
   ["market-ai-thinking", "/market?ai=thinking&demo=0"],
   ["market-ai-answer", "/market?ai=answer&demo=0"],
   ["market-ai-error", "/market?ai=error&demo=0"],
+  // the folder Sealy may edit: a proposed change, applied by a click (an in-memory folder stands for the disk)
+  ["market-write", "/market?demo=0"],
   // still positions of the landing (`?s=`, src/lib/clock.ts), for the screenshots of each chapter
   ["at-demo", "/?s=demo@0.02"],
   ["at-receipts", "/?s=live@0.5"],
@@ -127,6 +132,30 @@ function startFakes(gw: FakeGateway): Server[] {
   return [api, runner, attacker];
 }
 
+/**
+ * Runs in the page (Playwright `addInitScript`): `showDirectoryPicker` answers with an in-memory folder shaped like
+ * `FileSystemDirectoryHandle` (the part src/ai/workspace.ts uses), whose files are the strings of `window.__fakeFolder`.
+ */
+function installFakeFolder() {
+  type T = { [k: string]: string | T };
+  const root: T = { "README.md": "# check\nA small project.\n", src: { "main.ts": "export const main = () => 42;\n" } };
+  (window as unknown as { __fakeFolder: T }).__fakeFolder = root;
+  const err = (name: string) => Object.assign(new Error(name), { name });
+  const file = (t: T, n: string) => ({
+    kind: "file", name: n,
+    async getFile() { const v = t[n]; if (typeof v !== "string") throw err("NotFoundError"); return new File([v], n); },
+    async createWritable() { let d = ""; return { write: async (x: string) => { d += x; }, close: async () => { t[n] = d; } }; },
+  });
+  const dir = (t: T, n: string): unknown => ({
+    kind: "directory", name: n,
+    async *values() { for (const [k, v] of Object.entries(t)) yield typeof v === "string" ? file(t, k) : dir(v, k); },
+    async getDirectoryHandle(k: string, o?: { create?: boolean }) { if (t[k] === undefined) { if (!o?.create) throw err("NotFoundError"); t[k] = {}; } return dir(t[k] as T, k); },
+    async getFileHandle(k: string, o?: { create?: boolean }) { if (t[k] === undefined) { if (!o?.create) throw err("NotFoundError"); t[k] = ""; } return file(t, k); },
+    async removeEntry(k: string) { delete t[k]; },
+  });
+  (window as unknown as { showDirectoryPicker: unknown }).showDirectoryPicker = async () => dir(root, "check-project");
+}
+
 async function waitFor(url: string, ms = 20_000) {
   const end = Date.now() + ms;
   while (Date.now() < end) {
@@ -148,7 +177,15 @@ async function main() {
   const { chromium } = req("playwright-core") as typeof import("playwright-core");
   const axeSource = readFileSync(req.resolve("axe-core/axe.min.js"), "utf8");
 
-  const gw = await createFakeGateway({ answer: (body) => ({ object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content: `Your folder holds ${String(body.messages[0]?.content ?? "").includes("=== main.ts") ? "src/main.ts, a small TypeScript entry point" : "nothing I can see"}. Sealed answer from the fake gateway of the browser check.` }, finish_reason: "stop" }] }) });
+  const gw = await createFakeGateway({ answer: (body) => {
+    const edits = Array.isArray(body.tools) && body.tools.some((t) => (t as { function?: { name?: string } }).function?.name === "edit_file");
+    // a writable folder: first an edit of main.ts proposed to the visitor, then the answer once they chose
+    if (edits && body.messages.at(-1)?.role === "user") {
+      return { object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content: null, tool_calls: [{ id: "edit-1", type: "function", function: { name: "edit_file", arguments: JSON.stringify({ path: "src/main.ts", old_string: "() => 42", new_string: "() => 43" }) } }] }, finish_reason: "tool_calls" }] };
+    }
+    if (edits) return { object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content: `I changed src/main.ts to return 43 (${String(body.messages.at(-1)?.content ?? "").includes('"applied":true') ? "you applied it" : "you skipped it"}). Sealed answer from the fake gateway of the browser check.` }, finish_reason: "stop" }] };
+    return { object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content: `Your folder holds ${String(body.messages[0]?.content ?? "").includes("=== main.ts") ? "src/main.ts, a small TypeScript entry point" : "nothing I can see"}. Sealed answer from the fake gateway of the browser check.` }, finish_reason: "stop" }] };
+  } });
   const fakes = startFakes(gw);
   const preview = spawn("pnpm", ["exec", "vite", "preview", "--port", String(PORTS.site), "--strictPort"], {
     cwd: FRONT,
@@ -183,7 +220,9 @@ async function main() {
         });
         page.on("pageerror", (e) => issues.push(`page error: ${e.message}`));
         // the public relays are answered here, on this machine, for the AI views only (the page reads the gateway's admission)
-        const relayed = pname.startsWith("market-ai") || pname === "market-folder";
+        const relayed = pname.startsWith("market-ai") || pname === "market-folder" || pname === "market-write";
+        // the folder picker of Chrome and Edge, answered by an in-memory folder (window.__fakeFolder) the page can write
+        if (pname === "market-write") await page.addInitScript(installFakeFolder);
         if (relayed) {
           await page.route(RELAYS, (route) => route.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify(fakeRelayAnswer(JSON.parse(route.request().postData() ?? "{}"), { registry: REGISTRY, address: gw.address, hpkeHex: gw.hpkeHex, admitted: true, expiresAt: Math.floor(Date.now() / 1000) + 86_400 })) }));
         }
@@ -275,6 +314,37 @@ async function main() {
             issues.push("the private AI's sealed answer did not appear with its checked receipt");
           }
           if (gw.seen.length === 0 || !gw.seen.every((x) => x.bodySha256Checked)) issues.push("the fake gateway did not get a question whose body matched its credit");
+          await page.waitForTimeout(1500);
+        }
+        // the folder Sealy may edit: open it, ask for a change, see the card, apply it, and the in-memory file changes
+        if (pname === "market-write") {
+          await page.click('[data-tour="folder"]');
+          await page.click("[data-folder-write]");
+          try {
+            await page.waitForSelector(".mk-files li", { timeout: 10_000 });
+          } catch {
+            issues.push("the writable folder did not open");
+          }
+          await page.screenshot({ path: join(out, `market-write-folder-${vname}.png`) });
+          await page.click(".mk-drawer-head button");
+          await page.fill("#mk-q", "Make main return 43");
+          await page.click('.mk-input button[type="submit"]');
+          try {
+            await page.waitForSelector('[data-change="pending"]', { timeout: 90_000 });
+            await page.waitForTimeout(1200);
+            await page.screenshot({ path: join(out, `market-write-change-${vname}.png`) });
+            const before = await page.evaluate(() => (window as unknown as { __fakeFolder: { src: Record<string, string> } }).__fakeFolder.src["main.ts"]);
+            if (!before.includes("42")) issues.push("the file changed before Apply");
+            await page.click('[data-change="pending"] button:has-text("Apply")');
+            await page.waitForSelector('[data-change="applied"]', { timeout: 10_000 });
+            const after = await page.evaluate(() => (window as unknown as { __fakeFolder: { src: Record<string, string> } }).__fakeFolder.src["main.ts"]);
+            if (!after.includes("43")) issues.push("Apply did not write the change");
+            await page.waitForSelector("text=you applied it", { timeout: 90_000 });
+            await page.waitForSelector("text=each signed receipt checked", { timeout: 30_000 });
+          } catch (e) {
+            const log = await page.evaluate(() => document.querySelector(".mk-log")?.textContent?.slice(-400) ?? "");
+            issues.push(`the proposed change did not go through (${e instanceof Error ? e.message.split("\n")[0] : "?"}; the chat ends with: ${log})`);
+          }
           await page.waitForTimeout(1500);
         }
         const csp: string[] = await page.evaluate(() => (window as unknown as { __csp: string[] }).__csp);

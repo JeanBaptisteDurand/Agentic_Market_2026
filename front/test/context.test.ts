@@ -76,7 +76,7 @@ describe("the conversation sent", () => {
     expect(MAX_TOKENS).toBe(6000);
     expect(b.messages.map((x) => x.role)).toEqual(["system", "user", "assistant", "user"]);
     expect(b.messages[3]).toEqual({ role: "user", content: "What is video-cut?" });
-    expect(b.tools).toBe(TOOLS);
+    expect(b.tools).toEqual(TOOLS);
     expect(b.tool_choice).toBe("auto");
     expect(chatBody({ model: "x", catalog, folder: null, history: [], question: "q", tools: false }).tools).toBeUndefined();
   });
