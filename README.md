@@ -1,4 +1,4 @@
-# sealcell
+# Sealy
 
 **Install agent skills and run online agents without trusting them.**
 
@@ -6,7 +6,7 @@ The machines you pay to run your code, your skill calls, your AI requests and yo
 
 Built from scratch at **ETHGlobal Agentic Markets** (Classic track), from Thursday, December 3, 2026, 18:00 Paris time. **Hedera testnet only. Not investment advice.**
 
-> The name is `sealcell` (decided on December 4; it is the `name` of the contracts' EIP-712 domains). The domain is not bought yet and the npm package is not published; in code the name lives in `packages/sdk/src/brand.ts`, copied in the contracts (`contracts/src/libraries/Brand.sol`) and in the front (`front/src/lib/brand.ts`, which a test checks against the sdk's).
+> The product is shown as **Sealy** (decided on December 5); its technical name stays `sealcell` (decided on December 4: it is the `name` of the deployed contracts' EIP-712 domains, the CLI's and the config folder's name). The site is https://sealy-ia-harness.xyz; the npm package is not published (the hosted installer clones this repository); in code the name lives in `packages/sdk/src/brand.ts`, copied in the contracts (`contracts/src/libraries/Brand.sol`) and in the front (`front/src/lib/brand.ts`, which a test checks against the sdk's).
 
 ## Status at a glance
 

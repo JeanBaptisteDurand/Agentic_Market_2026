@@ -9,6 +9,8 @@ import { Logo } from "@/components/Logo";
 import { Chip, Legend, Packet, Pill as KitPill, Rack, loopSchema } from "@/components/schema/kit";
 import { BRAND, REPO_URL } from "@/lib/brand";
 import type { Link, TechLive } from "@/data/tech";
+import { HederaAgents } from "@/components/tech/HederaAgents";
+import { Tokenomics } from "@/components/tech/Tokenomics";
 
 
 /** Un lien de preuve : une page de l'explorateur (même domaine) ou HashScan (nouvel onglet). */
@@ -248,6 +250,8 @@ export function TechBody({ live, failed }: { live: TechLive | null; failed: bool
             <p className="tk-links">{b.links}</p>
           </section>
         ))}
+        <HederaAgents />
+        <Tokenomics />
       </div>
       <section className="sheet tk-limits" aria-labelledby="tk-limits-h">
         <h2 id="tk-limits-h" className="tk-h2 tk-h2-ink" data-pixel>What we do not claim</h2>

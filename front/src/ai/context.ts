@@ -6,6 +6,7 @@ import type { Agent, Service } from "@/data/market";
 import { BRAND } from "@/lib/brand";
 import { folderContext, type Folder } from "@/ai/folder";
 import { TOOLS, type ToolSpec } from "@/ai/tools";
+import { FILE_TOOLS } from "@/ai/fileTools";
 
 /** Ce que les agents du produit demandent eux-mêmes : le modèle réfléchit avant de répondre, et la réflexion compte. */
 export const MAX_TOKENS = 6000;
@@ -58,7 +59,7 @@ export function catalogText(c: Catalog): string {
 }
 
 /** Le message système. */
-export function systemPrompt(input: { model: string; catalog: Catalog; folder: Folder | null; tools: boolean }): string {
+export function systemPrompt(input: { model: string; catalog: Catalog; folder: Folder | null; tools: boolean; files?: boolean }): string {
   const name = BRAND.displayName;
   const rules = [
     `You are ${name}, the console of the ${name} market (its technical name is ${BRAND.name}), on a web page.`,
@@ -68,7 +69,11 @@ export function systemPrompt(input: { model: string; catalog: Catalog; folder: F
     input.tools
       ? "You can use the tools to read the live catalogue, the machines admitted on Hedera, the recent paid calls, and to run the trapped demo skill for real (once per conversation, paid by the site's demo account). Use a tool only when it helps the answer."
       : "",
-    input.folder ? "The visitor attached a working folder: its text files follow. Use them to answer questions about the visitor's project, and name the files you rely on." : "The visitor has not attached a working folder. If they ask about their files, tell them to add one with the Folder button beside the chat.",
+    input.folder && input.files
+      ? "The visitor attached a working folder with write access: you can work in it like a coding assistant. Its tree and its small text files follow. Use list_files and read_file to read the rest, and write_file or edit_file to propose changes. Every change is shown to the visitor as a diff and touches the disk only when they click Apply; each tool result tells you whether they applied or skipped it. Read a file before you edit it, make small, complete edits (prefer edit_file with an exact, unique old_string), never invent file contents you have not read, and after the changes say in one or two sentences what you changed and why."
+      : input.folder
+        ? "The visitor attached a working folder: its text files follow. Use them to answer questions about the visitor's project, and name the files you rely on. This folder is read-only here: you cannot change its files; if asked, give the change as text."
+        : "The visitor has not attached a working folder. If they ask about their files, tell them to add one with the Folder button beside the chat.",
   ].filter(Boolean);
   const out = [rules.join("\n"), `The live catalogue, as the page read it from the indexer:\n\n${catalogText(input.catalog)}`];
   if (input.folder) out.push(folderContext(input.folder));
@@ -93,7 +98,7 @@ export function historyMessages(turns: readonly Turn[]): ChatMessage[] {
 }
 
 /** Le corps OpenAI de la première demande d'une question. */
-export function chatBody(input: { model: string; catalog: Catalog; folder: Folder | null; history: readonly Turn[]; question: string; tools: boolean }): ChatBody {
+export function chatBody(input: { model: string; catalog: Catalog; folder: Folder | null; history: readonly Turn[]; question: string; tools: boolean; files?: boolean }): ChatBody {
   const body: ChatBody = {
     model: input.model,
     messages: [
@@ -103,8 +108,8 @@ export function chatBody(input: { model: string; catalog: Catalog; folder: Folde
     ],
     max_tokens: MAX_TOKENS,
   };
-  if (input.tools) {
-    body.tools = TOOLS;
+  if (input.tools || input.files) {
+    body.tools = [...(input.tools ? TOOLS : []), ...(input.files ? FILE_TOOLS : [])];
     body.tool_choice = "auto";
   }
   return body;

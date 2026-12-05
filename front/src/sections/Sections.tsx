@@ -2,12 +2,14 @@
 // d'eau à chaque chapitre (dixième tour), le titre de partie qui arrive en flottant puis se verrouille en haut à
 // gauche pendant toute la partie (.lock-title), « SCROLL TO CONTINUE » en bas.
 // Structure : .stage (collante, un écran), .annex (ce qui défile ensuite : pied de page).
-// Ordre : accueil, démo (DemoScene.tsx : la démo puis le schéma, une seule scène), Built for Hedera, reçus, vérifier,
-// fin. « We seal » est retiré (2026-12-05 : il répétait la démo).
+// Ordre : accueil, démo (DemoScene.tsx : la démo puis le schéma, une seule scène), Built for Hedera, les trois
+// arguments (Args.tsx : l'IA privée, vos règles, le marché ouvert), reçus, vérifier, fin. « We seal » est retiré
+// (2026-12-05 : il répétait la démo).
 import { useEffect, useState } from "react";
 import { CommandBand } from "@/components/CommandBand";
 import { Receipts } from "@/components/Receipts";
 import { Logo } from "@/components/Logo";
+import { Continue } from "@/sections/Continue";
 import { steps } from "@/lib/steps";
 import { api } from "@/data/api";
 import type { Reading } from "@/data/live";
@@ -23,15 +25,6 @@ function Note({ children, className = "" }: { children: React.ReactNode; classNa
   return <p className={`note calm ${className}`}>{children}</p>;
 }
 
-/** « SCROLL TO CONTINUE » avec un chevron dans un cercle pointillé (Oryzo, bas de chaque écran). */
-function Continue() {
-  return (
-    <p className="continue" aria-hidden="true" data-front-free>
-      <span className="continue-ring"><svg viewBox="0 0 12 12" width="12" height="12"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" strokeWidth="1.6" /></svg></span>
-      Scroll to continue
-    </p>
-  );
-}
 
 export function Welcome() {
   return (

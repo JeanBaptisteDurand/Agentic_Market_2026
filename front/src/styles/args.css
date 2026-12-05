@@ -1,0 +1,91 @@
+/* Les trois arguments de l'accueil (Args.tsx) : mêmes jetons que Florent (tokens.css), même scène que « We seal » et
+   « Verify » (scene.css) : le titre de partie verrouillé en haut à gauche, Sealy à droite, le texte sous le titre ; une
+   feuille crème posée sur l'encre pour ce qui se lit (les chiffres), le schéma au trait de son vocabulaire. */
+.c-arg { min-height: 220svh; }
+.c-arg .seal-spot { left: 70vw; translate: none; top: 34vh; width: 24vw; height: 42vh; }
+.arg {
+  position: absolute; left: var(--margin); top: var(--below-lock); width: min(64vw, 1240px);
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 2.4vh 2.6vw; align-items: start;
+}
+.arg-copy { display: flex; flex-direction: column; gap: 2.2vh; align-items: flex-start; }
+.arg-copy .ch-para { max-width: 26ch; }
+.arg-body { margin: 0; font-size: var(--fs-body); line-height: 1.45; color: var(--c-paper-soft); max-width: 44ch; text-wrap: pretty; }
+.arg-note { max-width: 46ch; }
+.arg-note a, .arg-proof a { text-decoration-thickness: 1px; }
+.arg-note a:hover, .arg-proof a:hover { text-decoration-thickness: 2px; }
+
+/* la ligne d'installation : la bande de papier de la commande, en plus petit */
+.arg-command { display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 520px; }
+.arg-kicker { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--c-paper-soft); }
+.arg-line { display: block; background: var(--c-cream); color: var(--c-ink); padding: 12px 16px; font-size: 15px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.arg-command .note { border-top: 0; padding-top: 2px; }
+
+/* le côté : le schéma au trait, puis la feuille */
+.arg-side { display: flex; flex-direction: column; gap: 2vh; min-width: 0; }
+.arg-figure { margin: 0; }
+.arg-schema { display: block; width: 100%; max-height: 27vh; height: auto; overflow: visible; }
+.arg-schema text { font-family: var(--f-sans); text-anchor: middle; }
+.arg-schema text.start { text-anchor: start; }
+.arg-schema .node { fill: var(--c-cream); font-size: 14px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+.arg-schema .tiny { fill: var(--c-paper-soft); font-family: var(--f-mono); font-size: 14px; }
+.arg-schema .arg-dim { fill: var(--c-threat-text); }
+.arg-schema .obj { fill: color-mix(in oklab, var(--c-ink) 80%, black); stroke: var(--c-cream); stroke-width: 2; stroke-linejoin: round; }
+.arg-schema .ln-code { stroke: var(--c-cream); stroke-width: 2; stroke-dasharray: 2 4; fill: none; }
+.arg-schema .ln-proof { stroke: var(--c-proof); stroke-width: 2; stroke-dasharray: 6 4; fill: none; }
+.arg-schema .ln-money { stroke: var(--c-money); stroke-width: 2; fill: none; }
+.arg-schema .ln-threat { stroke: var(--c-evil-ink); stroke-width: 2; stroke-dasharray: 2 4; fill: none; }
+.arg-schema .ln-threat.dead { opacity: 0.6; }
+.arg-schema .arg-x { stroke: var(--c-evil-ink); stroke-width: 3; fill: none; }
+.arg-pill rect { fill: var(--c-ink); stroke-width: 1.5; }
+.arg-pill text { font-family: var(--f-mono); font-size: 14px; }
+.arg-pill-code rect { stroke: var(--c-cream); } .arg-pill-code text { fill: var(--c-cream); }
+.arg-pill-proof rect { stroke: var(--c-proof); } .arg-pill-proof text { fill: var(--c-proof); }
+.arg-pill-money rect { stroke: var(--c-money); } .arg-pill-money text { fill: var(--c-money); }
+.arg-pill-threat rect { stroke: var(--c-evil-ink); } .arg-pill-threat text { fill: var(--c-threat-text); }
+/* le flux avance le long de son trait (les tirets défilent), comme les paquets du schéma de la démo */
+@media (prefers-reduced-motion: no-preference) {
+  .arg-schema .arg-flow { animation: arg-dash 0.9s linear infinite; }
+  .arg-schema .arg-flow-money { stroke-dasharray: 10 6; animation: arg-dash 0.9s linear infinite; }
+}
+@keyframes arg-dash { to { stroke-dashoffset: -16; } }
+
+/* la feuille crème : les chiffres en direct */
+.arg-sheet { padding: 18px 20px 16px; display: flex; flex-direction: column; gap: 12px; font-size: var(--fs-small); }
+.arg-sheet-head { margin: 0; display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 16px; padding-bottom: 10px; border-bottom: 2px dotted var(--c-ink-soft); }
+.arg-sheet-title { font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; font-size: 13px; }
+.arg-sheet-state { font-family: var(--f-mono); font-size: 13px; color: var(--c-ink-soft); }
+.arg-sheet-state[data-state="error"] { color: var(--c-threat-ink); }
+.arg-rows { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.arg-rows > div { display: grid; grid-template-columns: 9.5em minmax(0, 1fr); gap: 12px; align-items: baseline; }
+.arg-rows dt { font-family: var(--f-mono); font-size: 13px; color: var(--c-ink-soft); }
+.arg-rows dd { margin: 0; line-height: 1.4; text-wrap: pretty; }
+.arg-num { font-size: clamp(1.75rem, calc(48 * var(--u)), 3rem); font-weight: 800; font-variation-settings: "wdth" 62; line-height: 0.9; font-variant-numeric: tabular-nums; }
+.arg-num small { font-size: var(--fs-small); font-weight: 500; font-variation-settings: "wdth" 100; line-height: 1.4; }
+.arg-meta { color: var(--c-ink-soft); white-space: nowrap; }
+.arg-proof { margin: 0; padding-top: 10px; border-top: 2px dotted var(--c-ink-soft); font-family: var(--f-mono); font-size: 13.5px; }
+.arg-sheet a { color: var(--c-ink); }
+.arg-sheet :focus-visible { outline-color: var(--c-ink); box-shadow: 0 0 0 3px var(--c-cream); }
+
+/* moins de 1024 px : le côté passe sous le texte, Sealy recule */
+@media (max-width: 1100px) and (min-width: 761px) {
+  .arg { grid-template-columns: minmax(0, 1fr); width: 60vw; gap: 2vh; }
+  .arg-schema { max-height: 22vh; }
+  .arg-figure { display: none; }
+}
+/* un écran bas : le schéma laisse sa place à la feuille */
+@media (max-height: 760px) and (min-width: 761px) {
+  .arg-figure { display: none; }
+}
+
+/* téléphone : la scène est en flux (index.css), le texte, puis le schéma, puis la feuille */
+@media (max-width: 760px) {
+  .c-arg .stage { gap: var(--s-5); }
+  .chapter.c-arg .seal-spot { height: 32svh !important; width: 76vw !important; margin-bottom: 64px !important; }
+  .arg { position: static; order: 2; width: auto; grid-template-columns: minmax(0, 1fr); gap: var(--s-5); }
+  .arg-copy { gap: var(--s-4); }
+  .arg-body { font-size: 17px; }
+  .arg-schema { max-height: none; }
+  .arg-line { font-size: 14px; }
+  .arg-rows > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .arg-num { font-size: 40px; }
+}

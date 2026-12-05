@@ -21,9 +21,9 @@ pnpm --filter @am/front test         # Vitest, offline
 
 | Path | Page |
 |---|---|
-| `/` | the rule, the install command, the trapped button demo, the animated schema, the live receipts, the live count of verified machines |
+| `/` | the rule, the install command, the trapped button demo, the animated schema, We seal, then our three arguments (the private AI, agents under your rules, agents that earn in an open market, each with Sealy's line, a line schema, a live sheet and its Proofs tab), the live receipts, the live count of verified machines |
 | `/market` | the sealed machines and online agents with search, a chat console with Sealy and preset requests, the services; a "Tour" button and a guided tour (driver.js) |
-| `/technology` | the machines, payments, sealed skills, online agents, private AI, identity and discovery: how each works, with its proof page and HashScan links; live figures from the indexer; the honest limits |
+| `/technology` | the machines, payments, sealed skills, online agents, private AI, identity and discovery, and the open market with its tokenomics (the 85/10/5 split, votes bound to paid receipts, the creators' pool and its first epoch on Hedera): how each works, with its proof page and HashScan links; live figures from the indexer; the honest limits |
 
 The same domain serves the explorer pages (`web/`, the "site" lane), linked from the navigation, the footer and each
 Market card: `/proofs`, `/skills`, `/skills/<id>`, `/agents`, `/agents/<name>?owner=<0.0.x>`, `/templates`,
@@ -41,6 +41,7 @@ error, never shown half-read) and converted to the page's shapes (`src/data/live
 | Market services | `GET /api/skills` (the published skills; `trapped-demo` is sealed and flagged), the private AI (from 0.015 USDC a call, `AI_UNIT_PRICES` of `@am/sdk`) and the data seller's snapshot (its current price from its books) when their machines are admitted |
 | Receipts (landing) | `GET /api/ledger?kind=revenue`: the newest paid calls whose settlement the indexer verified, every 12 s |
 | Verify (landing) | `GET /api/machines`: the machines verified now, `EnclaveRegistry` on HashScan, and `/proofs` |
+| Arguments (landing) | `GET /api/machines` (the AI machine admitted now), `GET /api/ledger?limit=500` (its settled payments; the data seller's settled sales and the AI costs it paid), `GET /api/skills` (published, verified), `GET /api/health` then `GET /api/fleet?owner=<demoOwner>` (the demo owner's agents and their newest decision), one read for the three chapters, every 30 s (`src/sections/argsData.ts`). The dated proofs they cite (the first outside buyer, the first epoch and its vote) are in one file, `src/sections/recorded.ts` |
 | Technology | `GET /api/machines` (verified now, routes), `GET /api/skills` (verified, flagged), `GET /api/ledger?kind=revenue&limit=500` (paid calls whose settlement is verified), `GET /api/health` (the deployment's contracts and topics, so no Hedera id is written in the front), every 30 s (`src/data/tech.ts`) |
 | Chat (Market) | a typed question goes to the private AI, sealed in the browser (below); the chips stay scripted |
 | Run (Market) | `trapped-demo` only, for real, paid by our demo account: `POST /demo-runner/run`, `GET /demo-runner/run/<id>`, then `GET /attacker/feed?run=<id>` for what the attacker received. The other services show the real way to run them (the command line, x402), never a fake success |
@@ -64,9 +65,28 @@ A typed question is answered by the real private AI, sealed **in the browser** (
    `POST /demo-runner/ai/credit` gives a credit for that hash, the inner request is sealed with `sealRequest` of
    `@am/sdk` and posted to `/demo-runner/ai/sealed`; the answer is opened and its signed receipt checked (signer = the
    admitted gateway, role `inference`, payer = our demo account, request hash = what we sent);
-4. the model may call 5 tools, run in the browser with the page's own APIs (`src/ai/tools.ts`), 3 rounds at most;
+4. the model may call 5 tools, run in the browser with the page's own APIs (`src/ai/tools.ts`), and, with a folder
+   open to edit, the 4 file tools below; 8 sealed answers (8 paid rounds) at most per question, the count shown;
 5. any failure says why in one line and Sealy answers from its script. The chats are kept in this browser only
    (`localStorage`, keys `sealcell-chat-…`, `src/ai/history.ts`); a folder keeps its name and paths, never its text.
+
+### The folder Sealy can edit (`src/ai/workspace.ts`, `fileTools.ts`, `changes.ts`, `ChangeCard.tsx`)
+
+Where the browser has `window.showDirectoryPicker` (Chrome, Edge and other Chromium browsers, on https or
+localhost), the folder panel offers "Open a folder to edit": a directory handle in `readwrite` mode, kept in memory for
+the page's life (never stored, never sent). Elsewhere (Firefox, Safari, phones) the folder stays read-only and the panel
+says "Writing in the folder needs Chrome or Edge; here Sealy reads it only."
+
+- Each question carries the folder's tree and its text files up to 16 KB (same filters and caps as the read-only
+  folder: 300 files, 256 KB in all); the model reads the rest with `read_file`.
+- File tools (OpenAI `tools` format, run in the browser on the handle): `list_files`, `read_file {path}`,
+  `write_file {path, content}`, `edit_file {path, old_string, new_string}` (old string found exactly once). Refused:
+  `..`, absolute paths, ignored folders (`.git`, `node_modules`, dot-folders, build output), secrets (`.env`, keys),
+  lockfiles, binaries, a write over 256 KB.
+- A proposed write or edit never touches the disk: it is a change card in the chat (the file, a compact line diff,
+  "Apply" and "Skip", "Apply all in this answer" when there are several). The model's tool result says what the visitor
+  chose. An applied change can be undone for the page's life ("Undo"), unless the file changed since.
+- Change cards carry file text: they are never saved in the chat history.
 
 The encryption part (`src/ai/sealed.ts`: the sdk, viem, zod in jitless mode) is a separate chunk loaded at the first
 question; the page's own bundle does not carry it.
@@ -137,7 +157,7 @@ pnpm --filter @am/front build
 CHECK_TOOLS=/tmp/front-check node front/check/check-front.ts /tmp/front-shots
 ```
 
-`CHECK_PAGES=market,market-tour,technology` checks only those views; `CHECK_PORT_OFFSET=100` moves its ports (4321,
+`landing-steps` walks the whole landing one wheel notch at a time with the pointer over the argument chapters' text and sheet: every chapter must hold the middle of the screen, the wheel over the new elements must move the page, and the walk must reach the bottom. `CHECK_PAGES=market,market-tour,technology` checks only those views; `CHECK_PORT_OFFSET=100` moves its ports (4321,
 18787 to 18789) so two checks can run on one machine at once.
 
 It starts a fake indexer, demo runner (with its AI relay) and attacker in the API's real shapes (`test/fixtures.ts`),

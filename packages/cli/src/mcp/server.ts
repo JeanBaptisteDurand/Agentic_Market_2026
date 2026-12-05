@@ -22,7 +22,8 @@ import { loadInitWallet } from "../wallets.ts";
 import type { PayerHandle } from "../bridge/gateway.ts";
 import { createConfirmer, type Confirmer } from "./confirm.ts";
 import { registerFleetTools, type FleetToolContext } from "./fleet/index.ts";
-import { failure, skillAdd, skillRate, skillRun, skillSearch, type SkillRunInput, type ToolResult, type VoteSender } from "./skills.ts";
+import { fleetTemplates } from "./templatesTool.ts";
+import { failure, skillAdd, skillList, skillRate, skillRun, skillSearch, type SkillRunInput, type ToolResult, type VoteSender } from "./skills.ts";
 import { proofs, storePublish, walletStatus, type AccountSnapshot } from "./walletTools.ts";
 
 export const MCP_SERVER_VERSION = "0.1.0";
@@ -72,11 +73,22 @@ export function createMcpServer(deps: McpDeps): { server: McpServer; confirmer: 
     "skill_search",
     {
       title: "Search sealed skills",
-      description: "Search the store of sealed skills. Returns each skill's id, version, status (verified, flagged…), price in USDC, rating, and its summary (filtered, display only). Signs and pays nothing.",
+      description: "Search the store of sealed skills. Returns each skill's id, version, status (verified, flagged…), price in USDC, rating, votes, its creator's Hedera account (0.0.x), and its summary (filtered, display only). Signs and pays nothing.",
       inputSchema: { text: z.string().max(100).optional().describe("Words to look for in the id or summary; empty lists all") },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
     (args) => guarded((a: { text?: string }) => skillSearch(skillDeps, a), args),
+  );
+
+  server.registerTool(
+    "skill_list",
+    {
+      title: "Installed sealed skills",
+      description: "The sealed skills installed on this workstation (the install records skill_add wrote): id, version, status (verified or flagged at install), price in USDC per call, installedAt, the path of its SKILL.md and whether that file is still the one generated at install. Reads local files only; signs and pays nothing.",
+      inputSchema: {},
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    () => guarded(() => skillList(skillDeps), {}),
   );
 
   server.registerTool(
@@ -152,6 +164,17 @@ export function createMcpServer(deps: McpDeps): { server: McpServer; confirmer: 
       inputSchema: { folder: z.string().max(1024).describe("The skill's source folder") },
     },
     (args) => guarded((a: { folder: string }) => storePublish(a), args),
+  );
+
+  server.registerTool(
+    "fleet_templates",
+    {
+      title: "Agent templates",
+      description: "The agent templates that really ran end to end on Hedera testnet, live from the indexer (the site's Agent templates page): name, what it does, what it pays for and its price per action, what protects you, an example sentence of a rule, the AI model, a live agent's page. Read-only; signs and pays nothing. The example sentence is not advice: the person writes their own rule for fleet_plan.",
+      inputSchema: {},
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    () => guarded(() => fleetTemplates(walletDeps), {}),
   );
 
   // I15: the fleet tools get the dialog's exact outcome (declined, invalid, unsupported), so they
