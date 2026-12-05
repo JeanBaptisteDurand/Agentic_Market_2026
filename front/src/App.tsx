@@ -151,12 +151,29 @@ export default function App() {
         const dist = () => Math.max(0, track.scrollWidth - track.clientWidth);
         const d = { v: 0 };
         const setSk = gsap.quickSetter(track, "skewX", "deg");
-        gsap.to(track, {
+        const slide = gsap.to(track, {
           x: () => -dist(), ease: "none",
           scrollTrigger: {
             trigger: live, start: "top 60%", end: "bottom 40%", scrub: 0.4, invalidateOnRefresh: true,
             onUpdate: (self) => { const raw = gsap.utils.clamp(-1, 1, self.getVelocity() / 3000); d.v += ((Math.abs(raw) < 0.05 ? 0 : raw) - d.v) * 0.25; },
           },
+        });
+        // au clavier : un reçu qui prend le focus hors de l'écran amène la page à la position où la rangée le montre
+        // (après le défilement natif du navigateur, qui ne sait pas que la rangée glisse)
+        const reveal = (card: HTMLElement) => {
+          const st = slide.scrollTrigger;
+          if (!st) return;
+          const r = card.getBoundingClientRect();
+          if (r.left >= 0 && r.right <= window.innerWidth && r.top >= 0 && r.bottom <= window.innerHeight) return;
+          const p = gsap.utils.clamp(0, 1, (card.offsetLeft - window.innerWidth * 0.08) / Math.max(1, dist()));
+          // la scène est collante : on reste dans la course où la rangée est à l'écran
+          const top = live.getBoundingClientRect().top + window.scrollY;
+          const y = gsap.utils.clamp(top, top + live.offsetHeight - window.innerHeight, st.start + p * (st.end - st.start));
+          window.scrollTo(0, y);
+        };
+        track.addEventListener("focusin", (e) => {
+          const card = (e.target as HTMLElement).closest<HTMLElement>(".receipt");
+          if (card) requestAnimationFrame(() => requestAnimationFrame(() => reveal(card)));
         });
         gsap.ticker.add(() => {
           d.v *= 0.9;
@@ -215,6 +232,8 @@ export default function App() {
       <div className="scrollbar" aria-hidden="true"><span /></div>
       <a className="skip" href="#demo">Skip to the demo</a>
       <SiteNav page="landing" />
+      {/* Sealy tôt dans l'ordre du clavier : c'est le guide de la page */}
+      <Seal />
       <main>
         <Welcome />
         <DemoScene />
@@ -223,7 +242,6 @@ export default function App() {
         <Proof />
         <End />
       </main>
-      <Seal />
     </div>
   );
 }
