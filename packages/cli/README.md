@@ -7,9 +7,10 @@ leak counter (`leaks`). Hedera testnet only (chain 296). Not investment advice.
 ## One line, from a fresh clone
 
 The npm package is not published yet: the CLI runs from a clone of the repository. You need git and
-Node 22.18 or later (`npx` comes with Node; it fetches pnpm 10.26.2, the repository's pinned version).
+Node 22.18 or later, 23.6 or later in the 23 line (`npx` comes with Node; it fetches pnpm 10.26.2, the repository's
+pinned version).
 
-OpenCode, recommended for privacy: open source, it talks only to the sealed bridge (if it is missing, the installer installs it for you: `opencode-ai` 1.18.35 in `~/.sealy/opencode`, no sudo). In a terminal, this line asks which assistant to use, OpenCode by default:
+OpenCode, recommended for privacy: open source; its model calls go only to the sealed bridge (OpenCode itself may still check the npm registry and its model list, with no prompt in them). If it is missing, the installer installs it for you: `opencode-ai` 1.18.35 in `~/.sealy/opencode`, no sudo. In a terminal, this line asks which assistant to use, OpenCode by default (with no terminal, as in CI or a coding agent's shell, it installs only and says so):
 
 ```
 curl -fsSL https://sealy-ia-harness.xyz/install.sh | sh
@@ -21,7 +22,7 @@ Claude Code: its model calls go through the sealed bridge too, but the app is no
 curl -fsSL https://sealy-ia-harness.xyz/install.sh | sh -s -- claude
 ```
 
-The installer ([`front/public/install.sh`](../../front/public/install.sh), served at `/install.sh`; read it first) clones the repository into `~/.sealy/app` (or updates it), adds a `sealy` command in `~/.local/bin`, then runs the steps below. By hand, from a clone, the same:
+The installer ([`front/public/install.sh`](../../front/public/install.sh), served at `/install.sh`; read it first) clones the repository into `~/.sealy/app` (or updates it), adds a `sealy` command in `~/.local/bin` (and `sealcell`, the same launcher under the name this CLI prints in its hints; both run the Node.js checked at install), then runs the steps below. If `~/.local/bin` is not on your `PATH`, it prints the full path and the line to add. A step that fails ends with what to do; running the same line again is safe. By hand, from a clone, the same:
 
 ```
 git clone --depth 1 https://github.com/JeanBaptisteDurand/Agentic_Market_2026 sealcell && cd sealcell && npx -y pnpm@10.26.2 install --frozen-lockfile --filter @am/cli... && node packages/cli/src/cli.ts init && node packages/cli/src/cli.ts opencode
