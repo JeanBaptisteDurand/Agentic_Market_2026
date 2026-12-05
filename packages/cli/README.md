@@ -9,7 +9,7 @@ leak counter (`leaks`). Hedera testnet only (chain 296). Not investment advice.
 The npm package is not published yet: the CLI runs from a clone of the repository. You need git and
 Node 22.18 or later (`npx` comes with Node; it fetches pnpm 10.26.2, the repository's pinned version).
 
-OpenCode, recommended for privacy: open source, it talks only to the sealed bridge (it must be installed: `npm install -g opencode-ai`). In a terminal, this line asks which assistant to use, OpenCode by default:
+OpenCode, recommended for privacy: open source, it talks only to the sealed bridge (if it is missing, the installer installs it for you: `opencode-ai` 1.18.35 in `~/.sealy/opencode`, no sudo). In a terminal, this line asks which assistant to use, OpenCode by default:
 
 ```
 curl -fsSL https://sealy-ia-harness.xyz/install.sh | sh

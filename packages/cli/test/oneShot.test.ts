@@ -72,12 +72,16 @@ describe("the one-line install", () => {
     const plain = await runInstaller([]);
     expect(plain.code).toBe(1);
     expect(plain.out).not.toContain("which coding assistant");
-    expect(plain.out).toContain("OpenCode is not installed");
+    expect(plain.out).toContain("OpenCode is not installed and npm is missing");
     // a named assistant is never asked about, and each is checked before anything is downloaded
     const claude = await runInstaller(["claude"]);
     expect(claude.out).not.toContain("which coding assistant");
     expect(claude.out).toContain("Claude Code is not installed: get it at https://code.claude.com/docs/en/setup");
-    expect((await runInstaller(["opencode"])).out).toContain("OpenCode is not installed");
+    expect((await runInstaller(["opencode"])).out).toContain("OpenCode is not installed and npm is missing");
+    // with npm there, a missing OpenCode is installed for the user, pinned, in ~/.sealy/opencode (never global)
+    expect(sh).toContain('OPENCODE_PKG="opencode-ai@1.18.35"');
+    expect(sh).toContain('npm install --prefix "$OPENCODE_DIR"');
+    expect(sh).not.toMatch(/npm install -g|sudo /);
     expect((await runInstaller(["bogus"])).out).toContain("usage: sh install.sh [opencode|claude|none]");
     for (const r of [plain, claude]) expect(r.out).not.toContain("cloning the repository");
   });
