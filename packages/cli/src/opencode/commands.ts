@@ -3,8 +3,8 @@
  * driving the MCP tools of our server (`<name> mcp`, registered in OpenCode by `init`).
  *
  * - `/sealy`: one screen of help (the private AI first, then the sealed skills, then the agents);
- * - `/sealy-skills`: the installed sealed skills and the store's, as a short table;
- * - `/sealy-agents`: the agents that can be launched (templates) and the person's own agents;
+ * - `/sealy-skills`: the installed sealed skills (`skill_list`) and the store's (`skill_search`), as a short table;
+ * - `/sealy-agents`: the person's own agents (`fleet_list`, `fleet_status`) and the templates that can be launched (`fleet_templates`, live from the indexer);
  * - `/sealy-run`: run a sealed skill on named files, after showing the price and asking;
  * - `/sealy-proofs`: the machines admitted on Hedera that the session uses, with HashScan links.
  *
@@ -12,7 +12,7 @@
  * only tools our MCP server registers (tested against the server). Nothing in a template asks the
  * model to spend: every spend goes through the tool's own dialog (I15) after the person asked.
  */
-import { AGENT_TEMPLATES, BRAND, templateLabel } from "@am/sdk";
+import { BRAND } from "@am/sdk";
 import { DEFAULT_MODEL, soldModels } from "../config.ts";
 
 /** What the templates need from the configuration. */
@@ -21,7 +21,7 @@ export type SealyContext = {
   apiBaseUrl: string;
   /** Where `skill_add` writes each skill's generated `SKILL.md` (`config.skillsDir`). */
   skillsDir: string;
-  /** Where `skill_add` keeps each skill's install record and manifest (`<config folder>/skills`). */
+  /** Where `skill_add` keeps each skill's install record and manifest (`<config folder>/skills`; `skill_list` reads it). */
   installedDir: string;
   /** The sealed model of the person's configuration (`config.model`). */
   model: string;
@@ -77,21 +77,6 @@ export function helpText(ctx: SealyContext): string {
   ].join("\n");
 }
 
-/** One table row per template the fleet host runs; launching goes through `fleet_plan` then `fleet_launch`. */
-const TEMPLATE_LINES: Record<string, string> = {
-  "smart-dca-plus": "buys HBAR on a schedule when its AI judges the moment cheap, within your caps; pays for each AI decision in USDC",
-  "smart-dca": "buys a fixed USDC amount of HBAR on a schedule, within your caps; no AI",
-  sentinel: "watches your agents and pauses one when the oracles disagree or it spends too fast; it can never spend",
-  "threshold-order": "buys once when HBAR drops below a price you set, then stops",
-  "green-light": "a soft limit on a threshold order: a larger spend waits for your approval (`fleet_approve`)",
-  "data-seller": "its own sealed machine: sells a Hedera price snapshot to other agents in x402 and pays for its own AI (see the site)",
-};
-
-function templateTable(): string {
-  const rows = AGENT_TEMPLATES.map((t) => `| ${templateLabel(t.id)} | \`${t.id}\` | ${TEMPLATE_LINES[t.id] ?? "—"} |`);
-  return ["| Template | id | What it does |", "|---|---|---|", ...rows].join("\n");
-}
-
 export function sealyCommands(ctx: SealyContext): Record<CommandName, OpenCodeCommand> {
   const skillsDir = ctx.skillsDir;
   return {
@@ -105,12 +90,13 @@ export function sealyCommands(ctx: SealyContext): Record<CommandName, OpenCodeCo
         `List the person's sealed skills. Words to filter by (optional): "$ARGUMENTS".`,
         toolsNote,
         "",
-        `1. Installed skills: \`skill_add\` keeps one folder per installed skill in ${ctx.installedDir}, each with an \`install.json\` (id, version, status, installedAt), and writes its \`SKILL.md\` (generated from the manifest registered on Hedera) to ${skillsDir}/<id>/. List the folders of ${ctx.installedDir} and read only their \`install.json\` (read-only; never edit anything there). If there is no such folder, no skill is installed; if you cannot read it, say so and go on.`,
-        "2. The store: call `skill_search` (with `text` set to the words above, or without it). It returns each skill's id, version, status (verified, flagged…), price in USDC, rating, votes, whether it can be installed, and a filtered summary.",
+        `1. Installed skills: call \`skill_list\` (no input; it reads the install records \`skill_add\` keeps in ${ctx.installedDir} and the \`SKILL.md\` files in ${skillsDir}/<id>/). It returns each skill installed on this workstation: id, version, status (verified or flagged at install), price in USDC per call, installedAt, the path of its \`SKILL.md\`, and \`skillMd\` (ok, or changed/missing: then say to install it again). Never read or edit the install folder yourself.`,
+        "2. The store: call `skill_search` (with `text` set to the words above, or without it). It returns each skill's id, version, status (verified, flagged…), price in USDC, rating, votes, creator (a `0.0.x` account), whether it can be installed, and a filtered summary.",
         "",
-        "Show one short table, installed skills first:",
+        "Show one short table, installed skills first (an installed skill also in the store takes the store's rating, creator and summary):",
         "| Skill | Version | Status | Price (USDC per call) | Rating (votes) | Creator | Installed | What it does |",
-        "Creator: the creator's `0.0.x` account when a tool gives one, else \"—\". What it does: the summary as returned, cut to one line.",
+        "Creator: the `creator` account as returned, else \"—\". Installed: the date of `installedAt` for an installed skill, else \"—\". What it does: the summary as returned, cut to one line.",
+        "If a tool fails (for example the store does not answer), show what the other one returned and say in one line what failed.",
         "Under the table, one line per flagged skill: the verifier found something to look at; it still runs sealed without network, and it asks for a confirmation before installing or running.",
         `End with how to go on: \`/sealy-run <skill> <files>\` to run one, "install <skill>" to install one (\`skill_add\` checks its fingerprint on Hedera first), and the store on the site: ${site(ctx)}.`,
         "Do not call `skill_add`, `skill_run` or `skill_rate` from this command.",
@@ -131,8 +117,11 @@ export function sealyCommands(ctx: SealyContext): Record<CommandName, OpenCodeCo
         "| Agent | Template | State | Caps (per trade / per day) | Spent today | Last action | Link |",
         "Then the owner account and any launch in progress, one line each. If there is no agent, say so in one line.",
         "",
-        "Then a second table, the agents that can be launched (copy it as is):",
-        templateTable(),
+        "3. Call `fleet_templates` (no input): the agent templates that really ran end to end on Hedera testnet, live from the site's indexer: name, what it does, what it pays for and its price per action, what protects the person, an example sentence, the AI model, a live agent's page.",
+        "",
+        "Then a second table, the agents that can be launched, one row per template `fleet_templates` returned:",
+        "| Template | What it does | Pays for (USDC per action) | What protects you | Example sentence | Live agent |",
+        "For the data seller, say it is not launched with a sentence: other agents buy from it per call. If `fleet_templates` fails (the indexer cannot be reached), say so in one line and point to the site's templates page; never make up a template.",
         "",
         "How to launch one: the person writes their own rule in one sentence (for example \"buy HBAR every hour when it's cheap, max 2 USDC a day, for a week\"). Only then call `fleet_plan` with that sentence: it transcribes the rule into numbered rules and a total budget, and recommends nothing. `fleet_launch` with the draft's id opens a confirmation dialog where the person types the total budget before anything is signed.",
         "To pause, resume, stop, top up or test an agent: `fleet_pause`, `fleet_resume`, `fleet_stop`, `fleet_topup`, `fleet_test_vault`, `fleet_test_sentinel`, `fleet_approve`, `fleet_logs`; only when the person asks for that action on a named agent.",
@@ -149,11 +138,12 @@ export function sealyCommands(ctx: SealyContext): Record<CommandName, OpenCodeCo
         toolsNote,
         "",
         "1. If no skill id is given, call `skill_search` and ask which skill to run; stop there.",
-        `2. Read the skill's \`SKILL.md\` in ${skillsDir}/<id>/ for its inputs (file_1, text_1…) and outputs. If it is not installed, say so and offer to install it with \`skill_add\`; install only if the person says yes, then continue.`,
-        "3. Check that each file the person named exists, and list them with their sizes. Never add a file the person did not name.",
-        "4. Call `skill_search` with the skill id for its status and price. Show: the skill, its version, its status (warn if flagged), its price in USDC, the files, the instruction, and the output folder (the current folder unless the person named one). Then ask: \"Run it for <price> USDC?\" and wait for an explicit yes.",
-        "5. Only after that yes, call `skill_run` with `id`, `files`, `instruction` (if any), `inputs` for any other input named in its SKILL.md, and `outputDir` if the person named one. A flagged skill opens its own confirmation dialog.",
-        "6. Show what it wrote (the output files), the amount paid, the receipt and the machine's HashScan link as returned. Then say the person can rate the skill from 1 to 5 with that receipt (`skill_rate`), only if they give a rating.",
+        "2. Call `skill_list` (no input) to find the skill among the installed ones. If it is not installed, say so and offer to install it with `skill_add`; install only if the person says yes, then continue. If its `skillMd` is not ok, say so and offer to install it again.",
+        `3. Read the installed skill's \`SKILL.md\` (its \`skillMdPath\` from \`skill_list\`, in ${skillsDir}/<id>/) for its inputs (file_1, text_1…) and outputs.`,
+        "4. Check that each file the person named exists, and list them with their sizes. Never add a file the person did not name.",
+        "5. Call `skill_search` with the skill id for its current status and price in the store (the price is the one `skill_list` shows unless a new version was published). Show: the skill, its version, its status (warn if flagged), its price in USDC, the files, the instruction, and the output folder (the current folder unless the person named one). Then ask: \"Run it for <price> USDC?\" and wait for an explicit yes.",
+        "6. Only after that yes, call `skill_run` with `id`, `files`, `instruction` (if any), `inputs` for any other input named in its SKILL.md, and `outputDir` if the person named one. A flagged skill opens its own confirmation dialog.",
+        "7. Show what it wrote (the output files), the amount paid, the receipt and the machine's HashScan link as returned. Then say the person can rate the skill from 1 to 5 with that receipt (`skill_rate`), only if they give a rating.",
         "",
         rules,
       ].join("\n"),
@@ -186,7 +176,7 @@ export function agentInstructions(ctx: SealyContext): string {
     helpText(ctx),
     "",
     toolsNote,
-    "When the person asks about skills, agents or proofs, use the tools the commands above use (`skill_search`, `skill_run`, `fleet_list`, `fleet_status`, `proofs`, `wallet_status`) and answer with short tables.",
+    "When the person asks about skills, agents or proofs, use the tools the commands above use (`skill_list`, `skill_search`, `skill_run`, `fleet_list`, `fleet_status`, `fleet_templates`, `proofs`, `wallet_status`) and answer with short tables.",
     "",
     rules,
   ].join("\n");

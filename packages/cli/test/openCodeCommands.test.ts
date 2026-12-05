@@ -27,9 +27,12 @@ describe("OpenCode commands", () => {
       expect(unknown, `${name} names tools the server does not register`).toEqual([]);
     }
     // Each command (but the help) drives the tools it is about.
-    expect(toolNamesIn(commands["sealy-skills"].template)).toEqual(expect.arrayContaining(["skill_search"]));
-    expect(toolNamesIn(commands["sealy-agents"].template)).toEqual(expect.arrayContaining(["fleet_list", "fleet_status", "fleet_plan", "fleet_launch"]));
-    expect(toolNamesIn(commands["sealy-run"].template)).toEqual(expect.arrayContaining(["skill_run", "skill_search"]));
+    expect(toolNamesIn(commands["sealy-skills"].template)).toEqual(expect.arrayContaining(["skill_list", "skill_search"]));
+    expect(toolNamesIn(commands["sealy-agents"].template)).toEqual(expect.arrayContaining(["fleet_list", "fleet_status", "fleet_templates", "fleet_plan", "fleet_launch"]));
+    expect(toolNamesIn(commands["sealy-run"].template)).toEqual(expect.arrayContaining(["skill_list", "skill_run", "skill_search"]));
+    // The templates come live from fleet_templates, never from a fixed table in the text.
+    expect(commands["sealy-agents"].template).not.toContain("| Smart DCA+ |");
+    expect(commands["sealy-skills"].template).not.toMatch(/read only their `install\.json`/);
     expect(toolNamesIn(commands["sealy-proofs"].template)).toEqual(["proofs"]);
     expect(toolNamesIn(commands.sealy.template)).toEqual([]);
   });
@@ -64,7 +67,7 @@ describe("OpenCode commands", () => {
   });
 
   it("uses the folders of the configuration: install records in the config folder, SKILL.md in the skills folder", () => {
-    expect(sealyCommands(ctx)["sealy-skills"].template).toContain("/home/someone/.config/sealcell/skills, each with an `install.json`");
+    expect(sealyCommands(ctx)["sealy-skills"].template).toContain("install records `skill_add` keeps in /home/someone/.config/sealcell/skills");
     expect(sealyCommands(ctx)["sealy-skills"].template).toContain("/home/someone/.claude/skills/<id>/");
     expect(sealyCommands(ctx)["sealy-run"].template).toContain("/home/someone/.claude/skills/<id>/");
   });
