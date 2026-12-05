@@ -17,8 +17,8 @@ const ROOT = join(import.meta.dirname, "..", "..");
 const caddy = readFileSync(join(ROOT, "ops", "vps", "Caddyfile.sealcell"), "utf8");
 
 describe("the site's routing table", () => {
-  it("sends / and /market (with or without a final /) to the front's page", () => {
-    for (const p of ["/", "/market", "/market/", "/MARKET"]) expect(routeOf(p), p).toEqual({ kind: "front-page" });
+  it("sends /, /market and /technology (with or without a final /) to the front's page", () => {
+    for (const p of ["/", "/market", "/market/", "/MARKET", "/technology", "/technology/", "/Technology", "/technology//"]) expect(routeOf(p), p).toEqual({ kind: "front-page" });
   });
 
   it("sends the front's files to front/dist, without fallback", () => {
@@ -32,7 +32,7 @@ describe("the site's routing table", () => {
   });
 
   it("keeps every other path on the explorer (its files and its SPA fallback)", () => {
-    for (const p of ["/app-assets/index-x.js", "/favicon.svg", "/nowhere", "/market/x", "/marketplace", "/index.html", "/api", "/proofsx", "/skillset", "/agentsx", "/templates/x", "/measurement/results.json", "/trapped/x"]) {
+    for (const p of ["/app-assets/index-x.js", "/favicon.svg", "/nowhere", "/market/x", "/marketplace", "/index.html", "/api", "/proofsx", "/skillset", "/agentsx", "/templates/x", "/measurement/results.json", "/trapped/x", "/technology/x", "/technologies"]) {
       expect(routeOf(p), p).toEqual({ kind: "site", file: p });
     }
   });
@@ -190,8 +190,8 @@ describe("the local server, on temporary builds", () => {
     return { status: r.status, body: await r.text(), csp: r.headers.get("content-security-policy"), type: r.headers.get("content-type"), headers: r.headers };
   };
 
-  it("answers /, /market and the proof pages with the front, every other page with the explorer, both under the site's policy", async () => {
-    for (const p of ["/", "/?demo=1", "/market", "/market/", "/proofs", "/skills/video-cut", "/agents/dca-1?owner=0.0.7019100&demo=1", "/measurement"]) {
+  it("answers /, /market, /technology and the proof pages with the front, every other page with the explorer, both under the site's policy", async () => {
+    for (const p of ["/", "/?demo=1", "/market", "/market/", "/technology", "/technology/?demo=1", "/proofs", "/skills/video-cut", "/agents/dca-1?owner=0.0.7019100&demo=1", "/measurement"]) {
       const r = await get(p);
       expect([p, r.status, r.body, r.csp]).toEqual([p, 200, "FRONT", SITE_CSP]);
       expect(r.type).toBe("text/html; charset=utf-8");

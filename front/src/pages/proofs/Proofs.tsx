@@ -95,7 +95,7 @@ export default function Proofs() {
   return (
     <div className="page proofs-page" onClick={onClick}>
       <canvas ref={waterCv} className="water" aria-hidden="true" />
-      <SiteNav page="market" />
+      <SiteNav page="proofs" />
       <main className="pf">
         <header className="pf-head" data-front-free>
           <h1 className="pf-title">Proofs</h1>

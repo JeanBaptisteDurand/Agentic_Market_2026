@@ -1,10 +1,13 @@
 /**
  * The front's check in a real browser, under the site's Content-Security-Policy (web/csp.ts, sent by `vite preview`
- * as a header and carried by the built page as a meta tag): `/` and `/market`, at 1440 px and 390 px, with the live
+ * as a header and carried by the built page as a meta tag): `/`, `/market` and `/technology`, at 1440 px and 390 px, with the live
  * data, the example data (`?demo=1`) and each forced state (`?api=`). For each view: every console error or
  * warning, every policy violation (`securitypolicyviolation`), every request to another origin, any horizontal
  * overflow, axe (WCAG 2.1 A and AA), and a full-page screenshot. On `/market`, the trapped skill is run through
- * the (fake) demo runner and its result must appear; the working folder panel is opened and fed files; and one
+ * the (fake) demo runner and its result must appear. `market-tour` opens `/market` as a first visit: the guided tour
+ * (driver.js) must start by itself, walk every step to the end, then open again from the "Tour" button, close with
+ * Escape and give the focus back to that button, all under the same policy. The other views mark the tour as seen.
+ * Also: the working folder panel is opened and fed files; and one
  * question goes to the private AI, sealed in the page to a fake gateway (test/fakeGateway.ts) whose admission the
  * page reads from Hedera's public relays: those two relays are answered here by Playwright (`page.route`, nothing
  * leaves this machine), and the answer must come back with its receipt checked.
@@ -29,9 +32,7 @@ import { aiHealth, createFakeGateway, fakeRelayAnswer, type FakeGateway } from "
 import deployments from "../../deployments/hedera-testnet.json" with { type: "json" };
 
 const FRONT = resolve(import.meta.dirname, "..");
-/** CHECK_ONLY=<regex> checks only the views whose name matches (for example `^market`). */
-const ONLY = process.env.CHECK_ONLY ? new RegExp(process.env.CHECK_ONLY) : null;
-/** CHECK_PORT_OFFSET moves every port (two checks on one machine at once). */
+/** CHECK_PORT_OFFSET=<n> moves every port by n, so two checks can run on one machine at once. */
 const OFF = Number(process.env.CHECK_PORT_OFFSET ?? 0) || 0;
 const PORTS = { api: 18788 + OFF, attacker: 18787 + OFF, runner: 18789 + OFF, site: 4321 + OFF };
 const RUN = "0123456789abcdef0123456789abcdef";
@@ -44,6 +45,10 @@ const PAGES: Array<[string, string]> = [
   ["market-loading", "/market?api=loading&demo=0"],
   ["market-empty", "/market?api=empty&demo=0"],
   ["market-error", "/market?api=error&demo=0"],
+  ["market-tour", "/market"],
+  ["technology", "/technology"],
+  ["technology-demo", "/technology?demo=1"],
+  ["technology-error", "/technology?api=error&demo=0"],
   ["landing-empty", "/?api=empty&demo=0"],
   // the private AI of the chat: the folder panel, a real sealed answer (fake gateway), and its forced states
   ["market-folder", "/market?demo=0"],
@@ -59,6 +64,8 @@ const PAGES: Array<[string, string]> = [
 ];
 /** The browser's own GPU messages (headless Chromium's GL driver), not the page's: listed apart, never a finding. */
 const BROWSER_NOISE = /GL Driver Message|GPU stall due to ReadPixels/;
+/** CHECK_PAGES=market,market-tour: only these views (by name), to check one page again. */
+const ONLY = process.env.CHECK_PAGES ? process.env.CHECK_PAGES.split(",").map((x) => x.trim()) : null;
 const VIEWS: Array<[string, { width: number; height: number }]> = [
   ["desktop", { width: 1440, height: 900 }],
   ["phone", { width: 390, height: 844 }],
@@ -155,12 +162,14 @@ async function main() {
     const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
     for (const [vname, viewport] of VIEWS) {
       for (const [pname, path] of PAGES) {
-        if (ONLY && !ONLY.test(pname)) continue;
+        if (ONLY && !ONLY.includes(pname)) continue;
         const ctx = await browser.newContext({ viewport, reducedMotion: "no-preference" });
         const page = await ctx.newPage();
         // a loaded machine (several checks at once) can be slow: actions wait up to 90 s
         page.setDefaultTimeout(90_000);
         const issues: string[] = [];
+        // the tour starts by itself on a first visit: every view but market-tour opens as a return visit
+        if (pname !== "market-tour") await page.addInitScript(() => { try { localStorage.setItem("sealcell-tour-seen", "1"); } catch { /* none */ } });
         await page.addInitScript(() => {
           const w = window as unknown as { __csp: string[] };
           w.__csp = [];
@@ -185,7 +194,7 @@ async function main() {
         await page.waitForTimeout(2500);
         if (pname === "landing") await page.screenshot({ path: join(out, `landing-top-${vname}.png`) });
         // the landing: walk down every chapter, so that every title builds and every section reads its data
-        if (pname.startsWith("landing")) {
+        if (pname.startsWith("landing") || pname.startsWith("technology")) {
           const h = await page.evaluate(() => document.documentElement.scrollHeight);
           for (let y = 0; y < h; y += Math.round(viewport.height * 0.7)) { await page.mouse.wheel(0, viewport.height * 0.7); await page.waitForTimeout(220); }
           await page.waitForTimeout(1200);
@@ -195,6 +204,7 @@ async function main() {
           if (vname === "phone") await page.click("#mk-tab-services");
           await page.click('button[aria-label="Run trapped-demo for real, sealed"]');
           try {
+            // a loaded machine types Sealy's lines slowly: up to 90 s
             await page.waitForSelector("text=nothing received", { timeout: 90_000 });
           } catch {
             const log = await page.evaluate(() => document.querySelector(".mk-log")?.textContent?.slice(-400) ?? "");
@@ -202,6 +212,41 @@ async function main() {
           }
           await page.waitForTimeout(1500);
         }
+        // the guided tour: it starts by itself, walks to its end, opens again from its button, closes with Escape
+        if (pname === "market-tour") {
+          try {
+            await page.waitForSelector(".driver-popover.tour", { timeout: 45_000 });
+            await page.screenshot({ path: join(out, `market-tour-first-${vname}.png`) });
+            const titles: string[] = [];
+            for (let i = 0; i < 20; i++) {
+              const pop = await page.$(".driver-popover.tour");
+              if (!pop) break;
+              const t = (await page.textContent(".driver-popover.tour .driver-popover-title")) ?? "";
+              if (titles[titles.length - 1] !== t) titles.push(t);
+              if (/trapped/i.test(t)) await page.screenshot({ path: join(out, `market-tour-trapped-${vname}.png`) });
+              if (/That's the Market/i.test(t)) await page.screenshot({ path: join(out, `market-tour-end-${vname}.png`) });
+              await page.click(".driver-popover.tour .driver-popover-next-btn");
+              await page.waitForTimeout(700);
+            }
+            console.log(`     tour steps (${vname}): ${titles.join(" | ")}`);
+            if (titles.length < 7) issues.push(`the tour showed ${titles.length} steps`);
+            if (await page.$(".driver-popover.tour")) issues.push("the tour did not close at its end");
+            if (!(await page.evaluate(() => localStorage.getItem("sealcell-tour-seen") === "1"))) issues.push("the tour did not remember it was seen");
+            await page.click("[data-tour-button]");
+            await page.waitForSelector(".driver-popover.tour", { timeout: 5_000 });
+            await page.keyboard.press("ArrowRight");
+            await page.waitForTimeout(700);
+            await page.keyboard.press("Escape");
+            await page.waitForTimeout(500);
+            if (await page.$(".driver-popover.tour")) issues.push("Escape did not close the tour");
+            if (!(await page.evaluate(() => document.activeElement?.hasAttribute("data-tour-button") ?? false))) issues.push("the focus did not come back to the Tour button");
+            // open again and leave it open: axe and the screenshot below see the page with the tour on it
+            await page.click("[data-tour-button]");
+            await page.waitForSelector(".driver-popover.tour", { timeout: 5_000 });
+            await page.waitForTimeout(700);
+          } catch (e) {
+            issues.push(`the tour failed: ${(e as Error).message.split("\n")[0]}`);
+          }
         // the working folder: the panel opens from the side of the chat and lists what it kept
         if (pname === "market-folder" || pname === "market-ai") {
           await page.click('[data-tour="folder"]');

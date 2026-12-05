@@ -1,0 +1,113 @@
+/* La page Technologie : les jetons de Florent (tokens.css), ses titres en capitales étroites (wdth 62, 800), ses
+   panneaux de verre du marché posés sur l'eau, sa feuille crème pour ce qui se lit à l'encre (les limites), et le
+   vocabulaire de trait de son schéma (scene.css : .ln-code, .ln-proof, .ln-money, .ln-threat, pastilles). */
+.tk {
+  position: relative; z-index: 10; box-sizing: border-box; min-height: 100svh;
+  padding: calc(var(--nav-h) + 28px) var(--margin) 72px;
+  display: flex; flex-direction: column; gap: 48px; color: var(--c-cream);
+}
+.tk a { color: inherit; }
+
+/* le titre et sa règle */
+.tk-hero { display: flex; flex-direction: column; gap: var(--s-5); max-width: 1100px; }
+.tk-title { margin: 0; font-size: clamp(3rem, calc(150 * var(--u)), 9rem); font-weight: 800; font-variation-settings: "wdth" 62; text-transform: uppercase; line-height: 0.86; letter-spacing: -0.01em; color: var(--c-cream); }
+.tk-lead { max-width: 40ch; }
+.tk-hero-note { max-width: 60ch; }
+.tk-h2 { margin: 0; font-size: clamp(1.375rem, calc(34 * var(--u)), 2.125rem); font-weight: 800; font-variation-settings: "wdth" 66; text-transform: uppercase; letter-spacing: 0.005em; line-height: 0.95; color: var(--c-cream); width: fit-content; }
+.tk-h2-ink { color: var(--c-ink); }
+
+/* les panneaux : le verre du marché (market.css, quinzième et seizième retours) */
+.tk-figure, .tk-live, .tk-block {
+  position: relative; isolation: isolate; box-sizing: border-box; margin: 0;
+  box-shadow:
+    inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 16%, transparent),
+    inset 0 1px 0 color-mix(in oklab, var(--c-cream) 34%, transparent),
+    0 26px 50px -18px rgb(6 10 22 / 0.6);
+  /* front-allow glass: les panneaux de lecture, comme ceux du marché */
+  backdrop-filter: blur(14px) saturate(1.1);
+  /* front-allow glass: la même chose pour Safari */
+  -webkit-backdrop-filter: blur(14px) saturate(1.1);
+}
+.tk-figure::before, .tk-live::before, .tk-block::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: color-mix(in oklab, var(--c-glass) 70%, transparent); }
+/* front-allow glass: le repli sans flou garde un verre assez dense pour le texte */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .tk-figure::before, .tk-live::before, .tk-block::before { background: color-mix(in oklab, var(--c-glass) 92%, transparent); }
+}
+
+/* le schéma : un appel de bout en bout */
+.tk-figure { padding: 24px 24px 18px; display: flex; flex-direction: column; gap: 14px; }
+.tk-schema { display: block; width: 100%; height: auto; overflow: visible; }
+.tk-tall { display: none; max-width: 420px; margin-inline: auto; }
+.tk-wide { max-width: 1120px; margin-inline: auto; }
+.tk-schema text { font-family: var(--f-sans); text-anchor: middle; }
+.tk-schema text.start { text-anchor: start; }
+.tk-schema .node { fill: var(--c-cream); font-size: 15px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+.tk-schema .tiny { fill: var(--c-paper-soft); font-family: var(--f-mono); font-size: 14px; }
+.tk-schema .tk-dim { fill: var(--c-threat-text); }
+.tk-schema .obj { fill: color-mix(in oklab, var(--c-ink) 80%, black); stroke: var(--c-cream); stroke-width: 2; stroke-linejoin: round; }
+.tk-schema .obj-dash { fill: none; stroke: var(--c-paper-soft); stroke-width: 2; stroke-dasharray: 6 4; }
+.tk-schema .ln-code { stroke: var(--c-cream); stroke-width: 2; stroke-dasharray: 2 4; fill: none; }
+.tk-schema .ln-proof { stroke: var(--c-proof); stroke-width: 2; stroke-dasharray: 6 4; fill: none; }
+.tk-schema .ln-money { stroke: var(--c-money); stroke-width: 2; fill: none; }
+.tk-schema .ln-threat { stroke: var(--c-evil-ink); stroke-width: 2; stroke-dasharray: 2 4; fill: none; }
+.tk-schema .ln-threat.dead { opacity: 0.6; }
+.tk-schema .tk-x { stroke: var(--c-evil-ink); stroke-width: 3; fill: none; }
+.tk-pill rect { fill: var(--c-ink); stroke-width: 1.5; }
+.tk-pill text { font-family: var(--f-mono); font-size: 14px; }
+.tk-pill-code rect { stroke: var(--c-cream); } .tk-pill-code text { fill: var(--c-cream); }
+.tk-pill-proof rect { stroke: var(--c-proof); } .tk-pill-proof text { fill: var(--c-proof); }
+.tk-pill-money rect { stroke: var(--c-money); } .tk-pill-money text { fill: var(--c-money); }
+.tk-pill-threat rect { stroke: var(--c-evil-ink); } .tk-pill-threat text { fill: var(--c-threat-text); }
+.tk-cap { max-width: 92ch; font-size: 14px; }
+
+/* la lecture en direct : trois chiffres, les identifiants du déploiement */
+.tk-live { padding: 22px 24px 24px; display: flex; flex-direction: column; gap: 20px; }
+.tk-live-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px 24px; flex-wrap: wrap; }
+.tk-live-note { padding-top: 0; border-top: 0; font-size: 14px; }
+.tk-figs { margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.tk-fig { margin: 0; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; background: color-mix(in oklab, var(--c-glass) 35%, transparent); box-shadow: inset 2px 0 0 var(--c-proof), inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 11%, transparent); }
+.tk-fig:nth-child(3) { box-shadow: inset 2px 0 0 var(--c-money), inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 11%, transparent); }
+.tk-fig dt { font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--c-paper-soft); }
+.tk-fig dd { margin: 0; }
+.tk-num { font-size: clamp(3rem, calc(110 * var(--u)), 6rem); font-weight: 800; font-variation-settings: "wdth" 62; line-height: 0.86; letter-spacing: -0.02em; color: var(--c-proof); }
+.tk-num-money { color: var(--c-money); }
+.tk-fig-sub { font-family: var(--f-mono); font-size: 13.5px; line-height: 1.5; color: var(--c-paper-soft); }
+.tk-ids { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 18px; align-items: baseline; font-size: 14px; }
+.tk-ids-h { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--c-paper-soft); }
+.tk-ids ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; font-family: var(--f-mono); }
+
+/* les six morceaux */
+.tk-blocks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 20px; }
+.tk-block { padding: 20px 22px; display: flex; flex-direction: column; gap: 14px; scroll-margin-top: calc(var(--nav-h) + 16px); }
+.tk-lines { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; font-size: 16px; line-height: 1.45; }
+.tk-lines li { padding-left: 16px; position: relative; text-wrap: pretty; }
+.tk-lines li::before { content: ""; position: absolute; left: 0; top: 0.6em; width: 6px; height: 6px; background: var(--c-proof); }
+.tk-lines code, .tk-links code, .tk-ids code { font-size: 0.92em; }
+.tk-links { margin: auto 0 0; padding-top: 12px; border-top: 2px dotted color-mix(in oklab, var(--c-paper-soft) 60%, transparent); display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--f-mono); font-size: 13.5px; }
+.tk-links a, .tk-ids a, .tk-proof { text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.tk-links a:hover, .tk-ids a:hover { text-decoration-thickness: 2px; }
+
+/* les limites : la feuille crème, à l'encre */
+.tk-limits { padding: 28px clamp(20px, 3vw, 44px); display: flex; flex-direction: column; gap: 16px; color: var(--c-ink); max-width: 980px; }
+.tk-limits .tk-lines li::before { background: var(--c-threat-ink); }
+.tk-limits .tk-links { border-top-color: var(--c-ink-soft); }
+
+/* la fin : la commande */
+.tk-end { display: flex; flex-direction: column; gap: 18px; align-items: flex-start; }
+.tk-end-para { max-width: 34ch; }
+
+@media (max-width: 1100px) {
+  .tk-blocks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .tk { gap: 32px; padding-top: calc(var(--nav-h) + 16px); }
+  .tk-title { font-size: 52px; }
+  .tk-wide { display: none; }
+  .tk-tall { display: block; }
+  .tk-figure, .tk-live, .tk-block { padding: 16px; }
+  .tk-figs { grid-template-columns: 1fr; }
+  .tk-num { font-size: 56px; }
+  .tk-blocks { grid-template-columns: 1fr; }
+  .tk-ids { grid-template-columns: 1fr; }
+  .tk-lines { font-size: 15.5px; }
+}

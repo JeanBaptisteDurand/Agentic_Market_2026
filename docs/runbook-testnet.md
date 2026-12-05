@@ -610,7 +610,7 @@ project's container) only forwards the domain to it. Details and the safety rule
 `ops/vps/README.md`.
 
 The site is one origin with two apps: Florent's front (`front/dist`: the landing at `/`, the Market
-at `/market`, its files under `/assets/`, `/seal/`, `/phoque.glb`, `/water-still.png`) and the
+at `/market`, the Technology page at `/technology`, its files under `/assets/`, `/seal/`, `/phoque.glb`, `/water-still.png`) and the
 explorer (`web/dist`: `/proofs`, `/skills`, `/agents`, … every other path, its files under
 `/app-assets/`). The edge mounts both builds read-only and sends the same Content-Security-Policy
 (`web/csp.ts`) on every answer of both; the routes table is in `web/README.md` ("One site").
@@ -653,6 +653,7 @@ curl -s https://<site domain>/api/machines          # the gateway, the fleet hos
 # the landing and the Market (the front), with the site's policy
 curl -sI https://<site domain>/ | grep -iE '^HTTP|content-security-policy'          # 200, the policy
 curl -s https://<site domain>/market | grep -o '/assets/index-[^"]*\.js'            # the front's script
+curl -sI https://<site domain>/technology | grep -iE '^HTTP|content-security-policy' # 200, the policy (the Technology page)
 curl -sI https://<site domain>/assets/nope.js | head -1                              # 404 (no fallback)
 # an explorer page, its script and the SPA fallback
 curl -sI https://<site domain>/proofs | grep -iE '^HTTP|content-security-policy'    # 200, the same policy
@@ -661,7 +662,7 @@ curl -sI https://<site domain>/agents/x | head -1                               
 ```
 
 Then in a browser, from a workstation: the strict browser check against the public site
-(`web/README.md`, "How to check the site"; `SITE_URL=https://<site domain>`): `/`, `/market` and
+(`web/README.md`, "How to check the site"; `SITE_URL=https://<site domain>`): `/`, `/market`, `/technology` and
 every explorer page, 0 policy violation, 0 console error, at 1440 and 390 px.
 
 ```sh

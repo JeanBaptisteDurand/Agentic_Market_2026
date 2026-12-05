@@ -32,11 +32,12 @@ const imageHere = (() => {
 
 /** The requests, byte for byte: the canonical paths, the ones that are not, the writes. */
 const REQUESTS: Array<[string, string]> = [
-  ...["/", "/market", "/market/", "/MARKET", "/market//", "//market", "/market/.", "/proofs", "/proofs/", "/skills/video-cut", "/agents/dca-1?owner=0.0.1", "/nowhere", "/index.html", "/favicon.svg"].map((p) => ["GET", p] as [string, string]),
+  ...["/", "/market", "/market/", "/MARKET", "/market//", "//market", "/market/.", "/technology", "/technology/", "/TECHNOLOGY", "/technology/x", "/proofs", "/proofs/", "/skills/video-cut", "/agents/dca-1?owner=0.0.1", "/nowhere", "/index.html", "/favicon.svg"].map((p) => ["GET", p] as [string, string]),
   ...["/app-assets", "/app-assets/", "/app-assets/x.js", "/assets", "/assets/", "/assets/index-1.js", "/assets/missing.js", "/seal", "/seal/", "/seal/favicon.png", "/%61ssets/index-1.js", "/%61ssets/missing.js"].map((p) => ["GET", p] as [string, string]),
   ...["/.well-known/..%2findex.html", "/assets/..%2findex.html", "/assets/..%2f..%2fsecret.txt", "/..%2fsecret.txt", "/.well-known/ucp", "/.well-known/nope", "/.well-known/", "/verify-reports/x.json", "/attacker"].map((p) => ["GET", p] as [string, string]),
   ...["/proofs%5c", "/proofs%00", "/assets/x%00.js", "/.well-known/x%00"].map((p) => ["GET", p] as [string, string]),
   ["POST", "/market"],
+  ["POST", "/technology"],
   ["POST", "/proofs"],
   ["POST", "/assets/index-1.js"],
   ["POST", "/assets/x.js"],

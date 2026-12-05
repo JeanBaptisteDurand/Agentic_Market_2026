@@ -1,7 +1,8 @@
 # Front: landing and Market
 
-The public face of Sealcell: a landing that tells the rule in one screen and plays the trapped button demo, and a
-Market page (the sealed machines and online agents on Hedera, a chat with the mascot Sealy, the sealed services).
+The public face of Sealy (technical name `sealcell`): a landing that tells the rule in one screen and plays the
+trapped button demo, a Market page (the sealed machines and online agents on Hedera, a chat with the mascot Sealy,
+the sealed services, a guided tour) and a Technology page (each piece, how it works, its proof).
 Vite 7, React 19, TypeScript, Tailwind 4, GSAP, Lenis, Motion and three.js for the dithered seal head. Design,
 layout, motion and copy style: Florent's.
 
@@ -21,7 +22,8 @@ pnpm --filter @am/front test         # Vitest, offline
 | Path | Page |
 |---|---|
 | `/` | the rule, the install command, the trapped button demo, the animated schema, the live receipts, the live count of verified machines |
-| `/market` | the sealed machines and online agents with search, a chat console with Sealy and preset requests, the services |
+| `/market` | the sealed machines and online agents with search, a chat console with Sealy and preset requests, the services; a "Tour" button and a guided tour (driver.js) |
+| `/technology` | the machines, payments, sealed skills, online agents, private AI, identity and discovery: how each works, with its proof page and HashScan links; live figures from the indexer; the honest limits |
 
 The same domain serves the explorer pages (`web/`, the "site" lane), linked from the navigation, the footer and each
 Market card: `/proofs`, `/skills`, `/skills/<id>`, `/agents`, `/agents/<name>?owner=<0.0.x>`, `/templates`,
@@ -39,6 +41,7 @@ error, never shown half-read) and converted to the page's shapes (`src/data/live
 | Market services | `GET /api/skills` (the published skills; `trapped-demo` is sealed and flagged), the private AI (from 0.015 USDC a call, `AI_UNIT_PRICES` of `@am/sdk`) and the data seller's snapshot (its current price from its books) when their machines are admitted |
 | Receipts (landing) | `GET /api/ledger?kind=revenue`: the newest paid calls whose settlement the indexer verified, every 12 s |
 | Verify (landing) | `GET /api/machines`: the machines verified now, `EnclaveRegistry` on HashScan, and `/proofs` |
+| Technology | `GET /api/machines` (verified now, routes), `GET /api/skills` (verified, flagged), `GET /api/ledger?kind=revenue&limit=500` (paid calls whose settlement is verified), `GET /api/health` (the deployment's contracts and topics, so no Hedera id is written in the front), every 30 s (`src/data/tech.ts`) |
 | Chat (Market) | a typed question goes to the private AI, sealed in the browser (below); the chips stay scripted |
 | Run (Market) | `trapped-demo` only, for real, paid by our demo account: `POST /demo-runner/run`, `GET /demo-runner/run/<id>`, then `GET /attacker/feed?run=<id>` for what the attacker received. The other services show the real way to run them (the command line, x402), never a fake success |
 
@@ -77,6 +80,21 @@ Switches (in the address):
   labelled example). With `?demo=1`, a typed question gets an example answer, never the AI.
 - `?s=<chapter>@<fraction>`, `?px=<0..1>`, `?think=1`, `?gl=0`: still positions for screenshots (Florent's).
 
+## The guided tour of the Market
+
+`src/components/Tour.ts`, with driver.js 1.14.0 (MIT): its stylesheet comes from the package (bundled, served under
+`/assets/`) and is repainted with Florent's tokens in `src/styles/tour.css` (the cream sheet on the ink, the narrow
+capital titles, the dotted rule, square buttons). driver.js writes no inline `style` attribute (only `element.style`
+from script, which the policy allows); the browser check walks the tour under the site's policy.
+
+- The steps follow `data-tour="…"` attributes of `src/pages/Market.tsx` (`market`, `agents`, `services`,
+  `service-verified`, `service-trapped`, `chat`, `hashscan`) and the working folder control (`folder`) when it is on
+  the page; a step whose element is missing is skipped. On a phone, each step opens its tab first.
+- The "Tour" button in the Market's header starts it. It also starts by itself once, on a first visit
+  (`localStorage` key `sealcell-tour-seen`), never on a screenshot's forced state (`?demo=`, `?api=`, `?s=`,
+  `?think=`, `?px=`) unless `?tour=1`; `?tour=0` keeps it off.
+- Escape or the close button ends it, the arrow keys move through it, and the focus goes back to where it was.
+
 ## The install command
 
 The CLI is not published on npm yet: the page shows `node packages/cli/src/cli.ts init` (run from a clone of the
@@ -109,7 +127,8 @@ element, `img-src 'self' data:` (data: images only, for the pixel titles in brow
   the site's policy allows since PR #95;
 - no font or image is inlined as `data:` (`assetsInlineLimit: 0`); the seal model has no embedded image (no `blob:`).
 
-The check in a real browser (both pages, 1440 and 390 px, live, example and forced states, the trapped run):
+The check in a real browser (the three pages, 1440 and 390 px, live, example and forced states, the trapped run, the
+guided tour from start to end, then Escape):
 
 ```sh
 npm install --prefix /tmp/front-check playwright-core@1.63.0 axe-core@4.11.0
@@ -117,6 +136,9 @@ npx --prefix /tmp/front-check playwright-core install chromium-headless-shell
 pnpm --filter @am/front build
 CHECK_TOOLS=/tmp/front-check node front/check/check-front.ts /tmp/front-shots
 ```
+
+`CHECK_PAGES=market,market-tour,technology` checks only those views; `CHECK_PORT_OFFSET=100` moves its ports (4321,
+18787 to 18789) so two checks can run on one machine at once.
 
 It starts a fake indexer, demo runner (with its AI relay) and attacker in the API's real shapes (`test/fixtures.ts`),
 and a fake AI gateway (`test/fakeGateway.ts`) whose admission Playwright serves in place of the two public relays

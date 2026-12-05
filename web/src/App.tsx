@@ -125,10 +125,11 @@ export class PageBoundary extends Component<{ children: ReactNode }, { failed: b
 }
 
 /**
- * The pages of Florent's front (front/), on the same origin: the landing at `/` and the Market at
- * `/market`. Another app, so plain links (a full page load), never the explorer's own router.
+ * The pages of Florent's front (front/), on the same origin: the landing at `/`, the Market at
+ * `/market` and the Technology page at `/technology`. Another app, so plain links (a full page
+ * load), never the explorer's own router.
  */
-export const FRONT_LINKS = { landing: "/", market: "/market" } as const;
+export const FRONT_LINKS = { landing: "/", market: "/market", technology: "/technology" } as const;
 
 function Header({ route }: { route: Route }) {
   return (
@@ -146,6 +147,9 @@ function Header({ route }: { route: Route }) {
         <nav aria-label="Main" className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
           <a href={FRONT_LINKS.market} className="nav-link text-muted no-underline hover:text-ink">
             Market
+          </a>
+          <a href={FRONT_LINKS.technology} className="nav-link text-muted no-underline hover:text-ink">
+            Technology
           </a>
           {NAV.map(([to, label, names]) => (
             <Link
