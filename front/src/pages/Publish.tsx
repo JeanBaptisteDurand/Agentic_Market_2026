@@ -10,7 +10,7 @@ import { prefersReduced } from "@/lib/utils";
 import { startWater } from "@/components/Water";
 import { SiteNav } from "@/components/SiteNav";
 import { startPixelTitles } from "@/components/PixelTitle";
-import { PublishBody, type PublishTab, type Template, type WalletView } from "@/components/publish/PublishBody";
+import { PublishBody, templatesOf, type PublishTab, type Template, type WalletView } from "@/components/publish/PublishBody";
 import { connectWallet, countAgents, findWallet, knownWallet, onHedera, parseStore, readAccount, skillsOf, switchToHedera, type Eip1193, type StoreSkill } from "@/lib/wallet";
 
 declare global { interface Window { __frontReady?: boolean } }
@@ -23,15 +23,6 @@ const message = (e: unknown): string => {
   if (code === -32002) return "Your wallet already has a request open: look at its window.";
   return e instanceof Error && e.message ? e.message : "The wallet did not answer.";
 };
-
-function templatesOf(json: unknown): Template[] {
-  const list = typeof json === "object" && json !== null ? (json as { templates?: unknown }).templates : null;
-  if (!Array.isArray(list)) throw new Error("templates: expected a list");
-  return list.flatMap((t) => {
-    const { name, whatItDoes } = (typeof t === "object" && t !== null ? t : {}) as Record<string, unknown>;
-    return typeof name === "string" && typeof whatItDoes === "string" ? [{ name, whatItDoes }] : [];
-  });
-}
 
 export default function Publish() {
   const waterCv = useRef<HTMLCanvasElement>(null);

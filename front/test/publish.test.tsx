@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { HEDERA_TESTNET } from "@am/sdk";
-import { PublishBody, type PublishProps } from "@/components/publish/PublishBody";
+import { PublishBody, templatesOf, type PublishProps } from "@/components/publish/PublishBody";
 import { pageOf } from "@/lib/route";
 import { REPO_URL } from "@/lib/brand";
 import {
@@ -130,7 +130,7 @@ describe("the wallet (read only)", () => {
   });
 });
 
-const base: PublishProps = { tab: "skill", wallet: { state: "idle" }, store: parseStore(skills), storeFailed: false, templates: [{ name: "Smart DCA+", whatItDoes: "buys HBAR on a schedule" }] };
+const base: PublishProps = { tab: "skill", wallet: { state: "idle" }, store: parseStore(skills), storeFailed: false, templates: [{ name: "Smart DCA+", sentence: "Launch an agent that buys HBAR every hour when it's cheap, max 2 USDC a day" }] };
 const render = (over: Partial<PublishProps> = {}) => renderToStaticMarkup(createElement(PublishBody, { ...base, ...over }));
 const text = (html: string) => html.replace(/<[^>]+>/g, "").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ");
 
@@ -187,9 +187,17 @@ describe("the Publish page", () => {
     expect(t).toContain("built from source and admitted on Hedera before any agent runs it");
     expect(t).toContain("Next");
     expect(t).toContain("Not built yet: today every template is ours, and a template's creator is not paid.");
-    expect(t).toContain("Smart DCA+, buys HBAR on a schedule");
+    expect(t).toContain("Templates you can launch today, with the sentence to type: Smart DCA+, “Launch an agent that buys HBAR every hour when it's cheap, max 2 USDC a day”.");
     expect(t).toContain("curl -fsSL https://sealy-ia-harness.xyz/install.sh | sh");
     expect(text(render({ tab: "agent", templates: null }))).toContain("Templates you can launch today: not read.");
+    // the indexer's real shape (December 5): the data seller is a machine of its own, not launched with a sentence
+    const live = { updatedAt: "2026-12-05T20:00:00Z", templates: [
+      { id: "smart-dca-plus", name: "Smart DCA+", sentence: "Launch an agent that buys HBAR every hour when it's cheap, max 2 USDC a day", paysFor: "its AI decisions" },
+      { id: "data-seller", name: "Hedera DeFi snapshot", sentence: "Launch an agent that sells a Hedera price snapshot", paysFor: "its own AI summaries" },
+      { id: "broken", name: 3 },
+    ] };
+    expect(templatesOf(live)).toEqual([{ name: "Smart DCA+", sentence: "Launch an agent that buys HBAR every hour when it's cheap, max 2 USDC a day" }]);
+    expect(() => templatesOf({})).toThrow();
   });
 
   it("has two keyboard tabs and only relative links to the site, outside links in a new tab", () => {
