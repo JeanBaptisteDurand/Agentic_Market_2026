@@ -1,0 +1,93 @@
+// Les reçus de la partie « Receipts » (dixième tour : « je les trouve pas très beaux, refais-les »).
+// Base : @magicui/animated-list (https://magicui.design/r/animated-list.json, MIT), adaptée : rangée horizontale qui
+// défile de côté au défilement sous le titre verrouillé, déformée par la vitesse (DialKit, voir App.tsx) ; un reçu
+// entre par la gauche en poussant les autres (ressort Motion stiffness 380, damping 32), un toutes les 5,2 s au plus,
+// rien ne bouge hors écran.
+// Chaque reçu est un ticket de caisse : bords haut et bas en dents, en-tête, lignes à points de conduite, total en
+// USDC avec le vrai symbole, identifiant de transaction au format du mirror node, un code-barres tiré de cet
+// identifiant, le lien HashScan, et le tampon « Simulated » tant que l'indexeur n'est pas branché.
+import { useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { seedReceipts, simulatedReceipt, timeOf, type Receipt } from "@/data/feed";
+import { Logo } from "@/components/Logo";
+
+// bords en dents de 5 px, en haut et en bas (clip-path)
+const T = 22;
+const zig = (y0: string, sign: 1 | -1) => Array.from({ length: T * 2 + 1 }, (_, i) => `${((i / (T * 2)) * 100).toFixed(3)}% calc(${y0} ${sign > 0 ? "+" : "-"} ${i % 2 ? 0 : 5}px)`);
+const TORN = `polygon(${[...zig("0%", 1), ...zig("100%", -1).reverse()].join(", ")})`;
+const TILT = [0, 0.6, 0, -0.8, 0, 0.4, 0, -0.5, 0];
+
+/** Un code-barres déterministe tiré de l'identifiant (décor, pas un code lisible). */
+function Bars({ seed }: { seed: string }) {
+  let h = 2166136261;
+  const bars: { x: number; w: number }[] = [];
+  let x = 0;
+  for (let i = 0; x < 200; i++) {
+    h ^= seed.charCodeAt(i % seed.length) + i; h = Math.imul(h, 16777619) >>> 0;
+    const w = 1 + (h % 3), gap = 1 + ((h >> 3) % 3);
+    bars.push({ x, w }); x += w + gap;
+  }
+  return (
+    <svg className="rc-bars" viewBox="0 0 200 30" preserveAspectRatio="none" aria-hidden="true">
+      {bars.map((b, i) => <rect key={i} x={b.x} y="0" width={b.w} height="30" />)}
+    </svg>
+  );
+}
+
+export function Receipts() {
+  const [items, setItems] = useState<Receipt[]>(() => seedReceipts(9));
+  const box = useRef<HTMLOListElement>(null);
+  const visible = useRef(false);
+
+  useEffect(() => {
+    const io = new IntersectionObserver(([e]) => (visible.current = e.isIntersecting));
+    if (box.current) io.observe(box.current);
+    const id = window.setInterval(() => {
+      if (!visible.current || document.hidden) return;
+      // au clavier ou au survol, la rangée ne bouge pas sous la main (un reçu en focus ne disparaît pas)
+      if (box.current?.matches(":hover, :focus-within")) return;
+      setItems((xs) => [simulatedReceipt(Date.now()), ...xs].slice(0, 10));
+    }, 5200);
+    return () => { io.disconnect(); window.clearInterval(id); };
+  }, []);
+
+  return (
+    <ol ref={box} className="receipts" aria-label="Recent calls, simulated data">
+      <AnimatePresence initial={false}>
+        {items.slice(0, 9).map((r, i) => (
+          <motion.li
+            key={r.transaction_id}
+            layout
+            className="receipt"
+            style={{ clipPath: TORN, rotate: TILT[i % TILT.length] }}
+            initial={{ x: "-110%" }}
+            animate={{ x: 0 }}
+            exit={{ x: "40%", y: "30%" }}
+            transition={{ type: "spring", stiffness: 380, damping: 32 }}
+          >
+            <div className="rc-head">
+              <span className="rc-brand">Claudus<span className="rc-kind">call receipt</span></span>
+              <span className="rc-sim">Simulated</span>
+            </div>
+            <hr className="rc-rule" />
+            <dl className="rc-rows">
+              <dt>Skill</dt><dd>{r.skill}</dd>
+              <dt>Machine</dt><dd>{r.machine}, Intel TDX</dd>
+              <dt>Checked by</dt><dd>Hedera</dd>
+              <dt>Network</dt><dd>none</dd>
+              <dt>Time</dt><dd>{timeOf(r)} UTC</dd>
+            </dl>
+            <hr className="rc-rule" />
+            <div className="rc-total">
+              <span className="rc-total-l">Paid</span>
+              <span className="rc-amount"><Logo name="usdc" x={0} y={0} w={22} h={22} className="rc-usdc" standalone />{r.amount_usdc}<small>USDC</small></span>
+            </div>
+            <p className="rc-tx">{r.transaction_id}</p>
+            <Bars seed={r.transaction_id} />
+            <a className="rc-link" href={r.hashscan_url} target="_blank" rel="noreferrer">View on HashScan</a>
+          </motion.li>
+        ))}
+      </AnimatePresence>
+    </ol>
+  );
+}

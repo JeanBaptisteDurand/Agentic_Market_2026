@@ -1,0 +1,667 @@
+/* La page Market (treizième retour), mode « Operate » : trois panneaux posés sur l'eau, chacun avec son fond d'encre
+   (ce sont des objets), une colonne par rôle ; au téléphone, trois onglets. */
+.mk {
+  position: relative; z-index: 10; box-sizing: border-box; min-height: 100svh;
+  padding: calc(var(--nav-h) + 12px) var(--margin) 24px;
+  display: grid; grid-template-columns: minmax(250px, 0.95fr) minmax(0, 1.5fr) minmax(280px, 1.05fr); grid-template-rows: auto minmax(0, 1fr);
+  gap: 16px 20px; color: var(--c-cream);
+}
+.mk-head { grid-column: 1 / -1; display: flex; align-items: flex-end; justify-content: space-between; gap: var(--s-5); flex-wrap: wrap; }
+.mk-title { margin: 0; font-size: clamp(2.5rem, calc(96 * var(--u)), 5.5rem); font-weight: 800; font-variation-settings: "wdth" 62; text-transform: uppercase; line-height: 0.86; letter-spacing: -0.01em; }
+.mk-sim { margin: 0; max-width: 56ch; font-family: var(--f-mono); font-size: 14px; line-height: 1.5; color: var(--c-paper-soft); }
+.mk-tabs { display: none; }
+.mk-col {
+  box-sizing: border-box; height: calc(100svh - var(--nav-h) - 12px - clamp(2.5rem, calc(96 * var(--u)), 5.5rem) - 56px); min-height: 520px;
+  background: var(--c-ink); border: 1.5px solid color-mix(in oklab, var(--c-paper-soft) 28%, var(--c-ink));
+  padding: 14px; display: flex; flex-direction: column; gap: 12px; overflow: hidden;
+}
+.mk-col-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.mk-h2 { margin: 0; font-size: 22px; font-weight: 800; font-variation-settings: "wdth" 70; text-transform: uppercase; letter-spacing: 0.01em; line-height: 1; }
+.mk-check { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--c-paper-soft); cursor: pointer; }
+.mk-check input { accent-color: var(--c-cream); width: 16px; height: 16px; }
+.mk-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; min-height: 0; flex: 1; scrollbar-width: thin; }
+.mk-name { font-weight: 700; font-size: 17px; }
+.mk-agent { padding: 10px 12px; background: color-mix(in oklab, var(--c-ink) 78%, var(--c-foam)); display: grid; gap: 4px; }
+.mk-agent-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.mk-acct { font-family: var(--f-mono); font-size: 15px; color: var(--c-paper-soft); text-decoration-thickness: 1px; }
+.mk-agent-foot { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; color: var(--c-paper-soft); }
+.mk-agent-foot a { color: var(--c-cream); }
+.mk-status { display: inline-flex; align-items: center; gap: 5px; font-size: 13.5px; font-weight: 600; white-space: nowrap; }
+.mk-status-verified { color: var(--c-proof); }
+.mk-status-pending { color: var(--c-paper-soft); }
+.mk-status-revoked { color: var(--c-threat-text); }
+
+/* la console */
+.mk-console { display: grid; grid-template-rows: 176px minmax(0, 1fr) auto auto; gap: 10px; }
+.mk-seal { position: relative; }
+.mk-console .seal-spot { position: absolute; left: 4px; top: 6px; width: 170px; height: 164px; translate: none; }
+.mk-log {
+  overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 18px 4px 0 0; scrollbar-width: thin;
+  /* les messages anciens s'effacent sous la zone de Sealy, sans ligne coupée */
+  mask-image: linear-gradient(to bottom, transparent 0, #000 22px); /* front-allow gradient: masque de défilement, pas une couleur */
+}
+/* comme une conversation : les messages s'empilent au-dessus des demandes, jamais de grand vide entre eux */
+.mk-log > :first-child { margin-top: auto; }
+.mk-sealy p { margin: 0; font-size: 17px; line-height: 1.45; }
+.mk-who { display: inline-block; margin-right: 10px; font-weight: 800; font-variation-settings: "wdth" 70; text-transform: uppercase; font-size: 14px; letter-spacing: 0.04em; }
+.mk-rest { color: transparent; }
+.mk-simtag { margin-left: 10px; font-family: var(--f-mono); font-size: 13px; color: var(--c-paper-soft); }
+.mk-you { margin: 0; align-self: flex-end; max-width: 80%; background: var(--c-cream); color: var(--c-ink); padding: 8px 12px; font-size: 16px; font-weight: 560; }
+.mk-sys { margin: 0; display: flex; align-items: center; gap: 10px; font-family: var(--f-mono); font-size: 14px; }
+.mk-sys a { color: inherit; }
+.mk-sys-mark { width: 8px; height: 8px; flex: none; background: currentColor; }
+.mk-sys-code { color: var(--c-cream); }
+.mk-sys-proof { color: var(--c-proof); }
+.mk-sys-money { color: var(--c-money); }
+.mk-sys-threat { color: var(--c-threat-text); }
+.mk-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.mk-chip { border: 1.5px solid var(--c-cream); background: transparent; color: var(--c-cream); font: inherit; font-size: 14px; font-weight: 560; padding: 7px 11px; cursor: pointer; transition: background-color 0.18s var(--e-out), color 0.18s var(--e-out); }
+.mk-chip:hover, .mk-chip:focus-visible { background: var(--c-cream); color: var(--c-ink); }
+.mk-input { display: flex; gap: 8px; }
+.mk-input input, .mk-search { flex: 1 0 auto; min-width: 0; height: 44px; box-sizing: border-box; padding: 0 12px; background: color-mix(in oklab, var(--c-ink) 80%, black); border: 1.5px solid var(--c-paper-soft); color: var(--c-cream); font: inherit; font-size: 16px; }
+.mk-search { flex: none; }
+.mk-input input::placeholder, .mk-search::placeholder { color: var(--c-paper-soft); }
+.mk-input input:focus-visible, .mk-search:focus-visible { outline: 2px solid var(--c-cream); outline-offset: 2px; }
+
+/* les services */
+.mk-card { padding: 12px; background: color-mix(in oklab, var(--c-ink) 78%, var(--c-foam)); display: grid; gap: 8px; }
+.mk-card.is-trap { box-shadow: inset 3px 0 0 var(--c-evil-ink); }
+.mk-card-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.mk-desc { margin: 0; font-size: 15px; line-height: 1.4; color: var(--c-paper-soft); text-wrap: pretty; }
+.mk-card-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mk-card-actions .mk-price { margin-right: auto; }
+.mk-price { display: inline-flex; align-items: center; gap: 6px; color: var(--c-money); font-weight: 700; font-size: 16px; text-decoration: none; font-variant-numeric: tabular-nums; }
+.mk-price small { font-size: 13.5px; font-weight: 500; }
+.mk-price:hover { text-decoration: underline; }
+.mk-usdc.logo-mono { color: var(--c-money); }
+
+
+
+.mk-card-inline { margin-top: 10px; grid-template-columns: 1fr; border-left: 3px solid var(--c-cream); }
+.mk-empty { font-size: 15px; color: var(--c-paper-soft); padding: 12px 0; }
+.btn-ghost { background: transparent; color: var(--c-cream); box-shadow: inset 0 0 0 1.5px var(--c-cream); }
+.mk .btn-md { height: 38px; padding-inline: 14px; font-size: 15px; }
+
+@media (max-width: 1100px) and (min-width: 761px) {
+  .mk { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); }
+  .mk-agents { grid-column: 1; grid-row: 2; }
+  .mk-console { grid-column: 2; grid-row: 2 / span 2; }
+  .mk-services { grid-column: 1; grid-row: 3; }
+  .mk-col { height: auto; max-height: 70svh; }
+}
+
+/* téléphone : trois onglets, le chat d'abord */
+@media (max-width: 760px) {
+  .mk { grid-template-columns: 1fr; grid-template-rows: auto auto 1fr; padding-top: calc(var(--nav-h) + 8px); gap: 12px; }
+  .mk-title { font-size: 40px; }
+  .mk-sim { font-size: 12.5px; }
+  .mk-tabs { display: grid; grid-template-columns: repeat(3, 1fr); position: sticky; top: var(--nav-h); z-index: 20; background: var(--c-ink); }
+  .mk-tab { height: 44px; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--c-paper-soft); font: inherit; font-size: 15px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; cursor: pointer; }
+  .mk-tab[aria-selected="true"] { color: var(--c-cream); border-bottom-color: var(--c-cream); }
+  .mk-col { height: auto; min-height: 0; }
+  .mk[data-tab="chat"] .mk-agents, .mk[data-tab="chat"] .mk-services,
+  .mk[data-tab="agents"] .mk-console, .mk[data-tab="agents"] .mk-services,
+  .mk[data-tab="services"] .mk-agents, .mk[data-tab="services"] .mk-console { display: none; }
+  /* le fil prend la hauteur de ses messages (jusqu'à 46 % d'écran), les demandes suivent, la saisie reste en bas */
+  .mk-console { grid-template-rows: 150px auto auto auto; }
+  .mk-log { max-height: 46svh; }
+  .mk-log > :first-child { margin-top: 0; }
+  .mk-input { position: sticky; bottom: 0; z-index: 5; background: var(--c-ink); padding: 8px 0; margin: 0 -2px; }
+  .mk-console .seal-spot { width: 130px; height: 140px; }
+  .mk-list { overflow: visible; }
+}
+/* le marché défile sous la navigation : elle garde un fond d'encre */
+/* (dix-huitième retour : plus d'en-tête opaque, voir scene.css) */
+
+
+/* ======================================================================================================
+   Quinzième retour : le dessin du treizième, en verre teinté presque opaque ; sous le verre, la rampe de
+   pixels tramés en texture (MarketFx.ts) ; moins d'aplats sur les commandes ; Sealy qui réfléchit.
+   ====================================================================================================== */
+.mk-col {
+  position: relative; isolation: isolate; border: 0; image-rendering: pixelated;
+  /* la texture tramée, sous le verre */
+  background: var(--tx-floor) left bottom / 8px 160px repeat-x, var(--tx-floor-top) left top / 8px 120px repeat-x;
+  /* front-allow glass: demandé par l'owner (quinzième retour, « teinted glass presqu'opaque »), panneaux de travail seulement */
+  backdrop-filter: blur(14px) saturate(1.1);
+  /* front-allow glass: la même chose pour Safari */
+  -webkit-backdrop-filter: blur(14px) saturate(1.1);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 16%, transparent),
+    inset 0 1px 0 color-mix(in oklab, var(--c-cream) 34%, transparent),
+    0 26px 50px -18px rgb(6 10 22 / 0.6);
+}
+/* le verre : une teinte d'encre à 89 %, posée au-dessus de la texture et sous le contenu */
+.mk-col::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; background: color-mix(in oklab, var(--c-ink) 89%, transparent); }
+/* front-allow glass: le repli sans verre (navigateurs sans backdrop-filter) */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .mk-col::before { background: color-mix(in oklab, var(--c-ink) 97%, transparent); }
+}
+html[data-phase="evil"] .mk-col::before { background: color-mix(in oklab, var(--c-evil-ground) 90%, transparent); }
+
+/* rangées et cartes : une lame de verre plus claire, un liseré de lumière en haut */
+.mk-agent, .mk-card {
+  background: color-mix(in oklab, var(--c-cream) 5%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 11%, transparent), inset 0 1px 0 color-mix(in oklab, var(--c-cream) 20%, transparent);
+}
+.mk-agent-verified { box-shadow: inset 2px 0 0 var(--c-proof), inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 11%, transparent), inset 0 1px 0 color-mix(in oklab, var(--c-cream) 20%, transparent); }
+.mk-agent-revoked { box-shadow: inset 2px 0 0 var(--c-evil-ink), inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 11%, transparent), inset 0 1px 0 color-mix(in oklab, var(--c-cream) 20%, transparent); }
+.mk-card.is-trap { box-shadow: inset 2px 0 0 var(--c-evil-ink), inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 11%, transparent); }
+.mk-card-inline { border-left: 0; }
+.mk-agent-foot { font-size: 15px; }
+.mk-desc { font-size: 16px; }
+
+/* les commandes : contours et fantômes ; une seule action pleine (Send, quand il y a à envoyer) */
+.btn-line { background: transparent; color: var(--c-cream); box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--c-cream) 75%, transparent); }
+.btn-line:hover, .btn-line:focus-visible { background: color-mix(in oklab, var(--c-cream) 12%, transparent); box-shadow: inset 0 0 0 1.5px var(--c-cream); }
+.btn-ghost { background: transparent; color: var(--c-cream); box-shadow: none; text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 5px; text-decoration-color: color-mix(in oklab, var(--c-cream) 40%, transparent); }
+.btn-ghost:hover, .btn-ghost:focus-visible { text-decoration-color: var(--c-cream); background: color-mix(in oklab, var(--c-cream) 8%, transparent); }
+.mk-chip { border-color: color-mix(in oklab, var(--c-cream) 55%, transparent); background: color-mix(in oklab, var(--c-cream) 4%, transparent); }
+.mk-chip:hover, .mk-chip:focus-visible { background: color-mix(in oklab, var(--c-cream) 13%, transparent); color: var(--c-cream); border-color: var(--c-cream); }
+.mk-search, .mk-input input { background: color-mix(in oklab, black 22%, transparent); border-color: color-mix(in oklab, var(--c-cream) 30%, transparent); }
+.mk-search { margin-top: -2px; }
+.mk-you { background: transparent; color: var(--c-cream); box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--c-cream) 45%, transparent); }
+
+/* Sealy répond toujours : son petit visage tramé devant chacun de ses messages */
+.mk-sealy { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 10px; align-items: start; }
+.mk-sealy-body { margin: 0; min-width: 0; }
+
+
+
+
+@keyframes hd-tilt { 50% { transform: rotate(-8deg) translateY(-1px); } }
+/* il réfléchit : trois points tramés qui battent, dans le fil et dans sa bulle */
+.mk-thinking .mk-sealy-body { display: flex; align-items: center; gap: 12px; min-height: 25px; }
+
+
+ 
+@keyframes mk-dot { 50% { opacity: 0.2; } }
+.mk-think-txt { font-size: 15px; color: var(--c-paper-soft); }
+html[data-seal-mode="thinking"] .bubble .b-typed::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 10px; vertical-align: 2px; background: currentColor; box-shadow: 11px 0 currentColor, 22px 0 currentColor; animation: mk-dot 0.9s steps(2, jump-none) infinite; }
+html[data-seal-mode="thinking"] .bubble { padding-right: 46px; }
+@media (prefers-reduced-motion: reduce) {
+  html[data-seal-mode="thinking"] .bubble .b-typed::after { animation: none; }
+}
+
+/* ======================================================================================================
+   Seizième retour : verre plus sombre et moins opaque (on voit l'eau derrière), plus de texture sous le
+   verre, plus de complément chaud (cuivre et ocre) pour le bleu, moins d'aplats partout.
+   ====================================================================================================== */
+.mk-col { background: none; image-rendering: auto; }
+.mk-col::before { background: color-mix(in oklab, var(--c-glass) 64%, transparent); }
+/* front-allow glass: le repli sans flou garde un verre assez dense pour le texte */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .mk-col::before { background: color-mix(in oklab, var(--c-glass) 90%, transparent); }
+}
+.mk-agent, .mk-card { background: color-mix(in oklab, var(--c-glass) 35%, transparent); transition: box-shadow 0.2s var(--e-out); }
+.mk-agent:hover, .mk-card:hover { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 55%, transparent), inset 0 1px 0 color-mix(in oklab, var(--c-cream) 20%, transparent); }
+.mk-agent-verified:hover { box-shadow: inset 2px 0 0 var(--c-proof), inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 55%, transparent); }
+.mk-agent-revoked:hover { box-shadow: inset 2px 0 0 var(--c-evil-ink), inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 55%, transparent); }
+.mk-h2 { color: var(--c-cream); }
+.mk-h2::after { content: ""; display: block; width: 28px; height: 2px; margin-top: 6px; background: color-mix(in oklab, var(--c-cream) 70%, transparent); }
+.mk-check input { accent-color: var(--c-cream); }
+.mk-check:has(input:checked) { color: var(--c-cream); }
+.mk :focus-visible { outline: 2px solid var(--c-cream); outline-offset: 2px; }
+.mk-search:focus-visible, .mk-input input:focus-visible { outline: 2px solid var(--c-cream); border-color: var(--c-cream); }
+.btn-line:hover, .btn-line:focus-visible { background: color-mix(in oklab, var(--c-cream) 8%, transparent); box-shadow: inset 0 0 0 1.5px var(--c-cream); color: var(--c-cream); }
+.btn-ghost:hover, .btn-ghost:focus-visible { text-decoration-color: var(--c-cream); background: transparent; color: var(--c-cream); }
+.mk-chip:hover, .mk-chip:focus-visible { background: color-mix(in oklab, var(--c-cream) 8%, transparent); border-color: var(--c-cream); color: var(--c-cream); }
+/* la seule action pleine : Send, en crème, quand il y a quelque chose à envoyer (dix-septième retour : plus de cuivre) */
+.mk-input .btn-paper { background: var(--c-cream); color: var(--c-glass); }
+.mk-you { box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--c-cream) 42%, transparent); }
+.mk-tab[aria-selected="true"] { color: var(--c-cream); border-bottom-color: var(--c-cream); }
+.mk-sys-code { color: var(--c-cream); }
+.mk-price { color: var(--c-money); }
+
+
+
+/* la bulle de Sealy, sur le marché : du verre sombre au bord cuivre, plus de dalle crème */
+.market-page .bubble {
+  background: color-mix(in oklab, var(--c-glass) 84%, transparent); color: var(--c-cream);
+  /* front-allow glass: la bulle suit le verre des panneaux (seizième retour) */
+  backdrop-filter: blur(10px);
+  box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--c-cream) 70%, transparent), 6px 6px 0 0 color-mix(in oklab, var(--c-ink) 40%, transparent);
+}
+.market-page .bubble::before { background: color-mix(in oklab, var(--c-cream) 70%, transparent); }
+
+/* seizième retour (suite) : la grande tête animée tient la conversation. Elle se pose dans la gouttière, à côté
+   de la réponse en cours, et y nage d'une réponse à l'autre ; les réponses plus anciennes gardent le mot SEALY. */
+.mk-console { grid-template-rows: minmax(0, 1fr) auto auto; }
+.mk-console .seal-spot.mk-dock { position: absolute; left: 14px; top: 16px; width: 126px; height: 116px; translate: none; pointer-events: none; }
+.mk-log { padding-top: 12px; }
+.mk-sealy { grid-template-columns: 140px minmax(0, 1fr); gap: 12px; }
+.mk-sealy .mk-who { margin: 3px 0 0; justify-self: end; font-size: 14px; letter-spacing: 0.08em; color: color-mix(in oklab, var(--c-cream) 72%, transparent); }
+.mk-sealy.is-active { min-height: 118px; }
+.mk-sealy.is-active .mk-who { visibility: hidden; }
+.mk-sys, .mk-you { margin-left: 152px; }
+.mk-you { align-self: flex-start; }
+@media (max-width: 760px) {
+  .mk-console .seal-spot.mk-dock { left: 2px; width: 112px; height: 100px; }
+  .mk-sealy { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .mk-sealy .mk-who { justify-self: start; }
+  .mk-sealy.is-active { min-height: 0; padding-top: 108px; }
+  .mk-sealy.is-active .mk-who { display: none; }
+  .mk-sys, .mk-you { margin-left: 0; }
+  .mk-you { align-self: flex-end; }
+  .mk-log { max-height: 52svh; }
+}
+/* les lignes du fil ne se tassent jamais (le fil défile, il ne les écrase pas) */
+.mk-log > * { flex-shrink: 0; }
+
+/* ======================================================================================================
+   Seizième retour (suite, corrigé) : la lame est un signe, pas une illustration. Une carte longue et plate,
+   un trait d'embout à gauche, un cran de poignée à droite, un seul voyant (vert attesté, ocre en cours).
+   Traits fins, sans aplat. Le service non scellé est une carte simple.
+   ====================================================================================================== */
+
+
+@keyframes bl-in { from { translate: 24px 0; opacity: 0; } to { translate: 0 0; opacity: 1; } }
+
+
+.mk-services .mk-search { flex: none; }
+
+
+
+/* ======================================================================================================
+   Seizième retour, corrections : Sealy grand (220 px au bureau, 140 au téléphone), au centre au repos ;
+   au téléphone une bande réservée au-dessus des demandes (il ne couvre jamais le texte) ; la lame lisible.
+   ====================================================================================================== */
+@media (min-width: 1101px) { .mk { grid-template-columns: minmax(250px, 0.85fr) minmax(0, 1.75fr) minmax(280px, 0.95fr); } }
+.mk-console .seal-spot.mk-dock { width: 200px; height: 212px; transition: none; }
+.mk-sealy { grid-template-columns: 200px minmax(0, 1fr); }
+.mk-sealy.is-active { min-height: 200px; }
+.mk-sys, .mk-you { margin-left: 212px; }
+.mk-strip { display: none; }
+/* au repos : la tête au centre, son mot d'accueil dessous, centré */
+.mk-console[data-idle="1"] .mk-log { justify-content: center; }
+.mk-console[data-idle="1"] .mk-log > :first-child { margin-top: 0; }
+.mk-console[data-idle="1"] .mk-sealy.is-active { grid-template-columns: minmax(0, 1fr); padding-top: 226px; min-height: 0; max-width: 460px; margin: 0 auto; text-align: center; }
+.mk-console[data-idle="1"] .mk-sealy.is-active .mk-who { display: none; }
+.mk-console[data-idle="1"] .mk-sealy p { font-size: 18px; }
+@media (max-width: 1100px) and (min-width: 761px) {
+  .mk-console .seal-spot.mk-dock { width: 150px; height: 160px; }
+  .mk-sealy { grid-template-columns: 150px minmax(0, 1fr); }
+  .mk-sys, .mk-you { margin-left: 162px; }
+}
+@media (max-width: 760px) {
+  .mk-console { grid-template-rows: minmax(0, auto) 150px auto auto; }
+  .mk-strip { display: block; }
+  .mk-console .seal-spot.mk-dock { width: 132px; height: 140px; }
+  .mk-sealy, .mk-console[data-idle="1"] .mk-sealy.is-active { grid-template-columns: minmax(0, 1fr); padding-top: 0; min-height: 0; }
+  .mk-sealy.is-active { padding-top: 0; }
+  .mk-sealy .mk-who, .mk-sealy.is-active .mk-who { display: block; visibility: visible; }
+  .mk-console[data-idle="1"] .mk-log { justify-content: flex-start; }
+  .mk-log { max-height: 40svh; }
+  .mk-sys, .mk-you { margin-left: 0; }
+  .mk-you { align-self: flex-end; }
+  .mk-console[data-idle="1"] .mk-sealy.is-active { text-align: left; }
+}
+
+/* corrections : la rangée d'actions de la lame tient sur une ligne (prix à gauche, Run et Install à droite) ;
+   l'encoche est taillée dans le bord droit, à l'intérieur de la carte */
+
+
+.mk .btn-md { padding-inline: 12px; }
+@media (max-width: 760px) { .mk-sealy.is-active { min-height: 0; } }
+
+/* ======================================================================================================
+   Dix-septième retour.
+   1. Réflexion : yeux fermés et trois points de trame près de la tête (Seal.tsx, sealThink) ; plus de « ? ».
+   2. Sealy un peu plus petit : 172 px au bureau (212 avant), 118 au téléphone (140 avant).
+   4. La lame se reconnaît d'un coup d'œil : façade chanfreinée côté poignée, oreille séparée par un trait avec
+      une poignée en « ] », quatre ouïes, un voyant, et la fente où elle est insérée (un trait sombre dessus et
+      dessous). Traits lichen et crème, aucun cuivre. Le service non scellé : carte arrondie en tirets, rien de
+      tout ça, « Not sealed » écrit en rouge.
+   5. Le cuivre a quitté les états (actif, focus, survol, Send, onglets, titres) : ils sont en crème.
+   ====================================================================================================== */
+/* 1. les trois points de l'effort, apparus un à un, en boucle */
+.seal-dots { position: fixed; left: 0; top: 0; z-index: 46; display: flex; gap: var(--d); pointer-events: none; }
+.seal-dots i { width: var(--d); height: var(--d); background: var(--c-cream); animation: sd-step 1.2s steps(1, end) infinite; }
+.seal-dots i:nth-child(2) { animation-name: sd-step2; }
+.seal-dots i:nth-child(3) { animation-name: sd-step3; }
+/* un point, deux, trois, puis on recommence à un : il y a toujours au moins un point */
+@keyframes sd-step { 0%, 100% { opacity: 1; } }
+@keyframes sd-step2 { 0%, 32% { opacity: 0; } 33%, 100% { opacity: 1; } }
+@keyframes sd-step3 { 0%, 65% { opacity: 0; } 66%, 100% { opacity: 1; } }
+.seal-dots.is-still i { animation: none; opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .seal-dots i { animation: none; opacity: 1; } }
+
+/* 2. Sealy un peu plus petit, la colonne de ses réponses suit (il ne couvre jamais le texte) */
+.mk-console .seal-spot.mk-dock { width: 164px; height: 172px; }
+.mk-sealy { grid-template-columns: 164px minmax(0, 1fr); }
+.mk-sealy.is-active { min-height: 164px; }
+.mk-sys, .mk-you { margin-left: 176px; }
+.mk-console[data-idle="1"] .mk-sealy.is-active { padding-top: 188px; }
+@media (max-width: 1100px) and (min-width: 761px) {
+  .mk-console .seal-spot.mk-dock { width: 124px; height: 132px; }
+  .mk-sealy { grid-template-columns: 124px minmax(0, 1fr); }
+  .mk-sealy.is-active { min-height: 128px; }
+  .mk-sys, .mk-you { margin-left: 136px; }
+  .mk-console[data-idle="1"] .mk-sealy.is-active { padding-top: 146px; }
+}
+@media (max-width: 760px) {
+  .mk-console { grid-template-rows: minmax(0, auto) 136px auto auto; }
+  .mk-console .seal-spot.mk-dock { width: 112px; height: 118px; }
+  .mk-sealy, .mk-console[data-idle="1"] .mk-sealy.is-active { grid-template-columns: minmax(0, 1fr); padding-top: 0; min-height: 0; }
+  .mk-sealy.is-active { min-height: 0; }
+  .mk-sys, .mk-you { margin-left: 0; }
+}
+
+/* 4. la lame */
+
+
+/* la fente : un trait sombre au-dessus et au-dessous, plus large que la lame */
+
+
+
+
+/* la façade : le trait (lichen) puis l'intérieur (verre) ; le chanfrein côté poignée est taillé dans les deux */
+
+
+
+/* l'oreille de façade, séparée du corps par un trait, avec la poignée */
+
+
+
+
+
+/* quatre ouïes : un trait et ses trois copies */
+
+
+
+
+
+/* en cours : le voyant bat en lichen, rien d'ocre ni de cuivre (l'ocre reste à l'argent) */
+
+
+@keyframes led-pulse { 50% { opacity: 0.25; } }
+
+/* le service non scellé : une carte simple, arrondie, en tirets, sans aucun signe de lame */
+
+
+
+
+
+
+
+/* ======================================================================================================
+   Dix-septième retour, corrections des critiques (17 bis).
+   - Sealy un peu plus grand que la première passe : 190 px de place au bureau (212 au seizième tour), 130 au
+     téléphone (140) ; la colonne des réponses suit ; le dessin entier reste dans le panneau (Market.tsx).
+   - Les trois points : toujours trois, seule leur intensité change, à droite de la tête à toutes les tailles.
+   - Prix sur une ligne, chiffre en crème, unité en gris ; seule la pièce reste ocre (l'argent, en tout petit).
+   - La lame : l'oreille large porte le signe (levier d'éjection, ouïes en grille de points, voyant qui luit) ;
+     plus de « IIII ». Le service non scellé : carte pleine arrondie, bord continu discret, « Not sealed » en rouge.
+   ====================================================================================================== */
+.mk-console .seal-spot.mk-dock { width: 172px; height: 190px; }
+.mk-sealy { grid-template-columns: 178px minmax(0, 1fr); }
+.mk-sealy.is-active { min-height: 182px; }
+.mk-sys, .mk-you { margin-left: 190px; }
+.mk-console[data-idle="1"] .mk-sealy.is-active { padding-top: 206px; }
+@media (max-width: 1100px) and (min-width: 761px) {
+  .mk-console .seal-spot.mk-dock { width: 132px; height: 142px; }
+  .mk-sealy { grid-template-columns: 140px minmax(0, 1fr); }
+  .mk-sealy.is-active { min-height: 136px; }
+  .mk-sys, .mk-you { margin-left: 152px; }
+  .mk-console[data-idle="1"] .mk-sealy.is-active { padding-top: 156px; }
+}
+@media (max-width: 760px) {
+  .mk-console { grid-template-rows: minmax(0, auto) 156px auto auto; }
+  .mk-console .seal-spot.mk-dock { width: 120px; height: 130px; }
+  .mk-sealy, .mk-console[data-idle="1"] .mk-sealy.is-active { grid-template-columns: minmax(0, 1fr); padding-top: 0; min-height: 0; }
+  .mk-sealy.is-active { min-height: 0; }
+  .mk-sys, .mk-you { margin-left: 0; }
+  /* le dernier message ne touche jamais la bande de Sealy : son bord bas reste visible */
+  .mk-log { padding-bottom: 18px; }
+}
+/* la réflexion : le texte ne sert qu'aux lecteurs d'écran ; la place de la tête reste réservée */
+.mk-thinking .mk-sealy-body { min-height: 0; }
+.seal-dots i { opacity: 0.28; animation: sd-glow 1.2s steps(1, end) infinite; }
+.seal-dots i:nth-child(2) { animation-name: sd-glow2; }
+.seal-dots i:nth-child(3) { animation-name: sd-glow3; }
+@keyframes sd-glow { 0%, 100% { opacity: 1; } }
+@keyframes sd-glow2 { 0%, 32% { opacity: 0.28; } 33%, 100% { opacity: 1; } }
+@keyframes sd-glow3 { 0%, 65% { opacity: 0.28; } 66%, 100% { opacity: 1; } }
+.seal-dots.is-still i { animation: none; opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .seal-dots i { animation: none; opacity: 1; } }
+
+/* 1280 : la colonne des agents garde ses noms sur une ligne */
+@media (min-width: 1101px) { .mk { grid-template-columns: minmax(300px, 0.9fr) minmax(0, 1.65fr) minmax(300px, 0.95fr); } }
+.mk-col-head { flex-wrap: wrap; row-gap: 8px; }
+.mk-h2 { white-space: nowrap; }
+.mk-agent-top .mk-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* la note des données simulées se lit sur une plaque d'encre, jamais sur les points du fond */
+.mk-sim { background: color-mix(in oklab, var(--c-ink) 86%, transparent); padding: 6px 10px; }
+
+/* le prix : une ligne, le chiffre en crème, l'unité en gris, la pièce seule en ocre */
+.mk-price { color: var(--c-cream); white-space: nowrap; align-items: baseline; gap: 5px; }
+.mk-price .mk-usdc { align-self: center; margin-right: 2px; }
+.mk-price small { font-size: 14px; font-weight: 500; color: var(--c-paper-soft); }
+
+.mk-card-inline .mk-card-actions { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; }
+.mk-card-actions .mk-price { margin-right: auto; min-width: 0; }
+.mk-card-actions .btn-md { display: inline-flex; align-items: center; justify-content: center; height: 38px; line-height: 1; flex: none; }
+.mk-card-actions .btn-ghost { text-underline-offset: 4px; }
+
+/* le rouge du refus, plus froid que le corail (rien ne doit se lire « en attente ») */
+.mk { --c-refuse: #ff8f96; } /* rose rouge froid, 5:1 sur le verre */
+.mk-status-revoked, .mk-sys-threat { color: var(--c-refuse); }
+.mk-agent-revoked, .mk-agent-revoked:hover { box-shadow: inset 2px 0 0 var(--c-refuse), inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 11%, transparent); }
+
+
+/* la lame */
+
+ /* une seule fente entre deux lames */
+
+
+
+
+
+/* l'oreille de façade : une bande lichen pâle, séparée du corps par un trait plein */
+
+/* le levier d'éjection : une poignée horizontale et son pivot */
+
+
+/* les ouïes : une grille de points carrés (2 colonnes, 6 rangées), le langage pixel de la page, discrète */
+
+
+
+
+
+/* le service non scellé : une carte simple, pleine, arrondie, bord continu discret, aucun signe de lame */
+
+
+/* le bas de la colonne s'efface : la dernière lame n'est jamais coupée net */
+ /* front-allow gradient: masque de défilement, pas une couleur */
+
+/* 1280 : la colonne des services garde ses lames entières (rien ne déborde, la rangée d'actions passe à la ligne
+   proprement si la place manque) */
+@media (min-width: 1101px) { .mk { grid-template-columns: minmax(290px, 0.9fr) minmax(0, 1.6fr) minmax(330px, 1fr); } }
+
+
+.mk-card-inline .mk-card-actions { flex-wrap: wrap; row-gap: 6px; }
+@media (min-width: 1101px) { .mk { grid-template-columns: minmax(290px, 0.9fr) minmax(0, 1.55fr) minmax(345px, 1fr); } }
+
+
+
+
+/* ======================================================================================================
+   Retouche 17 ter (critiques du dix-septième tour).
+   - La lame : toutes de la même hauteur (nom et description sur une ligne, texte entier en infobulle), empilées
+     serrées (4 px, une seule fente sombre entre deux), façade symétrique : chanfrein aux deux bouts, oreille de
+     poignée à gauche (fente verticale crème à 70 %, sur près de la moitié de la hauteur, voyant dessous), oreille
+     d'ouïes à droite (quatre fentes horizontales). Toujours sans baie, rails ni vis (seizième retour de l'owner :
+     « reprendre uniquement la lame »).
+   - Le service non scellé reste une carte arrondie à part, détachée de la pile.
+   - La pièce USDC passe en crème grise : plus aucun point orangé dans la colonne ; l'ocre ne reste qu'aux lignes
+     d'argent du fil (« paid … USDC »).
+   ====================================================================================================== */
+.mk-price .mk-usdc, .mk-usdc.logo-mono { color: var(--c-paper-soft); }
+
+
+
+
+
+
+/* les oreilles : une bande lichen pâle, taillée au même chanfrein que la façade, rien ne déborde */
+
+
+
+
+
+
+
+
+
+
+
+/* le non scellé : détaché de la pile, carte arrondie pleine, aucun signe de lame */
+ /* bord continu discret gardé (17 bis : les tirets se lisaient « en attente ») */
+
+/* Sealy au téléphone : 154 px de haut, toute la place pour la tête (data-seal-full), cellules de 2 px
+   (data-seal-fine) ; environ 116 px de tête sans les traits de vitesse ; la bande réservée suit */
+@media (max-width: 760px) {
+  .mk-console { grid-template-rows: minmax(0, auto) 176px auto auto; }
+  .mk-console .seal-spot.mk-dock { width: 150px; height: 154px; }
+}
+/* la piste interne du corps de lame ne s'élargit jamais à la largeur de la description sur une ligne */
+
+.mk-price .mk-usdc { flex: none; width: 16px; height: 16px; }
+/* 1280 : la rangée prix + Run + Install tient sur une ligne sans que le bouton couvre l'unité */
+
+
+/* ======================================================================================================
+   Dix-huitième retour.
+   2. Sealy plus petit, centré dans la bande libre entre le bord gauche de la console et le texte.
+   4. Services : des rectangles nets (rayon 3 px, filets fins), un filet lichen à gauche et « Sealed in TDX »
+      pour un service scellé, « Not sealed » en rouge sinon ; plus aucune forme de lame.
+   5. Les listes défilent dans leur panneau, avec une barre fine et discrète et un fondu en bas.
+   ====================================================================================================== */
+.mk-console .seal-spot.mk-dock { width: 104px; height: 112px; }
+.mk-sealy { grid-template-columns: 150px minmax(0, 1fr); }
+.mk-sealy.is-active { min-height: 120px; }
+.mk-sys, .mk-you { margin-left: 162px; }
+.mk-console[data-idle="1"] .mk-sealy.is-active { padding-top: 132px; }
+@media (max-width: 1100px) and (min-width: 761px) {
+  .mk-console .seal-spot.mk-dock { width: 92px; height: 100px; }
+  .mk-sealy { grid-template-columns: 130px minmax(0, 1fr); }
+  .mk-sealy.is-active { min-height: 106px; }
+  .mk-sys, .mk-you { margin-left: 142px; }
+  .mk-console[data-idle="1"] .mk-sealy.is-active { padding-top: 118px; }
+}
+@media (max-width: 760px) {
+  .mk-console { grid-template-rows: minmax(0, auto) 124px auto auto; }
+  .mk-console .seal-spot.mk-dock { width: 100px; height: 106px; }
+  .mk-sealy, .mk-console[data-idle="1"] .mk-sealy.is-active { grid-template-columns: minmax(0, 1fr); padding-top: 0; min-height: 0; }
+  .mk-sealy.is-active { min-height: 0; }
+  .mk-sys, .mk-you { margin-left: 0; }
+}
+
+/* les anneaux du cou, au-dessus du verre de la console, sous Sealy */
+.mk-rings { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 15; pointer-events: none; image-rendering: pixelated; }
+
+/* les services */
+.mk-svc-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 12px 6px 26px 0;
+  /* front-allow gradient: masque de défilement (fondu du bas qui annonce la suite), pas une couleur */
+  mask-image: linear-gradient(to bottom, transparent, #000 14px, #000 calc(100% - 34px), transparent); }
+.mk-svcs { flex: none; overflow: visible; gap: 10px; }
+.mk-svc {
+  position: relative; display: grid; gap: 8px; padding: 14px 16px; border-radius: 3px;
+  background: color-mix(in oklab, var(--c-glass) 30%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 14%, transparent);
+  transition: box-shadow 0.2s var(--e-out), background-color 0.2s var(--e-out);
+}
+.mk-svc.is-sealed { box-shadow: inset 2px 0 0 var(--c-proof), inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 14%, transparent); }
+.mk-svc:hover { background: color-mix(in oklab, var(--c-cream) 5%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 42%, transparent); }
+.mk-svc.is-sealed:hover { box-shadow: inset 2px 0 0 var(--c-proof), inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 42%, transparent); }
+.mk-svc .mk-card-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.mk-svc .mk-name { font-size: 17px; font-weight: 650; letter-spacing: 0.005em; }
+.svc-status { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; letter-spacing: 0.02em; white-space: nowrap; }
+.svc-sealed { color: var(--c-proof); }
+.svc-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--c-proof); }
+.svc-open { color: var(--c-threat-text); }
+.mk-svc.is-running .svc-dot { background: var(--c-proof); animation: led-blink 0.5s steps(2, jump-none) infinite; }
+.mk-svc .mk-desc { font-size: 15.5px; line-height: 1.45; color: var(--c-paper-soft); }
+.mk-svc .mk-card-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; padding-top: 8px; border-top: 1px solid color-mix(in oklab, var(--c-cream) 9%, transparent); }
+.mk-svc .btn-line:hover, .mk-svc .btn-line:focus-visible { background: color-mix(in oklab, var(--c-cream) 10%, transparent); box-shadow: inset 0 0 0 1.5px var(--c-cream); }
+.mk-svc .btn-ghost:hover, .mk-svc .btn-ghost:focus-visible { color: var(--c-cream); text-decoration-color: var(--c-cream); }
+
+/* une barre de défilement fine et discrète, pour les trois listes */
+.mk-svc-scroll, .mk-list, .mk-log { scrollbar-width: thin; scrollbar-color: color-mix(in oklab, var(--c-cream) 28%, transparent) transparent; }
+.mk-svc-scroll::-webkit-scrollbar, .mk-list::-webkit-scrollbar, .mk-log::-webkit-scrollbar { width: 5px; }
+.mk-svc-scroll::-webkit-scrollbar-track, .mk-list::-webkit-scrollbar-track, .mk-log::-webkit-scrollbar-track { background: transparent; }
+.mk-svc-scroll::-webkit-scrollbar-thumb, .mk-list::-webkit-scrollbar-thumb, .mk-log::-webkit-scrollbar-thumb { background: color-mix(in oklab, var(--c-cream) 28%, transparent); border-radius: 3px; }
+.mk-svc-scroll::-webkit-scrollbar-thumb:hover, .mk-list::-webkit-scrollbar-thumb:hover, .mk-log::-webkit-scrollbar-thumb:hover { background: color-mix(in oklab, var(--c-cream) 48%, transparent); }
+@media (max-width: 760px) {
+  .mk-svc-scroll { overflow: visible; mask-image: none; padding-right: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .mk-svc.is-running .svc-dot { animation: none; } }
+
+/* ---------- build-1, bloc 2 : états des colonnes, suites de réponse, occupation ---------- */
+/* lecture de l'indexeur : trois rangées fantômes en trame qui avance par paliers (pas de dégradé) */
+.mk-state { display: flex; flex-direction: column; gap: 8px; }
+.mk-ghost { display: grid; gap: 8px; padding: 12px; background: color-mix(in oklab, var(--c-cream) 5%, transparent); }
+.mk-ghost i { display: block; height: 12px; background: color-mix(in oklab, var(--c-cream) 14%, transparent); }
+.mk-ghost i:nth-child(1) { width: 56%; } .mk-ghost i:nth-child(2) { width: 36%; } .mk-ghost i:nth-child(3) { width: 72%; }
+.mk-ghost { animation: mk-read 1.2s steps(3, jump-none) infinite; }
+.mk-ghost:nth-child(3) { animation-delay: 0.2s; } .mk-ghost:nth-child(4) { animation-delay: 0.4s; }
+@keyframes mk-read { from { opacity: 1; } to { opacity: 0.45; } }
+.mk-error, .mk-none { padding: 16px; gap: 8px; font-size: 15px; line-height: 1.45; color: var(--c-paper-soft); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 16%, transparent); align-items: flex-start; }
+.mk-error { box-shadow: inset 3px 0 0 var(--c-threat-text), inset 0 0 0 1px color-mix(in oklab, var(--c-threat-text) 30%, transparent); }
+.mk-state p { margin: 0; }
+.mk-state-h { color: var(--c-cream); font-weight: 650; font-size: 16px; }
+.mk-error .mk-state-h { color: var(--c-threat-text); }
+.mk-error .btn { margin-top: 4px; }
+.mk-empty { list-style: none; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 12px 0; }
+.mk-empty p { margin: 0; }
+.mk-empty .btn { padding-inline: 0; height: 32px; }
+[hidden] { display: none !important; }
+
+/* sous une réponse : la commande à copier, puis les suites proposées */
+.mk-cmd { margin-top: 12px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.mk-cmd code { padding: 8px 12px; background: color-mix(in oklab, var(--c-cream) 8%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 22%, transparent); color: var(--c-cream); font-size: 14px; }
+.mk-follow { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* occupé : les puces et Send se mettent en retrait pendant que Sealy répond */
+.mk-chip:disabled, .mk .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.mk-chip:disabled:hover { background: color-mix(in oklab, var(--c-cream) 4%, transparent); border-color: color-mix(in oklab, var(--c-cream) 55%, transparent); }
+/* le service qui tourne : Run devient « Running », plein de trame lichen qui avance, le point d'état clignote */
+.mk .btn.is-running, .mk .btn.is-running:disabled { opacity: 1; cursor: progress; color: var(--c-proof); box-shadow: inset 0 0 0 1.5px var(--c-proof); position: relative; overflow: hidden; }
+.mk .btn.is-running::after { content: ""; position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: var(--c-proof); transform-origin: 0 50%; animation: btn-busy 1.6s steps(8) infinite; }
+
+/* une colonne que Sealy ouvre : un liseré crème qui passe une fois ; au téléphone, l'onglet s'allume */
+.mk-col.is-flash::after { content: ""; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 0 2px var(--c-cream); animation: mk-flash 1.4s steps(4, jump-none) both; }
+@keyframes mk-flash { from { opacity: 1; } to { opacity: 0; } }
+.mk-col:focus { outline: none; }
+.mk-tab { position: relative; }
+.mk-tab-dot { position: absolute; top: 10px; right: calc(50% - 40px); width: 6px; height: 6px; background: var(--c-cream); }
+
+@media (prefers-reduced-motion: reduce) {
+  .mk-ghost, .mk .btn.is-running::after, .mk-col.is-flash::after { animation: none; }
+  .mk-col.is-flash::after { opacity: 1; }
+}
+.mk-search:disabled, .mk-check:has(input:disabled) { opacity: 0.5; cursor: not-allowed; }
+
+/* ---------- build-1, bloc 2 : échelle de Market (porte F4) ----------
+   Six tailles au bureau : 12 (étiquettes d'état), 15 (méta, descriptions, puces), 18 (noms, messages), 21 (marque),
+   24 (titres de colonne), 72 (titre de page) ; tous les écarts sur l'échelle de 4. */
+@media (min-width: 761px) {
+  .mk .mk-simtag, .mk .svc-status, .mk .mk-status, .mk .svc-open { font-size: 15px; }
+  .mk .mk-sim, .mk .mk-check, .mk .mk-acct, .mk .mk-agent-foot, .mk .mk-desc, .mk .mk-chip, .mk .btn-md, .mk .mk-empty, .mk .mk-error, .mk .mk-none, .mk .mk-cmd code, .mk .mk-you { font-size: 15px; }
+  .mk .mk-name, .mk .mk-price-n, .mk .mk-sealy-body, .mk .mk-sealy-body p, .mk .mk-state-h, .mk .mk-sys { font-size: 18px; }
+  .mk .mk-price small { font-size: 15px; }
+  .mk .mk-h2 { font-size: 24px; }
+}
+.mk .mk-status, .mk .mk-price { gap: 4px; }
+.mk .mk-sim { padding: 4px 8px; }
+.mk .mk-svc-scroll { padding-right: 4px; padding-bottom: 24px; }
+.mk .svc-status { gap: 8px; }
+.mk .mk-chip { padding: 8px 12px; }
+.mk .mk-agent { padding: 8px 12px; }
+.mk .mk-col { gap: 12px; padding: 16px; }
+.mk .mk-list { gap: 8px; }
+.mk .mk-svc { padding-block: 16px; }
+@media (max-width: 760px) { .mk .mk-sim { font-size: 15px; } }
+/* une colonne étroite (1280) : « USDC/call » passe sous le montant plutôt que sous le bouton Running */
+.mk .mk-card-actions .mk-price { white-space: normal; flex-wrap: wrap; row-gap: 0; min-width: 0; }
+.mk .mk-card-actions .btn-line { min-width: 92px; }
