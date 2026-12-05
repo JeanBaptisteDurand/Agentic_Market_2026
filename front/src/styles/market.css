@@ -62,3 +62,54 @@
 .mk-search { flex: none; }
 .mk-input input::placeholder, .mk-search::placeholder { color: var(--c-paper-soft); }
 .mk-input input:focus-visible, .mk-search:focus-visible { outline: 2px solid var(--c-cream); outline-offset: 2px; }
+
+/* les services */
+.mk-card { padding: 12px; background: color-mix(in oklab, var(--c-ink) 78%, var(--c-foam)); display: grid; gap: 8px; }
+.mk-card.is-trap { box-shadow: inset 3px 0 0 var(--c-evil-ink); }
+.mk-card-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.mk-desc { margin: 0; font-size: 15px; line-height: 1.4; color: var(--c-paper-soft); text-wrap: pretty; }
+.mk-card-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mk-card-actions .mk-price { margin-right: auto; }
+.mk-price { display: inline-flex; align-items: center; gap: 6px; color: var(--c-money); font-weight: 700; font-size: 16px; text-decoration: none; font-variant-numeric: tabular-nums; }
+.mk-price small { font-size: 13.5px; font-weight: 500; }
+.mk-price:hover { text-decoration: underline; }
+.mk-usdc.logo-mono { color: var(--c-money); }
+.mk-badge { font-size: 13.5px; font-weight: 700; padding: 3px 7px; white-space: nowrap; border: 1.5px solid currentColor; }
+.mk-badge-sealed { color: var(--c-proof); }
+.mk-badge-open { color: var(--c-threat-text); border-style: dashed; }
+.mk-card-inline { margin-top: 10px; grid-template-columns: 1fr; border-left: 3px solid var(--c-cream); }
+.mk-empty { font-size: 15px; color: var(--c-paper-soft); padding: 12px 0; }
+.btn-ghost { background: transparent; color: var(--c-cream); box-shadow: inset 0 0 0 1.5px var(--c-cream); }
+.mk .btn-md { height: 38px; padding-inline: 14px; font-size: 15px; }
+
+@media (max-width: 1100px) and (min-width: 761px) {
+  .mk { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); }
+  .mk-agents { grid-column: 1; grid-row: 2; }
+  .mk-console { grid-column: 2; grid-row: 2 / span 2; }
+  .mk-services { grid-column: 1; grid-row: 3; }
+  .mk-col { height: auto; max-height: 70svh; }
+}
+
+/* téléphone : trois onglets, le chat d'abord */
+@media (max-width: 760px) {
+  .mk { grid-template-columns: 1fr; grid-template-rows: auto auto 1fr; padding-top: calc(var(--nav-h) + 8px); gap: 12px; }
+  .mk-title { font-size: 40px; }
+  .mk-sim { font-size: 12.5px; }
+  .mk-tabs { display: grid; grid-template-columns: repeat(3, 1fr); position: sticky; top: var(--nav-h); z-index: 20; background: var(--c-ink); }
+  .mk-tab { height: 44px; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--c-paper-soft); font: inherit; font-size: 15px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; cursor: pointer; }
+  .mk-tab[aria-selected="true"] { color: var(--c-cream); border-bottom-color: var(--c-cream); }
+  .mk-col { height: auto; min-height: 0; }
+  .mk[data-tab="chat"] .mk-agents, .mk[data-tab="chat"] .mk-services,
+  .mk[data-tab="agents"] .mk-console, .mk[data-tab="agents"] .mk-services,
+  .mk[data-tab="services"] .mk-agents, .mk[data-tab="services"] .mk-console { display: none; }
+  /* le fil prend la hauteur de ses messages (jusqu'à 46 % d'écran), les demandes suivent, la saisie reste en bas */
+  .mk-console { grid-template-rows: 150px auto auto auto; }
+  .mk-log { max-height: 46svh; }
+  .mk-log > :first-child { margin-top: 0; }
+  .mk-input { position: sticky; bottom: 0; z-index: 5; background: var(--c-ink); padding: 8px 0; margin: 0 -2px; }
+  .mk-console .seal-spot { width: 130px; height: 140px; }
+  .mk-list { overflow: visible; }
+}
+/* le marché défile sous la navigation : elle garde un fond d'encre */
+.market-page .nav { background: var(--c-ink); }
+html[data-phase="evil"] .market-page .nav { background: var(--c-evil-ground); }
