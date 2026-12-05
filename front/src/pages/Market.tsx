@@ -49,7 +49,7 @@ function Price({ s }: { s: Service }) {
   return (
     <a className="mk-price" href={s.hashscan_url} target="_blank" rel="noreferrer" title="See the account on HashScan">
       <Logo name="usdc" x={0} y={0} w={16} h={16} className="mk-usdc" standalone />
-      {s.price_usdc}<small>USDC per call</small>
+      <span className="mk-price-n">{s.price_usdc}</span><small>USDC/call</small>
     </a>
   );
 }
@@ -71,6 +71,7 @@ export default function Market() {
   const nextId = useRef(1);
   const busy = useRef(false);
   const dock = useRef<HTMLDivElement>(null);
+  const ringsCv = useRef<HTMLCanvasElement>(null);
   const [runningSvc, setRunningSvc] = useState<string | null>(null);
 
   // ----- le fond, l'horloge, les titres, Sealy -----
@@ -120,6 +121,45 @@ export default function Market() {
   };
   // la réponse en cours : la dernière ligne de Sealy (ou la ligne « il réfléchit »)
   const activeId = useMemo(() => { for (let i = lines.length - 1; i >= 0; i--) if (lines[i].who === "sealy") return lines[i].id; return -1; }, [lines]);
+  // les anneaux du cou au-dessus du verre : trois ellipses de carrés crème, discrètes, bornées à la console
+  useEffect(() => {
+    const cv = ringsCv.current;
+    if (!cv || prefersReduced()) return;
+    water.neckOverlay = true;
+    const g = cv.getContext("2d")!;
+    const t0 = performance.now();
+    const tok = getComputedStyle(document.documentElement);
+    const cream = tok.getPropertyValue("--c-cream").trim(), red = tok.getPropertyValue("--c-evil-ink").trim();
+    let raf = 0;
+    const draw = () => {
+      raf = requestAnimationFrame(draw);
+      if (cv.width !== window.innerWidth || cv.height !== window.innerHeight) { cv.width = window.innerWidth; cv.height = window.innerHeight; }
+      g.clearRect(0, 0, cv.width, cv.height);
+      const n = water.neckNow, c = section.current;
+      if (!c || n.amp <= 0 || n.r <= 0) return;
+      const cr = c.getBoundingClientRect();
+      g.save(); g.beginPath(); g.rect(cr.left, cr.top, cr.width, cr.height); g.clip();
+      const cell = window.innerWidth < 761 ? 5 : 6, t = (performance.now() - t0) / 1000;
+      const speed = 0.38 - 0.2 * water.think, span = n.r * (2.4 + 1.2 * water.think);
+      g.fillStyle = state.mood === "evil" ? red : cream;
+      for (let i = 0; i < 3; i++) {
+        const f = (t * speed + i / 3) % 1, rr = n.r + f * span;
+        const a = (1 - f) * 0.42 * Math.min(1, n.amp);
+        if (a < 0.04) continue;
+        g.globalAlpha = a;
+        const steps = Math.max(24, Math.round((Math.PI * 2 * rr) / (cell * 1.6)));
+        for (let k = 0; k < steps; k++) {
+          const ang = (k / steps) * Math.PI * 2;
+          const x = Math.round((n.x + Math.cos(ang) * rr) / cell) * cell, y = Math.round((n.y + (Math.sin(ang) * rr) / 2.1) / cell) * cell;
+          g.fillRect(x, y, cell - 2, cell - 2);
+        }
+      }
+      g.restore();
+    };
+    draw();
+    return () => { cancelAnimationFrame(raf); water.neckOverlay = false; };
+  }, []);
+
   // la place de Sealy suit la réponse en cours, bornée à la console ; Seal.tsx le fait nager jusque-là
   useEffect(() => {
     let raf = 0;
@@ -135,18 +175,20 @@ export default function Market() {
       const idle = c.dataset.idle === "1";
       let top: number, left: number;
       if (narrow) {
-        // au téléphone : une bande réservée au-dessus des demandes ; le fil défile au-dessus de lui, jamais dessous
+        // au téléphone : sa bande réservée au-dessus des demandes, centré dedans, jamais sur le texte
         const strip = c.querySelector<HTMLElement>(".mk-strip");
         const sr = strip ? strip.getBoundingClientRect() : lr;
-        top = sr.top - cr.top; left = idle ? (cr.width - w) / 2 : 6;
+        top = sr.top - cr.top + (sr.height - h) / 2; left = (cr.width - w) / 2;
       } else if (idle) {
         // au repos : au centre de la console, au-dessus de son mot d'accueil
         top = row ? row.getBoundingClientRect().top - cr.top + 4 : lr.top - cr.top + 40; left = (cr.width - w) / 2;
       } else {
-        // en conversation : dans la gouttière, à gauche de la réponse en cours, borné au fil
-        top = row ? row.getBoundingClientRect().top - cr.top - 24 : lr.top - cr.top;
+        // dix-huitième retour : centré dans la bande libre entre le bord gauche de la console et le début du texte
+        const body = row?.querySelector<HTMLElement>(".mk-sealy-body");
+        const textLeft = body ? body.getBoundingClientRect().left - cr.left : 150;
+        top = row ? row.getBoundingClientRect().top - cr.top - 10 : lr.top - cr.top;
         top = Math.max(lr.top - cr.top - 8, Math.min(top, lr.bottom - cr.top - h));
-        left = 18;
+        left = (textLeft - w) / 2;
       }
       const v = `${Math.round(top)}px`, lv = `${Math.round(left)}px`;
       if (d.style.top !== v) d.style.top = v;
@@ -177,6 +219,9 @@ export default function Market() {
   useEffect(() => {
     if (FREEZE_THINK) {
       const s = section.current;
+      // l'accueil reste dans le fil, comme dans une vraie conversation
+      queue.current.push({ id: nextId.current++, who: "sealy", text: "Hi! I'm Sealy. Ask me for a skill, or pick a chip. Everything here is simulated for now.", shown: 1e4 });
+      setLines([...queue.current.splice(0)]);
       push({ who: "you", text: "Find a skill that summarises PDFs" });
       if (s) { s.dataset.face = "thinking"; s.dataset.say = ""; }
       sealReady.then(() => sealThink(600000));
@@ -291,7 +336,7 @@ export default function Market() {
           </div>
           <label className="sr-only" htmlFor="mk-agent-search">Search agents by name or account</label>
           <input id="mk-agent-search" className="mk-search" value={agentQuery} onChange={(e) => setAgentQuery(e.target.value)} placeholder="Search name or 0.0.x account" autoComplete="off" />
-          <ul className="mk-list">
+          <ul className="mk-list" data-lenis-prevent>
             {shownAgents.map((a) => (
               <li key={a.id} className={`mk-agent mk-agent-${a.attestation}`}>
                 <div className="mk-agent-top"><span className="mk-name">{a.name}</span><Status a={a.attestation} /></div>
@@ -310,8 +355,8 @@ export default function Market() {
         <section ref={section} className="mk-col mk-console" data-idle={lines.some((l) => l.who === "you") ? "0" : "1"} data-chapter="market" data-face="welcome" data-say="" data-thinking={thinking ? "1" : "0"} aria-labelledby="mk-chat-h">
           <h2 id="mk-chat-h" className="sr-only">Ask Sealy</h2>
           {/* la place de Sealy : elle se pose à côté de la réponse en cours ; lui y nage (Seal.tsx lisse le trajet) */}
-          <div ref={dock} className="seal-spot mk-dock" data-bubble="up" data-bubble-narrow="top" aria-hidden="true" />
-          <div ref={logRef} className="mk-log" aria-live="polite" onClick={finish}>
+          <div ref={dock} className="seal-spot mk-dock" data-seal-full="1" data-seal-fine="1" data-bubble="up" data-bubble-narrow="top" aria-hidden="true" />
+          <div ref={logRef} className="mk-log" aria-live="polite" onClick={finish} data-lenis-prevent>
             {lines.map((l) => {
               const t = l.text.slice(0, l.shown);
               const done = l.shown >= l.text.length;
@@ -346,8 +391,7 @@ export default function Market() {
               <div className="mk-sealy mk-thinking is-active" role="status">
                 <span className="mk-who" aria-hidden="true">Sealy</span>
                 <p className="mk-sealy-body">
-                  <span className="mk-dots" aria-hidden="true"><i /><i /><i /></span>
-                  <span className="mk-think-txt">Sealy is thinking</span>
+                  <span className="mk-think-txt sr-only">Sealy is thinking</span>
                 </p>
               </div>
             )}
@@ -374,14 +418,17 @@ export default function Market() {
           <input id="mk-search" className="mk-search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search skills" autoComplete="off" />
           {/* seizième retour : une carte de service scellé emprunte seulement la silhouette d'une lame (forme longue,
               un cran de poignée au bord, un voyant) ; le service non scellé est une carte simple */}
-          <div className="mk-rackwrap">
-            <ul className="mk-list mk-blades" aria-label="Sealed services">
-              {shownServices.filter((s) => s.sealed).map((s, i) => (
-                <li key={s.id} className={`mk-blade${runningSvc === s.id ? " is-running" : ""}`} style={{ "--i": i } as React.CSSProperties}>
+          {/* dix-huitième retour : des rectangles nets ; un service scellé porte un filet lichen à gauche et la mention
+              « Sealed in TDX » avec son point d'état, un service non scellé porte « Not sealed » en rouge */}
+          <div className="mk-svc-scroll" data-lenis-prevent>
+            <ul className="mk-list mk-svcs" aria-label="Services">
+              {shownServices.map((s) => (
+                <li key={s.id} className={`mk-svc${s.sealed ? " is-sealed" : " is-open"}${runningSvc === s.id ? " is-running" : ""}`}>
                   <div className="mk-card-top">
                     <span className="mk-name">{s.name}</span>
-                    <span className="bl-led" aria-hidden="true" />
-                    <span className="mk-badge mk-badge-sealed">Sealed in TDX</span>
+                    {s.sealed
+                      ? <span className="svc-status svc-sealed"><i className="svc-dot" aria-hidden="true" />Sealed in TDX</span>
+                      : <span className="svc-status svc-open"><svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" strokeWidth="2" /></svg>Not sealed</span>}
                   </div>
                   <p className="mk-desc">{s.description}</p>
                   <div className="mk-card-actions">
@@ -392,24 +439,12 @@ export default function Market() {
                 </li>
               ))}
             </ul>
-            {shownServices.filter((s) => !s.sealed).map((s) => (
-              <div key={s.id} className="mk-card mk-plain is-trap">
-                <div className="mk-card-top">
-                  <span className="mk-name">{s.name}</span>
-                  <span className="mk-badge mk-badge-open">Not sealed</span>
-                </div>
-                <p className="mk-desc">{s.description}</p>
-                <div className="mk-card-actions">
-                  <Price s={s} />
-                  <button className="btn btn-line btn-md" onClick={() => run(s, "Run")}>Run</button>
-                  <button className="btn btn-ghost btn-md" onClick={() => run(s, "Install")}>Install</button>
-                </div>
-              </div>
-            ))}
             {!shownServices.length && <p className="mk-empty">No skill matches. Try another word, or untick Sealed only.</p>}
           </div>
         </section>
       </main>
+      {/* dix-huitième retour : les anneaux du cou de Sealy, redessinés au-dessus du verre de la console */}
+      <canvas ref={ringsCv} className="mk-rings" aria-hidden="true" />
       <Seal />
     </div>
   );
