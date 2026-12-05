@@ -310,3 +310,117 @@ html[data-phase="evil"] .bubble[data-side="top"]::before { height: 26px; top: -2
 .bubble[data-side="right"]::before { left: auto; right: -11px; top: var(--tail-y, 30px); width: 12px; height: 22px; clip-path: polygon(0 20%, 100% 50%, 0 80%); }
 .bubble[data-side="left"]::before { left: -11px; top: var(--tail-y, 30px); width: 12px; height: 22px; clip-path: polygon(100% 20%, 0 50%, 100% 80%); }
 .p-live .bubble, [data-on-ink] .bubble { background: var(--c-cream); }
+
+/* ---------- la bascule ---------- */
+.demo {
+  position: fixed;
+  inset: 0;
+  z-index: 42;
+  display: flex;
+  flex-direction: column;
+  background: transparent;
+  color: var(--ink);
+}
+.demo[hidden] { display: none; }
+html[data-demo] main { visibility: hidden; } /* pendant la démo : l'eau rouge, Sealy et les cadres seulement */
+.demo-above {
+  position: relative;
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-template-rows: auto 1fr auto;
+  column-gap: var(--gutter);
+  row-gap: var(--s-5);
+  padding: calc(var(--nav-h) + var(--s-5)) var(--margin) var(--s-8);
+  min-height: 0;
+}
+.demo .h2 { grid-column: 1 / span 6; grid-row: 1; color: var(--c-evil-ink); }
+.demo-seal { position: absolute; right: var(--margin); top: calc(var(--nav-h) + 12px); width: 24vw; height: 34svh; }
+.demo-frames { grid-column: 1 / -1; grid-row: 2; display: grid; grid-template-columns: minmax(0, 780px); gap: var(--gutter); min-height: 0; margin-top: calc(22svh - var(--fs-h2) - var(--s-5)); align-self: start; }
+.demo-frame { margin: 0; background: var(--c-evil-frame); display: flex; flex-direction: column; padding: var(--s-5); gap: var(--s-4); min-height: 0; }
+.demo-cap { font-size: var(--fs-small); font-weight: 600; color: var(--c-evil-ink); }
+.slot { display: flex; flex-direction: column; gap: var(--s-4); justify-content: flex-start; color: var(--c-evil-text); }
+.slot-name { margin: 0; font-size: var(--fs-lead); font-weight: 600; font-variation-settings: "wdth" 86; line-height: 1.15; }
+.slot-note { margin: 0; font-size: var(--fs-small); max-width: 46ch; color: color-mix(in oklab, var(--c-evil-text) 78%, var(--c-evil-frame)); }
+.demo-last { margin: var(--s-3) 0 0; font-family: var(--f-mono); font-size: clamp(1.5rem, 2.1vw, 1.875rem); color: var(--c-evil-ink); white-space: nowrap; }
+.demo-actions { grid-column: 1 / -1; grid-row: 3; display: flex; gap: var(--s-3); }
+.demo .btn-ink { background: var(--c-evil-ink); color: var(--c-evil-ground); }
+.demo .btn-paper { background: var(--c-evil-frame); color: var(--c-evil-text); }
+
+.recon { list-style: none; margin: 0; padding: 0; font-family: var(--f-mono); font-size: var(--fs-small); line-height: 1.7; color: var(--c-evil-text); }
+.recon-line.hot { color: var(--c-evil-ink); }
+.demo .h2 { color: var(--c-evil-ink); }
+.demo-frame { background: color-mix(in oklab, var(--c-evil-frame) 94%, transparent); }
+
+/* ---------- moins de 1024 px ---------- */
+@media (max-width: 1023px) {
+  .nav-links { display: none; }
+  .nav .nav-action, .nav .sound-toggle { margin-left: auto; }
+  .hero-body { max-width: 60vw; }
+  .ch-left, .ch-right { width: 28vw; }
+}
+
+/* ---------- téléphone : la composition est redessinée, Sealy refait surface dans le flux ---------- */
+@media (max-width: 760px) {
+  :root { --fs-h1: 10.4vw; --fs-h2: 32px; --fs-lead: 21px; --fs-body: 17px; --fs-specimen: 26vw; --fs-giant: 34vw; }
+  .nav { gap: var(--s-3); }
+  .nav-mark { font-size: 18px; }
+  .nav-menu {
+    display: inline-flex; align-items: center; height: 44px; padding: 0 6px; border: 0; background: none;
+    color: inherit; font: inherit; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; cursor: pointer;
+    text-decoration: underline dotted; text-underline-offset: 6px;
+  }
+  .menu-sheet {
+    position: fixed; inset: 0; z-index: -1; background: var(--c-cream); color: var(--c-ink);
+    display: flex; flex-direction: column; gap: var(--s-4); padding: calc(var(--nav-h) + var(--s-6)) var(--margin);
+    font-size: 30px; font-weight: 600; text-transform: uppercase; font-variation-settings: "wdth" 86;
+  }
+  .menu-sheet a { text-decoration: none; }
+  .nav[data-menu="1"] { color: var(--c-ink); }
+  .nav[data-menu="1"] .nav-action { background: var(--c-ink); color: var(--c-cream); }
+
+  .chapter { min-height: 0 !important; display: flex; flex-direction: column; padding-bottom: var(--s-8); }
+  .stage { position: relative; height: auto; display: flex; flex-direction: column; gap: var(--s-5); padding: 0 var(--margin); }
+  .stage-front { position: relative; height: auto; margin-top: 0; }
+  .chapter .seal-spot { position: relative !important; left: auto !important; right: auto !important; top: auto !important; translate: none !important; width: 90vw !important; height: 50svh !important; margin: calc(var(--nav-h) + 8px) auto 0; order: 1; }
+  .ch-left, .ch-right, .hero, .ch-note { position: static; translate: none; width: auto; }
+  .ch-left { order: 0; padding-top: calc(var(--nav-h) + 16px); }
+  .chapter .seal-spot + * { }
+  .ch-left ~ .seal-spot { order: 1; }
+  .ch-right { order: 2; }
+  .ch-note { order: 3; }
+  .ch-left + .ch-right { order: 2; }
+  .c-trap .ch-left, .c-repair .ch-left, .c-seal .ch-left, .c-live .ch-left, .c-proof .ch-left { order: 0; }
+  .chapter .seal-spot { margin-top: 0; }
+  .c-welcome .seal-spot { margin-top: calc(var(--nav-h) + 8px); order: 0; }
+  .c-welcome .hero { order: 1; }
+  .continue { display: none; }
+  .hero { padding-bottom: var(--s-6); gap: var(--s-5); }
+  .hero-body { max-width: none; }
+  .h1 { font-variation-settings: "wdth" 76; }
+  .ch-title { font-size: 30px; }
+  .ch-para { font-size: 21px; }
+  .relay-sheet { width: auto; margin: var(--s-6) 0; padding: 32px 20px; }
+  .c-live .seal-spot { height: 40svh !important; }
+  .receipts { position: relative; bottom: auto; order: 5; margin: var(--s-5) calc(-1 * var(--margin)) 0; }
+  .receipt { flex: 0 0 60vw; }
+  .figure { font-size: 34vw; }
+  .end-water { margin-top: 0; padding-top: var(--s-6); }
+  .footer-cols { grid-template-columns: 1fr; }
+  .footer-cols ul:last-child { text-align: left; }
+  .footer-big { justify-content: flex-start; }
+  .scrollbar { display: none; }
+
+  .bubble { max-width: 250px; font-size: 17.5px; padding: 11px 14px 12px; box-shadow: 0 0 0 3px var(--c-ink), 5px 5px 0 3px var(--c-foam); }
+  .demo-above { grid-template-rows: auto auto auto; overflow: auto; padding-bottom: var(--s-6); }
+  .demo .h2 { grid-column: 1 / -1; max-width: 48%; }
+  .demo-seal { width: 56vw; height: 30svh; top: calc(var(--nav-h) - 16px); right: 0; }
+  .demo-frames { grid-template-columns: 1fr; margin-top: 15svh; }
+  .demo-frame { min-height: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn, .bubble, .rw { transition-duration: 0.2s; }
+  .btn:hover { translate: none; }
+  .vf-reticle { animation: none; }
+}
