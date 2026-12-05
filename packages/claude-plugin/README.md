@@ -67,7 +67,7 @@ Set them in `/config` (or `pluginConfigs.sealcell.options` in settings).
 |---|---|---|
 | `apiBaseUrl` | `https://domain-not-chosen.invalid` | our site and indexer. **The domain is not chosen yet**: this placeholder never resolves, so until it is set the pane reads the mirror node. Set it (and `network.hosts` in `plugin.json`) when the domain is bought. |
 | `owner` | empty | the owner account `0.0.x`; empty means the MCP gives it |
-| `demoOwner` | empty | the demo fleet's owner account (Florent's owner account for the demo); shown read-only to anyone with no agent |
+| `demoOwner` | empty | the demo fleet's owner account (a new account made for the demo, never a team member's: JB's decision of December 4); shown read-only to anyone with no agent |
 | `mirrorNodeUrl` | `https://testnet.mirrornode.hedera.com` | the mirror node of the fallback |
 | `turnMinutes` | `60` | an agent's turn; 2 silent turns mean Offline in the fallback (set it to the demo's real period) |
 | `spendVia` | `mcp` | `mcp`: a spend button calls the MCP, which asks for confirmation; `chat`: it fills the prompt, and the assistant's call opens the same dialog (the other way of spec S7 § 10.2, for test S8) |

@@ -158,7 +158,7 @@ By package:
 | G59 | A vote: only the payer, only a skill receipt, a non-zero amount | I10 | `contracts/src/ReceiptVotes.sol vote` | 3 (M196–M198) |
 | G60 | The bridge answers only a caller that presents the local token (added after review) | goal 1 | `packages/cli/src/bridge/auth.ts tokenChecker` | 2 (M199–M200) |
 | G61 | The bridge's port proof: HMAC of the token over the port it listens on and a fresh nonce (added after review) | L2, P1 | `packages/cli/src/bridge/proof.ts bridgeProof, checkBridgeProof` | 2 (M201–M202) |
-| G62 | Admission: TCB status, no debug, allowed system image, REPORTDATA bound (route A); an allowed verifier's signature, for this registry, once (route B); an allowed image and a quote used once (both) (added after review) | I1, I13, I14 | `contracts/src/EnclaveRegistry.sol admit, admitAttested, _record` | 9 (M203–M211) |
+| G62 | Admission: TCB status, no debug, allowed system image, REPORTDATA bound (route A); an allowed verifier's signature, for this registry, once (route C); an allowed image and a quote used once (both) (added after review) | I1, I13, I14 | `contracts/src/EnclaveRegistry.sol admit, admitAttested, _record` | 9 (M203–M211) |
 | G63 | The vault's kill stops the agent for good (added after review) | I8 | `contracts/src/AgentVault.sol kill, _onlyActiveAgent` | 2 (M212–M213) |
 
 ## The survivors of the first run, and what became of each

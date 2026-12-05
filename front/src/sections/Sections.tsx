@@ -45,7 +45,7 @@ export function Welcome() {
           </h1>
           <div className="hero-body">
             <p className="lead calm">Each runs sealed, with no network.</p>
-            <p className="body rule calm">Nothing touches your code, your files or your money unless the chain checked the machine first.</p>
+            <p className="body rule calm">Nothing touches your code, your files or your money unless the machine was verified and its proof made public on Hedera first.</p>
             <CommandBand className="welcome-command calm" />
           </div>
         </div>

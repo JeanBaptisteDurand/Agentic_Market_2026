@@ -61,15 +61,15 @@ accounts the day before: the platform's ≈ 300 HBAR come from one of them.
 | machine verifier (route C): a key only, it signs admissions | `VERIFIER_KEY` | none | no | 2, 6 to 9 |
 | skill verifier (`services/verifier`): `setStatus`, the `verify` topic | `VERIFIER_ACCOUNT_ID`, `VERIFIER_PRIVATE_KEY` | ≈ 10 | no | 2, 3, 8 |
 | skill creator: publishes our two skills | `SKILL_CREATOR_ACCOUNT_ID`, `SKILL_CREATOR_PRIVATE_KEY` | ≈ 10 | yes (creator part) | 8 |
-| faucet (the demo credit) | `FAUCET_ACCOUNT_ID`, `FAUCET_PRIVATE_KEY` | ≈ 45 a day | yes, ≈ 20 USDC a day | 10 |
+| faucet (the demo credit) | `FAUCET_ACCOUNT_ID`, `FAUCET_PRIVATE_KEY` | ≈ 45 a day (preflight's line; on testnet a grant to a new address cost the faucet 3.38 HBAR, 1 granted and 2.38 of fees, so 40 grants a day take ≈ 135) | yes, ≈ 20 USDC a day | 10 |
 | demo runner (the site's "Try it", 2 USDC at most) | `DEMO_RUNNER_ACCOUNT_ID`, `DEMO_RUNNER_PRIVATE_KEY` | ≈ 5 | yes, ≤ 2 USDC | 10 |
-| demo owner (the person's wallet at the demo; **a new dedicated account, never a personal one** (JB, 4/12); its key stays on that workstation) | `API_DEMO_OWNER` (public id only) | ≈ 40 | yes, ≥ 3 USDC; and SaucerSwap USDC `0.0.5449`, WHBAR `0.0.15058` | 11, 12 |
+| demo owner (the person's wallet at the demo; **a new dedicated account, never a personal one** (JB, 4/12); its key stays on that workstation) | `API_DEMO_OWNER` (public id only) | ≈ 40 (preflight's line; one launch took 42.25 on testnet, step 12) | yes, ≥ 3 USDC; and SaucerSwap USDC `0.0.5449`, WHBAR `0.0.15058` | 11, 12 |
 
 The operator runs 5 machines: the gateway, the fleet host, `video-cut`, `trapped-demo` and the
 data seller. Each gets 25 HBAR at its admission (`MACHINE_FUNDING_TINYBARS`): 5 × 25 = 125 HBAR.
-Each admission in route C is ≈ 0.22 M gas, ≈ 0.4 HBAR at ≈ 1.73 HBAR per M gas, charged on the gas
-limit: ≈ 1 HBAR; 3 per machine (the admission, one renewal before the finals on 10/12, one retry
-with a new quote): 5 × 3 = 15 HBAR. The `machines` topic messages are ≈ 0.002 HBAR each. A margin
+Each admission in route C is ≈ 0.22 M gas, ≈ 0.4 HBAR (0.39 to 0.45 HBAR on December 4 and 5: Hedera charges the gas used, at 180 to 200
+tinybars per gas, not the limit), counted as ≈ 1 HBAR for margin; 3 per machine (the admission, one renewal before the finals on 10/12, one retry
+with a new quote): 5 × 3 = 15 HBAR. The `machines` topic messages cost 0.008 to 0.021 HBAR per HCS chunk on testnet: an admission's proof is 17 chunks and its verdict one, 0.33 to 0.37 HBAR in all (December 4 and 5), so an admission and its messages stay under the ≈ 1 HBAR counted. A margin
 of 30 HBAR covers one machine deployed again (25 + 3). Total: 125 + 15 + 30 = **170 HBAR**, the
 line preflight checks (ESTIMATED; `ops/src/preflight.ts`, `OPERATOR_MIN_HBAR`).
 
@@ -558,10 +558,10 @@ image. The order below is the one the scripts support. Run it in a shell where `
 
    At boot, after its 25 HBAR and its ledger topic, every machine paid in x402 (the gateway, the
    skills, the data seller; not the fleet host, which receives no payment) associates Circle USDC
-   (`0.0.429274`) with its own account, signed and paid by itself, once (B14: 0.4167 HBAR, measured on
-   the local network with testnet's fee schedule, `docs/rehearsal.md` § 8; the facilitator then pays
-   0.0089 HBAR per payment, the first one included, where it paid 0.4256 for the automatic association
-   before). Check
+   (`0.0.429274`) with its own account, signed and paid by itself, once (B14: 1.06 to 1.18 HBAR on testnet,
+   December 4 and 5; 0.4167 HBAR on the local network, `docs/rehearsal.md` § 8; the facilitator then
+   pays about 0.025 HBAR per payment on testnet (0.0089 locally), the first one included, where it paid
+   for the automatic association before). Check
    `curl -s <machine URL>/health` → `"tokenAssociated": "0.0.429274"`.
 
    **`video-cut` only, after its admission: send it 0.10 Circle USDC** (`0.0.429274`) from the
@@ -714,8 +714,9 @@ node packages/cli/src/cli.ts wallet import-owner --key-type ecdsa < <owner key f
 node packages/cli/src/cli.ts wallet                  # both accounts, no key shown
 ```
 
-Fund the owner: HBAR (portal faucet, ≈ 40: 25 for the agent and the launch fees, plus what the swap
-below spends), Circle USDC (≥ 3 for the AI budget), and SaucerSwap's test USDC `0.0.5449` (the
+Fund the owner: HBAR (portal faucet, ≈ 55: one launch took 42.25 HBAR from the demo owner on testnet
+on December 5, 25 of them for the agent and 10.14 for `createVault`; plus the 10 HBAR of the swap
+below and about 2.4 for a stop that sets the allowances to 0), Circle USDC (≥ 3 for the AI budget), and SaucerSwap's test USDC `0.0.5449` (the
 trading budget, 14 for the demo draft). The owner must already be associated with the three tokens
 (step 1 does it at creation; its automatic slots are not enough: a contract's token transfer did not
 use them on December 5).
@@ -737,10 +738,12 @@ cast send 0x0000000000000000000000000000000000004b40 \
 
 (`--value 10ether` is 10 HBAR: the relay counts HBAR with 18 decimals.)
 
-Plan the agent's HBAR by its swaps (measured in the local rehearsal of 4/12, `docs/rehearsal.md`
-§ 2): a Smart DCA+ swap costs the agent ≈ 0.67 HBAR, mostly the vault's HTS `approve(router)` before
-each swap; its ERC-8004 registration ≈ 0.71 HBAR, its topic ≈ 0.085 HBAR, a journal line ≈ 0.007
-HBAR. The 25 HBAR it gets at launch last ≈ 30 swaps (COMPUTED): count the swaps a draft may make
+Plan the agent's HBAR by its swaps (measured on testnet with `dca-5` on December 5; Hedera charges the
+gas used, at 188 to 197 tinybars per gas): a Smart DCA+ swap costs the agent 1.85 to 1.95 HBAR, mostly
+the vault's HTS `approve(router)` before each swap; its ERC-8004 registration 2.12 HBAR, its first
+top-up 1.84 HBAR, each of its two topics 0.46 HBAR, a journal line 0.004 to 0.015 HBAR (the local
+rehearsal of 4/12, `docs/rehearsal.md` § 2, measured 0.67 HBAR a swap). The 25 HBAR it gets at launch
+last about 10 swaps (COMPUTED; `dca-5`'s owner sent it 40 HBAR more after its sixth): count the swaps a draft may make
 before its end, and give more HBAR at launch or send `fleet_topup {agent, hbar}` before they run
 out. Watch the agent's balance on the mirror node (`/api/v1/accounts/<agent 0.0.x>`). Check:
 
@@ -815,7 +818,7 @@ and the listing appears in the search of `hol.org/registry` (task S.7).
 ## 13. While it runs
 
 - Admissions end after 8 days: `admit.ts … --renew` (step 6) before.
-- Agents' HBAR: ≈ 0.67 HBAR per swap (25 HBAR ≈ 30 swaps, step 12): `fleet_topup {agent, hbar}`
+- Agents' HBAR: ≈ 1.9 HBAR per swap on testnet (25 HBAR ≈ 10 swaps, step 12): `fleet_topup {agent, hbar}`
   before it runs out.
 - Balances: `node ops/scripts/preflight.ts --dotenv .env --only operator,faucet,demo-runner`
   (HBAR and USDC per account, no value of `.env` printed); refill from the faucets, never from a

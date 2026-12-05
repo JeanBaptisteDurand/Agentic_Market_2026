@@ -210,8 +210,7 @@ function VerifySteps({ data }: { data: MachinesResponse | null }) {
         <li>
           <p className="font-semibold">Compare the image with the code.</p>
           <p className="text-muted">
-            The compose hash is the sha256 of the exact compose file each machine runs: a production dstack image, no SSH container, logs kept inside. Rebuild it from our repository and compare the hash with the one
-            above.
+            The compose hash is the sha256 of the exact app-compose each machine runs, which it serves at <span className="font-mono">/attestation</span>: a production dstack image, no SSH container, logs kept inside. Phala writes that app-compose around our docker compose file: rebuild the docker compose file from our repository and compare it with the one inside.
           </p>
         </li>
         <li>

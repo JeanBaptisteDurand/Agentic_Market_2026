@@ -22,7 +22,7 @@ pnpm --filter @am/web test         # offline (happy-dom)
 ```
 
 Without the three services, the pages still load: with `?demo=1` they show the example data under
-a banner, without it they say "not deployed yet". The dev server and the preview listen on
+a banner, without it they say they cannot show their data (the indexer does not answer); with the indexer running, they show the testnet deployment of `deployments/hedera-testnet.json`. The dev server and the preview listen on
 `localhost` only (on macOS that can be `::1`, so use `localhost`, not `127.0.0.1`). Ports 8787 to
 8789 must be free for the services; each takes another one from `ATTACKER_PORT`, `API_PORT` or
 `DEMO_RUNNER_PORT`, but the site's proxies always point at 8787 to 8789.
@@ -33,7 +33,7 @@ a banner, without it they say "not deployed yet". The dev server and the preview
 |---|---|---|
 | `/` | on the one site: **Florent's landing** (`front/`). The explorer's own home (the rule in one sentence, the init command, three live proofs) is still in the code and shown at `/` by `pnpm --filter @am/web dev` only | `/api/machines`, `/api/skills`, `/api/health` (demo owner), `/api/fleet` |
 | `/market` | on the one site: **Florent's Market** (`front/`); the explorer's header links to it | (the front's own reads) |
-| `/proofs` | "Machines verified on Hedera: N", each admission on HashScan, expiry, compose hash, system image, and "Verify it yourself" (reads `EnclaveRegistry` from the browser through Hashio, then thirdweb) | `/api/machines`, Hashio |
+| `/proofs` | "Machines verified, proofs public on Hedera: N" (when every machine verified now came in by route C, as on testnet; otherwise "Machines verified on Hedera: N"), each admission on HashScan, expiry, compose hash, system image, and "Verify it yourself" (reads `EnclaveRegistry` from the browser through Hashio, then thirdweb) | `/api/machines`, Hashio |
 | `/skills`, `/skills/<id>` | the store and one skill: status (`flagged` included), price, split, receipts, votes, the creator (and the id given to another creator, `CreatorSet`) | `/api/skills`, `/api/skills/<id>` |
 | `/agents`, `/agents/<name>?owner=0.0.x` | the agents' books (revenue in three classes, I12; a `service-change` line says what changed and moves no money) and the agent page: the panel for a judge without the coding assistant, read-only. A swap waiting for the owner is shown as one swap on its exact route and minimum output; a Sentinel has no vault and lists the agents it watches; a paused agent says who paused it | `/api/ledger`, `/api/revenue`, `/api/owners`, `/api/fleet`, `/api/agents/<name>` |
 | `/templates` | the agent templates that really ran (the data seller once it has sold: its price is what it sells a call for) | `/api/templates` |

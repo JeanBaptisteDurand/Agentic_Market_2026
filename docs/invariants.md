@@ -216,10 +216,19 @@ fuzzing no longer reached it: journal
   `SKILL_BASE_DOCKER_TESTS=1`; CI's "sealed worker isolation (Docker)" job runs it on every pull
   request since PR #46 (its two probes were flaky before H3 was closed).
 - **I7 and I8 run on an ERC-20 stand-in for HTS in the unit tests.** HIP-336 allowances were real on
-  the local network runs ([`rehearsal.md`](rehearsal.md)); only the network's refusal after a zero
-  allowance waits for testnet.
+  the local network runs ([`rehearsal.md`](rehearsal.md)) and on testnet, where `dca-5`'s swaps and
+  top-ups draw on them; only the network's own refusal after a zero allowance is not shown yet:
+  `dca-1`'s allowances were set to 0 after its kill, and the host's next swap was not tried.
 
 ## Checklist for testnet (what only a live run proves)
+
+On testnet (December 4 and 5), parts of it ran: item 1 without its revocation half (the gateway
+admitted, then a credit pack and five sealed calls through the bridge); item 3 by the sealed
+`trapped-demo` run's own report ("network unreachable (name not resolved)", 0 bytes out), with no
+separate route check; item 4 with five calls on one pack, not ten (one purchase, five lines on the
+gateway's ledger); item 5 on `dca-1`, the vault's refusal on HashScan and the stop with allowances
+at 0, without the host's next swap. Items 2, 6, 7 and 8 have no recorded run
+([`status.md`](status.md#what-is-still-open), item 8).
 
 1. Admit the gateway, then call the bridge: one `GET /attestation`, then sealed traffic; revoke it
    and see the bridge refuse within 10 minutes (I1).

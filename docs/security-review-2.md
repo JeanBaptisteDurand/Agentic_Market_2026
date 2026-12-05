@@ -537,8 +537,9 @@ Limits of the design, with the exact fix where there is one:
 - **The floor is half the pool's rate at the launch** (first round, limit 1): a hacked host can still
   sell at it, and a pool moved at the moment of the launch sets it from the moved rate. Each route is
   measured on its own pool, so an attacker who moves one pool sets that route's floor. Exact fix (not
-  made: the test pools are thin and 7 % apart, test S9): refuse a launch whose two routes disagree by
-  more than the recipe's venue gap (25 %), and keep the higher of the plan's and the launch's floors.
+  made: the test pools are thin, 7 % apart in test S9 on December 3 and 25 to 39 % apart on December 5
+  in `dca-5`'s journal): refuse a launch whose two routes disagree by more than the venue gap Smart DCA+
+  is launched with (50 % on testnet since PR #89; the recipe's default is 25 %), and keep the higher of the plan's and the launch's floors.
 - **Several accounts still share the host** (first round, limits 2 and 3): forged launches from unknown
   accounts use the 30 key reads a minute, and 4 accounts with their own keys can fill the launch
   window, as 2 can fill the slots. Exact fix: an owner allowlist (the demo has one), or a small HBAR

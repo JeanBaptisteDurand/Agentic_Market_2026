@@ -90,7 +90,7 @@ that goal's fixes (all fixed, see [Review of the fixes](#review-of-the-fixes)).
 | 5. Getting paid without delivering, or making the platform pay | 1 medium (U1), 4 low (U2, U3, R1, F1); 4/12: HP1 to HP6 (long skill calls prepaid, honest buyers never counted, billed errors counted, a lost answer served again, settlements audited on the mirror node, faucet money followed) | x402 replay of one payload, `payTo` and amount checks before signing (I16, I11), receipts only after settlement, credit packs bound to their payer, units held per call, the provider budget under concurrent calls, the demo runner's caps, the adaptive price, the split's sums | a few sybil payers can still spend the day's provider budget (bounded per payer); credit packs bought with the faucet's own USDC; an honest payer facing a failing provider is paused 5 minutes after ten billed errors; a gateway credit pack bought in the clear and lost on the way is not served again; the bridge resends a lost answer once (PR #72), but a signed payment whose answer is lost twice still counts in the day's spending |
 | 6. The fleet host and the vault from the network | 3 medium (P1, P2, P5), 2 low (P3, P4); after the report H1 (the vault's price floor), H2 (a quote at every turn), H3 (launches signed by the vault's owner) | the AI's size (clamped, never raised), venue and route (the vault's exact routes), the caps and the 24 h window, the top-up sub-cap, the soft limit's approval, pause and kill under a race, the guardian's pause-only key, the orders topic, birth certificates for another vault, sealed replays | a hacked host can still sell at half the pool's rate (the floor), within the caps; a pool moved at the launch sets a floor too low or too high; new owners' launches can be kept `busy` by forged ones (the allowlist closes it for the demo); an owner with several accounts holds more slots |
 | 7. The verifier and the allowlists | 1 medium (V1), 3 low (V2 to V4) | the image built from source and its fingerprints on chain (I13), the Dockerfile regenerated from its parse, the reuse of an image only from our repository, the role and skill binding of an approved image, YAML merge keys, tags, directives, documents, aliases, `extends`, `include`, `profiles`, extensions, `env_file`, the OS allowlist, a quote used once, a debug TD, the compose hash measured in RTMR3 | the verifier trusts its machine template; the admission script's checks are advice (anyone can send `admit`), the platform's allowlist is the gate; the app-compose's own keys are not allowlisted; the event log's other digests are not recomputed |
-| 8. The supply chain and the install paths | 1 critical (S8-1, the rehearsal's C1), 1 high (S8-2), 1 medium (S8-3), 1 low (S8-4); after the report, the actions pinned by commit and the gitleaks download checked (PRs #71, #72) | exact dependency versions and a frozen lockfile everywhere, no install script run by pnpm, Soldeer checksums, every image a machine runs by digest (compose builders, I14 check, skill manifests, the verifier's base list), `skill_add` installing only the hash on chain, placeholders on `.invalid`, `payTo` checked against our registry and not the ERC-8004 one | the npm name `sealcell` is still not reserved; the marketplace follows `main`; tools installed outside our lockfile (Phala CLI, hedera-local) float their own dependencies; `packageManager` has no hash; the new base digest is not built yet |
+| 8. The supply chain and the install paths | 1 critical (S8-1, the rehearsal's C1), 1 high (S8-2), 1 medium (S8-3), 1 low (S8-4); after the report, the actions pinned by commit and the gitleaks download checked (PRs #71, #72) | exact dependency versions and a frozen lockfile everywhere, no install script run by pnpm, Soldeer checksums, every image a machine runs by digest (compose builders, I14 check, skill manifests, the verifier's base list), `skill_add` installing only the hash on chain, placeholders on `.invalid`, `payTo` checked against our registry and not the ERC-8004 one | the npm name `sealcell` is still not reserved; the marketplace follows `main`; tools installed outside our lockfile (Phala CLI, hedera-local) float their own dependencies; `packageManager` has no hash |
 
 
 ---
@@ -360,11 +360,11 @@ indexer): if it does not answer, `skill_add` installs and says that the check co
    ids are first come, first served in `SkillRegistry`. The site shows the creator's account and whether
    it is outside our team, and the MCP checks the manifest hash; but a person who types the wrong id
    installs the other skill (after its own confirmation). A "close to an existing id" warning would help.
-3. **Look-alike symbols are refused by a list of names, not by a proof** (the site part **closed by S4**: an unknown token's id is now always shown next to its symbol; the panel and the MCP tools still print the symbol alone). `displaySymbol` refuses the
+3. **Look-alike symbols are refused by a list of names, not by a proof** (the site part **closed by S4**: an unknown token's id is now always shown next to its symbol; since PR #75 the panel and the MCP tools do the same: the MCP with the sdk's `tokenUnit`, the pane with a checked copy of it). `displaySymbol` refuses the
    names we hold (dollars, HBAR) and their obvious spellings; an anagram such as `UCSD` still shows.
    Every budget and approval row of the API carries the `tokenId` next to the symbol, so a reader can
-   check it. Stronger fix, if wanted: always print an unknown token's id next to its symbol on the
-   site (the schemas' 24-character `symbol` field is too short to hold both, so it belongs in the page).
+   check it. The stronger fix, an unknown token's id always printed next to its symbol, is made: on the site by
+   S4, in the panel and the MCP tools by PR #75 (the schemas' 24-character `symbol` field is too short to hold both).
 4. **The site trusts the indexer.** Our indexer is the source of every figure; a compromised indexer can
    show anything. Every figure links to HashScan so that a judge can check it there.
 
@@ -1088,14 +1088,19 @@ such a file, so nothing ran differently; the checks now refuse it as well (`comp
    instead of the shared toy one (`services/verifier/test/helpers.ts`).
 2. **The admission script's checks are advice.** Anyone can send `admit` (route A); only the on-chain
    allowlists (`osAllowed`, `imageAllowedNow`, `quoteUsed`) bind. So every hash the platform allows
-   must come from our builders (which run the checks), never from a compose read off a machine.
+   must have passed those checks. On Phala it does not come from our builders (Phala writes the
+   app-compose itself): the runbook allows the hash the machine serves, after the admission's dry run
+   ran the same checks on that served app-compose (steps 5, 6 and 8.3).
 3. **The app-compose's own keys are not allowlisted** (`kms_enabled`, `local_key_provider_enabled`,
    `key_provider_id`, `docker_config`, a future field). `bash_script`, `pre_launch_script`, `runner`
    and the three `public_*` flags are checked. Pinning the list needs an app-compose served by a real
-   0.6.6 machine deployed with `phala deploy` (it writes the app-compose itself).
+   0.6.6 machine deployed with `phala deploy` (it writes the app-compose itself): our five machines serve
+   one since December 4 and 5 (`manifest_version` 3, with `features`, `port_policy`, `init_script`,
+   `key_provider_id` and the rest), so the list can now be read from it.
 4. **Route C recomputes only the `compose-hash` event's digest.** Renaming the real event and
    emitting a second one would pass if an app could extend RTMR3; dstack 0.6 removed that. Hardening:
-   recompute every IMR 3 digest, once a real 0.6.6 event log confirms they are all runtime events.
+   recompute every IMR 3 digest: the real 0.6.6 event logs of our five machines (December 4 and 5)
+   confirm they are all runtime events (11 each, all of dstack's type `0x08000001`).
 5. **A whole `${NAME}` value is chosen by the operator, by design** (secrets, `PUBLIC_URL`,
    `MACHINE_OPERATOR`); on 0.6.6 `allowed_envs` is not enforced, so the rule "no other `$`" is what
    keeps every other setting measured.
@@ -1213,9 +1218,9 @@ with `sha256sum -c` against the hash of the release's checksums file before it r
    Phala CLI (now without the `.env`, S8-3), `@hashgraph/hedera-local` 2.40.2 for the local rehearsal
    (`ops/rehearsal/local-node.sh:32`), and the site check's browser tools. A lockfile per tool folder
    would pin them.
-6. **The new base image digest is not built yet.** Docker was not started here. Runbook steps 3 and
-   5 are the first builds; `node:24.23.0-trixie-slim` is the base the skill images and the flaky-test
-   probes already ran on.
+6. ~~**The new base image digest is not built yet.**~~ **Built** for testnet (December 4 and 5): the
+   four machine images of runbook step 4 (gateway, skill gate, data seller, fleet host) that run on Phala
+   start with its layers (read on the registry on December 5).
 7. **Debian packages** (`ffmpeg` in the skill images and in CI) are signed by Debian but not pinned to a
    version: a later rebuild may differ. I13 still holds, because the verifier records the digest it built.
 8. **OpenCode 1's provider entry names `@ai-sdk/openai-compatible` without a version.** OpenCode resolves

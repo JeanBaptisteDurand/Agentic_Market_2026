@@ -87,6 +87,8 @@ export interface AdmissionWrites {
   publish(topicId: string, message: Uint8Array): Promise<{ sequenceNumber: number; txId: string }>;
   admitRouteA(input: { quote: Hex; role: string; address: `0x${string}`; hpkeKey: Hex }): Promise<{ txHash: Hex }>;
   admitRouteC(input: { attested: AttestedAdmission; signature: Hex }): Promise<{ txHash: Hex }>;
+  /** Frees the network clients once the admission is over, so the command can exit (test doubles need none). */
+  close?(): void;
 }
 
 /** The measurements of a verified quote's TD report. */

@@ -40,4 +40,12 @@ The briefs added after PR #60, in the order the lanes ran (each brief's journal 
 
 The step that resumed a lane's builder after a merge broke its tests (for example the fleet hardening after the load tests, [`../journal/2026-12-04-hardfleet.md`](../journal/2026-12-04-hardfleet.md), last section) was a one-off prompt, not a saved file. The simulated jury that `brief-docs3.md` cites read the repository outside it; its synthesis is not copied here, and the brief lists what it asked to fix.
 
+The documents pass of December 5, after the product went live on testnet (PR #97, journal [`../journal/2026-12-05-docs-final.md`](../journal/2026-12-05-docs-final.md)):
+
+| File | What it is |
+|---|---|
+| [`wf-docs-live.js.txt`](wf-docs-live.js.txt) | `docs/status.md` and the team's submission draft brought to the live state: one writer per document, a skeptic who checks every claim on the mirror node, then the fixes. |
+| [`wf-stale-docs-sweep.js.txt`](wf-stale-docs-sweep.js.txt) | Three readers, each over one slice of the judge-facing documents (and the pages' own words), report what the live state contradicts; one skeptic per slice re-checks each finding on the chain and in the code. Report only: the lead applied the confirmed corrections. |
+| [`wf-verify-doc-fixes.js.txt`](wf-verify-doc-fixes.js.txt) | Three more skeptics re-check the corrections that only one skeptic had proposed, before they were applied. |
+
 What each run did, what it decided and what its reviewer found are in [`../journal/`](../journal/README.md).

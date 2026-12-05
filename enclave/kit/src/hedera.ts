@@ -56,6 +56,9 @@ export interface HederaOps {
   associateToken?(accountId: string, tokenId: string): Promise<{ txId: string; already: boolean }>;
 }
 
+/** The account's creation time on the mirror node (`GET /api/v1/accounts/<id>`), a consensus timestamp. */
+const MirrorAccountCreatedSchema = z.object({ created_timestamp: z.string().regex(/^\d{1,12}\.\d{9}$/) });
+
 const MirrorTransactionsSchema = z.object({
   transactions: z.array(
     z.object({
@@ -106,6 +109,14 @@ export function createHederaOps(options: HederaOpsOptions): HederaOps {
   let client: Client | null = null;
   let operator: string | null = null;
 
+  /** The account's creation time, or null when the mirror node does not give it (the look-up then starts at the beginning). */
+  async function accountCreatedAt(accountId: string): Promise<string | null> {
+    const response = await fetchFn(`${mirrorBaseUrl}/api/v1/accounts/${accountId}?transactions=false`, { headers: { accept: "application/json" } }).catch(() => null);
+    if (!response?.ok) return null;
+    const parsed = MirrorAccountCreatedSchema.safeParse(await response.json().catch(() => null));
+    return parsed.success ? parsed.data.created_timestamp : null;
+  }
+
   function clientFor(accountId: string): Client {
     if (client && operator === accountId) return client;
     client?.close();
@@ -124,7 +135,11 @@ export function createHederaOps(options: HederaOpsOptions): HederaOps {
       // the machine's address is public: anyone may send it a few tinybars first; only a credit of
       // at least the funding amount is the operator's
       const min = options.minFundingTinybars ?? MACHINE_FUNDING_MIN_TINYBARS;
-      const url = `${mirrorBaseUrl}/api/v1/transactions?account.id=${accountId}&type=credit&transactiontype=CRYPTOTRANSFER&order=asc&limit=100`;
+      // start at the account's creation, which the operator's funding made: testnet's mirror node
+      // answers an unbounded `order=asc` query with an empty page and a link to the next one
+      // (measured December 5, 2026), so without a start no machine found its funding there
+      const createdAt = await accountCreatedAt(accountId);
+      const url = `${mirrorBaseUrl}/api/v1/transactions?account.id=${accountId}&type=credit&transactiontype=CRYPTOTRANSFER&order=asc&limit=100${createdAt ? `&timestamp=gte:${createdAt}` : ""}`;
       const response = await fetchFn(url, { headers: { accept: "application/json" } });
       if (!response.ok) return null;
       const parsed = MirrorTransactionsSchema.safeParse(await response.json());

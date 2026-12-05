@@ -284,18 +284,18 @@ and the panel's empty state (the panel reads `name` and `sentence`).
   `"0.02"`; a sale paid before a change and signed after it never overrides that change);
   `aiModel` is null; `liveAgentUrl` is the site's `/data-seller` page while one of its machines is
   verified and not stopped, else null. `fleet_launch` cannot launch it.
-  **Open (lead to decide, indexer3 journal request 2):** the panel offers every template's
-  `sentence` under "Use this example", and `fleet_plan` answers this one with `invalid-input`
-  ("Say what to buy …"), since a data seller is a machine, not a fleet agent. Until `fleet_plan`
-  answers it with `not-supported` and a pointer to the site's `/data-seller` page (lane C), or the
-  panel stops offering it, this example always fails, safely (nothing is signed).
+  **Its sentence launches nothing (since PR #48):** a data seller is a machine, not a fleet agent, so
+  the panel shows it with no button ("a machine that sells to other agents: buy its snapshot, nothing
+  to launch") and, once the site's address is set, a "See it ↗" link to its `/data-seller` page, and
+  `fleet_plan` answers its sentence with `not-supported` and a pointer to that page
+  (`asksForDataSeller` in `packages/cli/src/mcp/fleet/plan.ts`): nothing is signed.
 
 | Field | Type | Meaning |
 |---|---|---|
 | `updatedAt` | ISO date-time | |
 | `templates[].id` | template id | `smart-dca-plus` |
 | `templates[].name` | display name | `Smart DCA+` |
-| `templates[].sentence` | string, 160 at most | the sentence to type; "Use this example" fills it into Claude Code's input |
+| `templates[].sentence` | string, 160 at most | the sentence to type; pressing the template in the panel fills it into Claude Code's input (the data seller has no button) |
 | `templates[].paysFor` | string | what the agent pays for |
 | `templates[].protections` | array of strings | what protects the owner |
 | `templates[].pricePerAction` | decimal (Circle USDC) or null | price of one action (an AI decision: `"0.015"`; for the data seller, one call sold: `"0.02"`); null if it buys nothing |

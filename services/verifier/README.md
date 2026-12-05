@@ -135,11 +135,12 @@ the build has network (Debian packages of the allow-list, from the base image's 
 other build step and no run ever does.
 
 **The machine template** (`VERIFIER_MACHINE_TEMPLATE`): `{ mrtd, rtmr0, rtmr1, rtmr2, appCompose }`,
-where `appCompose` is what `node enclave/skill-base/src/cli/compose.ts --skill <id> --config
-skills/<id>/machine/compose.json --out <dir> --worker-template` writes (`app-compose.template.json`:
-the skill machine's app-compose with the worker image written `{{WORKER_IMAGE}}`), and the registers
-are the VM size's (the admission dry run prints them). The compose hash measured with the image
-built here is then exactly the one the operator's compose gives (tested).
+where `appCompose` is the app-compose the skill's deployed machine serves in `GET /attestation`,
+with the worker image written `{{WORKER_IMAGE}}` exactly once, and the registers are that machine's
+(the admission dry run prints them; RTMR0 depends on the VM size). Phala rebuilds the app-compose it
+measures around our docker compose file, so the builder's `--worker-template` output
+(`app-compose.template.json`) does not give the machine's compose hash; the served one does
+(`docs/runbook-testnet.md` step 8, done this way for both skills on December 5).
 
 ## Tests
 

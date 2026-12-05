@@ -107,9 +107,17 @@ export async function waitForAccount(
   }
 }
 
-/** The account that funded ours: the payer of its first transaction (mirror node). */
+/**
+ * The account that funded ours: the payer of its first transaction (mirror node). The look-up
+ * starts at the account's creation: testnet's mirror node answers an unbounded `order=asc` query
+ * with an empty page and a link to the next one (measured December 5, 2026), so without a start a
+ * wallet funded at the portal's faucet, not by our demo credit, had no funder to be completed with.
+ */
 export async function funderOf(getJson: (path: string) => Promise<unknown | null>, accountId: string): Promise<string | null> {
-  const json = (await getJson(`/api/v1/transactions?account.id=${accountId}&order=asc&limit=1`)) as { transactions?: Array<{ transaction_id?: string }> } | null;
+  const account = (await getJson(`/api/v1/accounts/${accountId}?transactions=false`)) as { created_timestamp?: unknown } | null;
+  const created = account?.created_timestamp;
+  const from = typeof created === "string" && /^\d{1,12}\.\d{9}$/.test(created) ? `&timestamp=gte:${created}` : "";
+  const json = (await getJson(`/api/v1/transactions?account.id=${accountId}&order=asc&limit=1${from}`)) as { transactions?: Array<{ transaction_id?: string }> } | null;
   const id = json?.transactions?.[0]?.transaction_id;
   const m = typeof id === "string" ? /^(0\.0\.\d+)-/.exec(id) : null;
   return m && m[1] !== accountId ? (m[1] as string) : null;

@@ -3,10 +3,11 @@
 For a developer outside the team. Spec S5 § 1 to § 3, § 6 and § 8 (in French, `docs/specs/`); the
 machine's contract: [`docs/contracts/skill-machine.md`](contracts/skill-machine.md).
 
-> **What is live today (4/12/2026): nothing on Hedera testnet yet.** The contracts are not
-> deployed (`deployments/hedera-testnet.json` does not exist yet), no skill machine runs, no skill
-> is published. What works now: the template, its offline checks, and the verifier's dry run on
-> your own machine. Everything here is **testnet only**: test USDC, no real money.
+> **What is live today (5/12/2026), on Hedera testnet:** the contracts are deployed
+> ([`deployments/hedera-testnet.json`](../deployments/hedera-testnet.json)), two skills are published
+> and their machines admitted (`video-cut` verified, `trapped-demo` flagged), and both have been paid
+> in x402, `video-cut` through its one-call prepaid credit ([README](../README.md#live-on-hedera-testnet)). No outside creator has published
+> yet. Everything here is **testnet only**: test USDC, no real money.
 
 ## 1. What a sealed skill is
 
@@ -126,8 +127,8 @@ You need Node 22.18 or later and pnpm 10, and a clone of our repository.
    ```
 
    The dry run needs no key and sends nothing: it must show the report's `packageHash` and
-   `imageId`, and every check `ok`. (Until our contracts are on testnet, it stops at once with
-   `not deployed yet: deployments/hedera-testnet.json does not exist`.) The real run signs `SkillRegistry.publish` on your own
+   `imageId`, and every check `ok` (it reads our contracts from `deployments/hedera-testnet.json`,
+   in the repository since December 4). The real run signs `SkillRegistry.publish` on your own
    machine, with your creator account, the way you run your other Hedera tools (the script reads
    `SKILL_CREATOR_ACCOUNT_ID` and `SKILL_CREATOR_PRIVATE_KEY` from its environment; see
    `ops/README.md`). Use a testnet account made for this. **We do not need your key and will never

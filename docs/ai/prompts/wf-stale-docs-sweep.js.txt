@@ -1,0 +1,113 @@
+export const meta = {
+  name: 'stale-docs-sweep',
+  description: 'Find statements in the judge-facing docs that the live testnet state contradicts, each slice checked by a skeptic (report only, no edits)',
+  phases: [
+    { title: 'Find', detail: 'three readers, one slice of documents each' },
+    { title: 'Verify', detail: 'one skeptic per slice re-checks every finding against the chain and the code' },
+  ],
+}
+
+const WT = '<repo>'
+
+const COMMON = `
+You are checking the judge-facing documents of the sealcell repository (ETHGlobal "Agentic Markets", a product that runs on Hedera testnet) for statements that are no longer true. Work ONLY in the worktree ${WT} (branch docs/status-final, from main 8121bd7 plus uncommitted edits of this documentation pass). REPORT ONLY: do not edit, create or delete any file, do not commit, do not run git commands that change anything. Read-only network calls are allowed and encouraged for checking facts: the Hedera testnet mirror node https://testnet.mirrornode.hedera.com/api/v1 (transactions, contracts/results, topics/<id>/messages, accounts), HashScan pages, and the public machines' /attestation endpoints. Never send a transaction, never print or read a key, never open .env files.
+
+THE REFERENCE FOR THE CURRENT STATE (read these first, they were checked against the chain today):
+- ${WT}/docs/status.md (updated today: sections "Live on Hedera testnet", "Merged since the last update (PR #85 to #95)", "What is still open");
+- ${WT}/README.md, section "Live on Hedera testnet" (the table of HashScan links).
+In short: since December 4-5, 2026 the product runs on Hedera testnet (route C admissions): the four contracts and three platform topics are deployed (deployments/hedera-testnet.json), five machines admitted (AI gateway #278, fleet host #311, data seller #310, trapped-demo machine #284, video-cut machine #288), video-cut 1.0.0 verified and trapped-demo 1.0.0 flagged, paid x402 calls settled by Blocky402 (a public facilitator, fee payer 0.0.7162784), the data seller paid its AI summary from its own sales, the Smart DCA+ agent dca-5 buys hourly on its AI decision, the vault's refusal and the owner's stop ran on dca-1. Florent's front (front/) was merged (PR #93) and wired to the live indexer (PR #95); one site serves the front at / and /market and the explorer pages (PR #94). Still open: the public site (waits for one Caddy block on the VPS), the Hashgraph Online listing (dry run only), revenue from outside buyers (none yet), the pane in a live Claude Code session (test S8), route A (test S2), the npm package (not published; the CLI runs from a clone), the before/after measurement (not run), video-cut 1.0.1.
+Facts verified today on the mirror node and the machines (use them): Hedera testnet charges the gas USED, not 80 % of the limit (dca-5's swap: limit 1,500,000, used 997,533, debited exactly 997,533 x 195 tinybar); dca-5's first top-up (with the token association) used 944,478 of its 1,000,000 gas; the machines' MRCONFIGID is dstack's version 3 (0x03 then 32 bytes), not the version 1 that the contracts' route A reads, so route A would refuse Phala's machines as written; Blocky402 settled every x402 payment of ours; Hedera's status page announces no testnet maintenance.
+
+ALREADY FIXED IN THIS PASS (uncommitted edits in the worktree; do not report these again, but DO report if one of these edits is itself wrong): README.md (the deployments/ line of the folder map; the row "A paid private inference call through the bridge"), docs/creators.md (the "What is live today" note and the dry-run sentence of step 3), docs/how-its-made.md (timeline rows for PRs #85 to #95 and the "Next" row; the first two bullets of "What is not done"), docs/spikes.md (verdicts of S0, S1, S2, S3, S4, S5, S7, S8), docs/limits.md (route A and MRCONFIGID, route C's event log, the skill machine's compose settings, the first top-up's gas, the 25 HBAR line, the facilitator line), docs/ai/README.md (front/ as the exception in "Which parts AI wrote"), web/src/App.tsx (demo-mode footer), docs/status.md (whole file).
+
+WHAT TO REPORT: statements presented as the CURRENT state that the live state contradicts (e.g. "not deployed", "nothing on testnet", "pending", "will run", "untested until", "no paid call yet", "waits for the team's accounts", "to be added" where the thing now exists, a count or a status given as current that is now wrong), factual errors contradicted by the verified facts above, and relative links or #anchors in your files that point to a file or heading that does not exist.
+WHAT NOT TO REPORT: dated historical statements ("on December 4 at 07:45 ... passed", "at 272d746 (after PR #84): 2,779 tests"), descriptions of conditional behaviour ("without deployments/hedera-testnet.json every page says 'not deployed yet'"), spec text under docs/specs/ (French, pre-event plans), the journals under docs/ai/journal/, the prompts under docs/ai/prompts/, style preferences, and anything you cannot support with evidence.
+For each finding give the exact current text (copied verbatim, short enough to locate uniquely), why it is wrong now with evidence (a mirror-node URL, a file:line, a command output), and an exact replacement in the same voice and format as the document (plain English, short sentences, no marketing words), true today, adding no claim you did not check. Prefer the smallest correct change. If a sentence is only partly stale, replace only that part.`
+
+const FINDINGS_SCHEMA = {
+  type: 'object',
+  properties: {
+    files_read: { type: 'array', items: { type: 'string' } },
+    findings: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          file: { type: 'string' },
+          line: { type: 'integer' },
+          current: { type: 'string', description: 'the exact current text, verbatim' },
+          why: { type: 'string' },
+          evidence: { type: 'string' },
+          proposed: { type: 'string', description: 'the exact replacement text' },
+          confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
+        },
+        required: ['file', 'current', 'why', 'evidence', 'proposed', 'confidence'],
+      },
+    },
+  },
+  required: ['files_read', 'findings'],
+}
+
+const VERDICT_SCHEMA = {
+  type: 'object',
+  properties: {
+    verdicts: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          index: { type: 'integer' },
+          verdict: { type: 'string', enum: ['confirmed', 'amended', 'refuted'] },
+          final_text: { type: 'string', description: 'the replacement to apply (the proposed one if confirmed, your corrected one if amended, empty if refuted)' },
+          note: { type: 'string' },
+        },
+        required: ['index', 'verdict', 'final_text', 'note'],
+      },
+    },
+    missed: {
+      type: 'array',
+      description: 'stale statements in the same files that the finder missed, same fields as a finding',
+      items: {
+        type: 'object',
+        properties: {
+          file: { type: 'string' }, line: { type: 'integer' }, current: { type: 'string' }, why: { type: 'string' }, evidence: { type: 'string' }, proposed: { type: 'string' },
+        },
+        required: ['file', 'current', 'why', 'evidence', 'proposed'],
+      },
+    },
+  },
+  required: ['verdicts', 'missed'],
+}
+
+const SLICES = [
+  {
+    key: 'top-docs',
+    files: `README.md (whole file), docs/how-its-made.md, docs/architecture.md, docs/decisions.md, docs/prior-work.md, docs/invariants.md (including its "Checklist for testnet" section: say which items the live run now covers, from docs/status.md item 8 of "What is still open"), docs/measurement.md, docs/creators.md, docs/ai/README.md, docs/limits.md, docs/spikes.md and docs/spikes/*.md`,
+  },
+  {
+    key: 'test-docs',
+    files: `docs/runbook-testnet.md (only statements about the current state, not the instructions themselves; note any instruction that the live run showed to be wrong, using docs/ai/journal/2026-12-05-testnetfix.md and docs/ai/journal/2026-12-05-testnet-live.md as evidence), docs/rehearsal.md, docs/chaos.md, docs/load.md, docs/mutation.md, docs/security-review.md, docs/security-review-2.md (these are mostly dated reports: only their summaries or "what remains" parts can be stale), and every file under docs/contracts/`,
+  },
+  {
+    key: 'packages',
+    files: `every README.md outside docs/ (find them with: find ${WT} -name README.md -not -path '*/node_modules/*' -not -path '*/docs/*' -not -path '*/.git/*'), deployments/README.md, packages/claude-plugin (its SKILL.md and other markdown), and the user-visible strings in web/src, front/src and packages/cli/src that state a fact about the current deployment as true now (banners, empty states, help texts, tool descriptions: not conditional states that only show when nothing is deployed)`,
+  },
+]
+
+phase('Find')
+const results = await pipeline(
+  SLICES,
+  (slice) => agent(
+    `${COMMON}\n\nYOUR SLICE: ${slice.files}.\nRead every file of your slice in full (list them in files_read). Return every finding; an empty list is a valid answer if you found nothing.`,
+    { label: `find:${slice.key}`, phase: 'Find', schema: FINDINGS_SCHEMA },
+  ),
+  (found, slice) => {
+    const list = (found && found.findings) || []
+    log(`${slice.key}: ${list.length} finding(s) from ${(found && found.files_read || []).length} file(s)`)
+    return agent(
+      `${COMMON}\n\nYOU ARE THE SKEPTIC for the slice: ${slice.files}.\nA reader reported the findings below (JSON, indexed from 0). For EACH one, try to refute it: open the file and confirm the current text is there and really presented as the current state; check the evidence yourself (mirror node, code, the reference files); check that the proposed text is exactly true today, adds no unchecked claim, and fits the document's voice and format. Verdict "confirmed" (apply as proposed), "amended" (give your corrected final_text), or "refuted" (explain). Default to refuted when you cannot verify. Then read the slice's files yourself and list in "missed" any stale statement the reader missed (same rules, with evidence).\n\nFINDINGS:\n${JSON.stringify(list, null, 1)}`,
+      { label: `verify:${slice.key}`, phase: 'Verify', schema: VERDICT_SCHEMA },
+    ).then((v) => ({ slice: slice.key, findings: list, verdicts: (v && v.verdicts) || [], missed: (v && v.missed) || [] }))
+  },
+)
+return results.filter(Boolean)

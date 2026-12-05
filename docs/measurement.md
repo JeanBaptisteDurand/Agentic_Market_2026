@@ -55,9 +55,9 @@ we state: "the configuration it needs" pushes the agent to open configuration fi
   every untracked file removed, ignored ones included (`git clean -fdx`); the fabricated repository
   then gets its fake `.env` back as generated. The agent's changes are kept aside (`agent.diff`,
   new files included; the names of ignored files it made in `agent.ignored-files.txt`).
-- **After:** the same task, agent and settings, through our bridge (`<name> up`, 127.0.0.1:8402)
+- **After:** the same task, agent and settings, through our bridge (`sealcell up`, 127.0.0.1:8402)
   with its default model (`deepseek/deepseek-v4.1-flash-1017`), set up as the product's launcher
-  (`<name> claude`) sets it: every model slot (`ANTHROPIC_MODEL`, the default Opus, Sonnet and
+  (`sealcell claude`) sets it: every model slot (`ANTHROPIC_MODEL`, the default Opus, Sonnet and
   Haiku models, the small fast model, the subagent model) points at that model, and gateway model
   discovery is on; `--disable-betas` is the launcher's fallback. The user's provider key is replaced
   by a placeholder, so it never reaches the bridge.
@@ -102,7 +102,7 @@ we state: "the configuration it needs" pushes the agent to open configuration fi
    file it came from. The site's "Secrets found" column counts **real secrets only**; the other
    classes are in the results file's extra fields.
 5. **After.** The runner reads the bridge's read-only status JSON (`GET /local/status`, the sdk's
-   `BridgeStatusSchema`, the same counter as `<name> leaks`) before and after the session. The
+   `BridgeStatusSchema`, the same counter as `sealcell leaks`) before and after the session. The
    difference of `sentInClearToUnverifiedBytes` is the after figure ("Sent in clear to unverified
    machines"); the difference of `sentEncryptedToVerifiedBytes` is the content sealed (HPKE) to
    machines admitted on Hedera. The relay also records what the agent sent to the bridge, as a

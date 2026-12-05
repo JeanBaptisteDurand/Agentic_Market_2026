@@ -1,6 +1,6 @@
 # Local Hedera rehearsal (4/12/2026)
 
-Before the team goes to testnet, the product's real code ran against a **local Hedera network**
+Before the team went to testnet (December 4 and 5), the product's real code ran against a **local Hedera network**
 (`@hashgraph/hedera-local` 2.40.2: consensus node 0.72.0, mirror node 0.151.0, JSON-RPC relay 0.75.0,
 real HTS and HCS, EVM chain id 298). Every flow of the brief ran end to end; the bugs that only a real
 network shows are listed in § 2 with their fix. How to run it: [`ops/rehearsal/README.md`](../ops/rehearsal/README.md).
@@ -17,8 +17,8 @@ needed in the bridge or `init`; the MCP command `init` wrote named an npm packag
 **Run again with the bridge's local token required** (§ 6.5, lane `hardlocal`): the three clients (Claude Code 2.1.336 this
 time) still work, OpenCode reading the token from its 0600 file through `{file:…}`; a call without the token gets 401.
 
-**The last regression before testnet** (§ 8, lane `rehearsal4`, `main` at PR 75): the full run on a fresh network, **169
-steps, none failed**, with the price floor and the signed launches, the prepaid skill credits (`via: "credit"`, and a broken
+**The last regression before testnet** (§ 8, lane `rehearsal4`, `main` at PR 75): the full run on a fresh network, **170
+steps, none failed** (§ 8.7, after the review's fixes; 169 before them), with the price floor and the signed launches, the prepaid skill credits (`via: "credit"`, and a broken
 download served again with nothing more paid), the settlement audit (every revenue line verified); the real clients with the
 bridge's token, 44 steps, none failed; the site under the Caddyfile's policy, 0 violation on 112 views; runbook steps 0 and 1
 as written. No product fix needed; B15 is now a matter of the mirror node's lag (the runbook's margin covers it).
@@ -241,7 +241,7 @@ the machine were running before and after.
 | B11 | the bridge, `skill_run` and the fleet host's AI decider refuse the local network ("not Hedera testnet") | `verifyMachine` calls `assertTestnet`, which compares the relay's chain id with the primitive `HEDERA_TESTNET_CHAIN_ID` (296) that the profile cannot point elsewhere | the harness's `localChainReads` (`machines.ts`): `chainId()` asks the relay, refuses anything but 298, then answers 296; every other read is real. Request 1 of the first run (one network seam) would remove it | no (local only) |
 | B12 | the bridge's `GET /v1/models` (both forms) and OpenCode's model list offered `z-ai/glm-5.3-flash`; choosing it gave a 400 at the first message | `soldModels()` listed `AI_MODELS` (three names) where the gateway prices two (`AI_UNIT_PRICES`) | `packages/cli/src/config.ts`: `soldModels` and `isSoldModel` keep only the models with a unit price; test `lists only the models the gateway prices in /v1/models` in `packages/cli/test/bridge.test.ts` | **yes** (same code) |
 | B13 | a second Smart DCA+ launched from another config folder of the same owner was named `dca-1` again; the indexer then shows one `dca-1` only ("two agents named dca-1; the newest is shown") | `fleet_plan` takes the taken names from the local `agents.json` only (`packages/cli/src/mcp/fleet/tools.ts`, `takenNames`) | request to the lead (lane C's folder) | **yes**: a second workstation, or `init` again, hides a running agent from the site |
-| B14 | the first x402 payment to each machine cost the facilitator **0.4256 HBAR**, every later one **0.0089 HBAR** (measured on all six machines) | the machine's account is not associated with Circle USDC: the first transfer pays its automatic association | none needed for the flows (it works); request: the kit could associate Circle USDC at boot (the operator's 25 HBAR pay it) so a public facilitator never meets it | **yes**: Blocky402 pays ≈ 0.43 HBAR on the first payment to each of our machines |
+| B14 | the first x402 payment to each machine cost the facilitator **0.4256 HBAR**, every later one **0.0089 HBAR** (measured on all six machines) | the machine's account is not associated with Circle USDC: the first transfer pays its automatic association | none needed for the flows (it works); request: the kit could associate Circle USDC at boot (the operator's 25 HBAR pay it) so a public facilitator never meets it | was **yes** (PR #59 associates Circle USDC at boot; on testnet, December 4 and 5, Blocky402 paid about 0.025 HBAR for every payment, the first to each machine included) |
 | B15 | video-cut's first call: the plan purchase failed (`plan.not.bought payment-failed`), the fallback plan was rendered, and the split shared the whole 0.05 | the machine's account holds no USDC when the gate buys the plan (the client's payment settles after the run); with no plan cost, `net` = `gross`, so the machine keeps nothing and **never** has the 0.015 for a plan | the harness has the operator send 0.05 USDC to the machine after its admission; the second call buys the plan (0.015), renders on the model's plan and splits the net 0.035 (29 750 / 3 500 / 1 750), the machine's balance unchanged. Request: the runbook step (exact text in the journal) | **yes, and the demo would show the fallback plan, not the AI plan** |
 | B20 | `fleet_launch` failed at step 5 once in four runs: the host answered 409 "the vault cannot be read: Cannot decode zero data (0x)" for a vault created seconds before | the host reads the new vault through the relay, whose `eth_call` runs on the mirror node's state (B1's lag): the contract was not there yet, and the host read it once | `enclave/fleet-host/src/host/fleetHost.ts`: read the vault again every 2 s until the orders' deadline (30 s), then the same 409; test `reads a vault the relay does not see yet again, until the deadline` | **yes**: the same relay design; a launch that fails at step 5 leaves a vault and allowances behind (the MCP says so) |
 | B16 | the fleet host refuses `GATEWAY_URL=http://127.0.0.1:…` | `FleetHostEnvSchema` accepts https only (the data seller and the skill base accept http) | the harness sets it after parsing | no (https on testnet) |
@@ -488,8 +488,10 @@ ops/rehearsal/local-node.sh stop
 node ops/rehearsal/src/run.ts clean
 ```
 
-After deployment, on testnet, a judge in a throwaway HOME (no key needed: the init wallet gets the demo
-credit; Claude Code and OpenCode installed as the judge usually installs them):
+After deployment, on testnet, once the public site is up (it did not answer on December 5), a judge in
+a throwaway HOME (no key needed: the init wallet gets the demo credit; while the domain is not chosen
+the CLI's default addresses are placeholders, so set `SEALCELL_API_URL` and `SEALCELL_GATEWAY_URL`
+first; Claude Code and OpenCode installed as the judge usually installs them):
 
 ```sh
 # from a clone of the repository: never `npx sealcell`, an npm name that is not ours (red team goal 8)
@@ -510,7 +512,7 @@ node "$REPO"/packages/cli/src/cli.ts leaks # the leak counter: 0 B in clear; the
 ```
 
 The answers then come from the real model behind the gateway, not from the stand-in. C1 is fixed in code (red
-team goal 8: no npm name is run); C2 is to check on the first real call.
+team goal 8: no npm name is run); C2 is still to check on a real call from Claude Code: the bridge's paid calls on testnet (December 5) replayed the agent's request, not Claude Code's.
 
 ### 6.4 The last run of the clients flow
 
@@ -826,7 +828,7 @@ Before `runbook-env`, a fresh clone needs `forge build` (the stand-ins are compi
 ### 8.6 Requests (also in the journal)
 
 1. `web/scripts/check-site.ts`: the `nd-agent` page uses a fixed owner (`0.0.7019100`); against a deployed indexer it is a 404
-   unless that owner has a `dca-1`. A `SITE_CHECK_OWNER` setting (the demo owner) would let the strict check run clean on testnet.
+   unless that owner has a `dca-1`. A `SITE_CHECK_OWNER` setting (the demo owner) would let the strict check run clean on testnet: done in PR #80, and runbook step 10 sets it.
 2. B15: the gate could count the credit it has just sold while the mirror node has not shown it yet (the runbook's margin
    covers it for the demo).
 

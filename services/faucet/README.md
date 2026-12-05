@@ -1,6 +1,6 @@
 # `@am/faucet`: the demo credit
 
-Spec S4 § 3 and § 2, invariant I12. A person who runs `npx <name> init` gets about **1 HBAR** (the
+Spec S4 § 3 and § 2, invariant I12. A person who runs `init` (from a clone, `node packages/cli/src/cli.ts init`: the npm package is not published) gets about **1 HBAR** (the
 fees; the first transfer creates their hollow account) and **0.50 test USDC** (Circle's,
 `0.0.429274`), so they can try a sealed skill at once. The CLI already calls it
 (`packages/cli/src/init/funding.ts`); this service answers exactly that.

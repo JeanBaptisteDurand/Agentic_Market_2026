@@ -1,0 +1,38 @@
+export const meta = {
+  name: 'verify-missed-doc-fixes',
+  description: 'Skeptics re-check the stale-doc findings that only one agent has seen, before they are applied',
+  phases: [{ title: 'Verify', detail: 'three skeptics, one batch each, refute by default' }],
+}
+
+const WT = '<repo>'
+const RULES = `
+You are a skeptic checking proposed corrections to the judge-facing documents of the sealcell repository (ETHGlobal "Agentic Markets"; the product runs on Hedera testnet since December 4-5, 2026, route C admissions). Work in ${WT} (uncommitted edits of a documentation pass are in the working tree: read the files as they are NOW). REPORT ONLY: never edit, create or delete a file, never commit, never send a transaction, never read .env or any key. Read-only network calls are encouraged: the testnet mirror node https://testnet.mirrornode.hedera.com/api/v1 (transactions, contracts/results/<hash or id>, topics/<id>/messages, accounts), and the machines' public /attestation endpoints. The reference for the current state is ${WT}/docs/status.md and the README's "Live on Hedera testnet" table.
+For EACH item below: (1) open the file and check that "current" is there now, verbatim (if it is not there any more, verdict "refuted" with note "text not found"); (2) check the claim yourself with real evidence (code, mirror node, journals under docs/ai/journal/); (3) check that "proposed" is exactly true today, adds no claim you did not check, and fits the document's voice (plain English, short sentences, dated facts where they are measurements). Verdict "confirmed" (apply proposed as is), "amended" (give the corrected final_text, still the smallest correct change, replacing exactly "current"), or "refuted" (explain). Default to refuted when you cannot verify. Dated historical statements and conditional behaviour are not stale. final_text must replace "current" exactly (same span), so keep any surrounding words that "current" includes.`
+
+const SCHEMA = {
+  type: 'object',
+  properties: {
+    verdicts: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          verdict: { type: 'string', enum: ['confirmed', 'amended', 'refuted'] },
+          final_text: { type: 'string' },
+          evidence: { type: 'string' },
+          note: { type: 'string' },
+        },
+        required: ['id', 'verdict', 'final_text', 'evidence', 'note'],
+      },
+    },
+  },
+  required: ['verdicts'],
+}
+
+const batches = args.batches
+phase('Verify')
+const out = await parallel(batches.map((b, i) => () =>
+  agent(`${RULES}\n\nITEMS (JSON):\n${JSON.stringify(b, null, 1)}`, { label: `verify:batch${i + 1}`, phase: 'Verify', schema: SCHEMA })
+))
+return out.filter(Boolean).flatMap((r) => r.verdicts)
