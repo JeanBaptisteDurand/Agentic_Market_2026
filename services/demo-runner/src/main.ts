@@ -4,6 +4,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { createAiBudget, createDemoBudget, fileDayCounter, fileTotalCounter } from "./budget.ts";
 import { loadConfig } from "./config.ts";
 import { startDemoRunner } from "./server.ts";
+import { realLaunchRelay } from "./launchWire.ts";
 import { realAiRelay, realSealedRunner } from "./wire.ts";
 
 // The site's "Try the trapped skill" button (spec S4 § 3) and its AI chat (README, "The AI chat").
@@ -13,6 +14,7 @@ const budget = createDemoBudget({ counter: fileTotalCounter(join(config.stateDir
 const aiBudget = createAiBudget({ counter: fileDayCounter(join(config.stateDir, "ai-budget.json")), daily: config.aiDailyCap, perPack: config.aiPackPrice, total: budget });
 const { runner, missing } = await realSealedRunner(config, budget);
 const ai = await realAiRelay(config, aiBudget);
+const launch = realLaunchRelay(config);
 const running = await startDemoRunner({
   sealed: runner,
   budget,
@@ -32,8 +34,9 @@ const running = await startDemoRunner({
     perClient: config.aiPerClient,
     perHour: config.aiPerHour,
   },
+  launch: launch.deps,
 });
-const notes = [runner ? "" : `sealed side not configured: missing ${missing.join(", ")}`, ai.relay ? "" : `AI chat not configured: missing ${ai.missing.join(", ")}`].filter(Boolean);
+const notes = [runner ? "" : `sealed side not configured: missing ${missing.join(", ")}`, ai.relay ? "" : `AI chat not configured: missing ${ai.missing.join(", ")}`, launch.missing.length === 0 ? "" : `launch relay not configured: missing ${launch.missing.join(", ")}`].filter(Boolean);
 console.log(`demo runner listening on ${running.origin}${notes.length ? ` (${notes.join("; ")})` : ""}`);
 
 const stop = () => void running.close().then(() => process.exit(0));

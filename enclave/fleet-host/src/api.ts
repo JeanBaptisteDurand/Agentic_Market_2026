@@ -50,8 +50,14 @@ export const LaunchRequestSchema = z.strictObject({
   /** The vault (created by the owner before the birth); null for the Sentinel. */
   vault: AddressSchema.nullable(),
   vaultId: EntityIdSchema.nullable().optional(),
-  /** `orders-<agent>`, created by the owner; its first message is `set-rules` (agents with a vault). */
+  /** `orders-<agent>`, created by the owner (or by our launch relay); its first order is `set-rules` (agents with a vault). */
   ordersTopic: EntityIdSchema,
+  /**
+   * True: `ordersTopic` is written by our launch relay, so only orders signed by the vault's owner
+   * count there (`host/orderAuth.ts`); absent or false: a topic the owner created with its own submit
+   * key (today's path). Part of the signed body; a launch signed with EIP-191 is always true.
+   */
+  ordersSigned: z.boolean().optional(),
   /** The exact rules text published in `set-rules`; keccak256 of it must be the vault's `policyOf()`. */
   rulesJson: z.string().min(2).max(8000).nullable(),
   /** The recipe's params (validated by the recipe's schema); `{}` = the defaults. */

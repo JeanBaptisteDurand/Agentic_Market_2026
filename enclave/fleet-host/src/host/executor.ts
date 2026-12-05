@@ -25,9 +25,11 @@ import type { AgentKey } from "./agentKey.ts";
 /**
  * Gas per vault call. `topUp`: the agent's first Circle USDC also associates the token with its account
  * (about 0.05 USD of system-contract cost, ≈ 600,000 gas): at 500,000 the first top-up on testnet ran out
- * of gas (495,848 used, 5/12), and the agent got no AI decision. Hedera charges the gas used, at testnet's rate (944,478 of the 1,000,000 on `dca-5`'s first top-up, 5/12).
+ * of gas (495,848 used, 5/12), and the agent got no AI decision. Hedera charges the gas used, at testnet's rate (944,478 of the 1,000,000 on `dca-5`'s first top-up, 5/12:
+ * 5.5 % of margin). 1,500,000 leaves about 59 % over that measure (an association's price follows the
+ * HBAR rate); still well under the 15,000,000 a transaction may take, and only the gas used is paid.
  */
-export const GAS = { swap: 1_500_000n, topUp: 1_000_000n, pause: 150_000n, requestLargeSwap: 600_000n } as const;
+export const GAS = { swap: 1_500_000n, topUp: 1_500_000n, pause: 150_000n, requestLargeSwap: 600_000n } as const;
 
 /**
  * The minimum output of a swap sent past our own check (the vault test): no pool can pay it, so

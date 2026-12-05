@@ -32,4 +32,10 @@ describe("the vault top-up gas", () => {
     expect(GAS.topUp).toBeGreaterThanOrEqual(1_000_000n);
     expect(GAS.topUp).toBeLessThan(15_000_000n);
   });
+
+  it("leaves at least 40 % over the 944 478 gas dca-5's first top-up used on testnet (5/12; 1 000 000 left 5.5 %)", async () => {
+    const { GAS } = await import("../src/host/executor.ts");
+    expect(GAS.topUp).toBe(1_500_000n);
+    expect(GAS.topUp * 100n).toBeGreaterThanOrEqual(944_478n * 140n);
+  });
 });

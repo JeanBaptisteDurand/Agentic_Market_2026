@@ -493,6 +493,9 @@ importers:
       '@am/skill-trapped-demo':
         specifier: workspace:*
         version: link:../../skills/trapped-demo
+      '@hiero-ledger/sdk':
+        specifier: 2.91.0
+        version: 2.91.0
       '@hono/node-server':
         specifier: 2.1.11
         version: 2.1.11(hono@4.13.23)

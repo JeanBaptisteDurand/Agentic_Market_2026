@@ -54,7 +54,8 @@ certificate cites the vault (spec S6 § 4, steps 2 to 4).
 | `ownerAccount` | `0.0.x` | the owner's account (public; the certificate's `owner` is read on the vault) |
 | `vault` | address or null | the vault; null for the Sentinel |
 | `vaultId` | `0.0.x`, optional | the vault's id (for links) |
-| `ordersTopic` | `0.0.x` | `orders-<agent>`, created by the owner |
+| `ordersTopic` | `0.0.x` | `orders-<agent>`, created by the owner (or by our launch relay: `ordersSigned`) |
+| `ordersSigned` | boolean, optional | `true`: the topic is our launch relay's, so only owner-signed orders count there ("Relayed orders" below); absent or `false`: the owner's own topic. Inside the signed body; a launch signed with `eip191` is always treated as `true` |
 | `rulesJson` | string or null | the exact text published in `set-rules`; null for the Sentinel |
 | `params` | object, default `{}` | the recipe's bounds, validated by its schema (strict); `{}` = defaults. The threshold order: `{ "thresholdBps": 100 }` (1 % below the reference; 10 to 5000) |
 | `aiModel` | model id or null | `deepseek/deepseek-v4.1-flash-1017`; ignored for a recipe without AI |
@@ -92,6 +93,15 @@ the vault. The MCP makes it automatically with the owner key of `owner.json`, ri
   the bytes (`r ‖ s`, 64 bytes), ED25519 the bytes, as the Hiero SDK's `PrivateKey.sign` and
   `PublicKey.verify` do.
 - **Once:** a signed launch accepted (counted) once is refused again until it expires.
+- **A browser wallet (`"scheme": "eip191"`, since 5/12).** MetaMask on Hedera testnet cannot sign
+  raw bytes with the account key, only EIP-191. So `auth` may be
+  `{ "v": 1, "scheme": "eip191", "host", "expiresAt", "signature": "0x<65 bytes r ‖ s ‖ v>" }`:
+  `personal_sign` of the same canonical bytes (given to the wallet as hex). The host recovers the
+  signer (viem `recoverMessageAddress({ message: { raw } })`) and takes it only when it is the EVM
+  address of the **current** ECDSA key the mirror node shows for `ownerAccount` (an alias stays
+  forever, a key does not: a rotated key is refused). An ED25519 account, a key list or a threshold
+  key cannot launch this way. Same domain, host, validity, one-use rule and vault check.
+  `scheme` absent (or `"hedera"`) is the raw signature above, 64 bytes, unchanged.
 - **The vault is the signer's:** the vault's `owner()` (for the Sentinel, each watched vault's) must
   be that account's EVM address (an ECDSA alias, as the mirror node shows it) or its long-zero
   address.
@@ -121,7 +131,8 @@ just rotated is seen at once):
    (`spentInWindow`) and no `Swapped` log on the mirror node (`vault-not-ready` otherwise, and when
    the mirror node cannot answer), so a relaunch on the same vault never makes a second execution;
 9. the first message of `orders-<agent>` is `set-rules` with that hash (the host waits up to 30 s
-   for the mirror node);
+   for the mirror node); on a relayed topic (`ordersSigned`), the first order **signed by the
+   vault's owner** must be that `set-rules` (unsigned messages before it are skipped);
 10. the Sentinel: every watched vault is the signing account's (read one after the other, stopping
    at the first that is not).
 
@@ -147,6 +158,45 @@ the Sentinel: `vault` = the zero address and `rulesHash` = keccak256 of the cano
 The MCP checks the certificate with `verifyBirthCertificate(signed, { expectedHost, expectedVault,
 expectedRulesHash })` before sending any HBAR; the vault checks it again in `registerAgent` (I6).
 A birth not activated within 30 minutes is dropped and its slot freed.
+
+## Relayed orders (a launch from a browser wallet, since 5/12)
+
+A browser wallet cannot create an HCS topic nor post to one, so the launch relay of the demo runner
+(below) creates `orders-<agent>` with the demo account as its only submit key, and posts the owner's
+orders on it. The relay must not be able to give an order of its own: on such a topic (the launch
+said `ordersSigned: true`, or was signed with `eip191`) every order carries the owner's signature
+(`src/host/orderAuth.ts`).
+
+- **On the topic:** the order (sdk `OrderMessageSchema`: `set-rules`, `pause`, `resume`, `stop`,
+  `test-vault`, `test-sentinel`) plus one field, written as canonical JSON:
+  `"ownerSig": { "v": 1, "nonce": "0x<16 to 32 random bytes>", "expiresAt": <unix seconds>, "signature": "0x<65 bytes>" }`.
+- **Signed bytes:** the canonical JSON of
+  `{ "domain": "fleet-order/v1", "ordersTopic": "0.0.x", "nonce", "expiresAt", "order": <the message without ownerSig> }`,
+  signed with `personal_sign` (EIP-191). Example of the bytes (pinned in the tests of the host, the
+  relay and the browser library):
+  `{"domain":"fleet-order/v1","expiresAt":1796320200,"nonce":"0x0101…01","order":{"type":"pause","v":1},"ordersTopic":"0.0.8500"}`.
+- **Applied only if:** the signature recovers to the vault's owner (the certificate's `owner`); the
+  order reached consensus at or before `expiresAt`, and `expiresAt` is at most 1 hour after that
+  consensus time; its nonce was not applied before for this agent (the same order posted twice
+  counts once). Anything else on the topic is ignored and logged (`order-ignored`), never applied.
+- **Today's path is unchanged:** on a topic the owner created with its own submit key
+  (`ordersSigned` absent), orders are read as before and `ownerSig` is neither needed nor read.
+
+### The launch relay (`services/demo-runner`, on the site at `/demo-runner/launch/*`)
+
+The browser never calls the fleet host's own URL (the site's policy): it goes through our origin.
+
+| Route | What |
+|---|---|
+| `GET /launch/health` | `{ ok, configured: { topics, host }, host: { address, role: "fleet-host", aiModel } \| null, caps }`: the host's address as its attestation says it (the browser checks it on `EnclaveRegistry` itself) |
+| `POST /launch/topic` `{ ownerAccount, expiresAt, signature }` | `201 { topicId, txId, memo, ownerAccount }`: a topic with the demo account's submit key and the memo `<name> orders <ownerAccount>`. Signed by the owner: `personal_sign` of the canonical JSON of `{ "domain": "fleet-relay-topic/v1", ownerAccount, expiresAt }` (10 minutes at most, used once), recovered to the EVM address of the account's current ECDSA key. `401` bad or expired signature, `404` unknown account, `409` used twice, `429` caps (3 per owner per hour, 20 per hour in all), `503` not configured |
+| `POST /launch/order` `{ ordersTopic, message }` | `200 { ordersTopic, txId }`: posts an owner-signed order (above) on a topic this relay created (known in memory, or after a restart by its memo and submit key on the mirror node). Checked first here (schema, expiry, new nonce, the owner's signature), and again by the host. `400` unsigned or not an order, `401`, `404` not our topic, `409` posted already, `429` (30 per topic per hour) |
+| `POST /launch/sealed` (octet-stream, 64 KB at most) | the sealed launch or activation, forwarded as it is to `<fleet host>/sealed/v1`; the answer returned as it is. The relay reads nothing and cannot forge a launch (the owner's signature is inside). `429` (30 per client, 200 in all, per hour), `503` no host or unreachable, `504` after 150 s |
+
+The browser's side is `front/src/lib/launch.ts` (`runLaunch`): the wallet signs and sends the EVM
+steps itself (`createVault`, `associateTokens`, ERC-20 `approve(vault, amount)` on each token's EVM
+address (HIP-218; the spender is the vault's own EVM address, rule B3), the agent's HBAR,
+`registerAgent`), and signs three messages (the topic request, `set-rules`, the launch).
 
 ## `POST /agents/<address>/activate`
 
@@ -231,7 +281,7 @@ of `fleet_launch`); it gives up after 2 hours.
 | `not-funded` | 409 | the agent's account has not received its HBAR yet |
 | `wrong-phase` | 409 | e.g. activating an agent that was dropped |
 | `not-admitted` | 503 | the host is not admitted on `EnclaveRegistry` now |
-| `unauthorized` | 401, 403 | 401: no `auth`, signed for another host, expired or valid too long, used before, not signed by the key the mirror node shows for `ownerAccount` (or that account has a key list), or the vault is another account's; 403: the owner is not on the host's allowlist |
+| `unauthorized` | 401, 403 | 401: no `auth`, signed for another host, expired or valid too long, used before, not signed by the key the mirror node shows for `ownerAccount` (or that account has a key list; for `eip191`, not the EVM address of its current ECDSA key), or the vault is another account's; 403: the owner is not on the host's allowlist |
 | `owner-limit` | 409 | this owner already has 3 live agents on this host (`MAX_AGENTS_PER_OWNER`) |
 | `busy` | 503 | more than 4 launches in flight or 20 counted in the minute, one owner's launches past `perOwnerPerMinute` in the minute (default: that owner's live-agent cap + 2), or more than 30 reads a minute of owner keys not in the cache; `fleet_launch` waits 15 s and tries again (signing again), 4 times |
 | `chain-error` | 502 | a Hedera write of the activation failed |

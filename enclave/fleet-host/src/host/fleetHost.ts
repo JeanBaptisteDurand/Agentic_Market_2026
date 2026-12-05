@@ -60,7 +60,8 @@ import type { AiDecider, AiDecisionResult } from "./ai.ts";
 import { agentIdFromLogs, agentUri, buildAgentCard, encodeRegister, REGISTER_GAS } from "./erc8004.ts";
 import { executeAction, NotAllowedError, UNFILLABLE_MIN_OUT, type ExecutionResult } from "./executor.ts";
 import { createAgentWriters, storedReason, storedText, type AgentWriters } from "./journal.ts";
-import { ecdsaHighS, LAUNCH_AUTH_MAX_VALIDITY_SECONDS, launchAuthMessage, launchMessageId, ownerIsAccount, verifyOwnerSignature, type OwnerAccountKey } from "./launchAuth.ts";
+import { ecdsaHighS, LAUNCH_AUTH_MAX_VALIDITY_SECONDS, launchAuthMessage, launchMessageId, ownerIsAccount, verifyOwnerEip191, verifyOwnerSignature, type OwnerAccountKey } from "./launchAuth.ts";
+import { checkRelayedOrder } from "./orderAuth.ts";
 
 export type FleetHostDeployments = {
   enclaveRegistry: Address;
@@ -141,6 +142,10 @@ type AgentRecord = {
   vault: Address | null;
   vaultId: string | null;
   ordersTopic: string;
+  /** The orders topic is our launch relay's: only orders signed by `ownerAddress` count (`host/orderAuth.ts`). */
+  ordersSigned: boolean;
+  /** The nonces of the owner-signed orders already applied (a relayed order posted twice counts once). */
+  orderNonces: Set<string>;
   rulesJson: string | null;
   rules: VaultRules | null;
   rulesHash: Hex | null;
@@ -327,16 +332,28 @@ export function createFleetHost(options: FleetHostOptions) {
     }
   }
 
-  /** Waits until the orders topic's first message is `set-rules` with this hash. */
-  async function waitForSetRules(topicId: string, rulesHash: Hex): Promise<boolean> {
+  /**
+   * Waits until the orders topic's first message is `set-rules` with this hash. On an owner-signed
+   * topic (`signedBy`: the vault's owner), the first order signed by the owner must be that
+   * `set-rules`; anything unsigned before it is skipped.
+   */
+  async function waitForSetRules(topicId: string, rulesHash: Hex, signedBy: Address | null = null): Promise<boolean> {
     const deadline = nowMs() + waitOrders;
     for (;;) {
       try {
         const page = await reads.readTopic(topicId);
-        const first = page.messages[0];
-        if (first) {
-          const decoded = decodeHcsMessage(SetRulesMessageSchema, first.bytes);
-          return decoded.ok && decoded.message.rulesHash === rulesHash;
+        if (signedBy === null) {
+          const first = page.messages[0];
+          if (first) {
+            const decoded = decodeHcsMessage(SetRulesMessageSchema, first.bytes);
+            return decoded.ok && decoded.message.rulesHash === rulesHash;
+          }
+        } else {
+          for (const m of page.messages) {
+            const checked = await checkRelayedOrder(m.bytes, { ordersTopic: topicId, owner: signedBy, consensusTimestamp: m.consensusTimestamp, seen: new Set() });
+            if (!checked.ok) continue;
+            return checked.order.type === "set-rules" && checked.order.rulesHash === rulesHash;
+          }
         }
       } catch {
         // the mirror node may lag or fail: try again until the deadline
@@ -432,6 +449,8 @@ export function createFleetHost(options: FleetHostOptions) {
       usedLaunches.set(signed.id, signed.expiresAt);
     }
     const ownerKey = signed?.key ?? null;
+    // A browser wallet cannot write an HCS topic: its orders are relayed, so only signed ones count.
+    const ordersSigned = parsed.data.ordersSigned === true || signed?.scheme === "eip191";
     // The place is held before the first await (released when the launch ends, born or refused).
     const place = { ownerAccount: parsed.data.ownerAccount, name: parsed.data.name };
     pendingLaunches.add(place);
@@ -439,7 +458,7 @@ export function createFleetHost(options: FleetHostOptions) {
     launchWindow.byOwner.set(parsed.data.ownerAccount, ownerCount + 1);
     launchesInFlight += 1;
     try {
-      return await launchOnce(parsed.data, ownerKey, place);
+      return await launchOnce(parsed.data, ownerKey, place, ordersSigned);
     } finally {
       launchesInFlight -= 1;
       pendingLaunches.delete(place);
@@ -474,7 +493,7 @@ export function createFleetHost(options: FleetHostOptions) {
    * signature here (tests) and none was sent. The caller marks the message used, with no await
    * between that and its own checks.
    */
-  async function authenticate(raw: Record<string, unknown>, req: z.output<typeof LaunchRequestSchema>): Promise<{ key: OwnerAccountKey; id: Hex; expiresAt: number } | null> {
+  async function authenticate(raw: Record<string, unknown>, req: z.output<typeof LaunchRequestSchema>): Promise<{ key: OwnerAccountKey; id: Hex; expiresAt: number; scheme: "hedera" | "eip191" } | null> {
     const auth = req.auth;
     if (auth === undefined) {
       if (authRequired) throw new HostError("unauthorized", "a launch must be signed by the owner account's key (auth): update the MCP, and import the owner key", 401);
@@ -496,8 +515,17 @@ export function createFleetHost(options: FleetHostOptions) {
     for (const [used, until] of usedLaunches) if (until <= now) usedLaunches.delete(used);
     if (usedLaunches.has(id)) throw new HostError("unauthorized", "this signed launch was already used: launch again", 401);
     if (usedLaunches.size >= 4096) throw new HostError("busy", "too many launches right now; try again in a minute", 503);
-    const refusal = (key: OwnerAccountKey | null): HostError | null => {
+    const scheme = auth.scheme ?? "hedera";
+    const refusal = async (key: OwnerAccountKey | null): Promise<HostError | null> => {
       if (key === null) return new HostError("unauthorized", `the owner account ${req.ownerAccount} does not exist on Hedera`, 401);
+      if (scheme === "eip191") {
+        // A browser wallet: EIP-191 by the account's current ECDSA key (its EVM address, recovered).
+        if (key.keyType !== "ecdsa") return new HostError("unauthorized", `the owner account ${req.ownerAccount} has no single ECDSA key: a browser wallet's signature cannot be its own`, 401);
+        if (!(await verifyOwnerEip191(key, message, auth.signature as Hex))) {
+          return new HostError("unauthorized", `this launch is not signed by the wallet of ${req.ownerAccount} (the EVM address of its key, as the mirror node shows it)`, 401);
+        }
+        return null;
+      }
       if (key.keyType === "other") return new HostError("unauthorized", `the owner account ${req.ownerAccount} has a key list or a threshold key: launches are signed by a single ECDSA or ED25519 key`, 401);
       if (key.keyType === "ecdsa" && ecdsaHighS(auth.signature as Hex)) {
         return new HostError("unauthorized", "this launch's ECDSA signature has a high s (a malleable form): it is refused; sign again with an up-to-date client (it signs with a low s)", 401);
@@ -508,14 +536,14 @@ export function createFleetHost(options: FleetHostOptions) {
       return null;
     };
     let entry = await ownerKeyOf(req.ownerAccount);
-    let refused = refusal(entry.key);
+    let refused = await refusal(entry.key);
     // The owner may have rotated the key since it was read: read it once more (bounded per minute).
     if (refused !== null && nowMs() - entry.at > OWNER_KEY_RECHECK_MS) {
       entry = await ownerKeyOf(req.ownerAccount, OWNER_KEY_RECHECK_MS);
-      refused = refusal(entry.key);
+      refused = await refusal(entry.key);
     }
     if (refused !== null) throw refused;
-    return { key: entry.key!, id, expiresAt: auth.expiresAt };
+    return { key: entry.key!, id, expiresAt: auth.expiresAt, scheme };
   }
 
   /** The vault's owner must be the account that signed the launch (when it was signed). */
@@ -525,7 +553,7 @@ export function createFleetHost(options: FleetHostOptions) {
     }
   }
 
-  async function launchOnce(req: z.output<typeof LaunchRequestSchema>, ownerKey: OwnerAccountKey | null, place: { ownerAccount: string; name: string }): Promise<LaunchResponse> {
+  async function launchOnce(req: z.output<typeof LaunchRequestSchema>, ownerKey: OwnerAccountKey | null, place: { ownerAccount: string; name: string }, ordersSigned = false): Promise<LaunchResponse> {
     if (!(await isAdmittedNow())) throw new HostError("not-admitted", "this fleet host is not admitted on EnclaveRegistry now", 503);
     // Again after the await: an agent may have been stored meanwhile (its own place excepted).
     const { recipe, params } = checkBeforeReads(req, place);
@@ -579,7 +607,7 @@ export function createFleetHost(options: FleetHostOptions) {
         throw new HostError("bad-request", `${recipe.name} trades SaucerSwap USDC: it must be the rules' first token`, 400);
       }
       if (recipe.id === THRESHOLD_ORDER_ID) await checkFreshOrderVault(vault, lower(rules.tokens[0]!.token), BigInt(rules.tokens[0]!.maxPerOp));
-      if (!(await waitForSetRules(req.ordersTopic, rulesHash))) {
+      if (!(await waitForSetRules(req.ordersTopic, rulesHash, ordersSigned ? state.owner : null))) {
         throw new HostError("orders-not-ready", "the orders topic does not start with set-rules for these rules (yet)", 409);
       }
       owner = state.owner;
@@ -601,6 +629,8 @@ export function createFleetHost(options: FleetHostOptions) {
       vault,
       vaultId: req.vaultId ?? null,
       ordersTopic: req.ordersTopic,
+      ordersSigned,
+      orderNonces: new Set(),
       rulesJson: req.rulesJson,
       rules,
       rulesHash: vault !== null ? rulesHash : null,
@@ -1117,12 +1147,26 @@ export function createFleetHost(options: FleetHostOptions) {
     for (const message of page.messages) {
       if (message.sequenceNumber <= record.orders.lastSequence) continue;
       record.orders.lastSequence = message.sequenceNumber;
-      const decoded = decodeHcsMessage(OrderMessageSchema, message.bytes);
-      if (!decoded.ok) {
-        log("order-unreadable", { sequence: message.sequenceNumber });
-        continue;
+      let order: OrderMessage;
+      if (record.ordersSigned) {
+        // Our relay's topic: only the vault owner's signed orders, each nonce once (host/orderAuth.ts).
+        const checked = await checkRelayedOrder(message.bytes, { ordersTopic: record.ordersTopic, owner: record.ownerAddress, consensusTimestamp: message.consensusTimestamp, seen: record.orderNonces });
+        if (!checked.ok) {
+          log("order-ignored", { sequence: message.sequenceNumber, reason: checked.reason });
+          continue;
+        }
+        if (record.orderNonces.size >= 4096) record.orderNonces.delete(record.orderNonces.values().next().value!);
+        record.orderNonces.add(checked.nonce);
+        order = checked.order;
+      } else {
+        const decoded = decodeHcsMessage(OrderMessageSchema, message.bytes);
+        if (!decoded.ok) {
+          log("order-unreadable", { sequence: message.sequenceNumber });
+          continue;
+        }
+        order = decoded.message;
       }
-      await handleOrder(record, decoded.message, message.sequenceNumber);
+      await handleOrder(record, order, message.sequenceNumber);
       if (record.phase !== "active") break;
     }
     if (page.resumeAfter !== null) record.orders.afterTimestamp = page.resumeAfter;

@@ -13,6 +13,8 @@
  * - `GET /health` → `{ok, configured, account, spent, cap, perRun}` (public values only);
  * - `/ai/health`, `POST /ai/credit`, `POST /ai/sealed`: the site's AI chat, sealed in the browser
  *   (`ai.ts`); mounted when `ai` is given.
+ * - `/launch/health`, `POST /launch/topic`, `POST /launch/order`, `POST /launch/sealed`: the launch
+ *   relay of an online agent from a browser wallet (`launch.ts`); mounted when `launch` is given.
  *
  * `runId` is the attacker's run id (32 lowercase hex digits, 128 random bits): the site reads
  * `<attacker>/feed?run=<runId>` for what really arrived.
@@ -27,6 +29,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { Context } from "hono";
 import { createAiRoutes, type AiRoutesOptions } from "./ai.ts";
+import { createLaunchRoutes, type LaunchRelayDeps } from "./launch.ts";
 import type { DemoBudget } from "./budget.ts";
 import { runLeftSide, type LeftOutcome } from "./left.ts";
 import { DemoRunError, type SealedResult, type SealedRunner } from "./sealed.ts";
@@ -69,6 +72,8 @@ export type DemoRunnerDeps = {
   maxRuns?: number;
   /** The site's AI chat (`/ai/*`); absent: those routes are not served. */
   ai?: AiRoutesOptions;
+  /** The launch relay (`/launch/*`); absent: those routes are not served. */
+  launch?: Omit<LaunchRelayDeps, "clientKey" | "now">;
 };
 
 /** Removes any secret (and its hex variants) from a text that may leave the service. */
@@ -113,6 +118,7 @@ export function createDemoRunnerApp(deps: DemoRunnerDeps): Hono {
   app.onError((_error, c) => c.json({ error: "internal error" }, 500));
   app.notFound((c) => c.json({ error: "not found" }, 404));
   if (deps.ai) app.route("/ai", createAiRoutes({ ...deps.ai, clientKey: deps.clientKey, now, redact }));
+  if (deps.launch) app.route("/launch", createLaunchRoutes({ ...deps.launch, clientKey: deps.clientKey, now }));
 
   app.get("/health", async (c) => {
     let spent: bigint | null = null;
