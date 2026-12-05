@@ -17,6 +17,14 @@ import { Logo } from "@/components/Logo";
 
 const POLL_MS = 12_000;
 
+/** 6/12 (testeurs : « les boutons couvrent le texte et ne font rien ») : où en est la rangée. Newer ne s'allume que s'il
+ *  reste des reçus plus récents à gauche, Older que s'il en reste à droite ; sans débordement, pas de boutons du tout
+ *  (jamais un bouton qui ne fait rien). */
+export function rowEnds(el: { scrollLeft: number; clientWidth: number; scrollWidth: number }) {
+  const overflow = el.scrollWidth - el.clientWidth > 2;
+  return { overflow, newer: overflow && el.scrollLeft > 2, older: overflow && el.scrollLeft + el.clientWidth < el.scrollWidth - 2 };
+}
+
 // bords en dents de 5 px, en haut et en bas (clip-path)
 const T = 22;
 const zig = (y0: string, sign: 1 | -1) => Array.from({ length: T * 2 + 1 }, (_, i) => `${((i / (T * 2)) * 100).toFixed(3)}% calc(${y0} ${sign > 0 ? "+" : "-"} ${i % 2 ? 0 : 5}px)`);
@@ -45,6 +53,20 @@ export function Receipts() {
   const [status, setStatus] = useState<"loading" | "ready" | "empty" | "error">("loading");
   const box = useRef<HTMLOListElement>(null);
   const visible = useRef(false);
+  const [ends, setEnds] = useState({ overflow: false, newer: false, older: false });
+  const measure = () => { if (box.current) { const e = rowEnds(box.current); setEnds((o) => (o.overflow === e.overflow && o.newer === e.newer && o.older === e.older ? o : e)); } };
+  // la rangée change (un reçu entre, la fenêtre change de taille, la rangée défile) : les boutons suivent
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    el.addEventListener("scroll", measure, { passive: true });
+    const t = window.setTimeout(measure, 700); // après l'entrée des reçus (ressort de Motion)
+    return () => { ro.disconnect(); el.removeEventListener("scroll", measure); window.clearTimeout(t); };
+  }, [items]);
+  const slide = (dir: 1 | -1) => box.current?.scrollBy({ left: dir * box.current.clientWidth * 0.8, behavior: prefersReduced() ? "auto" : "smooth" });
 
   useEffect(() => {
     let alive = true;
@@ -72,19 +94,20 @@ export function Receipts() {
   }, []);
 
   return (
-    <>
+    <div className="receipts-block">
     {status !== "ready" && (
       <p className="note calm receipts-state" role={status === "error" ? "alert" : "status"}>
         {status === "loading" ? "Reading the newest paid calls from Hedera…" : status === "empty" ? "No paid call is settled on Hedera yet. They appear here as they happen." : "Our indexer cannot be reached right now. Every call stays on HashScan."}
       </p>
     )}
-    {/* 2026-12-05 : la rangée défile d'elle-même, à la souris (boutons, barre fine) et au clavier ; la page ne s'y arrête plus */}
-    {status === "ready" && (
+    {/* 2026-12-05 : la rangée défile d'elle-même, à la souris (boutons, barre fine) et au clavier ; la page ne s'y arrête plus.
+        6/12 : les boutons sont posés au-dessus de la rangée, dans le flux (ils ne recouvrent plus rien), et s'éteignent au bout */}
+    {status === "ready" && ends.overflow && (
       <div className="receipts-nav" data-front-free>
-        <button type="button" className="rc-nav" aria-controls="receipts-row" onClick={() => box.current?.scrollBy({ left: -box.current.clientWidth * 0.8, behavior: prefersReduced() ? "auto" : "smooth" })}>
+        <button type="button" className="rc-nav" aria-controls="receipts-row" disabled={!ends.newer} onClick={() => slide(-1)}>
           <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" strokeWidth="2" /></svg>Newer
         </button>
-        <button type="button" className="rc-nav" aria-controls="receipts-row" onClick={() => box.current?.scrollBy({ left: box.current.clientWidth * 0.8, behavior: prefersReduced() ? "auto" : "smooth" })}>
+        <button type="button" className="rc-nav" aria-controls="receipts-row" disabled={!ends.older} onClick={() => slide(1)}>
           Older<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16"><path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" strokeWidth="2" /></svg>
         </button>
       </div>
@@ -129,6 +152,6 @@ export function Receipts() {
         ))}
       </AnimatePresence>
     </ol>
-    </>
+    </div>
   );
 }
