@@ -14,7 +14,7 @@ function SoundToggle() {
   const [on, setOn] = useState(sfx.on);
   useEffect(() => { const off = sfx.subscribe(setOn); return () => { off(); }; }, []);
   return (
-    <button className="sound-toggle" aria-pressed={on} aria-label={on ? "Sound on, turn it off" : "Sound off, turn it on"} onClick={() => sfx.set(!on)}>
+    <button className="sound-toggle" data-front-free aria-pressed={on} aria-label={on ? "Sound on, turn it off" : "Sound off, turn it on"} onClick={() => sfx.set(!on)}>
       <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" shapeRendering="crispEdges">
         <path d="M2 6h3v4H2zM5 5h2v6H5zM7 3h2v10H7z" fill="currentColor" />
         {on ? <path d="M11 6h1v4h-1zM13 4h1v8h-1z" fill="currentColor" /> : <path d="M11 5h1v1h-1zM12 6h1v1h-1zM13 7h1v2h-1zM12 9h1v1h-1zM11 10h1v1h-1zM14 6h1v1h-1zM14 9h1v1h-1zM15 5h1v1h-1zM15 10h1v1h-1z" fill="currentColor" />}
@@ -79,7 +79,7 @@ export function SiteNav({ page }: { page: "landing" | "market" }) {
   return (
     <header ref={ref} className="nav" data-on="ink" data-top="1" data-hide="0" data-menu={menu ? "1" : "0"}>
       <a href="/" className="nav-mark" onClick={page === "landing" ? (e) => { e.preventDefault(); steps.toPart("welcome"); } : undefined}>Claudus</a>
-      <nav className="nav-links" aria-label="Main">{links}</nav>
+      <nav className="nav-links" aria-label="Main" data-front-free>{links}</nav>
       <SoundToggle />
       <button className="nav-menu" aria-expanded={menu} aria-controls="menu-sheet" onClick={() => setMenu((m) => !m)}>{menu ? "Close" : "Menu"}</button>
       <div id="menu-sheet" className="menu-sheet" hidden={!menu}>{links}</div>
