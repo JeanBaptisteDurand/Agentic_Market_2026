@@ -733,12 +733,12 @@ export function parseTemplates(value: unknown): AgentTemplate[] {
 /**
  * The page of a template that is a machine (the data seller): built here from the pane's own API
  * base (the site and `/api` share one origin) and a fixed path, never from a URL the API sent.
- * Null for an agent template, or while the API base is the placeholder that never resolves.
+ * Null for an agent template. The default API base is the live site since PR #104, so its page is linked too.
  */
 export function machinePage(template: AgentTemplate, options: Pick<Options, 'apiBaseUrl'>): string | null {
   const path = machinePath(template)
   if (path === undefined) return null
-  if (options.apiBaseUrl === DEFAULT_API_BASE_URL || options.apiBaseUrl.includes('@')) return null
+  if (options.apiBaseUrl.includes('@')) return null
   return `${options.apiBaseUrl}${path}`
 }
 

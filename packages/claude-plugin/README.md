@@ -43,7 +43,7 @@ Works in Claude Code (terminal, Desktop Code tab, VS Code). Not in the Claude ch
 - **A top-up's notice** draws every transaction it signed (`fleet_topup`'s `vault` and `links`; from an older MCP, its allowances' `link` and `hbarLink`), each once, through the same HashScan safe-link rule as the orders' proofs.
 - **Footer:** "Host verified on Hedera ✓ · expires in 6 d ↗".
 - **The draft card,** after the assistant called `fleet_plan`: the rules and total budget, the AI model the host will use ("AI model: DeepSeek V4.1 Flash", or "No AI: it follows its rule alone"), Launch, Edit in chat, Discard. A refused order or spend shows the MCP's message ("Approve: You declined the dialog: nothing was signed."), not its JSON.
-- **No agent:** "No online agent yet.", an example to try ("Use this example" fills the prompt), the agent templates that really run, exactly as `/api/templates` lists them (the threshold order, the data seller, the green light only once the API lists it; a press fills its sentence). The data seller is a machine of its own, which `fleet_plan` cannot launch: it is shown with no button ("a machine that sells to other agents: buy its snapshot, nothing to launch") and a "See it ↗" link to `<apiBaseUrl>/data-seller`, built by the pane from its own option and a fixed path (never from a URL the API sent; none while `apiBaseUrl` is the placeholder). It is the pane's only link that is not HashScan, and the **demo fleet, read-only, with no button** (spectator mode).
+- **No agent:** "No online agent yet.", an example to try ("Use this example" fills the prompt), the agent templates that really run, exactly as `/api/templates` lists them (the threshold order, the data seller, the green light only once the API lists it; a press fills its sentence). The data seller is a machine of its own, which `fleet_plan` cannot launch: it is shown with no button ("a machine that sells to other agents: buy its snapshot, nothing to launch") and a "See it ↗" link to `<apiBaseUrl>/data-seller`, built by the pane from its own option and a fixed path (never from a URL the API sent: built on `apiBaseUrl`, the live site by default). It is the pane's only link that is not HashScan, and the **demo fleet, read-only, with no button** (spectator mode).
 - **The band:** "3 online agents · 0.42 USDC today · 1 to check"; a press opens the pane.
 - **Toasts** for a trade and a refusal, a **notification** only when an agent turns "to check" (a toast where the host has none), the **status line** only while an agent is to check ("⚠ sealcell: 1 agent offline"). Only while a Claude Code session is open.
 
@@ -65,7 +65,7 @@ Set them in `/config` (or `pluginConfigs.sealcell.options` in settings).
 
 | Option | Default | What it is |
 |---|---|---|
-| `apiBaseUrl` | `https://domain-not-chosen.invalid` | our site and indexer. **The domain is not chosen yet**: this placeholder never resolves, so until it is set the pane reads the mirror node. Set it (and `network.hosts` in `plugin.json`) when the domain is bought. |
+| `apiBaseUrl` | `https://sealy-ia-harness.xyz` | our site and indexer, live since December 5; when it does not answer, the pane reads the mirror node. Another indexer's host must also be added to `network.hosts` in `plugin.json`. |
 | `owner` | empty | the owner account `0.0.x`; empty means the MCP gives it |
 | `demoOwner` | empty | the demo fleet's owner account (a new account made for the demo, never a team member's: JB's decision of December 4); shown read-only to anyone with no agent |
 | `mirrorNodeUrl` | `https://testnet.mirrornode.hedera.com` | the mirror node of the fallback |
@@ -82,7 +82,7 @@ types ./types/index.d.ts declares state: sealcell.fleet, sealcell.ui, sealcell.d
 ./register.tsx calls: $.clock.after, $.clock.every, $.clock.now, $.command.register, $.http.fetch, $.mcp.call, $.mcp.connect, $.prompt.fill, $.state.get, $.state.set, $.store.get, $.store.set, $.ui.notify, $.ui.open, $.ui.panes, $.ui.resolve, $.ui.status, $.ui.toast
 mcpServers: sealcell stdio node ["${CLAUDE_PLUGIN_ROOT}/mcp/start.mjs"]
 skills: sealcell:launch-online-agent, sealcell:manage-online-agents
-Hosts: 296.rpc.thirdweb.com (declared), domain-not-chosen.invalid (declared), testnet.hashio.io (declared), testnet.mirrornode.hedera.com (declared)
+Hosts: 296.rpc.thirdweb.com (declared), sealy-ia-harness.xyz (declared), testnet.hashio.io (declared), testnet.mirrornode.hedera.com (declared)
 ```
 
 The `tool.call` hook only watches the model's own `fleet_*` calls (to show `fleet_plan`'s draft and read the fleet again after an order); it never changes or holds a call.

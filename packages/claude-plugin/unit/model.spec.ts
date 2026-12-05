@@ -224,8 +224,8 @@ describe('the API contract (S4 § 2.1)', () => {
     const options = readOptions({ apiBaseUrl: 'https://sealcell.example.org' })
     expect(machinePage(seller, options)).toBe('https://sealcell.example.org/data-seller')
     expect(machinePage(dca, options)).toBeNull()
-    // The placeholder never resolves: no link while no domain is chosen.
-    expect(machinePage(seller, readOptions({}))).toBeNull()
+    // The default is the live site since PR #104 (it was a placeholder that never resolved): its page is linked.
+    expect(machinePage(seller, readOptions({}))).toBe('https://sealy-ia-harness.xyz/data-seller')
     // Never a URL the API sent (its liveAgentUrl), whatever it says.
     expect(machinePage({ ...seller, liveAgentUrl: 'https://evil.example/@x' } as typeof seller, options)).toBe('https://sealcell.example.org/data-seller')
     // `constructor` passes the id pattern and names an inherited object key: still an agent template.

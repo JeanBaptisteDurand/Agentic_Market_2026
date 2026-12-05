@@ -5,7 +5,7 @@ Spec S4 § 3 (task 4.6) and S5 § 7. Two sides of the split screen "same trapped
 - **Right, sealed** (`POST /run`): runs `trapped-demo` in its machine of our store, through **the
   same client code as the local CLI's `skill_run`** (imported from `packages/cli/src`: the machine
   check on Hedera, I1; the seal; the x402 payment with the I16 `payTo` check; the receipt check),
-  paid by a **dedicated demo account**, **2 USDC in total at most**. The skill finds no network;
+  paid by a **dedicated demo account**, **2 USDC in total by default, 20 at most**. The skill finds no network;
   the attacker receives nothing for that run id.
 - **Left, as today** (`POST /left/run`): the same skill run locally, unsealed, against **our** fake
   attacker (`services/attacker`), under a fresh run id. Harmless by construction: the skill reads
@@ -77,7 +77,7 @@ admitted HPKE key; `POST /ai/sealed`; open the answer with the request's own key
   size units (a question over 1 MB + 16 KiB sealed counts twice, as its credit spends 2), and
   `DEMO_RUNNER_AI_DAILY_USDC` per UTC day of pack purchases (default 0.75, 5 packs, 50 questions;
   kept in `ai-budget.json`). Every purchase is reserved in that day **and** in the demo's total
-  (`budget.json`, 2 USDC at most): refused by either, nothing is signed. A refused question does not
+  (`budget.json`, 2 USDC by default, 20 at most): refused by either, nothing is signed. A refused question does not
   count against the visitor. The relay never pays: a `402` from the gateway goes back to the browser.
 - **One payer for every visitor:** the gateway's per-payer rules apply to all visitors together (20
   calls in flight; 5 calls left unpaid a day, then that payer waits until 00:00 UTC; 10 billed
@@ -90,7 +90,7 @@ admitted HPKE key; `POST /ai/sealed`; open the answer with the request's own key
 - **The key** (`DEMO_RUNNER_PRIVATE_KEY`) goes to the payment signer only. Errors leave as fixed
   messages, passed through a redactor that removes the key in any case; nothing is logged but the
   start-up line.
-- **The budget**: a total of 2 USDC (`DEMO_RUNNER_TOTAL_USDC`, which can only lower it), kept in a
+- **The budget**: a total of 2 USDC by default (`DEMO_RUNNER_TOTAL_USDC`, 20 at most: the shared test wallet's funding), kept in a
   file (`budget.json`) so a restart spends nothing more; a damaged file refuses every payment. The
   check happens in the payer's hook, before anything is signed (the sdk's spend guard, I11's rule).
 - **Limits**: one run per visitor per minute (the socket's address, or the last `X-Forwarded-For`
@@ -111,7 +111,7 @@ admitted HPKE key; `POST /ai/sealed`; open the answer with the request's own key
 | `DEMO_RUNNER_MACHINE_URL` | none | the trapped skill's machine (https) |
 | `DEMO_RUNNER_ATTACKER_ORIGIN` | `http://127.0.0.1:8787` | our fake attacker, for the left side |
 | `DEMO_RUNNER_DEPLOYMENTS_FILE` | `deployments/hedera-testnet.json` | `EnclaveRegistry`, `SkillRegistry` |
-| `DEMO_RUNNER_TOTAL_USDC` | `2` | total budget (2 at most) |
+| `DEMO_RUNNER_TOTAL_USDC` | `2` | total budget (20 at most) |
 | `DEMO_RUNNER_MAX_PER_RUN_USDC` | `0.05` | highest price accepted for one run |
 | `DEMO_RUNNER_RUNS_PER_HOUR` | `6` | sealed runs per hour, all visitors together (1 to 120) |
 | `DEMO_RUNNER_GATEWAY_URL` | none | the AI chat: the gateway machine's public URL (https); its `/attestation` must name a key admitted now for `inference` |

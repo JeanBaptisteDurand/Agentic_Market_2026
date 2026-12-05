@@ -7,7 +7,7 @@ machine's contract: [`docs/contracts/skill-machine.md`](contracts/skill-machine.
 > ([`deployments/hedera-testnet.json`](../deployments/hedera-testnet.json)), two skills are published
 > and their machines admitted (`video-cut` verified, `trapped-demo` flagged), and both have been paid
 > in x402, `video-cut` through its one-call prepaid credit ([README](../README.md#live-on-hedera-testnet)). No outside creator has published
-> yet. Everything here is **testnet only**: test USDC, no real money.
+> yet. The site's Publish page (`/publish`) shows these steps, and what a connected wallet's skills have earned. Everything here is **testnet only**: test USDC, no real money.
 
 ## 1. What a sealed skill is
 

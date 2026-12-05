@@ -6,7 +6,7 @@ phone width, light and dark. It holds no key and asks for no wallet.
 Since December 5 the site is **one site on one origin**: Florent's front (`front/`, package
 `@am/front`) is its face, the landing at `/`, the Market at `/market` and the Technology page at
 `/technology`; this package, **the
-explorer**, keeps the pages the judges and the video need (`/proofs`, `/skills`, `/agents`, …), at
+explorer**, serves every other path; its pages the judges and the video need (`/proofs`, `/skills`, `/agents`, …) moved on December 5 into the front's Proofs page, at
 the same URLs as before. The explorer wears the front's sheet: the wordmark (linking to the landing),
 "Market" in its header, the cream paper and navy ink, Archivo and Commit Mono. See [One site](#one-site).
 
@@ -32,7 +32,7 @@ a banner, without it they say they cannot show their data (the indexer does not 
 
 | Path | Page | Reads |
 |---|---|---|
-| `/` | on the one site: **Florent's landing** (`front/`). The explorer's own home (the rule in one sentence, the init command, three live proofs) is still in the code and shown at `/` by `pnpm --filter @am/web dev` only | `/api/machines`, `/api/skills`, `/api/health` (demo owner), `/api/fleet` |
+| `/` | on the one site: **Florent's landing** (`front/`). The explorer's own home (the rule in one sentence, the one-line install, three live proofs) is still in the code and shown at `/` by `pnpm --filter @am/web dev` only | `/api/machines`, `/api/skills`, `/api/health` (demo owner), `/api/fleet` |
 | `/market` | on the one site: **Florent's Market** (`front/`), with its guided tour; the explorer's header links to it | (the front's own reads) |
 | `/technology` | on the one site: **the Technology page** (`front/`), how each piece works with its proof; the explorer's header links to it | `/api/machines`, `/api/skills`, `/api/ledger`, `/api/health` |
 | `/proofs` | "Machines verified, proofs public on Hedera: N" (when every machine verified now came in by route C, as on testnet; otherwise "Machines verified on Hedera: N"), each admission on HashScan, expiry, compose hash, system image, and "Verify it yourself" (reads `EnclaveRegistry` from the browser through Hashio, then thirdweb) | `/api/machines`, Hashio |
@@ -63,7 +63,7 @@ already on the machine).
 | Path | Served from | Notes |
 |---|---|---|
 | `/`, `/market`, `/market/`, `/technology`, `/technology/`; the Proofs page: `/proofs`, `/skills`, `/skills/<id>`, `/agents`, `/agents/<name>?owner=<0.0.x>`, `/templates`, `/data-seller`, `/inference`, `/trapped`, `/measurement` (each with or without a final `/`) | `front/dist/index.html` | the front picks the page (and the Proofs tab) from the path; site CSP |
-| `/assets/*`, `/seal/*`, `/phoque.glb`, `/water-still.png` | `front/dist` | the front's files; a missing one is a 404; site CSP |
+| `/assets/*`, `/seal/*`, `/phoque.glb`, `/water-still.png`, `/install.sh` | `front/dist` | the front's files; a missing one is a 404; site CSP |
 | `/app-assets/*`, `/favicon.svg` | `web/dist` | the explorer's files (`build.assetsDir: "app-assets"`, so they never clash with the front's `/assets/`); site CSP |
 | any other path | `web/dist/index.html` (SPA fallback) | the explorer (its pages moved into the front's Proofs page on December 5); site CSP |
 | `/api/demo-credit` | the faucet (`FAUCET_PORT`, 8790) | rewritten to `/` |
@@ -76,7 +76,7 @@ already on the machine).
 | `/.well-known/*` | `web/dist/.well-known/` | static, no fallback; `ucp` as JSON, `SKILL.md` as Markdown |
 
 Public files of the two apps, checked for a clash: `web/public/` has `favicon.svg`; `front/public/`
-has `seal/`, `phoque.glb` and `water-still.png`; their builds write `/app-assets/` and `/assets/`.
+has `seal/`, `phoque.glb`, `water-still.png` and `install.sh`; their builds write `/app-assets/` and `/assets/`.
 
 Locally, for the filming and the checks (it replaces `vite preview` for the whole site):
 
@@ -146,7 +146,7 @@ a layout shift over 0.1, and, at 1440 px, every tab stop (each element marked as
 until focus leaves the page or comes back) without a focus ring or a name. Exit code 1 if
 anything is found.
 
-The pages it opens: the front's `/` and `/market`, then the explorer's `/proofs`, `/skills`, `/skills/video-cut` (verified),
+The pages it opens: the front's `/` and `/market`, then the front's Proofs page at `/proofs`, `/skills`, `/skills/video-cut` (verified),
 `/skills/trapped-demo` (flagged), an unknown skill, `/agents`, `/agents/dca-1` (Smart DCA+),
 `/agents/order-1` (a threshold order with a swap waiting for the owner), `/agents/sentinel-1`
 (the Sentinel), an agent without `?owner=`, `/templates`, `/data-seller`, `/inference`,
@@ -163,7 +163,7 @@ In demo mode the example times are moved to the moment the page opens, so they r
 `VITE_REPO_URL`, `VITE_TRAPPED_VIDEO_URL` (optional: the dated recording of the "as today"
 install, a path on this site or an https address), `VITE_DEMO_DATA=1` (a demo build),
 `VITE_CLI_PUBLISHED=1` with `VITE_CLI_VERSION=x.y.z` (the CLI is on npm at that exact version: the
-commands become `npx <name>@x.y.z …`; without both, every command shown is `node packages/cli/src/cli.ts …`,
+commands become `npx <name>@x.y.z …`; without both, the one-line install is the hosted installer's `curl -fsSL https://sealy-ia-harness.xyz/install.sh | sh` (OpenCode) or `| sh -s -- claude`, and every other command shown is `node packages/cli/src/cli.ts …`,
 never `npx <name>`, an npm name that is not ours yet). Never put a
 keyed relay URL in a `VITE_*` setting: it would ship in the public bundle.
 

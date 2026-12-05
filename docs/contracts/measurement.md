@@ -4,7 +4,7 @@ What one scripted coding session sends out of the machine, before (to its usual 
 after (through the bridge): spec S4 § 1, ARCHITECTURE F8, the method in
 [`docs/measurement.md`](../measurement.md). Written by `demo/measurement` (`measure publish --out
 web/public/measurement/results.json`), read by the site's measurement page
-(`web/src/pages/Measurement.tsx`, `VITE_MEASUREMENT_URL`). Both import `MeasurementSchema` from
+(since 5/12 the Measurement tab of the front's Proofs page, `front/src/pages/proofs/tabs/Measurement.tsx`, which reads it with `readMeasurement` in `front/src/pages/proofs/read.ts`; before, the explorer's page `web/src/pages/Measurement.tsx`, with `VITE_MEASUREMENT_URL`). The writer and the explorer's page import `MeasurementSchema` from
 `@am/sdk` (moved from the page on 4/12, same shape).
 
 - `version`: `1`. A writer may add fields (the measurement adds `requests`, `distinctRepoLines`,

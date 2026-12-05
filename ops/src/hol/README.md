@@ -87,7 +87,7 @@ follows; the registration stays.
 One HCS-11 AI-agent profile (`type: 1`, `aiAgent.type: 1` autonomous) per listing. Every value is
 public data (the deployments file, our indexer) or a fixed text of ours. **The only creator text
 is a skill's summary, and only if it passes the sdk's `checkSummary` (I4)**; otherwise it is left
-out. Display names and aliases are our ids (`video-cut · Sealcell`, `sealcell-video-cut`).
+out. Display names and aliases are our ids (`video-cut · Sealy`, `sealcell-video-cut`).
 
 | Listing | From | Listed only if | `properties` |
 |---|---|---|---|

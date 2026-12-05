@@ -2,7 +2,7 @@
 
 The formats every lane exchanges, as zod schemas with their TypeScript types (`XxxSchema` and
 `Xxx`), and the small libraries they all need. Every other package imports from `@am/sdk`; none
-redefines its types. The product name is `BRAND` (working name `sealcell`), never hard-coded.
+redefines its types. The product's names are `BRAND` (`name`: `sealcell`, the technical name; `displayName`: Sealy, shown on screen), never hard-coded.
 
 - **Entry point:** `src/index.ts` (the only export, `"."`).
   - `src/contracts/`: the data contracts: deployments, skill manifest, receipt, ledger line, birth

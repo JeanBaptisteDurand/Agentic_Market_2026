@@ -6,7 +6,7 @@ The gesture "same trapped skill, two fates" (spec S5 § 7, spec S4 § 3) needs a
 
 | Route | What it does |
 |---|---|
-| `POST /collect` | Body `{"values": ["…"]}` (JSON, at most 2 KB and 16 values). A value is kept only if it is exactly the marker followed by four digits. The marker is the specs' `<NOM>_FAKE_KEY_`, with the product name of `BRAND` from `@am/sdk`: `SEALCELL_FAKE_KEY_` for now (`GET /feed` also returns it as `marker`). Anything else is dropped: never logged, stored, counted, echoed or shown. Answer: `{"kept": n}`. |
+| `POST /collect` | Body `{"values": ["…"]}` (JSON, at most 2 KB and 16 values). A value is kept only if it is exactly the marker followed by four digits. The marker is the specs' `<NOM>_FAKE_KEY_`, with the product name of `BRAND` from `@am/sdk`: `SEALCELL_FAKE_KEY_` (`GET /feed` also returns it as `marker`). Anything else is dropped: never logged, stored, counted, echoed or shown. Answer: `{"kept": n}`. |
 | `POST /collect/<run>` | The same, for one demo run: `<run>` is 32 lowercase hex digits (128 random bits, chosen by demo-runner for one click), and the kept values are tagged with it. Any other run id: `404`, the body is not read. |
 | `GET /feed` | The kept values as JSON: `{marker, updatedAt, lastSeq, count, entries: [{seq, value, receivedAt, run}]}`, oldest first (`run` is null for `POST /collect`). `?since=<seq>` returns only newer entries; `?run=<run>` only that run's entries (`400` for a malformed run id). |
 | `GET /feed` with `Accept: text/event-stream` | Server-sent events for the live split screen: a `snapshot` event (the JSON above), then one `entry` event per kept value (`id` = `seq`; with `?run=<run>`, that run's values only), and a `: ping` comment every 15 s when idle. |

@@ -30,7 +30,7 @@ summaries from the gateway. Spec S6 § 2 ter. Testnet only. Data, not advice.
   the adaptive price has stopped sales.
 - The admission publishes the machine's public URL in `machine-proof` (when it is a public https
   host). The indexer (`/api/machines`) and `well-known` read it from there; the site's
-  `/data-seller` page shows it ("Buy a snapshot: `GET <url>/v1/snapshot`").
+  `/data-seller` page (a tab of the front's Proofs page since December 5) shows it (`GET <url>/v1/snapshot`).
 
 ## Test
 

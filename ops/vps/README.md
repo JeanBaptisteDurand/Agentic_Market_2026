@@ -19,7 +19,7 @@ visitor ──https──> front Caddy (the other project's container, certifica
 |---|---|
 | `compose.yaml` | the five services, hardened (below); the edge mounts `web/dist` and `front/dist` read-only |
 | `services.Dockerfile` | one image for the four Node services (same image, another command) |
-| `Caddyfile.sealcell` | the edge's routes: the front's `/`, `/market` and `/technology` and its files, `/api/`, `/attacker/`, `/collect/`, `/demo-runner/`, `/faucet`, `/verify-reports/`, `/.well-known/` (`ucp` as `application/json`), the explorer with its SPA fallback `try_files {path} /index.html` |
+| `Caddyfile.sealcell` | the edge's routes: the front's `/`, `/market`, `/technology`, `/publish`, the Proofs page (`/proofs` and its tabs) and its files (`/install.sh` too), `/api/`, `/attacker/`, `/collect/`, `/demo-runner/`, `/faucet`, `/verify-reports/`, `/.well-known/` (`ucp` as `application/json`), the explorer with its SPA fallback `try_files {path} /index.html` |
 | `Caddyfile.front` | the block the team adds to the front Caddy (the only change there) |
 | `compose.env.example` | the compose variables (no secret) |
 | `env/`, `compose.env`, `data/` | written on the server, git-ignored |
@@ -135,10 +135,10 @@ Then the front Caddy (`Caddyfile.front`, by hand, after review), and from outsid
 curl -sI https://<site domain>/ | head -1                          # 200, the front's landing
 curl -sI https://<site domain>/market | grep -i content-security-policy   # the site's CSP
 curl -sI https://<site domain>/technology | head -1                # 200, the front's Technology page
-curl -s https://<site domain>/proofs | grep -o '/app-assets/[^"]*\.js'     # the explorer's script
+curl -s https://<site domain>/proofs | grep -o '/assets/index-[^"]*\.js'   # the front's Proofs page
 curl -s https://<site domain>/api/health
 curl -sI https://<site domain>/.well-known/ucp | grep -i content-type   # application/json
-curl -sI https://<site domain>/agents/anything | head -1           # 200 (SPA fallback)
+curl -sI https://<site domain>/anything/else | head -1            # 200 (the explorer's SPA fallback)
 ```
 
 After a change of `deployments/hedera-testnet.json` (mounted read-only): `docker compose … restart
