@@ -138,6 +138,9 @@ html[data-phase="evil"] .receipt { background: var(--c-evil-frame); color: var(-
 .receipt-skill { font-weight: 700; font-size: var(--fs-body); font-variation-settings: "wdth" 86; }
 .receipt-amount small { font-size: 0.8em; }
 .receipt-machine { color: var(--c-ink-soft); }
+.rc-card { display: block; color: inherit; text-decoration: none; cursor: pointer; }
+.rc-card .rc-link { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+.receipt:has(.rc-card:hover) { transform: translateY(-4px); transition: transform 0.15s ease-out; }
 .receipt-link { margin-top: var(--s-2); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
 
 /* preuve : le chiffre à gauche, Sealy fier dans le cadre de visée */

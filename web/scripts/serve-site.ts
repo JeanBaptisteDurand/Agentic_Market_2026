@@ -46,7 +46,7 @@ export type SiteRoute =
 /** The front's two pages (one `index.html`; it picks the page from the path). Caddyfile: `@front_pages`. */
 export const FRONT_PAGES = ["/", "/market", "/market/"] as const;
 /** The front's files (Caddyfile: `@front_files`); a missing one is a 404, never a fallback. */
-export const FRONT_FILES = ["/assets/*", "/seal/*", "/phoque.glb", "/water-still.png"] as const;
+export const FRONT_FILES = ["/assets/*", "/seal/*", "/phoque.glb", "/water-still.png", "/install.sh"] as const;
 /** The explorer's pages, at the URLs the README, the video plan and on-chain report links use. */
 export const EXPLORER_PAGES = ["/proofs", "/skills", "/skills/<id>", "/agents", "/agents/<name>?owner=<0.0.x>", "/templates", "/data-seller", "/inference", "/trapped", "/measurement"] as const;
 
