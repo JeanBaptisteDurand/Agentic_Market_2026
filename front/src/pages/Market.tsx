@@ -1,0 +1,416 @@
+// La page Market. Treizième retour : trois colonnes (agents on-chain, console de Sealy, services), mode « Operate ».
+// Quinzième retour (le quatorzième est rejeté) : on garde le dessin du treizième, mais les panneaux sont en verre
+// teinté presque opaque, avec sous le verre la rampe de pixels tramés en texture ; moins d'aplats sur les commandes
+// (contours et fantômes, une seule action pleine à la fois) ; une recherche dans les agents ; c'est toujours la tête
+// de Sealy qui répond (sa bulle, et son petit visage tramé devant chacun de ses messages) ; on le voit réfléchir
+// pendant la demande (yeux en l'air, tête penchée, points qui battent dans la bulle et dans le fil, un bourdonnement).
+// Mêmes verrous que l'accueil : deux encres, l'eau tramée, Sealy et ses anneaux, la palette menace / vérifié /
+// argent, le son coupable, les titres en pixels. Toutes les données sont simulées (src/data/market.ts) et le disent.
+// Au téléphone : trois onglets (Agents, Chat, Services), le chat d'abord.
+import { useEffect, useMemo, useRef, useState } from "react";
+import gsap from "gsap";
+import { startClock } from "@/lib/clock";
+import { state, emit } from "@/lib/store";
+import { prefersReduced } from "@/lib/utils";
+import { sfx } from "@/lib/sound";
+import { Seal, sealReady, sealThink, motion as sealMotion } from "@/components/Seal";
+import { startWater, water } from "@/components/Water";
+import { SiteNav } from "@/components/SiteNav";
+import { Logo } from "@/components/Logo";
+import { startPixelTitles } from "@/components/PixelTitle";
+import { installTextures } from "@/components/MarketFx";
+import { agents, services, PROMPTS, replyTo, type Service, type Attestation } from "@/data/market";
+
+declare global { interface Window { __frontReady?: boolean } }
+
+type Role = "code" | "proof" | "money" | "threat";
+type Line = { id: number; who: "you" | "sealy" | "sys"; text: string; role?: Role; href?: string; card?: string; shown: number };
+
+const ago = (ts: string) => {
+  const s = Math.max(1, Math.floor(Date.now() / 1000 - parseFloat(ts)));
+  return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.floor(s / 60)} min ago` : s < 86400 ? `${Math.floor(s / 3600)} h ago` : `${Math.floor(s / 86400)} d ago`;
+};
+const ATT: Record<Attestation, string> = { verified: "Machine verified", pending: "Check pending", revoked: "Revoked" };
+// ?think=1 fige Sealy en réflexion (captures)
+const FREEZE_THINK = new URLSearchParams(location.search).get("think") === "1";
+
+function Status({ a }: { a: Attestation }) {
+  return (
+    <span className={`mk-status mk-status-${a}`}>
+      <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+        {a === "verified" ? <path d="M2 6.5l2.5 2.5L10 3.5" fill="none" stroke="currentColor" strokeWidth="2" /> : a === "revoked" ? <path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" strokeWidth="2" /> : <circle cx="6" cy="6" r="4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="2 2" />}
+      </svg>
+      {ATT[a]}
+    </span>
+  );
+}
+
+function Price({ s }: { s: Service }) {
+  return (
+    <a className="mk-price" href={s.hashscan_url} target="_blank" rel="noreferrer" title="See the account on HashScan">
+      <Logo name="usdc" x={0} y={0} w={16} h={16} className="mk-usdc" standalone />
+      {s.price_usdc}<small>USDC per call</small>
+    </a>
+  );
+}
+
+export default function Market() {
+  const waterCv = useRef<HTMLCanvasElement>(null);
+  const section = useRef<HTMLElement>(null);
+  const logRef = useRef<HTMLDivElement>(null);
+  const [tab, setTab] = useState<"agents" | "chat" | "services">("chat");
+  const [query, setQuery] = useState("");
+  const [agentQuery, setAgentQuery] = useState("");
+  const [sealedOnly, setSealedOnly] = useState(false);
+  const [verifiedOnly, setVerifiedOnly] = useState(false);
+  const [input, setInput] = useState("");
+  const [lines, setLines] = useState<Line[]>([]);
+  const [thinking, setThinking] = useState(FREEZE_THINK);
+  const queue = useRef<Line[]>([]);
+  const typing = useRef<number | null>(null);
+  const nextId = useRef(1);
+  const busy = useRef(false);
+  const dock = useRef<HTMLDivElement>(null);
+  const [runningSvc, setRunningSvc] = useState<string | null>(null);
+
+  // ----- le fond, l'horloge, les titres, Sealy -----
+  useEffect(() => {
+    startClock();
+    installTextures();
+    const w = waterCv.current ? startWater(waterCv.current, { reduced: prefersReduced() }) : null;
+    if (!w) document.documentElement.dataset.nowater = "1";
+    const tick = () => w?.frame();
+    gsap.ticker.add(tick);
+    let stopPx = () => {};
+    document.fonts.ready.then(() => { stopPx = startPixelTitles(); });
+    sealReady.then(() => window.setTimeout(() => (window.__frontReady = true), 300));
+    document.documentElement.dataset.phase = "market";
+    return () => { gsap.ticker.remove(tick); w?.dispose(); stopPx(); };
+  }, []);
+
+  // ----- la console : une file de lignes, écrites une par une (le babil vient de la bulle de la grande tête) -----
+  const pump = () => {
+    if (typing.current !== null) return;
+    const next = queue.current.shift();
+    if (!next) return;
+    if (next.who === "you") { setLines((ls) => [...ls, { ...next, shown: next.text.length }]); window.setTimeout(pump, 120); return; }
+    setLines((ls) => [...ls, next]);
+    const reduced = prefersReduced();
+    let n = 0;
+    typing.current = window.setInterval(() => {
+      n = reduced ? next.text.length : n + 1;
+      if (next.who === "sealy" && n % 2 === 0 && /[a-z]/i.test(next.text.slice(n - 2, n))) sfx.syllable(next.text.slice(n - 2, n), state.mood === "evil");
+      setLines((ls) => ls.map((l) => (l.id === next.id ? { ...l, shown: n } : l)));
+      if (n >= next.text.length) {
+        window.clearInterval(typing.current!); typing.current = null;
+        window.setTimeout(pump, next.who === "sealy" ? 260 : 380);
+      }
+    }, 28);
+  };
+  const push = (...ls: Omit<Line, "id" | "shown">[]) => {
+    queue.current.push(...ls.map((l) => ({ ...l, id: nextId.current++, shown: 0 })));
+    pump();
+  };
+  // un clic dans la console termine l'écriture en cours d'un coup
+  const finish = () => {
+    if (typing.current === null) return;
+    window.clearInterval(typing.current); typing.current = null;
+    setLines((ls) => ls.map((l) => ({ ...l, shown: l.text.length })));
+    window.setTimeout(pump, 120);
+  };
+  // la réponse en cours : la dernière ligne de Sealy (ou la ligne « il réfléchit »)
+  const activeId = useMemo(() => { for (let i = lines.length - 1; i >= 0; i--) if (lines[i].who === "sealy") return lines[i].id; return -1; }, [lines]);
+  // la place de Sealy suit la réponse en cours, bornée à la console ; Seal.tsx le fait nager jusque-là
+  useEffect(() => {
+    let raf = 0;
+    const follow = () => {
+      raf = requestAnimationFrame(follow);
+      const c = section.current, d = dock.current, log = logRef.current;
+      if (!c || !d || !log) return;
+      const row = log.querySelector<HTMLElement>(".mk-sealy.is-active");
+      const cr = c.getBoundingClientRect(), lr = log.getBoundingClientRect();
+      const narrow = window.innerWidth < 761;
+      const h = d.offsetHeight;
+      const w = d.offsetWidth;
+      const idle = c.dataset.idle === "1";
+      let top: number, left: number;
+      if (narrow) {
+        // au téléphone : une bande réservée au-dessus des demandes ; le fil défile au-dessus de lui, jamais dessous
+        const strip = c.querySelector<HTMLElement>(".mk-strip");
+        const sr = strip ? strip.getBoundingClientRect() : lr;
+        top = sr.top - cr.top; left = idle ? (cr.width - w) / 2 : 6;
+      } else if (idle) {
+        // au repos : au centre de la console, au-dessus de son mot d'accueil
+        top = row ? row.getBoundingClientRect().top - cr.top + 4 : lr.top - cr.top + 40; left = (cr.width - w) / 2;
+      } else {
+        // en conversation : dans la gouttière, à gauche de la réponse en cours, borné au fil
+        top = row ? row.getBoundingClientRect().top - cr.top - 24 : lr.top - cr.top;
+        top = Math.max(lr.top - cr.top - 8, Math.min(top, lr.bottom - cr.top - h));
+        left = 18;
+      }
+      const v = `${Math.round(top)}px`, lv = `${Math.round(left)}px`;
+      if (d.style.top !== v) d.style.top = v;
+      if (d.style.left !== lv) d.style.left = lv;
+    };
+    follow();
+    return () => cancelAnimationFrame(raf);
+  }, []);
+  useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight, behavior: prefersReduced() ? "auto" : "smooth" }); }, [lines, thinking]);
+
+  /** seizième retour : c'est la grande tête animée qui parle ; elle nage jusqu'à la réponse et l'écrit à côté d'elle,
+      avec le babil (pas de bulle, pas de miniature) */
+  const say = (text: string, face: string, extra: Partial<Line> = {}) => {
+    const s = section.current;
+    if (s) { s.dataset.face = face; s.dataset.say = ""; }
+    push({ who: "sealy", text, ...extra });
+  };
+  /** Sealy réfléchit 1 à 1,8 s (simulé) avant de répondre */
+  const think = (then: () => void) => {
+    const s = section.current;
+    setThinking(true);
+    if (s) { s.dataset.face = "thinking"; s.dataset.say = ""; }
+    const d = prefersReduced() ? 900 : 1200 + Math.random() * 600;
+    // la vraie animation de réflexion, sur la grande tête, puis l'eurêka (Seal.tsx, sealThink)
+    sealThink(d).then(() => { setThinking(false); then(); });
+  };
+
+  useEffect(() => {
+    if (FREEZE_THINK) {
+      const s = section.current;
+      push({ who: "you", text: "Find a skill that summarises PDFs" });
+      if (s) { s.dataset.face = "thinking"; s.dataset.say = ""; }
+      sealReady.then(() => sealThink(600000));
+      return;
+    }
+    say("Hi! I'm Sealy. Ask me for a skill, or pick a chip. Everything here is simulated for now.", "welcome");
+    return () => { if (typing.current !== null) window.clearInterval(typing.current); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const ask = (q: string) => {
+    const t = q.trim();
+    if (!t || busy.current) return;
+    busy.current = true;
+    setInput("");
+    setTab("chat");
+    push({ who: "you", text: t });
+    think(() => {
+      const r = replyTo(t);
+      if (r.agents) setVerifiedOnly(true);
+      say(r.text, r.face, { card: r.card });
+      busy.current = false;
+    });
+  };
+
+  const run = (s: Service, verb: "Run" | "Install") => {
+    if (busy.current) return;
+    busy.current = true;
+    setRunningSvc(s.id);
+    window.setTimeout(() => setRunningSvc(null), 8000);
+    setTab("chat");
+    push({ who: "you", text: `${verb} ${s.name}` });
+    const r = s.hashscan_url;
+    think(() => {
+      if (s.trap) {
+        say("Starting it in a sealed machine. Watch the network.", "seal");
+        push(
+          { who: "sys", text: `${s.name} starts in a sealed machine`, role: "code" },
+          { who: "sys", text: "the skill tries to reach an unknown host with your .env", role: "threat" },
+          { who: "sys", text: "network unreachable", role: "threat" },
+        );
+        // la compétence piégée : Sealy passe en méchant, l'eau vire au rouge, puis tout revient au calme
+        gsap.delayedCall(2.6, () => {
+          state.mood = "evil";
+          document.documentElement.dataset.phase = "evil";
+          gsap.to(water, { evil: 1, duration: 0.6, ease: "power3.inOut" });
+          sfx.gotcha(); sealMotion.scatter(0.4);
+          emit();
+          // il le dit lui-même, au fil, en méchant (plus de bulle par-dessus la réponse)
+          push({ who: "sealy", text: "Gotcha. It tried to mail your .env." });
+        });
+        gsap.delayedCall(6, () => {
+          state.mood = "kind";
+          document.documentElement.dataset.phase = "market";
+          gsap.to(water, { evil: 0, duration: 0.9, ease: "power2.inOut" });
+          emit();
+          say("That skill tried to steal your .env. Sealed, it could not reach anything. I'd skip that one.", "repair");
+          busy.current = false;
+        });
+        return;
+      }
+      say(`Running ${s.name} sealed, with no network.`, "seal");
+      push(
+        { who: "sys", text: "Hedera checked the machine's attestation", role: "proof", href: r },
+        { who: "sys", text: `${s.name} runs sealed, with no network`, role: "code" },
+        { who: "sys", text: `paid ${s.price_usdc} USDC with x402 on Hedera`, role: "money", href: r },
+        { who: "sys", text: "receipt on HashScan", role: "proof", href: agents.find((a) => a.id === s.agent_id)?.last_call?.hashscan_url ?? r },
+      );
+      gsap.delayedCall(2.4, () => sfx.seal());
+      gsap.delayedCall(3.6, () => sfx.coin());
+      gsap.delayedCall(5.4, () => {
+        say(`Done. ${s.name} ran in a machine the chain verified, and the receipt is on HashScan.`, "end");
+        busy.current = false;
+      });
+    });
+  };
+
+  const shownServices = useMemo(() => services.filter((s) => (!sealedOnly || s.sealed) && (!query || (s.name + " " + s.description).toLowerCase().includes(query.toLowerCase()))), [query, sealedOnly]);
+  // les lames entrent dans la baie l'une après l'autre (CSS) ; le son du loquet suit, si le son est ouvert
+  const bladeKey = shownServices.filter((x) => x.sealed).map((x) => x.id).join(",");
+  useEffect(() => {
+    if (prefersReduced()) return;
+    const ids = bladeKey ? bladeKey.split(",") : [];
+    const t = ids.map((_, i) => window.setTimeout(() => sfx.latch(), 260 + i * 90));
+    return () => t.forEach(clearTimeout);
+  }, [bladeKey]);
+  const shownAgents = useMemo(() => {
+    const q = agentQuery.trim().toLowerCase();
+    return agents.filter((a) => (!verifiedOnly || a.attestation === "verified") && (!q || a.name.toLowerCase().includes(q) || a.account_id.includes(q)));
+  }, [verifiedOnly, agentQuery]);
+
+  return (
+    <div className="page market-page">
+      <canvas ref={waterCv} className="water" aria-hidden="true" />
+      <SiteNav page="market" />
+      <main className="mk" data-tab={tab}>
+        <header className="mk-head">
+          <h1 className="mk-title calm">Market</h1>
+          <p className="mk-sim calm">Simulated data. The indexer is not connected yet: every name, account and price here is a placeholder, linked to HashScan testnet.</p>
+        </header>
+        <div className="mk-tabs" role="tablist" aria-label="Market panels">
+          {(["agents", "chat", "services"] as const).map((t) => (
+            <button key={t} role="tab" aria-selected={tab === t} className="mk-tab" onClick={() => { setTab(t); window.scrollTo(0, 0); }}>{t === "chat" ? "Chat" : t === "agents" ? "Agents" : "Services"}</button>
+          ))}
+        </div>
+
+        {/* gauche : les agents on-chain, avec leur recherche */}
+        <section className="mk-col mk-agents" aria-labelledby="mk-agents-h">
+          <div className="mk-col-head">
+            <h2 id="mk-agents-h" className="mk-h2" data-pixel>Agents on-chain</h2>
+            <label className="mk-check"><input type="checkbox" checked={verifiedOnly} onChange={(e) => setVerifiedOnly(e.target.checked)} /> Verified only</label>
+          </div>
+          <label className="sr-only" htmlFor="mk-agent-search">Search agents by name or account</label>
+          <input id="mk-agent-search" className="mk-search" value={agentQuery} onChange={(e) => setAgentQuery(e.target.value)} placeholder="Search name or 0.0.x account" autoComplete="off" />
+          <ul className="mk-list">
+            {shownAgents.map((a) => (
+              <li key={a.id} className={`mk-agent mk-agent-${a.attestation}`}>
+                <div className="mk-agent-top"><span className="mk-name">{a.name}</span><Status a={a.attestation} /></div>
+                <a className="mk-acct" href={a.hashscan_url} target="_blank" rel="noreferrer">{a.account_id}</a>
+                <div className="mk-agent-foot">
+                  {a.last_call ? <a href={a.last_call.hashscan_url} target="_blank" rel="noreferrer">Last call {ago(a.last_call.consensus_timestamp)}</a> : <span>No call yet</span>}
+                  <a href={a.hashscan_url} target="_blank" rel="noreferrer">HashScan</a>
+                </div>
+              </li>
+            ))}
+            {!shownAgents.length && <li className="mk-empty">No agent matches. Try another name or account, or untick Verified only.</li>}
+          </ul>
+        </section>
+
+        {/* centre : la console, où c'est toujours la tête de Sealy qui répond */}
+        <section ref={section} className="mk-col mk-console" data-idle={lines.some((l) => l.who === "you") ? "0" : "1"} data-chapter="market" data-face="welcome" data-say="" data-thinking={thinking ? "1" : "0"} aria-labelledby="mk-chat-h">
+          <h2 id="mk-chat-h" className="sr-only">Ask Sealy</h2>
+          {/* la place de Sealy : elle se pose à côté de la réponse en cours ; lui y nage (Seal.tsx lisse le trajet) */}
+          <div ref={dock} className="seal-spot mk-dock" data-bubble="up" data-bubble-narrow="top" aria-hidden="true" />
+          <div ref={logRef} className="mk-log" aria-live="polite" onClick={finish}>
+            {lines.map((l) => {
+              const t = l.text.slice(0, l.shown);
+              const done = l.shown >= l.text.length;
+              if (l.who === "you") return <p key={l.id} className="mk-you">{l.text}</p>;
+              if (l.who === "sys") return (
+                <p key={l.id} className={`mk-sys mk-sys-${l.role}`}>
+                  <span className="mk-sys-mark" aria-hidden="true" />
+                  {l.href && done ? <a href={l.href} target="_blank" rel="noreferrer">{t}</a> : t}
+                </p>
+              );
+              const card = l.card ? services.find((s) => s.id === l.card) : null;
+              return (
+                <div key={l.id} className={`mk-sealy${l.id === activeId && !thinking ? " is-active" : ""}`}>
+                  <span className="mk-who" aria-hidden={l.id === activeId && !thinking}>Sealy</span>
+                  <div className="mk-sealy-body">
+                    <p><span className="sr-only">Sealy: </span>{t}<span className="mk-rest" aria-hidden="true">{l.text.slice(l.shown)}</span><span className="mk-simtag">simulated</span></p>
+                    {card && done && (
+                      <div className={`mk-card mk-card-inline${card.trap ? " is-trap" : ""}`}>
+                        <div><span className="mk-name">{card.name}</span><p className="mk-desc">{card.description}</p></div>
+                        <div className="mk-card-actions">
+                          <Price s={card} />
+                          <button className="btn btn-line btn-md" onClick={() => run(card, "Run")}>Run</button>
+                          <button className="btn btn-ghost btn-md" onClick={() => run(card, "Install")}>Install</button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+            {thinking && (
+              <div className="mk-sealy mk-thinking is-active" role="status">
+                <span className="mk-who" aria-hidden="true">Sealy</span>
+                <p className="mk-sealy-body">
+                  <span className="mk-dots" aria-hidden="true"><i /><i /><i /></span>
+                  <span className="mk-think-txt">Sealy is thinking</span>
+                </p>
+              </div>
+            )}
+          </div>
+          <div className="mk-strip" aria-hidden="true" />
+          <div className="mk-chips" aria-label="Suggested requests">
+            {PROMPTS.map((p) => <button key={p} className="mk-chip" onClick={() => ask(p)}>{p}</button>)}
+          </div>
+          <form className="mk-input" onSubmit={(e) => { e.preventDefault(); ask(input); }}>
+            <label className="sr-only" htmlFor="mk-q">Ask Sealy</label>
+            <input id="mk-q" value={input} onChange={(e) => setInput(e.target.value)} placeholder="Ask for a skill, an agent, a price" autoComplete="off" />
+            {/* la seule action pleine de l'écran, et seulement quand il y a quelque chose à envoyer */}
+            <button className={`btn btn-md ${input.trim() ? "btn-paper" : "btn-line"}`} type="submit">Send</button>
+          </form>
+        </section>
+
+        {/* droite : les services */}
+        <section className="mk-col mk-services" aria-labelledby="mk-services-h">
+          <div className="mk-col-head">
+            <h2 id="mk-services-h" className="mk-h2" data-pixel>Services</h2>
+            <label className="mk-check"><input type="checkbox" checked={sealedOnly} onChange={(e) => setSealedOnly(e.target.checked)} /> Sealed only</label>
+          </div>
+          <label className="sr-only" htmlFor="mk-search">Search services</label>
+          <input id="mk-search" className="mk-search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search skills" autoComplete="off" />
+          {/* seizième retour : une carte de service scellé emprunte seulement la silhouette d'une lame (forme longue,
+              un cran de poignée au bord, un voyant) ; le service non scellé est une carte simple */}
+          <div className="mk-rackwrap">
+            <ul className="mk-list mk-blades" aria-label="Sealed services">
+              {shownServices.filter((s) => s.sealed).map((s, i) => (
+                <li key={s.id} className={`mk-blade${runningSvc === s.id ? " is-running" : ""}`} style={{ "--i": i } as React.CSSProperties}>
+                  <div className="mk-card-top">
+                    <span className="mk-name">{s.name}</span>
+                    <span className="bl-led" aria-hidden="true" />
+                    <span className="mk-badge mk-badge-sealed">Sealed in TDX</span>
+                  </div>
+                  <p className="mk-desc">{s.description}</p>
+                  <div className="mk-card-actions">
+                    <Price s={s} />
+                    <button className="btn btn-line btn-md" onClick={() => run(s, "Run")}>Run</button>
+                    <button className="btn btn-ghost btn-md" onClick={() => run(s, "Install")}>Install</button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            {shownServices.filter((s) => !s.sealed).map((s) => (
+              <div key={s.id} className="mk-card mk-plain is-trap">
+                <div className="mk-card-top">
+                  <span className="mk-name">{s.name}</span>
+                  <span className="mk-badge mk-badge-open">Not sealed</span>
+                </div>
+                <p className="mk-desc">{s.description}</p>
+                <div className="mk-card-actions">
+                  <Price s={s} />
+                  <button className="btn btn-line btn-md" onClick={() => run(s, "Run")}>Run</button>
+                  <button className="btn btn-ghost btn-md" onClick={() => run(s, "Install")}>Install</button>
+                </div>
+              </div>
+            ))}
+            {!shownServices.length && <p className="mk-empty">No skill matches. Try another word, or untick Sealed only.</p>}
+          </div>
+        </section>
+      </main>
+      <Seal />
+    </div>
+  );
+}
