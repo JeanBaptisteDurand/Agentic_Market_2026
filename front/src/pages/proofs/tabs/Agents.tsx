@@ -144,7 +144,7 @@ function FleetView({ fleet }: { fleet: Fleet }) {
                 <Go to={`/agents/${a.name}?owner=${fleet.owner}`} className="pa-agent-name">{a.name}</Go>
                 <p className="pa-small">
                   {a.template}{a.aiModel ? `, ${a.aiModel}` : ""}
-                  {a.watching ? ` · watching ${a.watching.length > 0 ? a.watching.join(", ") : "no agent now"}` : ""}
+                  {a.watching ? `, watching ${a.watching.length > 0 ? a.watching.join(", ") : "no agent now"}` : ""}
                 </p>
               </div>
               <div className="pa-stack">
@@ -379,7 +379,7 @@ function Spend({ a }: { a: AgentDetail }) {
         <div key={t.tokenId} className="pa-stack">
           <p className="pa-label">{tokenName(t.tokenId, t.symbol)}</p>
           <Meter spent={t.spentToday} cap={t.dailyCap} ratio={ratio(t.spentToday, t.dailyCap)} unit={tokenUnit(t.tokenId, t.symbol)} />
-          <p className="pa-small pa-num">At most {t.maxPerOperation} per operation · {t.allowanceLeft !== null ? `${t.allowanceLeft} left in the owner's allowance` : "allowance not read yet"}</p>
+          <p className="pa-small pa-num">At most {t.maxPerOperation} per operation, {t.allowanceLeft !== null ? `${t.allowanceLeft} left in the owner's allowance` : "allowance not read yet"}</p>
         </div>
       ))}
       {b.aiSpentToday !== null && b.topUpDailyCap !== null ? (

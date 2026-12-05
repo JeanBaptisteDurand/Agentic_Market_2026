@@ -44,7 +44,7 @@ export default function Measurement(_props: TabProps) {
             not the usual provider's, so the two runs are not the same conversation: compare what leaves in clear, not the byte totals.
           </li>
         </ol>
-        <p className="pf-soft">A handful of repositories is not a statistic, and we say so: it shows what one session sends, on code anyone can check.</p>
+        <p className="pf-soft">A handful of repositories is not a statistic. It shows what one session sends, on code anyone can check.</p>
       </Panel>
     </div>
   );

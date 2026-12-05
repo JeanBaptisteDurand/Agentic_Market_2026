@@ -55,7 +55,7 @@ function SellerMachines({ machines }: { machines: ApiMachines }) {
             {m.verified ? <strong className="pa-proof">Verified now</strong> : <strong className="pa-money">Not verified now ({m.status})</strong>}
             {m.account ? <span>account <Id value={m.account} href={hashscanAccount(m.account)} /></span> : null}
           </p>
-          <p className="pa-small">Admission ends <When iso={m.expiresAt} relativeOnly /> · <Out href={m.admissionLink}>its admission on HashScan</Out></p>
+          <p className="pa-small">Admission ends <When iso={m.expiresAt} relativeOnly />. <Out href={m.admissionLink}>Its admission on HashScan</Out></p>
           {m.publicUrl ? (
             <div className="pa-cmd">
               <code>GET {m.publicUrl}/v1/snapshot</code>

@@ -373,7 +373,7 @@ export async function readIndexer<T>(path: string, parse: (json: unknown) => T, 
     try {
       return { kind: "ok", data: parse(json) };
     } catch {
-      return { kind: "failed", message: "Our indexer answered in an unexpected format: nothing is shown rather than half of it." };
+      return { kind: "failed", message: "Our indexer answered in an unexpected format, so none of it is shown." };
     }
   }
   if (!isObj(json) || typeof json.error !== "string" || !ERROR_CODES.includes(json.error) || typeof json.message !== "string") return { kind: "failed", message: `Our indexer answered HTTP ${res.status}.` };

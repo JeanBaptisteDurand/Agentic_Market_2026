@@ -472,3 +472,13 @@ html[data-phase="evil"] :focus-visible { outline-color: var(--c-evil-ink); box-s
 .real-note { margin-bottom: 12px; }
 .receipts-state { margin-bottom: 16px; }
 .footer-cols code { font-family: var(--f-mono); font-size: 0.9em; }
+
+/* 2026-12-05 : l'onglet non choisi de la commande (OpenCode ou Claude Code) respire doucement, pour qu'on voie qu'il
+   se clique ; demandé par l'owner (« un léger glow pulsant ») ; rien en mouvement réduit */
+.cmd-tab[aria-selected="false"] { border-bottom-color: color-mix(in oklab, var(--c-cream) 30%, transparent); animation: cmd-tab-pulse 2.6s ease-in-out infinite; }
+.cmd-tab[aria-selected="false"]:hover, .cmd-tab[aria-selected="false"]:focus-visible { color: var(--c-cream); animation: none; text-shadow: 0 0 10px color-mix(in oklab, var(--c-cream) 55%, transparent); }
+@keyframes cmd-tab-pulse {
+  0%, 100% { color: var(--c-paper-soft); text-shadow: 0 0 0 transparent; border-bottom-color: color-mix(in oklab, var(--c-cream) 22%, transparent); }
+  50% { color: color-mix(in oklab, var(--c-cream) 82%, var(--c-paper-soft)); text-shadow: 0 0 10px color-mix(in oklab, var(--c-cream) 45%, transparent); border-bottom-color: color-mix(in oklab, var(--c-cream) 60%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) { .cmd-tab[aria-selected="false"] { animation: none; } }

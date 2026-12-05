@@ -528,7 +528,7 @@ export async function readApi<T>(path: string, parse: (json: unknown) => T, fetc
     try {
       return { kind: "ok", data: parse(json) };
     } catch {
-      return { kind: "failed", message: "Our indexer answered in an unexpected format: nothing is shown rather than half of it." };
+      return { kind: "failed", message: "Our indexer answered in an unexpected format, so none of it is shown." };
     }
   }
   const e = isObj(json) ? json : {};

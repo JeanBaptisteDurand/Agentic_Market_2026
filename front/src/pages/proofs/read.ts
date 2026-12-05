@@ -65,7 +65,7 @@ export async function readIndexer<T>(path: string, parse: (json: unknown) => T, 
     try {
       return { kind: "ok", data: parse(json) };
     } catch {
-      return { kind: "failed", message: "Our indexer answered in an unexpected format: nothing is shown rather than half of it." };
+      return { kind: "failed", message: "Our indexer answered in an unexpected format, so none of it is shown." };
     }
   }
   const e = typeof json === "object" && json !== null ? (json as Obj) : {};

@@ -7,8 +7,9 @@ import { state, emit, subscribe } from "@/lib/store";
 import { prefersReduced } from "@/lib/utils";
 import { Seal, sealReady } from "@/components/Seal";
 import { startWater, water } from "@/components/Water";
-import { Welcome, Live, Seal as SealPlanche, Proof, End } from "@/sections/Sections";
+import { Welcome, Live, Proof, End } from "@/sections/Sections";
 import { DemoScene } from "@/components/DemoScene";
+import { HederaScene } from "@/components/HederaScene";
 import { Args } from "@/sections/Args";
 import { SiteNav } from "@/components/SiteNav";
 import { startSteps, steps } from "@/lib/steps";
@@ -103,18 +104,6 @@ export default function App() {
         gsap.to(t, { y: -40, opacity: 0, ease: "power2.in", immediateRender: false, scrollTrigger: { trigger: ch, start: "bottom 70%", end: "bottom 35%", scrub: 0.4 } });
       });
 
-      // We seal : « They detect. » est barré, la porte descend sur la feuille et le sceau tombe
-      const tk = (n: string) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-      const vs = document.querySelector<HTMLElement>(".c-seal");
-      if (vs) {
-        gsap.timeline({ scrollTrigger: { trigger: vs, start: "top 40%", end: "top -40%", scrub: 0.5 } })
-          .fromTo(".vs-strike", { scaleX: 0 }, { scaleX: 1, duration: 1, ease: "power2.inOut" }, 0)
-          .fromTo(".vs-detect .vs-big", { color: tk("--c-cream") }, { color: tk("--c-paper-soft"), duration: 1 }, 0)
-          .fromTo(".vs-door", { scaleY: 0, transformOrigin: "50% 0%" }, { scaleY: 1, duration: 0.8, ease: "power2.inOut" }, 0.7)
-          .fromTo(".vs-stamp", { scale: 2.4, opacity: 0, transformOrigin: "50% 50%" }, { scale: 1, opacity: 1, duration: 0.4, ease: "power4.out" }, 1.4)
-          .fromTo(".vs-seal .vs-big", { color: tk("--c-paper-soft") }, { color: tk("--c-cream"), duration: 0.5 }, 1.2);
-      }
-
       // vérifier : la loupe passe sur le chiffre et s'arrête sur le zéro
       const vf = document.querySelector<HTMLElement>(".c-proof");
       const lens = document.querySelector<HTMLElement>(".lens");
@@ -152,46 +141,8 @@ export default function App() {
           .to(rep, { "--paper": tok("--c-cold"), ease: "none", duration: 1 });
       }
 
-      // en direct : la rangée de reçus défile de côté pendant le chapitre et se déforme avec la vitesse (DialKit,
-      // analyse § 7 : écrasement 0,15, élargissement 0,12, seuil 0,05)
-      const track = document.querySelector<HTMLElement>(".receipts");
-      const live = document.querySelector<HTMLElement>(".c-live");
-      if (track && live && window.innerWidth > 760) {
-        const dist = () => Math.max(0, track.scrollWidth - track.clientWidth);
-        const d = { v: 0 };
-        const setSk = gsap.quickSetter(track, "skewX", "deg");
-        const slide = gsap.to(track, {
-          x: () => -dist(), ease: "none",
-          scrollTrigger: {
-            trigger: live, start: "top 60%", end: "bottom 40%", scrub: 0.4, invalidateOnRefresh: true,
-            onUpdate: (self) => { const raw = gsap.utils.clamp(-1, 1, self.getVelocity() / 3000); d.v += ((Math.abs(raw) < 0.05 ? 0 : raw) - d.v) * 0.25; },
-          },
-        });
-        // au clavier : un reçu qui prend le focus hors de l'écran amène la page à la position où la rangée le montre
-        // (après le défilement natif du navigateur, qui ne sait pas que la rangée glisse)
-        const reveal = (card: HTMLElement) => {
-          const st = slide.scrollTrigger;
-          if (!st) return;
-          const r = card.getBoundingClientRect();
-          if (r.left >= 0 && r.right <= window.innerWidth && r.top >= 0 && r.bottom <= window.innerHeight) return;
-          const p = gsap.utils.clamp(0, 1, (card.offsetLeft - window.innerWidth * 0.08) / Math.max(1, dist()));
-          // la scène est collante : on reste dans la course où la rangée est à l'écran
-          const top = live.getBoundingClientRect().top + window.scrollY;
-          const y = gsap.utils.clamp(top, top + live.offsetHeight - window.innerHeight, st.start + p * (st.end - st.start));
-          window.scrollTo(0, y);
-        };
-        track.addEventListener("focusin", (e) => {
-          const card = (e.target as HTMLElement).closest<HTMLElement>(".receipt");
-          if (card) requestAnimationFrame(() => requestAnimationFrame(() => reveal(card)));
-        });
-        gsap.ticker.add(() => {
-          d.v *= 0.9;
-          const a = Math.abs(d.v);
-          track.style.setProperty("--stx", (1 + 0.12 * a).toFixed(3));
-          track.style.setProperty("--sty", (1 - 0.15 * a).toFixed(3));
-          setSk(-d.v * 6);
-        });
-      }
+      // en direct (2026-12-05) : la rangée de reçus ne capture plus le défilement de la page. Un seul arrêt ; la rangée
+      // se parcourt d'elle-même (barre fine, boutons Older / Newer, Tab), sans retenir la page.
 
       // preuve : le cadre crème s'ouvre du trapèze au plein cadre puis se resserre (Clay Boan, bords inclinés de
       // 3°, côtés rentrés de 30 à 120 px), le contenu en parallaxe, et le chiffre passe du flou au net (Resend)
@@ -246,7 +197,7 @@ export default function App() {
       <main>
         <Welcome />
         <DemoScene />
-        <SealPlanche />
+        <HederaScene />
         {/* 5/12 : les trois arguments (l'IA privée, vos règles, le marché ouvert), avant les reçus */}
         <Args />
         <Live />

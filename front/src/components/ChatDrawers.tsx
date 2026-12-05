@@ -81,7 +81,7 @@ export function FolderDrawer(props: {
       {folder && (
         <>
           <div className="mk-meter" role="group" aria-label="Text kept">
-            <p>{!folder.loose && <><strong>{folder.name}</strong> · </>}{folder.files.length} file{folder.files.length === 1 ? "" : "s"} · {sizeText(folder.totalBytes)} of {TOTAL_MAX_BYTES / 1024} KB</p>
+            <p>{!folder.loose && <><strong>{folder.name}</strong>: </>}{folder.files.length} file{folder.files.length === 1 ? "" : "s"}, {sizeText(folder.totalBytes)} of {TOTAL_MAX_BYTES / 1024} KB</p>
             <div className="mk-meter-bar" aria-hidden="true"><i style={{ width: `${pct}%` }} /></div>
           </div>
           {folder.tree && folder.tree.length > 0 ? (
@@ -102,7 +102,7 @@ export function FolderDrawer(props: {
           {folder.tree && <p className="mk-drawer-note">Files up to 16 KB go with each question; Sealy reads the others when it needs them.</p>}
           {!folder.tree && folder.files.some((f) => f.truncated) && <p className="mk-drawer-note">A file marked “cut” is sent up to its first 64 KB only.</p>}
           {left > 0 && (
-            <p className="mk-drawer-note">Left out: {Object.entries(folder.skipped).map(([r, n]) => `${n} ${SKIP_LABEL[r as SkipReason]}`).join(" · ")}.</p>
+            <p className="mk-drawer-note">Left out: {Object.entries(folder.skipped).map(([r, n]) => `${n} ${SKIP_LABEL[r as SkipReason]}`).join(", ")}.</p>
           )}
         </>
       )}
