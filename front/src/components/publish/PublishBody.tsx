@@ -23,7 +23,8 @@ export type WalletView =
   | { state: "wrong-chain"; address: string }
   | { state: "connected"; address: string; account: HederaAccount | null; accountFailed: boolean; skills: StoreSkill[] | null; agents: number | null };
 
-export type Template = { name: string; whatItDoes: string };
+/** A template launched with one sentence (the indexer's `/api/templates`; the data seller, a machine of its own, is not one). */
+export type Template = { name: string; sentence: string };
 
 export type PublishProps = {
   tab: PublishTab;
@@ -38,6 +39,16 @@ export type PublishProps = {
   /** Les modèles d'agents de l'indexeur (null : pas encore lus ou illisibles). */
   templates: Template[] | null;
 };
+
+/** The templates launched with one sentence; the data seller is a machine of its own (the Templates tab says so too). */
+export function templatesOf(json: unknown): Template[] {
+  const list = typeof json === "object" && json !== null ? (json as { templates?: unknown }).templates : null;
+  if (!Array.isArray(list)) throw new Error("templates: expected a list");
+  return list.flatMap((t) => {
+    const { id, name, sentence } = (typeof t === "object" && t !== null ? t : {}) as Record<string, unknown>;
+    return id !== "data-seller" && typeof name === "string" && typeof sentence === "string" && sentence.length <= 200 ? [{ name, sentence }] : [];
+  });
+}
 
 export const CREATORS_URL = `${REPO_URL}/blob/main/docs/creators.md`;
 export const RECIPES_URL = `${REPO_URL}/tree/main/enclave/fleet-host/recipes`;
@@ -208,7 +219,7 @@ function AgentTab({ templates }: Pick<PublishProps, "templates">) {
         <p className="ch-para pb-lead">An online agent is a template run for its owner by our sealed fleet host. Launching one is live; publishing your own template goes through our review.</p>
         <Steps steps={steps} label="Publish an agent, step by step" />
         <p className="note pb-store" aria-live="polite">
-          {templates === null ? "Templates you can launch today: not read." : templates.length === 0 ? "No template listed right now." : <>Templates you can launch today: {templates.map((t, i) => <span key={t.name}>{i > 0 ? "; " : ""}<strong>{t.name}</strong>, {t.whatItDoes}</span>)}.</>}
+          {templates === null ? "Templates you can launch today: not read." : templates.length === 0 ? "No template listed right now." : <>Templates you can launch today, with the sentence to type: {templates.map((t, i) => <span key={t.name}>{i > 0 ? "; " : ""}<strong>{t.name}</strong>, “{t.sentence}”</span>)}.</>}
         </p>
         <p className="tk-links"><a href="/templates">The templates</a><a href="/agents">Online agents, live</a></p>
       </section>
