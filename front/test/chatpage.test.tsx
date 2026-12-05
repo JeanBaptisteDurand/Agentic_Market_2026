@@ -186,11 +186,18 @@ const myFleet = {
     { ...fleet.agents[1], name: "dca-9", state: "stopped", vault: "0.0.900400" },
   ],
 };
-const VAULT7 = longZero("0.0.900200");
+/** The vaults' own EVM addresses (a factory CREATE, never their long-zero form), as the mirror node gives them. */
+const EVM: Record<string, string> = { "0.0.900200": "0x18aa052d7063bd0c18b3b4abad4667f5ed59a3b9", "0.0.900300": "0x9d97000000000000000000000000000000001794", "0.0.900400": "0xe7790000000000000000000000000000000e5d80", "0.0.11738299": "0x18aa052d7063bd0c18b3b4abad4667f5ed59a3b9" };
+const VAULT7 = EVM["0.0.900200"];
 
-function fakeIndexer() {
+function fakeIndexer(o: { mirrorDown?: boolean } = {}) {
   const seen: string[] = [];
   const f = async (url: string) => {
+    if (url.startsWith("https://testnet.mirrornode.hedera.com/api/v1/contracts/")) {
+      const id = url.split("/").pop()!;
+      if (o.mirrorDown || !EVM[id]) return new Response("{}", { status: 503 });
+      return new Response(JSON.stringify({ contract_id: id, evm_address: EVM[id] }));
+    }
     seen.push(url);
     const owner = new URL(url, "http://x").searchParams.get("owner");
     if (owner === ME) return new Response(JSON.stringify(myFleet));
@@ -219,8 +226,8 @@ function fakeWallet(o: { chain?: string; vaultOwner?: string; reject?: boolean; 
   return { p, calls, sent: () => calls.filter((c) => c.method === "eth_sendTransaction").map((c) => c.params![0] as { from: string; to: string; data: string; chainId: string; value: string }) };
 }
 
-function agentHost(o: { wallet?: { address: string; account: string | null } | null; provider?: Eip1193 | null; yes?: boolean } = {}) {
-  const ix = fakeIndexer();
+function agentHost(o: { wallet?: { address: string; account: string | null; reading?: boolean; accountFailed?: boolean; wrongChain?: boolean } | null; provider?: Eip1193 | null; yes?: boolean; mirrorDown?: boolean } = {}) {
+  const ix = fakeIndexer({ mirrorDown: o.mirrorDown });
   const cards: ControlCard[] = [];
   const shown: string[] = [];
   const h: AgentHost = {
@@ -242,11 +249,10 @@ describe("the visitor's agents in the chat", () => {
     expect(SELECTOR.owner).toBe(toFunctionSelector("owner()"));
     expect(SELECTOR.approve).toBe(toFunctionSelector("approve(address,uint256)"));
     expect(approveZero(VAULT7)).toBe(`0x095ea7b3${"0".repeat(24)}${VAULT7.slice(2)}${"0".repeat(64)}`);
-    const a = parseChatFleet(myFleet).agents[0];
-    expect(a.vault).toBe("0x00000000000000000000000000000000000dbc68");
+    const a = { ...parseChatFleet(myFleet).agents[0], vault: VAULT7 };
     expect(controlCalls("stop", a).map((c) => c.to)).toEqual([VAULT7, longZero("0.0.5449"), longZero("0.0.429274")]);
     // without a budget from the indexer: both USDC tokens
-    const b = parseChatFleet(myFleet).agents[1];
+    const b = { ...parseChatFleet(myFleet).agents[1], vault: EVM["0.0.900300"] };
     expect(controlCalls("stop", b).slice(1).map((c) => c.to)).toEqual([longZero("0.0.5449"), longZero("0.0.429274")]);
   });
 
@@ -290,7 +296,7 @@ describe("the visitor's agents in the chat", () => {
     const w = fakeWallet({ chain: "0x1" });
     const r = await runAgentTool("resume_agent", '{"agent":"dca-8"}', agentHost({ provider: w.p }).h);
     expect(w.calls.some((c) => c.method === "wallet_switchEthereumChain")).toBe(true);
-    expect(w.sent()).toEqual([{ from: MY_ADDR, to: longZero("0.0.900300"), data: "0x3f4ba83a", value: "0x0", chainId: "0x128" }]);
+    expect(w.sent()).toEqual([{ from: MY_ADDR, to: EVM["0.0.900300"], data: "0x3f4ba83a", value: "0x0", chainId: "0x128" }]);
     expect(JSON.parse(r.content).ok).toBe(true);
   });
 
@@ -381,8 +387,8 @@ describe("the Chat page's new parts, rendered", () => {
     const f = () => {};
     const chip = (view: Parameters<typeof WalletChip>[0]["view"]) => html(createElement(WalletChip, { view, onConnect: f, onSwitch: f, onDisconnect: f }));
     expect(chip({ state: "idle" })).toContain("Connect wallet");
-    expect(chip({ state: "wrong-chain", address: MY_ADDR })).toContain("Switch to Hedera testnet");
-    const on = chip({ state: "connected", address: MY_ADDR, account: ME, reading: false });
+    expect(chip({ state: "wrong-chain", address: MY_ADDR, account: ME, reading: false, accountFailed: false })).toContain("Switch to Hedera testnet");
+    const on = chip({ state: "connected", address: MY_ADDR, account: ME, reading: false, accountFailed: false });
     expect(on).toContain(`/account/${ME}`);
     expect(on).toContain("Disconnect");
     expect(chip({ state: "none" })).toContain("read only");

@@ -13,7 +13,10 @@ import { bodySha256, chatBody, type Catalog, type ChatBody, type ChatMessage, ty
 import type { Folder } from "@/ai/folder";
 import { runTool, toolsFor, type ToolHost } from "@/ai/tools";
 import type { PageContext } from "@/ai/context";
-import { decisionResult, isFileTool, prepareProposal, runReadTool, type FileHost, type Proposal } from "@/ai/fileTools";
+import { decisionResult, isWriteTool, prepareProposal, type FileHost, type Proposal } from "@/ai/fileTools";
+import { dirSource, folderSource, isReadTool, runCodeTool, type FileSource } from "@/ai/codeTools";
+import { parsePlan, planSummary, type PlanItem } from "@/ai/plan";
+import { toolRow, type ToolRow } from "@/ai/transcript";
 import type * as Sealed from "@/ai/sealed";
 
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
@@ -34,7 +37,7 @@ export const ANSWER_TIMEOUT_MS = 110_000;
 /** L'admission lue sur Hedera reste bonne 5 minutes (et jamais au-delà de sa date de fin). */
 export const VERIFY_TTL_MS = 5 * 60_000;
 
-export type AiFailureKind = "off" | "unverified" | "rate" | "budget" | "refused" | "gateway" | "timeout" | "relay" | "receipt" | "too-large";
+export type AiFailureKind = "off" | "unverified" | "rate" | "budget" | "refused" | "gateway" | "timeout" | "relay" | "receipt" | "too-large" | "stopped";
 
 /** Un refus dit en mots simples ; `kind` choisit la phrase, `retryAfter` en secondes quand on le sait. */
 export class AiError extends Error {
@@ -137,7 +140,7 @@ export type Proof = {
   ledgerTopic: string | null;
   example?: boolean;
 };
-export type AiAnswer = { text: string; proof: Proof };
+export type AiAnswer = { text: string; proof: Proof; /** Arrêtée par le visiteur (Esc, Stop) après au moins une réponse payée. */ stopped?: boolean };
 
 type Credit = { token: string; proof: string; packId: string; payer: string; model: string; units: number; gateway: { address: string } };
 
@@ -199,7 +202,7 @@ export const formatUsdc = (base: bigint) => `${base / 1_000_000n}.${(base % 1_00
 function pageContext(t: ToolHost): PageContext | undefined {
   if (!t.chatSkills && !t.agentControl) return undefined;
   const w = t.agentControl?.wallet() ?? null;
-  return { skills: t.chatSkills ? t.chatSkills().map((s) => ({ id: s.id, runsHere: s.runnable })) : null, wallet: t.agentControl ? (w ? { address: w.address, account: w.account } : null) : undefined };
+  return { skills: t.chatSkills ? t.chatSkills().map((s) => ({ id: s.id, runsHere: s.runnable })) : null, wallet: t.agentControl ? (w ? { address: w.address, account: w.account, ...(w.reading ? { reading: true } : {}), ...(w.accountFailed ? { accountFailed: true } : {}), ...(w.wrongChain ? { wrongChain: true } : {}) } : null) : undefined };
 }
 
 export type AskInput = {
@@ -211,12 +214,18 @@ export type AskInput = {
   tools: ToolHost | null;
   /** L'état des outils pour cette conversation (la compétence piégée une fois). */
   toolState?: { trapUsed: boolean };
-  /** Une ligne à montrer pour chaque outil exécuté. */
-  onTool?: (shown: string, href?: string) => void;
-  /** Le dossier en écriture (src/ai/fileTools.ts) ; absent : pas d'outils de fichiers. */
+  /** La ligne de chaque outil exécuté : l'outil, son argument, un résultat court, sa sortie entière. */
+  onTool?: (row: ToolRow) => void;
+  /** Le texte que le modèle écrit entre deux tours d'outils (montré tel quel, comme dans un terminal). */
+  onText?: (text: string) => void;
+  /** Le dossier en écriture (src/ai/fileTools.ts) ; absent : les outils de lecture sur le dossier lu, s'il y en a un. */
   files?: FileHost | null;
   /** Chaque réponse scellée demandée pour cette question : 1, 2, 3… */
   onRound?: (n: number) => void;
+  /** La liste du plan de la conversation (`update_plan`) : lue pour le message système, remplacée par l'outil. */
+  plan?: { get(): PlanItem[]; set(items: PlanItem[]): void };
+  /** Esc ou Stop : plus aucun tour d'outils ni réponse payée après lui. */
+  signal?: AbortSignal;
 };
 
 export type AiChatDeps = {
@@ -292,7 +301,8 @@ export function createAiChat(deps: AiChatDeps = {}) {
   }
 
   /** Une réponse payée : un crédit pour ce corps, la demande scellée, la réponse ouverte, le reçu vérifié. */
-  async function paidCall(body: ChatBody, gw: Gateway, h: AiHealth) {
+  async function paidCall(body: ChatBody, gw: Gateway, h: AiHealth, signal?: AbortSignal) {
+    const stopped = () => new AiError("stopped", "stopped by you");
     const k = await sealed();
     const hash = await bodySha256(body);
     const bare = new TextEncoder().encode(JSON.stringify({ v: 1, method: "POST", path: CHAT_PATH, headers: {}, body })).length;
@@ -301,8 +311,10 @@ export function createAiChat(deps: AiChatDeps = {}) {
 
     let res: Response;
     try {
-      res = await fetchFn("/demo-runner/ai/credit", { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ bodySha256: hash, sealedBytes }) });
-    } catch {
+      if (signal?.aborted) throw stopped();
+      res = await fetchFn("/demo-runner/ai/credit", { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ bodySha256: hash, sealedBytes }), ...(signal ? { signal } : {}) });
+    } catch (e) {
+      if (signal?.aborted || e instanceof AiError) throw stopped();
       throw new AiError("relay", "our site's relay cannot be reached right now");
     }
     if (res.status === 429) {
@@ -327,24 +339,30 @@ export function createAiChat(deps: AiChatDeps = {}) {
     const message = await k.sealInner(gw.hpkeKey, inner);
     if (message.sealed.message.length > sealedBytes) throw new AiError("too-large", "the sealed question is larger than its credit");
 
+    if (signal?.aborted) throw stopped();
     const post = async (): Promise<Response> => {
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), ANSWER_TIMEOUT_MS);
+      const onStop = () => ctl.abort();
+      signal?.addEventListener("abort", onStop);
       try {
         return await fetchFn("/demo-runner/ai/sealed", { method: "POST", headers: { "content-type": "application/octet-stream" }, body: message.sealed.message as Uint8Array<ArrayBuffer>, signal: ctl.signal });
       } finally {
         clearTimeout(timer);
+        signal?.removeEventListener("abort", onStop);
       }
     };
     let out: Response;
     try {
       out = await post();
     } catch (e) {
+      if (signal?.aborted) throw stopped();
       if (e instanceof DOMException && e.name === "AbortError") throw new AiError("timeout", "the gateway took more than 100 seconds");
       // une coupure réseau : les mêmes octets une fois encore (le lanceur en relaie deux par crédit ; rien de plus n'est payé)
       try {
         out = await post();
       } catch {
+        if (signal?.aborted) throw stopped();
         throw new AiError("relay", "the line to our relay broke, also on a second try");
       }
     }
@@ -392,22 +410,33 @@ export function createAiChat(deps: AiChatDeps = {}) {
      * puis la réponse en texte simple et sa preuve. Lance `AiError` à la première chose qui ne va pas.
      */
     async ask(input: AskInput): Promise<AiAnswer> {
+      const signal = input.signal;
+      if (signal?.aborted) throw new AiError("stopped", "stopped by you");
       const h = await health();
       const gw = await gateway(h);
       const files = input.files ?? null;
-      const body = chatBody({ model: gw.model, catalog: input.catalog, folder: input.folder, history: input.history, question: input.question, tools: input.tools !== null, files: files !== null, ...(input.tools ? { toolSpecs: toolsFor(input.tools), page: pageContext(input.tools) } : {}) });
+      // ce que lisent glob, grep, read_file et list_files : la poignée en écriture, sinon le dossier lu en mémoire
+      const src: FileSource | null = files ? dirSource(files.root) : input.folder ? folderSource(input.folder) : null;
+      let plan: PlanItem[] = input.plan?.get() ?? [];
+      const body = chatBody({ model: gw.model, catalog: input.catalog, folder: input.folder, history: input.history, question: input.question, tools: input.tools !== null, files: files !== null, readFiles: files === null && src !== null, plan, ...(input.tools ? { toolSpecs: toolsFor(input.tools), page: pageContext(input.tools) } : {}) });
       const state = input.toolState ?? { trapUsed: false };
       let receipts = 0;
       let units = 0;
       let paid = 0n;
       let last = "";
       const proof = () => ({ gateway: gw.address, receiptHash: last, receipts, units, amountUsdc: formatUsdc(paid), model: gw.model, ledgerTopic: gw.ledgerTopic });
+      const stoppedAnswer = (): AiAnswer => ({ text: `Stopped by you after ${receipts} sealed answer${receipts === 1 ? "" : "s"}: nothing more was asked or paid. What you applied stays in your folder; ask me again to go on.`, proof: proof(), stopped: true });
       for (let round = 0; ; round++) {
+        if (signal?.aborted) {
+          if (receipts > 0) return stoppedAnswer();
+          throw new AiError("stopped", "stopped by you");
+        }
         input.onRound?.(round + 1);
         let r: Awaited<ReturnType<typeof paidCall>>;
         try {
-          r = await paidCall(body, gw, h);
+          r = await paidCall(body, gw, h, signal);
         } catch (e) {
+          if (receipts > 0 && e instanceof AiError && e.kind === "stopped") return stoppedAnswer();
           // après au moins une réponse payée (des changements ont pu être appliqués) : on s'arrête là et on le dit
           if (receipts > 0 && e instanceof AiError && (e.kind === "rate" || e.kind === "budget" || e.kind === "too-large")) {
             return { text: `I stopped after ${receipts} sealed answer${receipts === 1 ? "" : "s"}: ${e.message}. What you applied stays in your folder; ask me again to go on.`, proof: proof() };
@@ -419,37 +448,66 @@ export function createAiChat(deps: AiChatDeps = {}) {
         paid += BigInt(r.receipt.amount);
         last = r.receipt.receiptHash;
         const m = messageOf(r.body);
-        if (m.tool_calls.length > 0 && (input.tools || files) && round + 1 < MAX_TOOL_ROUNDS) {
+        if (m.tool_calls.length > 0 && (input.tools || src) && round + 1 < MAX_TOOL_ROUNDS) {
+          if (signal?.aborted) return stoppedAnswer();
+          // le texte du modèle entre deux tours d'outils : montré tel quel, comme dans un terminal
+          const between = plainText(m.content ?? "");
+          if (between) input.onText?.(between);
           // la réflexion du modèle reste dans le tour d'outils de cette question seulement (jamais dans l'historique)
           const said: ChatMessage = { role: "assistant", content: m.content, tool_calls: m.tool_calls, ...(m.reasoning ? { reasoning_content: m.reasoning } : {}) };
           body.messages.push(said);
-          type Done = { shown: string; content: string; href?: string };
+          type Done = { shown: string; content: string; href?: string; summary?: string };
           const results: Array<Done | null> = [];
           // les propositions d'écriture de cette réponse : montrées ensemble au visiteur, qui choisit pour chacune
           const proposals: Array<{ at: number; p: Proposal }> = [];
           const overlay = new Map<string, string | null>();
-          const failed = (name: string): Done => ({ shown: `could not run ${name.slice(0, 40)}`, content: JSON.stringify({ error: "the page could not run this tool now" }) });
+          const failed = (name: string): Done => ({ shown: `could not run ${name.slice(0, 40)}`, summary: "failed", content: JSON.stringify({ error: "the page could not run this tool now" }) });
+          // la ligne de chaque outil paraît dès qu'il a rendu ; celle d'une écriture, après le choix du visiteur
+          const shown = new Set<number>();
+          const show = (k: number) => {
+            const r = results[k];
+            if (!r || shown.has(k)) return;
+            shown.add(k);
+            input.onTool?.(toolRow(m.tool_calls[k].function.name, m.tool_calls[k].function.arguments, r));
+          };
           for (const call of m.tool_calls) {
+            if (results.length > 0) show(results.length - 1);
             const name = call.function.name;
-            if (isFileTool(name)) {
-              if (!files) { results.push({ shown: `asked for ${name} without a writable folder`, content: JSON.stringify({ error: "no writable folder is attached" }) }); continue; }
-              if (name === "list_files" || name === "read_file") { results.push(await runReadTool(name, call.function.arguments, files.root).catch(() => failed(name))); continue; }
+            if (signal?.aborted) { results.push({ shown: `did not run ${name.slice(0, 40)}: stopped by you`, summary: "stopped by you", content: JSON.stringify({ error: "stopped by the visitor before this tool ran" }) }); continue; }
+            if (name === "update_plan") {
+              const pl = parsePlan(call.function.arguments);
+              if (!pl.ok) { results.push({ shown: "could not update the plan", summary: pl.error, content: JSON.stringify({ error: pl.error }) }); continue; }
+              plan = pl.items;
+              input.plan?.set(plan);
+              results.push({ shown: `updated the plan: ${planSummary(plan)}`, summary: planSummary(plan), content: JSON.stringify({ ok: true, steps: plan.length, done: plan.filter((x) => x.status === "done").length }) });
+              continue;
+            }
+            if (isReadTool(name)) {
+              if (!src) { results.push({ shown: `asked for ${name} without a folder`, summary: "no folder attached", content: JSON.stringify({ error: "no working folder is attached: the visitor can add one with /folder" }) }); continue; }
+              results.push(await runCodeTool(name, call.function.arguments, src).catch(() => failed(name)));
+              continue;
+            }
+            if (isWriteTool(name)) {
+              if (!files) { results.push({ shown: `asked for ${name} without a writable folder`, summary: "the folder is read-only", content: JSON.stringify({ error: "no writable folder is attached" }) }); continue; }
               const prep = await prepareProposal(name, call.id, call.function.arguments, files.root, overlay).catch(() => ({ ok: false as const, result: failed(name) }));
               if (prep.ok) { proposals.push({ at: results.length, p: prep.proposal }); results.push(null); } else results.push(prep.result);
               continue;
             }
-            if (!input.tools) { results.push({ shown: `asked for an unknown tool (${name.slice(0, 40)})`, content: JSON.stringify({ error: `unknown tool ${name.slice(0, 40)}` }) }); continue; }
-            results.push(await runTool(name, input.tools, state, call.function.arguments).catch(() => ({ shown: `could not read ${name}`, content: JSON.stringify({ error: "the page could not run this tool now" }) } as Done)));
+            if (!input.tools) { results.push({ shown: `asked for an unknown tool (${name.slice(0, 40)})`, summary: "unknown tool", content: JSON.stringify({ error: `unknown tool ${name.slice(0, 40)}` }) }); continue; }
+            results.push(await runTool(name, input.tools, state, call.function.arguments).catch(() => ({ shown: `could not read ${name}`, summary: "failed", content: JSON.stringify({ error: "the page could not run this tool now" }) } as Done)));
           }
+          if (results.length > 0) show(results.length - 1);
           if (proposals.length > 0 && files) {
             const decided = await files.decide(proposals.map((x) => x.p)).catch(() => proposals.map(() => ({ choice: "failed" as const, error: "the page could not show the change" })));
             proposals.forEach((x, k) => { results[x.at] = decisionResult(x.p, decided[k] ?? { choice: "skipped" }); });
           }
           m.tool_calls.forEach((call, k) => {
             const t = results[k] ?? failed(call.function.name);
-            input.onTool?.(t.shown, t.href);
+            results[k] = t;
+            show(k);
             body.messages.push({ role: "tool", tool_call_id: call.id, content: t.content });
           });
+          if (signal?.aborted) return stoppedAnswer();
           // le dernier tour permis : le modèle doit répondre, sans outil
           if (round + 2 >= MAX_TOOL_ROUNDS) body.tool_choice = "none";
           continue;
@@ -486,19 +544,23 @@ export function failureLine(e: unknown, h: AiHealth | null): string {
       return `${e.message.charAt(0).toUpperCase()}${e.message.slice(1)}. I answer from my script.`;
     case "too-large":
       return `${e.message.charAt(0).toUpperCase()}${e.message.slice(1)}: remove some files from the folder. I answer from my script.`;
+    case "stopped":
+      return "Stopped by you before any sealed answer came back: nothing is shown.";
     default:
       return `The private AI did not answer: ${e.message}. I answer from my script.`;
   }
 }
 
 /** Ce que Sealy montre pour une question tapée : la réponse de l'IA, ou la phrase d'échec et la réponse du script. */
-export type Outcome<T> = { kind: "ai"; answer: AiAnswer } | { kind: "script"; line: string; reply: T };
+export type Outcome<T> = { kind: "ai"; answer: AiAnswer } | { kind: "script"; line: string; reply: T } | { kind: "stopped"; line: string };
 
 /** Demande à l'IA ; au premier échec, la phrase honnête et la réponse du script (jamais d'erreur qui remonte). */
 export async function answerOrScript<T>(ask: () => Promise<AiAnswer>, script: () => T, health: () => AiHealth | null = () => null): Promise<Outcome<T>> {
   try {
     return { kind: "ai", answer: await ask() };
   } catch (e) {
+    // arrêtée par le visiteur : ni la phrase d'échec ni le script, seulement l'arrêt
+    if (e instanceof AiError && e.kind === "stopped") return { kind: "stopped", line: failureLine(e, health()) };
     return { kind: "script", line: failureLine(e, health()), reply: script() };
   }
 }

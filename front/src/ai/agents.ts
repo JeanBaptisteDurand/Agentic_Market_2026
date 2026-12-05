@@ -5,7 +5,11 @@
 // - pause et reprise sont `pause()` et `unpause()` du coffre de l'agent (contracts/src/AgentVault.sol : `pause` par le
 //   propriétaire ou la Sentinelle, `unpause` et `kill` par le propriétaire seulement) ;
 // - l'arrêt est `kill()`, puis les deux autorisations HIP-336 du propriétaire au coffre remises à 0 par un `approve(vault,
-//   0)` ERC-20 sur l'adresse EVM de chaque jeton (la façade des jetons de Hedera, HIP-218/376). C'est ce que fait
+//   0)` ERC-20 sur l'adresse EVM de chaque jeton (la façade des jetons de Hedera, HIP-218/376). Le `spender` est
+//   l'adresse EVM propre du coffre, lue sur le mirror node (`evm_address` du contrat) : un coffre naît d'un CREATE de la
+//   fabrique, son adresse n'est pas la forme « longue en zéros » de son 0.0.x, que le service des jetons refuse comme
+//   spender (INVALID_ALLOWANCE_SPENDER_ID ; docs/how-its-made.md). Le coffre ne garde jamais d'argent : celui du
+//   propriétaire reste sur son compte, sous les autorisations HIP-336. C'est ce que fait
 //   `fleet_stop` (packages/cli/src/mcp/fleet/tools.ts), moins l'ordre `stop` sur HCS, qu'un navigateur ne peut pas
 //   poster : le coffre tué suffit à tout arrêter (I8), l'hôte le lit à son tour suivant.
 // Chaque commande montre d'abord une carte dans le chat (l'agent, l'action, ce qu'elle change, « Sign in your wallet »),
@@ -13,7 +17,7 @@
 // lecture seule. Lancer un agent depuis le navigateur n'est pas prévu : OpenCode ou Claude Code le font, avec leur propre
 // confirmation. Tests : test/chatpage.test.ts (un faux wallet EIP-1193, un faux indexeur).
 import type { ToolResult, ToolSpec } from "@/ai/tools";
-import { isUserRejection, sendCall, walletRead, type Eip1193, type SentCall, type WalletCall } from "@/lib/wallet";
+import { MIRROR_NODE, isUserRejection, sendCall, walletRead, type Eip1193, type SentCall, type WalletCall } from "@/lib/wallet";
 
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -34,9 +38,14 @@ export type ChatAgent = {
   aiModel: string | null;
   state: RunState;
   account: string;
-  /** L'adresse EVM du coffre (l'entité `0.0.x` de l'indexeur en adresse longue) ; null pour un agent sans coffre. */
+  /**
+   * L'adresse du coffre telle que l'indexeur la donne (son 0.0.x en forme longue, ou son adresse) ; null pour un agent
+   * sans coffre. Avant de signer, `runAgentTool` la remplace par l'adresse EVM propre du coffre, lue sur le mirror node.
+   */
   vault: string | null;
   vaultId: string | null;
+  /** `isStopped` de l'indexeur : le coffre est tué ou passé sa date de fin ; null si l'indexeur ne le dit pas. */
+  vaultStopped: boolean | null;
   tokens: AgentToken[];
   lastAction: { text: string; at: string; link: string | null } | null;
   pausedBy: "owner" | "sentinel" | null;
@@ -76,6 +85,7 @@ export function parseChatFleet(json: unknown): { owner: string; agents: ChatAgen
       account,
       vault,
       vaultId: typeof v === "string" && ENTITY.test(v) ? v : null,
+      vaultStopped: typeof a.isStopped === "boolean" ? a.isStopped : null,
       tokens,
       lastAction: last,
       pausedBy: a.pausedBy === "owner" || a.pausedBy === "sentinel" ? a.pausedBy : null,
@@ -96,7 +106,7 @@ export async function readChatFleet(owner: string, f: FetchLike): Promise<{ owne
 // ---------------------------------------------------------------- les appels signés
 
 /** Les sélecteurs (les quatre premiers octets de keccak256 de la signature ; vérifiés contre viem dans le test). */
-export const SELECTOR = { pause: "0x8456cb59", unpause: "0x3f4ba83a", kill: "0x41c0e1b5", owner: "0x8da5cb5b", approve: "0x095ea7b3" } as const;
+export const SELECTOR = { pause: "0x8456cb59", unpause: "0x3f4ba83a", kill: "0x41c0e1b5", owner: "0x8da5cb5b", approve: "0x095ea7b3", isStopped: "0x3f683b6a" } as const;
 const word = (hexNo0x: string) => hexNo0x.toLowerCase().padStart(64, "0");
 /** `approve(spender, 0)` d'ERC-20. */
 export const approveZero = (spender: string): `0x${string}` => `${SELECTOR.approve}${word(spender.slice(2))}${word("0")}`;
@@ -107,29 +117,56 @@ export const DEFAULT_TOKENS = [{ tokenId: "0.0.5449", symbol: "USDC (SaucerSwap)
 
 export type PlannedCall = WalletCall & { what: string };
 
-/** Les transactions d'une commande, dans l'ordre : le coffre d'abord (la vraie barrière), puis les autorisations. */
-export function controlCalls(action: Control, a: ChatAgent): PlannedCall[] {
+/**
+ * L'adresse EVM propre d'un coffre, lue sur le mirror node public (`/api/v1/contracts/<0.0.x ou adresse>`, son
+ * `evm_address`) ; null si la lecture échoue ou si la réponse n'a pas la forme attendue.
+ */
+export async function vaultEvmAddress(a: Pick<ChatAgent, "vault" | "vaultId">, f: FetchLike): Promise<string | null> {
+  const id = a.vaultId ?? a.vault;
+  if (!id || !(ENTITY.test(id) || ADDRESS.test(id))) return null;
+  try {
+    const r = await f(`${MIRROR_NODE}/api/v1/contracts/${id}`, { headers: { accept: "application/json" } });
+    if (!r.ok) return null;
+    const j = (await r.json()) as unknown;
+    const evm = isObj(j) ? j.evm_address : null;
+    if (typeof evm !== "string" || !ADDRESS.test(evm)) return null;
+    // le mirror node nomme le même contrat : son 0.0.x, quand on l'a demandé par son 0.0.x
+    if (a.vaultId && typeof (j as Record<string, unknown>).contract_id === "string" && (j as Record<string, unknown>).contract_id !== a.vaultId) return null;
+    return evm.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Les transactions d'une commande, dans l'ordre : le coffre d'abord (la vraie barrière), puis les autorisations.
+ * `a.vault` doit être l'adresse EVM propre du coffre (`vaultEvmAddress`) : c'est le `spender` des autorisations.
+ * `killed` : le coffre est déjà arrêté ; l'arrêt ne remet alors que les autorisations à 0.
+ */
+export function controlCalls(action: Control, a: ChatAgent, killed = false): PlannedCall[] {
   if (!a.vault) return [];
   if (action === "pause") return [{ to: a.vault, data: SELECTOR.pause, what: `pause() on the vault of ${a.name}` }];
   if (action === "resume") return [{ to: a.vault, data: SELECTOR.unpause, what: `unpause() on the vault of ${a.name}` }];
   const tokens = a.tokens.length ? a.tokens.map((t) => ({ tokenId: t.tokenId, symbol: t.symbol })) : DEFAULT_TOKENS.map((t) => ({ ...t }));
   const seen = new Set<string>();
   const approvals = tokens.filter((t) => !seen.has(t.tokenId) && (seen.add(t.tokenId), true)).map((t) => ({ to: longZero(t.tokenId), data: approveZero(a.vault!), what: `approve(vault, 0) on ${t.symbol} ${t.tokenId}: your allowance to the vault set to 0` }));
-  return [{ to: a.vault, data: SELECTOR.kill, what: `kill() on the vault of ${a.name}: stopped for good` }, ...approvals];
+  return [...(killed ? [] : [{ to: a.vault, data: SELECTOR.kill, what: `kill() on the vault of ${a.name}: stopped for good` }]), ...approvals];
 }
 
 /** La carte montrée avant la fenêtre du wallet. */
 export type ControlCard = { action: Control; agent: string; title: string; lines: string[]; sign: string };
 
-export function controlCard(action: Control, a: ChatAgent): ControlCard {
-  const calls = controlCalls(action, a);
+export function controlCard(action: Control, a: ChatAgent, killed = false): ControlCard {
+  const calls = controlCalls(action, a, killed);
   const verb = { pause: "Pause", resume: "Resume", stop: "Stop" }[action];
   const what =
     action === "pause"
-      ? `${a.name} stops spending at once: its vault refuses every spend until you resume it. Its funds stay in the vault.`
+      ? `${a.name} stops spending at once: its vault refuses every spend until you resume it. Your USDC stays on your own account; the vault holds none.`
       : action === "resume"
         ? `${a.name} may spend again, within the rules and daily caps you accepted at launch.${a.pausedBy === "sentinel" ? " Its Sentinel paused it: look at why first." : ""}`
-        : `${a.name} is stopped for good: its vault is killed (no spend ever again, you can still withdraw), and your allowances to the vault are set to 0. A new agent is a new launch.`;
+        : killed
+          ? `The vault of ${a.name} is already stopped for good. Left to do: your allowances to the vault, on your own account, set to 0. The vault holds none of your money.`
+          : `${a.name} is stopped for good: its vault is killed (no spend ever again), then your allowances to the vault, on your own account, are set to 0. The vault holds none of your money: it never left your account. A new agent is a new launch.`;
   return {
     action,
     agent: a.name,
@@ -163,10 +200,16 @@ export const AGENT_TOOLS: ToolSpec[] = [
   agentTool("stop_agent", "Stop one of the visitor's own agents for good: its vault's kill(), then the owner's allowances to the vault set to 0. Confirm card, then the visitor signs each transaction in their own wallet. Never call it unless the visitor asked."),
 ];
 
+/**
+ * Le wallet du visiteur tel que le chat le voit : son adresse, son compte 0.0.x (null : aucun compte, ou pas encore lu),
+ * la lecture du compte en cours ou échouée, et un wallet sur un autre réseau que Hedera testnet.
+ */
+export type ChatWallet = { address: string; account: string | null; reading?: boolean; accountFailed?: boolean; wrongChain?: boolean };
+
 /** Ce que la page fournit aux outils des agents. */
 export type AgentHost = {
-  /** Le wallet connecté (adresse en minuscules, compte 0.0.x lu sur le mirror node), ou null. */
-  wallet(): { address: string; account: string | null } | null;
+  /** Le wallet connecté (adresse en minuscules, compte 0.0.x lu sur le mirror node, l'état de cette lecture), ou null. */
+  wallet(): ChatWallet | null;
   provider(): Eip1193 | null;
   fetch: FetchLike;
   /** Montre la carte et attend le choix du visiteur (true : il signe). */
@@ -187,6 +230,15 @@ const view = (a: ChatAgent, controllable: boolean, why?: string) => ({
   lastDecision: a.lastAction, page: a.page, controllableFromThisChat: controllable, ...(why ? { why } : {}),
 });
 const NO_WALLET = "No wallet is connected in this chat: the visitor can connect one with the Connect wallet button in the chat's header (read only until they sign a command there).";
+const READING = "The wallet's Hedera account is still being read on Hedera's mirror node: ask again in a moment.";
+const UNREAD = "The wallet's Hedera account could not be read on Hedera's mirror node right now (the Retry button in the chat's header reads it again); this does not mean it has none.";
+const WRONG_CHAIN = "The visitor's wallet is on another network: switch it to Hedera testnet with the Switch to Hedera testnet button in the chat's header, then ask again.";
+/** Le compte du wallet ne peut pas servir maintenant : la raison, ou null s'il est là. */
+const accountProblem = (w: ChatWallet): { shown: string; message: string } | null =>
+  w.reading ? { shown: "your Hedera account is still being read", message: READING }
+    : w.accountFailed ? { shown: "your Hedera account could not be read now", message: UNREAD }
+      : !w.account ? { shown: "the connected address has no Hedera account", message: `The wallet ${w.address} has no Hedera account yet, so it owns no agent.` }
+        : null;
 const LAUNCH = "Launching a new agent is not done from the browser: in OpenCode or Claude Code, type /sealy-agents, then the assistant plans it (fleet_plan) and launches it (fleet_launch) with its own confirmation.";
 const argsOf = (raw: string): Record<string, unknown> => {
   try {
@@ -204,7 +256,8 @@ export async function runAgentTool(name: AgentToolName, rawArgs: string, host: A
   const w = host.wallet();
   if (name === "list_my_agents") {
     if (!w) return fail("no wallet connected: no agents of yours to list", NO_WALLET, { launch: LAUNCH });
-    if (!w.account) return fail("the connected address has no Hedera account", `The wallet ${w.address} has no Hedera account yet, so it owns no agent. ${LAUNCH}`);
+    const why = accountProblem(w);
+    if (why || !w.account) return fail(why?.shown ?? "no Hedera account", `${why?.message ?? ""} ${LAUNCH}`.trim());
     try {
       const f = await readChatFleet(w.account, host.fetch);
       return { shown: `read your ${f.agents.length} agent${f.agents.length === 1 ? "" : "s"} (${w.account})`, href: `/agents?owner=${w.account}`, content: out({ owner: w.account, agents: f.agents.map((a) => view(a, !!a.vault)), launch: LAUNCH }) };
@@ -232,7 +285,9 @@ export async function runAgentTool(name: AgentToolName, rawArgs: string, host: A
   const action: Control = name === "pause_agent" ? "pause" : name === "resume_agent" ? "resume" : "stop";
   const p = host.provider();
   if (!w || !p) return fail(`did not ${action} ${agent}: no wallet connected`, `${NO_WALLET} Nothing was sent.`);
-  if (!w.account) return fail(`did not ${action} ${agent}: the wallet has no Hedera account`, `The wallet ${w.address} has no Hedera account, so it owns no agent. Nothing was sent.`);
+  const why = accountProblem(w);
+  if (why || !w.account) return fail(`did not ${action} ${agent}: ${why?.shown ?? "no Hedera account"}`, `${why?.message ?? ""} Nothing was sent.`.trim());
+  if (w.wrongChain) return fail(`did not ${action} ${agent}: your wallet is on another network`, `${WRONG_CHAIN} Nothing was sent.`);
   let f: { owner: string; agents: ChatAgent[] };
   try {
     f = await readChatFleet(w.account, host.fetch);
@@ -242,20 +297,38 @@ export async function runAgentTool(name: AgentToolName, rawArgs: string, host: A
   const a = f.agents.find((x) => x.name === agent);
   if (!a) return fail(`did not ${action} ${agent}: not one of your agents`, `${agent} is not an agent of the connected wallet's account ${w.account}. An agent of another owner (like the demo fleet) stays read only here: only its owner's wallet can command it. Nothing was sent.`);
   if (!a.vault) return fail(`did not ${action} ${agent}: it has no vault`, `${agent} has no vault (a Sentinel only watches): there is nothing to sign from here. In OpenCode or Claude Code, /sealy-agents can pause or stop it. Nothing was sent.`);
-  if (a.state === "stopped") return fail(`did not ${action} ${agent}: it is stopped for good`, `${agent} is already stopped for good (its vault is killed or past its end date). ${LAUNCH}`);
+  // l'adresse EVM propre du coffre (le spender des autorisations, et la destination des appels)
+  const evm = await vaultEvmAddress(a, host.fetch);
+  if (!evm) return fail(`did not ${action} ${agent}: its vault's address could not be read`, `The EVM address of the vault of ${agent} could not be read on Hedera's mirror node right now, and the allowances need it. Ask again in a moment. Nothing was sent.`);
+  const live: ChatAgent = { ...a, vault: evm };
+  // « stopped » dans l'indexeur : le coffre est tué ou fini, ou bien l'hôte a seulement arrêté l'agent (un ordre exécuté
+  // une fois) et le coffre vit encore. On demande au coffre lui-même quand l'indexeur ne le dit pas.
+  let vaultStopped = a.vaultStopped;
+  if (a.state === "stopped" && vaultStopped === null) {
+    const r = await walletRead(p, evm, SELECTOR.isStopped);
+    vaultStopped = r && r.length >= 66 ? BigInt(r.slice(0, 66)) !== 0n : null;
+  }
+  if (a.state === "stopped" && vaultStopped !== false) {
+    if (action !== "stop") return fail(`did not ${action} ${agent}: its vault is stopped for good`, `${agent} is stopped for good: ${vaultStopped ? "its vault is killed or past its end date" : "its vault could not be read now"}. ${LAUNCH}`);
+    const zero = a.tokens.length > 0 && a.tokens.every((t) => t.allowanceLeft !== null && Number(t.allowanceLeft) === 0);
+    if (vaultStopped === null) return fail(`did not stop ${agent}: its vault could not be read`, `${agent} shows as stopped, and its vault could not be read now to tell whether it is killed. Ask again in a moment. Nothing was sent.`);
+    if (zero) return fail(`did not stop ${agent}: already stopped, allowances at 0`, `${agent} is already stopped for good and your allowances to its vault are 0, as our indexer reads them: nothing is left to do. ${LAUNCH}`);
+  }
   if (action === "pause" && a.state === "paused") return fail(`did not pause ${agent}: already paused`, `${agent} is already paused${a.pausedBy ? ` (by its ${a.pausedBy})` : ""}. Nothing was sent.`);
-  if (action === "resume" && a.state !== "paused") return fail(`did not resume ${agent}: it is not paused`, `${agent} is ${a.state}, not paused. Nothing was sent.`);
+  if (action === "resume" && a.state !== "paused") return fail(`did not resume ${agent}: it is not paused`, `${agent} is ${a.state}, not paused.${a.state === "stopped" ? " Its host stopped it; its vault is still live, and resuming the vault would not restart the host." : ""} Nothing was sent.`);
   // le coffre doit appartenir à l'adresse qui va signer, sinon Hedera refuserait : on le dit avant toute fenêtre
-  const owner = await walletRead(p, a.vault, SELECTOR.owner);
+  const owner = await walletRead(p, evm, SELECTOR.owner);
   if (owner && owner.length >= 42) {
     const vaultOwner = `0x${owner.slice(-40).toLowerCase()}`;
     if (vaultOwner !== w.address) return fail(`did not ${action} ${agent}: its vault's owner is another address`, `The vault of ${agent} belongs to ${vaultOwner}, and this wallet signs as ${w.address}: the vault would refuse. Connect the wallet that launched it (or use /sealy-agents in OpenCode or Claude Code). Nothing was sent.`);
   }
-  const card = controlCard(action, a);
+  const killed = action === "stop" && vaultStopped === true;
+  const card = controlCard(action, live, killed);
+  if (a.state === "stopped" && !killed) card.lines.unshift(`Its host stopped ${agent} (it no longer acts), but its vault is still live: its key could still spend within the caps until its end date.`);
   const yes = await host.confirm(card).catch(() => false);
   if (!yes) return { shown: `${action} ${agent}: skipped by you, nothing signed`, content: out({ ok: false, skipped: true, message: "The visitor chose Skip on the confirm card: nothing was signed or sent." }) };
   const sent: Array<SentCall & { what: string }> = [];
-  for (const c of controlCalls(action, a)) {
+  for (const c of controlCalls(action, live, killed)) {
     let s: SentCall;
     try {
       s = await sendCall(p, w.address, c, host.sendOptions);
@@ -266,7 +339,16 @@ export async function runAgentTool(name: AgentToolName, rawArgs: string, host: A
     }
     sent.push({ ...s, what: c.what });
     host.onSent?.(s, c.what);
-    if (s.status === "reverted") return { shown: `${action} ${agent}: the vault refused (${c.what})`, href: s.link, content: out({ ok: false, message: `Hedera refused: ${c.what}. See the transaction on HashScan.`, sent }) };
+    // le coffre refuse : rien après lui n'a de sens ; une autorisation refusée : on envoie quand même les suivantes
+    if (s.status === "reverted" && c.to === evm) return { shown: `${action} ${agent}: the vault refused (${c.what})`, href: s.link, content: out({ ok: false, message: `Hedera refused: ${c.what}. See the transaction on HashScan. Nothing after it was sent.`, sent }) };
+  }
+  const refused = sent.filter((s) => s.status === "reverted");
+  const unknown = sent.filter((s) => s.status === "unknown");
+  if (refused.length > 0) {
+    return { shown: `${action} ${agent}: Hedera's token service refused ${refused.length} of ${sent.length}`, href: refused[0].link, content: out({ ok: false, message: `Hedera's token service refused: ${refused.map((s) => s.what).join("; ")}. The other transactions went through. See them on HashScan.`, sent }) };
+  }
+  if (unknown.length > 0) {
+    return { shown: `${action} of ${agent} sent, not confirmed yet`, href: unknown[0].link, content: out({ ok: false, confirmed: false, message: `Sent from the visitor's wallet, but no receipt was read for: ${unknown.map((s) => s.what).join("; ")}. It is not confirmed yet: check it on HashScan before saying it is done.`, sent: sent.map((s) => ({ what: s.what, status: s.status, hashscan: s.link })) }) };
   }
   // l'agent relu : l'indexeur suit Hedera en quelques secondes, il peut encore montrer l'ancien état
   let after: ChatAgent | null = null;

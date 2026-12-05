@@ -7,6 +7,8 @@ import { BRAND } from "@/lib/brand";
 import { folderContext, type Folder } from "@/ai/folder";
 import { TOOLS, type ToolSpec } from "@/ai/tools";
 import { FILE_TOOLS } from "@/ai/fileTools";
+import { READ_TOOLS } from "@/ai/codeTools";
+import { PLAN_TOOL, planText, type PlanItem } from "@/ai/plan";
 
 /** Ce que les agents du produit demandent eux-mêmes : le modèle réfléchit avant de répondre, et la réflexion compte. */
 export const MAX_TOKENS = 6000;
@@ -42,7 +44,15 @@ export type Catalog = { services: Service[]; agents: Agent[]; ok: boolean };
  * Ce que la page Chat ajoute au message système : les compétences allumées dans ce chat (null : pas d'interrupteurs) et
  * le wallet du visiteur (undefined : pas de commandes d'agents ; null : pas connecté).
  */
-export type PageContext = { skills: Array<{ id: string; runsHere: boolean }> | null; wallet?: { address: string; account: string | null } | null };
+export type PageContext = { skills: Array<{ id: string; runsHere: boolean }> | null; wallet?: { address: string; account: string | null; reading?: boolean; accountFailed?: boolean; wrongChain?: boolean } | null };
+
+/** Ce que le message système dit du wallet du visiteur, dans chacun de ses états. */
+function walletRule(w: NonNullable<PageContext["wallet"]>): string {
+  const how = "You can list their own agents (list_my_agents, agent_status) and pause, resume or stop one of them (pause_agent, resume_agent, stop_agent) only when they ask: the page shows them a confirm card and they sign in their own wallet; you never sign anything. Agents of another owner, like the demo fleet, are read only.";
+  const acct = w.reading ? ", its Hedera account is still being read" : w.accountFailed ? ", its Hedera account could not be read right now (the Retry button in the chat's header reads it again; it may well have one)" : w.account ? `, Hedera account ${w.account}` : ", with no Hedera account yet";
+  if (w.wrongChain) return `The visitor's wallet is connected (${w.address}${acct}) but on another network than Hedera testnet: to command an agent, they first switch it with the Switch to Hedera testnet button in the chat's header. ${how}`;
+  return `The visitor's wallet is connected: ${w.address}${acct}. ${how}`;
+}
 
 /** Les règles des compétences allumées et des agents du visiteur (la page Chat, 5/12 au soir). */
 export function pageRules(page: PageContext | undefined): string {
@@ -57,7 +67,7 @@ export function pageRules(page: PageContext | undefined): string {
   }
   if (page.wallet !== undefined) {
     out.push(page.wallet
-      ? `The visitor's wallet is connected: ${page.wallet.address}${page.wallet.account ? `, Hedera account ${page.wallet.account}` : ", with no Hedera account yet"}. You can list their own agents (list_my_agents, agent_status) and pause, resume or stop one of them (pause_agent, resume_agent, stop_agent) only when they ask: the page shows them a confirm card and they sign in their own wallet; you never sign anything. Agents of another owner, like the demo fleet, are read only.`
+      ? walletRule(page.wallet)
       : "No wallet is connected in this chat. You can still read agents (agent_status with an owner account). To control their own agents, the visitor connects a wallet with the Connect wallet button in the chat's header; every command is confirmed by them and signed in their own wallet.");
     out.push("Launching a new agent is not done here: tell the visitor to type /sealy-agents in OpenCode or Claude Code, where the assistant plans it (fleet_plan) and launches it (fleet_launch) with its own confirmation.");
   }
@@ -84,8 +94,18 @@ export function catalogText(c: Catalog): string {
   return parts.join("\n\n");
 }
 
+/** Ce que le message système dit du dossier : en écriture, en lecture avec les outils, en lecture seule, ou absent. */
+function folderRule(input: { folder: Folder | null; files?: boolean; readFiles?: boolean }): string {
+  if (input.folder && input.files)
+    return "The visitor attached a working folder with write access: work in it like a coding assistant in a terminal. Its tree and its small text files follow. Find files with glob, search their text with grep, read a file or a range of its lines with read_file, and propose changes with edit_file (an exact, unique old_string) or write_file (a whole file). Every change is shown to the visitor as a diff and touches the disk only when they click Apply; each tool result tells you whether they applied or skipped it. Read a file before you edit it, make small, complete edits, never invent file contents you have not read, and for a task of several steps keep a plan with update_plan. After the changes, say in one or two sentences what you changed and why.";
+  if (input.folder && input.readFiles)
+    return "The visitor attached a working folder, read-only in this browser: its text files follow (what the browser kept). Use them to answer, and name the files you rely on; glob, grep and read_file search the same files when that is quicker. You cannot change its files here: if asked, give the change as text, and say that writing needs Chrome or Edge (Open a folder to edit).";
+  if (input.folder) return "The visitor attached a working folder: its text files follow. Use them to answer questions about the visitor's project, and name the files you rely on. This folder is read-only here: you cannot change its files; if asked, give the change as text.";
+  return "The visitor has not attached a working folder. If they ask about their files, tell them to add one with the Folder button beside the chat (or /folder).";
+}
+
 /** Le message système. */
-export function systemPrompt(input: { model: string; catalog: Catalog; folder: Folder | null; tools: boolean; files?: boolean; page?: PageContext }): string {
+export function systemPrompt(input: { model: string; catalog: Catalog; folder: Folder | null; tools: boolean; files?: boolean; readFiles?: boolean; page?: PageContext; toolSpecs?: ToolSpec[]; plan?: readonly PlanItem[] }): string {
   const name = BRAND.displayName;
   const rules = [
     `You are ${name}, the console of the ${name} market (its technical name is ${BRAND.name}), on its Chat page.`,
@@ -93,14 +113,11 @@ export function systemPrompt(input: { model: string; catalog: Catalog; folder: F
     `What ${name} offers, always explained in this order: first the private AI (inference sealed to a machine admitted on Hedera, paid per call in USDC), then the sealed skills (agent skills that run in a sealed machine with no network, so they cannot leak your files), then the online agents (agents that act on Hedera under their owner's rules, inside a sealed host).`,
     "Rules: answer in a few short sentences, in plain text without markdown, headings or tables. Never recommend a trade, a token, an asset or an investment, and never predict a price. When you do not know, say so plainly. Never claim you ran or checked something unless a tool did it in this conversation.",
     input.tools
-      ? "You can use the tools to read the live catalogue, the machines admitted on Hedera, the recent paid calls, and to run the trapped demo skill for real (once per conversation, paid by the site's demo account). Use a tool only when it helps the answer."
+      ? `You can use the tools to read the live catalogue, the machines admitted on Hedera and the recent paid calls${(input.toolSpecs ?? TOOLS).some((t) => t.function.name === "run_trapped_demo") ? ", and to run the trapped demo skill for real (once per conversation, paid by the site's demo account)" : ""}. Use a tool only when it helps the answer.`
       : "",
     input.tools ? pageRules(input.page) : "",
-    input.folder && input.files
-      ? "The visitor attached a working folder with write access: you can work in it like a coding assistant. Its tree and its small text files follow. Use list_files and read_file to read the rest, and write_file or edit_file to propose changes. Every change is shown to the visitor as a diff and touches the disk only when they click Apply; each tool result tells you whether they applied or skipped it. Read a file before you edit it, make small, complete edits (prefer edit_file with an exact, unique old_string), never invent file contents you have not read, and after the changes say in one or two sentences what you changed and why."
-      : input.folder
-        ? "The visitor attached a working folder: its text files follow. Use them to answer questions about the visitor's project, and name the files you rely on. This folder is read-only here: you cannot change its files; if asked, give the change as text."
-        : "The visitor has not attached a working folder. If they ask about their files, tell them to add one with the Folder button beside the chat.",
+    folderRule(input),
+    input.plan && input.plan.length ? planText(input.plan) : "",
   ].filter(Boolean);
   const out = [rules.join("\n"), `The live catalogue, as the page read it from the indexer:\n\n${catalogText(input.catalog)}`];
   if (input.folder) out.push(folderContext(input.folder));
@@ -125,7 +142,7 @@ export function historyMessages(turns: readonly Turn[]): ChatMessage[] {
 }
 
 /** Le corps OpenAI de la première demande d'une question. */
-export function chatBody(input: { model: string; catalog: Catalog; folder: Folder | null; history: readonly Turn[]; question: string; tools: boolean; files?: boolean; toolSpecs?: ToolSpec[]; page?: PageContext }): ChatBody {
+export function chatBody(input: { model: string; catalog: Catalog; folder: Folder | null; history: readonly Turn[]; question: string; tools: boolean; files?: boolean; readFiles?: boolean; toolSpecs?: ToolSpec[]; page?: PageContext; plan?: readonly PlanItem[] }): ChatBody {
   const body: ChatBody = {
     model: input.model,
     messages: [
@@ -135,8 +152,9 @@ export function chatBody(input: { model: string; catalog: Catalog; folder: Folde
     ],
     max_tokens: MAX_TOKENS,
   };
-  if (input.tools || input.files) {
-    body.tools = [...(input.tools ? (input.toolSpecs ?? TOOLS) : []), ...(input.files ? FILE_TOOLS : [])];
+  if (input.tools || input.files || input.readFiles) {
+    // le plan va avec les outils de code (un dossier joint) : une question sur le catalogue n'en a pas besoin
+    body.tools = [...(input.tools ? (input.toolSpecs ?? TOOLS) : []), ...(input.files ? [...FILE_TOOLS, PLAN_TOOL] : input.readFiles ? [...READ_TOOLS, PLAN_TOOL] : [])];
     body.tool_choice = "auto";
   }
   return body;

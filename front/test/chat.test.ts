@@ -22,6 +22,8 @@ type Over = {
   health?: (gw: FakeGateway) => { status: number; body: unknown; headers?: Record<string, string> };
   credit?: () => { status: number; body: unknown; headers?: Record<string, string> } | undefined;
   sealed?: () => Response | "throw" | undefined;
+  /** the sealed post waits until its signal aborts (Esc while the gateway answers) */
+  sealedHangs?: boolean;
   admitted?: boolean;
   relayDown?: boolean;
   machinesAddress?: string;
@@ -48,6 +50,7 @@ async function world(answer?: FakeAnswer, over: Over = {}) {
       return json(200, await gw.credit(JSON.parse(String(init?.body)) as { bodySha256: string; sealedBytes: number }));
     }
     if (url === "/demo-runner/ai/sealed") {
+      if (over.sealedHangs) return new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))));
       const o = over.sealed?.();
       if (o === "throw") throw new TypeError("network down");
       if (o) return o;
@@ -109,7 +112,7 @@ describe("a sealed question, end to end", () => {
       ? { choices: [{ message: { role: "assistant", content: null, reasoning_content: "let me look", tool_calls: [{ id: "c1", type: "function", function: { name: "list_services", arguments: "{}" } }] } }] }
       : { choices: [{ message: { role: "assistant", content: `**${(body.messages.at(-1)?.content as string).length > 10 ? "Four" : "?"} services** are listed.` } }] };
     const w = await world(once);
-    const a = await w.chat.ask(ask("What can I buy?", { tools: services, onTool: (s) => shown.push(s) }));
+    const a = await w.chat.ask(ask("What can I buy?", { tools: services, onTool: (s) => shown.push(s.shown) }));
     expect(a.text).toBe("Four services are listed.");
     expect(a.proof.receipts).toBe(2);
     expect(a.proof.amountUsdc).toBe("0.03");
@@ -173,7 +176,7 @@ describe("a coding question in a writable folder", () => {
     const rounds: number[] = [];
     const shown: string[] = [];
     const folder = await snapshotWorkspace(d);
-    const a = await w.chat.ask(ask("Make main return 43", { folder, files, onRound: (n) => rounds.push(n), onTool: (x) => shown.push(x) }));
+    const a = await w.chat.ask(ask("Make main return 43", { folder, files, onRound: (n) => rounds.push(n), onTool: (x) => shown.push(x.shown) }));
     expect(a.text).toBe("Done: 1 applied, 1 skipped.");
     expect(a.proof.receipts).toBe(3);
     expect(rounds).toEqual([1, 2, 3]);
@@ -335,5 +338,76 @@ describe("the relay's status", () => {
 
   it("the answer is plain text", () => {
     expect(plainText("## Title\n**Bold** and __this__\n* item\n\n\n\nend")).toBe("Title\nBold and this\n- item\n\nend");
+  });
+});
+
+describe("Esc, the plan and the coding tools in a question", () => {
+  const call = (id: string, name: string, args: unknown) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } });
+  const reply = (content: string | null, ...tool_calls: unknown[]) => ({ choices: [{ message: { role: "assistant", content, ...(tool_calls.length ? { tool_calls } : {}) } }] });
+
+  it("stops the tool rounds at Esc: the paid answers are kept and said, no more is asked", async () => {
+    const d = fakeDir("proj", { "a.ts": "// TODO\n" });
+    const loop: FakeAnswer = () => reply("Let me look.", call("g", "grep", { pattern: "TODO" }));
+    const w = await world(loop);
+    const ctl = new AbortController();
+    const rows: string[] = [];
+    const said: string[] = [];
+    const a = await w.chat.ask(ask("find the todos", { folder: await snapshotWorkspace(d), files: { root: d, decide: async () => [] }, signal: ctl.signal, onText: (t) => said.push(t), onTool: (r) => { rows.push(`${r.tool} ${r.arg} · ${r.summary}`); ctl.abort(); } }));
+    expect(a.stopped).toBe(true);
+    expect(a.proof.receipts).toBe(1);
+    expect(w.gw.rounds()).toBe(1);
+    expect(rows).toEqual(["grep TODO · 1 match in 1 file"]);
+    expect(said).toEqual(["Let me look."]);
+    expect(a.text).toMatch(/^Stopped by you after 1 sealed answer/);
+  });
+
+  it("an answer that arrives after Esc does not run its tools", async () => {
+    const ctl = new AbortController();
+    let ran = 0;
+    const services: ToolHost = { services: () => { ran++; return []; }, agents: () => [], machines: async () => m, receipts: async () => [], runTrapped: async () => ({ ran: true }) };
+    const w = await world(() => { ctl.abort(); return reply(null, call("s", "list_services", {})); });
+    const a = await w.chat.ask(ask("q", { tools: services, signal: ctl.signal }));
+    expect(a.stopped).toBe(true);
+    expect(ran).toBe(0);
+    expect(a.proof.receipts).toBe(1);
+  });
+
+  it("Esc while the gateway answers the first question: nothing shown, no script, said as stopped", async () => {
+    const w = await world(undefined, { sealedHangs: true });
+    const ctl = new AbortController();
+    setTimeout(() => ctl.abort(), 20);
+    const o = await answerOrScript(() => w.chat.ask(ask("q", { signal: ctl.signal })), () => "script");
+    expect(o).toEqual({ kind: "stopped", line: "Stopped by you before any sealed answer came back: nothing is shown." });
+    const before = new AbortController();
+    before.abort();
+    await expect(w.chat.ask(ask("q", { signal: before.signal }))).rejects.toMatchObject({ kind: "stopped" });
+  });
+
+  it("keeps the plan the model writes, shows it, and gives it back to the next question", async () => {
+    const d = fakeDir("proj", { "a.ts": "1\n" });
+    const steps: FakeAnswer = (_b, round) => round === 0 ? reply(null, call("p", "update_plan", { steps: [{ text: "Read a.ts", status: "done" }, { text: "Fix it", status: "in_progress" }] })) : reply("Planned.");
+    const w = await world(steps);
+    let plan: Array<{ text: string; status: string }> = [];
+    const rows: string[] = [];
+    const host = { get: () => plan as never, set: (p: never[]) => { plan = p; } };
+    await w.chat.ask(ask("fix it", { folder: await snapshotWorkspace(d), files: { root: d, decide: async () => [] }, plan: host, onTool: (r) => rows.push(`${r.tool} ${r.arg} · ${r.summary}`) }));
+    expect(plan).toEqual([{ text: "Read a.ts", status: "done" }, { text: "Fix it", status: "in_progress" }]);
+    expect(rows).toEqual(["update_plan 2 steps · 1/2 done"]);
+    const first = w.gw.seen[0].inner as { body: { tools: Array<{ function: { name: string } }> } };
+    expect(first.body.tools.map((t) => t.function.name)).toEqual(["list_files", "glob", "grep", "read_file", "write_file", "edit_file", "update_plan"]);
+    await w.chat.ask(ask("go on", { folder: await snapshotWorkspace(d), files: { root: d, decide: async () => [] }, plan: host }));
+    const next = w.gw.seen.at(-1)?.inner as { body: { messages: Array<{ content: string }> } };
+    expect(next.body.messages[0].content).toContain("- [x] Read a.ts\n- [~] Fix it");
+  });
+
+  it("offers glob, grep and read_file on a folder read in memory, never the writes", async () => {
+    const folder = await readFolder([file("proj/src/a.ts", "const x = 1; // TODO\n")]);
+    const steps: FakeAnswer = (b, round) => round === 0 ? reply(null, call("g", "grep", { pattern: "TODO" }), call("w", "write_file", { path: "b.ts", content: "x" })) : reply(String(b.messages.filter((x) => x.role === "tool").map((x) => x.content).join(" | ")));
+    const w = await world(steps);
+    const a = await w.chat.ask(ask("todos?", { folder }));
+    const first = w.gw.seen[0].inner as { body: { tools: Array<{ function: { name: string } }> } };
+    expect(first.body.tools.map((t) => t.function.name)).toEqual(["list_files", "glob", "grep", "read_file", "update_plan"]);
+    expect(a.text).toContain("src/a.ts:1: const x = 1; // TODO");
+    expect(a.text).toContain("no writable folder is attached");
   });
 });

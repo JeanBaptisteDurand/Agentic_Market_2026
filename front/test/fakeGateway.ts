@@ -62,7 +62,8 @@ export async function createFakeGateway(options: { answer?: FakeAnswer; now?: ()
       const got = hashBody(JSON.stringify(inner.body));
       seen.push({ inner, bodySha256Checked: want === got });
       if (want !== got) return { status: 402, body: new TextEncoder().encode(JSON.stringify({ error: "credit refused" })), headers: { "content-type": "application/json", "x-credit-refused": "credit token of another payer" } };
-      const out = answer(inner.body, rounds++);
+      // une réponse peut attendre (la vérification du navigateur : une question que la passerelle ne rend jamais, puis Échap)
+      const out = await answer(inner.body, rounds++);
       const receipt = await signReceipt(
         buildReceipt({ role: "inference", payer: payer.address, amount: 15_000n, payment: `credit:${id}-1u`, requestHash: hashBody(opened.plaintext), responseHash: hashBody(JSON.stringify(out)), gpuCheckHash: `0x${"cd".repeat(32)}`, ...(options.now ? { timestamp: Math.floor(options.now() / 1000) } : {}) }),
         machine,

@@ -12,6 +12,11 @@
 // argent, le son coupable, les titres en pixels. Depuis le 5/12, les données sont les vraies (l'indexeur, testnet) ;
 // ?demo=1 montre des données d'exemple et le dit. Seule la compétence piégée se lance d'ici, pour de vrai.
 // Au téléphone : trois onglets (Agents, Chat, Services), le chat d'abord.
+// Le 5/12 à 23 h (JB : « notre chat, exactement comme si c'était Claude Code ou OpenCode, en ligne ») : les commandes
+// « / » avec leur menu (src/ai/slash.ts), les outils de code (glob, grep, read_file par plage, les écritures avec leurs
+// cartes, le plan), chaque appel d'outil en une ligne dépliable, le texte du modèle entre ses tours d'outils, la ligne
+// d'état sous la saisie, Échap ou Stop qui interrompt la réponse et ses tours d'outils, ↑ qui rappelle les invites
+// (src/ai/Terminal.tsx).
 import { useEffect, useMemo, useRef, useState } from "react";
 import gsap from "gsap";
 import { startClock } from "@/lib/clock";
@@ -31,6 +36,11 @@ import { TourButton } from "@/components/TourButton";
 import { ChatsDrawer, FolderDrawer } from "@/components/ChatDrawers";
 import { readFolder, folderMemo, type Folder, type FolderMemo } from "@/ai/folder";
 import { answerOrScript, answersLeftToday, createAiChat, exampleAnswer, failureLine, AiError, type AiHealth, type Outcome, type Proof } from "@/ai/chat";
+import { PlanView, PromptBox, SlashBlock, StatusLine, ToolRowView } from "@/ai/Terminal";
+import { parseSlash, parseTemplates, runSlash, type SlashAction, type SlashHost, type SlashOut } from "@/ai/slash";
+import { conversationCost, type ToolRow } from "@/ai/transcript";
+import type { PlanItem } from "@/ai/plan";
+import { modelLabel } from "@/ai/context";
 import { browserStore, createHistory, newChatId, titleOf, type ChatSummary, type SavedLine } from "@/ai/history";
 import type { Turn } from "@/ai/context";
 import type { ToolHost, TrapSummary } from "@/ai/tools";
@@ -40,7 +50,7 @@ import { ChangeBatch } from "@/ai/ChangeCard";
 import { canWriteFolder, pickWritableFolder, snapshotWorkspace, type WsDir } from "@/ai/workspace";
 import { HASHSCAN, accountUrl } from "@/data/live";
 import { browserSwitchStore, chatSkills, isOn, isSkill, readSwitches, writeSwitches, type Switches } from "@/ai/skills";
-import type { AgentHost } from "@/ai/agents";
+import { readChatFleet, type AgentHost } from "@/ai/agents";
 import { useChatWallet } from "@/ai/useChatWallet";
 import { ConfirmCard, SkillSwitch, SkillsLine, WalletChip, type Confirm } from "@/ai/ChatParts";
 
@@ -48,7 +58,11 @@ declare global { interface Window { __frontReady?: boolean } }
 
 type Role = "code" | "proof" | "money" | "threat";
 type Line = {
-  id: number; who: "you" | "sealy" | "sys" | "changes" | "confirm"; text: string; role?: Role; href?: string; card?: string; shown: number;
+  id: number; who: "you" | "sealy" | "sys" | "changes" | "confirm" | "tool" | "plan" | "cmd"; text: string; role?: Role; href?: string; card?: string; shown: number;
+  /** une ligne d'outil (who: "tool"), le plan tel que le modèle l'a écrit (who: "plan"), la réponse d'une commande (who: "cmd") */
+  row?: ToolRow; plan?: PlanItem[]; cmd?: SlashOut;
+  /** une commande « / » tapée : jamais envoyée au modèle comme une question */
+  slash?: boolean;
   /** les cartes des modifications proposées dans une réponse (who: "changes"), jamais gardées dans l'historique */
   batch?: string;
   open?: "agents" | "services"; command?: string; next?: string[]; retry?: string;
@@ -73,7 +87,7 @@ const fromClone = (cmd: string) => cmd.startsWith(`node ${CLI_FROM_CLONE}`);
 // l'ordre des explications, partout dans le chat : l'IA privée, puis les compétences scellées, puis les agents en ligne
 const HELLO = api.demo
   ? "Hi! I'm Sealy. This page shows example data: a typed question gets an example answer here, not the private AI. Ask for a skill, or pick a chip."
-  : "Hi! I'm Sealy. Ask me anything: a private AI answers, sealed in your browser to a machine Hedera admitted. I use the skills you switch on, and with your wallet connected I pause, resume or stop your own agents.";
+  : "Hi! I'm Sealy. Ask me anything: a private AI answers, sealed in your browser to a machine Hedera admitted. Open a folder and I search, read and edit it like a coding assistant; I use the skills you switch on, and with your wallet connected I pause, resume or stop your own agents. Type / for commands.";
 // ?think=1 fige Sealy en réflexion (captures)
 const FREEZE_THINK = new URLSearchParams(location.search).get("think") === "1";
 // ?ai=thinking|answer|error : les états de la vraie IA, sans aucun appel (captures)
@@ -270,14 +284,40 @@ export default function Chat() {
   };
   /** une conversation qui change : les cartes encore ouvertes valent « Skip » */
   const dropConfirms = () => { for (const w of waiters.current.values()) w(false); waiters.current.clear(); };
-  const toggleSkill = (s: Service, on: boolean) => {
+  const toggleSkill = (s: Service, on: boolean, quiet = false) => {
     setSwitches((prev) => {
       const n = { ...prev, [s.id]: on };
       writeSwitches(switchStore, n);
       return n;
     });
-    push({ who: "sys", role: "code", text: on ? `${s.name} switched on: Sealy can use it in this chat` : `${s.name} switched off: Sealy will not offer it in this chat` });
+    switchesRef.current = { ...switchesRef.current, [s.id]: on };
+    if (!quiet) push({ who: "sys", role: "code", text: on ? `${s.name} switched on: Sealy can use it in this chat` : `${s.name} switched off: Sealy will not offer it in this chat` });
   };
+  // ----- comme un assistant de code du terminal : le plan, l'arrêt, les invites rappelées -----
+  const planRef = useRef<PlanItem[]>([]);
+  const abortRef = useRef<AbortController | null>(null);
+  const [recall, setRecall] = useState<string[]>([]);
+  /** Échap ou Stop : plus aucun tour d'outils ni réponse payée pour cette question ; les cartes ouvertes valent « Skip ». */
+  const stop = () => {
+    const c = abortRef.current;
+    if (!c || c.signal.aborted) return;
+    c.abort();
+    dropConfirms();
+    book.cancelPending();
+    push({ who: "sys", role: "threat", text: "stopping: no more sealed answers or tool rounds for this question" });
+  };
+  const stopRef = useRef(stop);
+  stopRef.current = stop;
+  // Échap ailleurs que dans la saisie (qui le gère elle-même) interrompt aussi, sauf quand la visite guidée est ouverte
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector(".driver-popover")) return;
+      if ((e.target as HTMLElement | null)?.id === "mk-q") return;
+      if (abortRef.current && !abortRef.current.signal.aborted) { e.preventDefault(); stopRef.current(); }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
   /** relit l'état de l'IA (combien de réponses restent aujourd'hui, qui paie) ; rien n'est vérifié ni payé ici */
   const readAi = () => {
     if (api.demo) { setAi({ health: null, payer: null, state: "off" }); return; }
@@ -317,7 +357,7 @@ export default function Chat() {
     if (typing.current !== null) return;
     const next = queue.current.shift();
     if (!next) return;
-    if (next.who === "you" || next.who === "changes" || next.who === "confirm") { setLines((ls) => [...ls, { ...next, shown: next.text.length }]); window.setTimeout(pump, 120); return; }
+    if (next.who === "you" || next.who === "changes" || next.who === "confirm" || next.who === "tool" || next.who === "plan" || next.who === "cmd") { setLines((ls) => [...ls, { ...next, shown: next.text.length }]); window.setTimeout(pump, next.who === "tool" ? 60 : 120); return; }
     setLines((ls) => [...ls, next]);
     const reduced = prefersReduced();
     const step = next.ai ? Math.max(1, Math.ceil(next.text.length / 110)) : 1;
@@ -342,6 +382,12 @@ export default function Chat() {
     window.clearInterval(typing.current); typing.current = null;
     setLines((ls) => ls.map((l) => ({ ...l, shown: l.text.length })));
     window.setTimeout(pump, 120);
+  };
+  /** Comme un terminal : ce que le visiteur envoie fait d'abord paraître d'un coup tout ce qui s'écrivait encore. */
+  const flushAll = () => {
+    if (typing.current !== null) { window.clearInterval(typing.current); typing.current = null; }
+    const rest = queue.current.splice(0);
+    setLines((ls) => [...ls, ...rest].map((l) => (l.shown >= l.text.length ? l : { ...l, shown: l.text.length })));
   };
   // la réponse en cours : la dernière ligne de Sealy (ou la ligne « il réfléchit »)
   const activeId = useMemo(() => { for (let i = lines.length - 1; i >= 0; i--) if (lines[i].who === "sealy") return lines[i].id; return -1; }, [lines]);
@@ -481,7 +527,8 @@ export default function Chat() {
     say(r.text, r.face, { card: r.card, open: r.open, command: r.command, next: r.next });
   };
   /** Les échanges montrés (questions et réponses de Sealy, sans l'accueil ni les lignes du système), pour le modèle. */
-  const turnsOf = (ls: readonly Line[]): Turn[] => ls.filter((l) => (l.who === "you" || l.who === "sealy") && l.text !== HELLO).map((l) => ({ who: l.who as Turn["who"], text: l.text }));
+  // une commande « / » (aussi relue de l'historique, où elle n'a plus sa marque) n'est jamais une question pour le modèle
+  const turnsOf = (ls: readonly Line[]): Turn[] => ls.filter((l) => (l.who === "you" || l.who === "sealy") && !l.slash && !(l.who === "you" && /^\/[a-z?]/i.test(l.text)) && l.text !== HELLO).map((l) => ({ who: l.who as Turn["who"], text: l.text }));
 
   /** Les agents du visiteur : lus dans l'indexeur, commandés par son wallet après une carte (src/ai/agents.ts). */
   const agentControl: AgentHost = {
@@ -526,6 +573,8 @@ export default function Chat() {
    */
   const askAi = (t: string, history: Turn[]) => {
     const s = section.current;
+    const ctl = new AbortController();
+    abortRef.current = ctl;
     setThinking(true);
     setAiWaiting(true);
     if (s) { s.dataset.face = "thinking"; s.dataset.say = ""; }
@@ -565,25 +614,78 @@ export default function Chat() {
           toolState: toolState.current,
           files,
           onRound: setAiRound,
-          onTool: (shown, href) => push({ who: "sys", text: `Sealy ${shown}`, role: "code", ...(href ? { href } : {}) }),
+          onTool: (row) => push({ who: "tool", text: row.shown, row }),
+          onText: (text) => push({ who: "sealy", text, ai: true }),
+          plan: { get: () => planRef.current, set: (items) => { planRef.current = items; push({ who: "plan", text: "", plan: items }); } },
+          signal: ctl.signal,
         }), () => replyTo(t, data.current), aiChat.lastHealth);
       });
     sealThink(outcome).then(() => outcome).then((o) => {
       setThinking(false);
       setAiWaiting(false);
-      if (o.kind === "ai") say(o.answer.text, "proof", { proof: o.answer.proof, ai: true });
+      if (o.kind === "ai") say(o.answer.text, o.answer.stopped ? "repair" : "proof", { proof: o.answer.proof, ai: true });
+      else if (o.kind === "stopped") push({ who: "sys", text: o.line, role: "threat" });
       else { push({ who: "sys", text: o.line, role: "threat" }); showReply(o.reply); }
-    }).finally(() => { setBusyBoth(false); readAi(); });
+    }).finally(() => { if (abortRef.current === ctl) abortRef.current = null; setBusyBoth(false); readAi(); });
+  };
+
+  /** Ce que les commandes « / » lisent : les données de la page, rien de payé (src/ai/slash.ts). */
+  const slashHost: SlashHost = {
+    demo: api.demo,
+    services: () => data.current.services,
+    switches: () => switchesRef.current,
+    machines: () => api.machines(),
+    wallet: wallet.current,
+    fleet: (owner) => readChatFleet(owner, (u, i) => fetch(u, i)),
+    templates: async () => {
+      if (api.demo) return [];
+      const r = await fetch("/api/templates", { headers: { accept: "application/json" } });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return parseTemplates(await r.json());
+    },
+    health: () => ai.health,
+    payer: () => ai.payer,
+    proofs: () => linesRef.current.map((l) => l.proof).filter((p): p is Proof => !!p),
+    plan: () => planRef.current,
+    folder: () => (folderRef.current ? { name: folderRef.current.name, files: folderRef.current.tree?.length ?? folderRef.current.files.length, writable: rootRef.current !== null } : null),
+    chats: () => chats.length,
+  };
+  /** Ce que la page fait après une commande. */
+  const act = (a: SlashAction | undefined) => {
+    if (!a) return;
+    if (a.kind === "clear") newChat();
+    else if (a.kind === "folder") setPanel("folder");
+    else if (a.kind === "chats") setPanel("chats");
+    else if (a.kind === "open") { setFlash(a.col); window.setTimeout(() => setFlash(null), 1400); }
+    else if (a.kind === "switch") { const v = data.current.services.find((x) => x.id === a.id); if (v) toggleSkill(v, a.on, true); }
+    else if (a.kind === "run") { const v = data.current.services.find((x) => x.id === a.id); if (v) run(v, "Run", false); }
+  };
+  /** Une commande « / » tapée : sa réponse dans le fil, puis son action ; rien n'est envoyé au modèle. */
+  const slash = (t: string) => {
+    const parsed = parseSlash(t);
+    if (!parsed) return false;
+    setBusyBoth(true);
+    setInput("");
+    setTab("chat");
+    push({ who: "you", text: t, slash: true });
+    runSlash(parsed, slashHost)
+      .then((out) => { push({ who: "cmd", text: out.title, cmd: out }); return out.action; }, () => { push({ who: "sys", role: "threat", text: `/${parsed.name} could not read what it needs right now` }); return undefined; })
+      .then((a) => { setBusyBoth(false); act(a); });
+    return true;
   };
 
   /** Une demande : les puces et « Try again » vont au script ; un texte tapé va à l'IA privée quand elle répond ici. */
   const ask = (q: string, typed = false) => {
-    const t = q.trim().slice(0, typed ? 1000 : 200);
+    const t = q.trim().slice(0, typed ? 4000 : 200);
     if (!t || busy.current) return;
+    // les échanges d'avant pour le modèle, lus avant que la file ne soit vidée dans le fil
+    const history = turnsOf([...linesRef.current, ...queue.current]);
+    if (typed) setRecall((r) => (r[r.length - 1] === t ? r : [...r, t].slice(-50)));
+    if (typed) flushAll();
+    if (typed && t.startsWith("/") && slash(t)) return;
     setBusyBoth(true);
     setInput("");
     setTab("chat");
-    const history = turnsOf([...linesRef.current, ...queue.current]);
     push({ who: "you", text: t });
     if (typed && !SCRIPTED.has(t.toLowerCase()) && (api.demo || ai.state !== "off")) { askAi(t, history); return; }
     // « Try again » relit l'indexeur avant de répondre
@@ -608,11 +710,11 @@ export default function Chat() {
     window.setTimeout(() => setCopied(null), 1600);
   };
 
-  const run = (s: Service, verb: "Run" | "Install") => {
+  const run = (s: Service, verb: "Run" | "Install", echo = true) => {
     if (busy.current) return;
     setBusyBoth(true);
     setTab("chat");
-    push({ who: "you", text: verb === "Run" && !s.runnable ? `How do I run ${s.name}?` : `${verb} ${s.name}` });
+    if (echo) push({ who: "you", text: verb === "Run" && !s.runnable ? `How do I run ${s.name}?` : `${verb} ${s.name}` });
     // installer : rien ne tourne, Sealy donne la ligne à lancer (la compétence signalée demande de confirmer)
     if (verb === "Install") {
       think(() => {
@@ -703,7 +805,13 @@ export default function Chat() {
   });
 
   // ----- l'historique : chaque conversation est gardée dans ce navigateur, une fois l'écriture de Sealy finie -----
-  const toSaved = (l: Line): SavedLine => ({ who: l.who as SavedLine["who"], text: l.text, ...(l.role ? { role: l.role } : {}), ...(l.href ? { href: l.href } : {}), ...(l.proof ? { proof: l.proof } : {}) });
+  // une ligne d'outil, le plan, une commande : gardés comme lignes du système, en texte seulement
+  const savedText = (l: Line): string =>
+    l.row ? `${l.row.tool}${l.row.arg ? ` ${l.row.arg}` : ""} · ${l.row.summary}`
+      : l.plan ? `plan: ${l.plan.map((i) => `${i.status === "done" ? "[x]" : i.status === "in_progress" ? "[~]" : "[ ]"} ${i.text}`).join("; ") || "cleared"}`
+        : l.cmd ? `${l.cmd.title}: ${l.cmd.rows.map((r) => r.text).join(" ")}`.slice(0, 2000)
+          : l.text;
+  const toSaved = (l: Line): SavedLine => ({ who: (l.who === "tool" || l.who === "plan" || l.who === "cmd" ? "sys" : l.who) as SavedLine["who"], text: savedText(l), ...(l.who === "tool" || l.who === "plan" || l.who === "cmd" ? { role: "code" as const } : l.role ? { role: l.role } : {}), ...(l.href ?? l.row?.href ? { href: l.href ?? l.row?.href } : {}), ...(l.proof ? { proof: l.proof } : {}) });
   useEffect(() => {
     if (api.demo || AI_MODE || FREEZE_THINK || isBusy || !chatHistory.available) return;
     if (!lines.some((l) => l.who === "you")) return;
@@ -730,6 +838,7 @@ export default function Chat() {
     resetConsole();
     chatId.current = null;
     toolState.current = { trapUsed: false };
+    planRef.current = [];
     setMemo(null);
     setLines([]);
     setPanel(null);
@@ -743,6 +852,7 @@ export default function Chat() {
     chatId.current = c.id;
     chatCreated.current = c.createdAt;
     toolState.current = { trapUsed: false };
+    planRef.current = [];
     setMemo(c.folder);
     const restored: Line[] = [{ id: nextId.current++, who: "sealy", text: HELLO, shown: HELLO.length }, ...c.lines.map((l) => ({ ...l, id: nextId.current++, shown: l.text.length }))];
     if (c.folder && !folderRef.current) {
@@ -818,6 +928,8 @@ export default function Chat() {
     const q = agentQuery.trim().toLowerCase();
     return agents.filter((a) => (!verifiedOnly || a.attestation === "verified") && (!q || a.name.toLowerCase().includes(q) || a.account_id.includes(q) || a.detail.toLowerCase().includes(q)));
   }, [verifiedOnly, agentQuery, agents]);
+  // ce que la conversation a coûté au portefeuille partagé (les preuves de ses réponses), pour la ligne d'état
+  const cost = useMemo(() => conversationCost(lines.map((l) => l.proof)), [lines]);
   const tabKeys = (e: React.KeyboardEvent) => {
     const order: Tab[] = ["agents", "chat", "services"];
     const i = order.indexOf(tab);
@@ -836,7 +948,7 @@ export default function Chat() {
         <header className="mk-head" data-front-free data-tour="market">
           <h1 className="mk-title calm">Chat</h1>
           <div className="mk-head-side">
-            <WalletChip view={wallet.view} onConnect={() => void wallet.connect()} onSwitch={() => void wallet.switchChain()} onDisconnect={wallet.disconnect} />
+            <WalletChip view={wallet.view} onConnect={() => void wallet.connect()} onSwitch={() => void wallet.switchChain()} onDisconnect={wallet.disconnect} onRetry={() => void wallet.retry()} />
             {api.demo
               ? <p className="mk-sim calm">Example data, not read from Hedera: every name, account and price here is made up. <a href="?demo=0">Show the live data</a></p>
               : <p className="mk-sim calm">Live from Hedera testnet, read by our indexer: every account, call and price links to HashScan. <a href="/proofs">Check the machines yourself</a></p>}
@@ -888,7 +1000,7 @@ export default function Chat() {
           <h2 id="mk-chat-h" className="sr-only">Ask Sealy</h2>
           {/* la place de Sealy : elle se pose à côté de la réponse en cours ; lui y nage (Seal.tsx lisse le trajet) */}
           <div ref={dock} className="seal-spot mk-dock" data-seal-full="1" data-seal-fine="1" data-bubble="up" data-bubble-narrow="top" aria-hidden="true" />
-          <div ref={logRef} className="mk-log" data-front-free aria-live="polite" onClick={finish} data-lenis-prevent>
+          <div ref={logRef} className="mk-log" data-front-free role="log" aria-label="Conversation with Sealy" tabIndex={0} aria-live="polite" onClick={finish} data-lenis-prevent>
             {lines.map((l) => {
               const t = l.text.slice(0, l.shown);
               const done = l.shown >= l.text.length;
@@ -905,6 +1017,14 @@ export default function Chat() {
                   <div className="mk-sealy-body">
                     <ChangeBatch changes={book.list(l.batch ?? "")} onApply={(k) => void book.apply(k)} onSkip={book.skip} onUndo={(k) => void book.undo(k)} onApplyAll={() => void book.applyAll(l.batch ?? "")} />
                   </div>
+                </div>
+              );
+              if (l.who === "tool" && l.row) return <div key={l.id} className="mk-sys mk-sys-code tr-line"><ToolRowView row={l.row} /></div>;
+              if (l.who === "cmd" && l.cmd) return <div key={l.id} className="mk-sys mk-sys-code tr-line"><SlashBlock out={l.cmd} copied={copied} onCopy={copyCmd} /></div>;
+              if (l.who === "plan" && l.plan) return (
+                <div key={l.id} className="mk-sealy mk-change-row">
+                  <span className="mk-who" aria-hidden="true">Sealy</span>
+                  <div className="mk-sealy-body"><PlanView items={l.plan} /></div>
                 </div>
               );
               if (l.who === "sys") return (
@@ -969,12 +1089,11 @@ export default function Chat() {
             </button>
             <button type="button" className="mk-ctx-btn" disabled={isBusy} onClick={newChat}>New chat</button>
           </div>
-          <form className="mk-input" data-front-free onSubmit={(e) => { e.preventDefault(); ask(input, true); }}>
-            <label className="sr-only" htmlFor="mk-q">Ask Sealy</label>
-            <input id="mk-q" value={input} maxLength={1000} onChange={(e) => setInput(e.target.value)} placeholder={folder ? `Ask about ${folder.loose ? "your files" : folder.name}, or anything` : "Ask anything, or for a skill, an agent, a price"} autoComplete="off" />
-            {/* la seule action pleine de l'écran, et seulement quand il y a quelque chose à envoyer */}
-            <button className={`btn btn-md ${input.trim() && !isBusy ? "btn-paper" : "btn-line"}`} type="submit" disabled={!input.trim() || isBusy} aria-busy={isBusy || undefined}>{isBusy ? "Wait" : "Send"}</button>
-          </form>
+          {/* la seule action pleine de l'écran, et seulement quand il y a quelque chose à envoyer ; Stop pendant une réponse */}
+          <PromptBox value={input} onChange={setInput} onSubmit={(t) => ask(t, true)} onStop={stop} busy={isBusy} stoppable={aiWaiting} recall={recall}
+            placeholder={folder ? `Ask about ${folder.loose ? "your files" : folder.name}, or type / for commands` : "Ask anything, or type / for commands"} />
+          <StatusLine model={ai.health?.model ? modelLabel(ai.health.model) : null} gateway={ai.health?.gateway?.address ?? null} sealed={cost.sealed} usdc={cost.usdc}
+            folder={folder ? { name: folder.loose ? "picked files" : folder.name, writable: rootRef.current !== null && !!folder.writable } : null} busy={isBusy && aiWaiting} demo={api.demo} />
           <FreeLine ai={ai} />
           <SkillsLine skills={servicesState === "ready" ? chatSkills(services, switches) : null} onOpen={() => openCol("services")} />
         </section>
