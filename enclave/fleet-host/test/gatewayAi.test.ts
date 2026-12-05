@@ -16,7 +16,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AiAgentContext, AiDecisionRequest } from "../src/host/ai.ts";
 import { agentKeyFromAccount, type AgentKey } from "../src/host/agentKey.ts";
 import { createAgentX402Signer } from "../src/host/agentX402.ts";
-import { createGatewayAiDecider, DEFAULT_TOP_UP } from "../src/host/gatewayAi.ts";
+import { AI_DECISION_MAX_TOKENS, createGatewayAiDecider, DEFAULT_TOP_UP } from "../src/host/gatewayAi.ts";
 
 const GATEWAY_URL = "https://gateway.example";
 const AGENT_ACCOUNT = "0.0.9001";
@@ -35,6 +35,11 @@ const REQUEST: AiDecisionRequest = {
 function fakeProvider() {
   const self = {
     calls: 0,
+    /** The JSON bodies the provider got (what the gateway forwards upstream). */
+    bodies: [] as Array<Record<string, unknown>>,
+    /** What it answers: a reasoning model that used its whole bound answers content "" with finish_reason "length". */
+    content: ANSWER,
+    finishReason: "stop",
     failing: null as string | null,
     async verify(): Promise<{ ok: true; session: ProviderSession } | { ok: false; reason: string }> {
       if (self.failing) return { ok: false, reason: self.failing };
@@ -43,9 +48,10 @@ function fakeProvider() {
         ok: true,
         session: {
           check: { provider: "redpill", verifiedAt, expiresAt: verifiedAt + 3_600_000, reportHash: keccak256(toBytes("report")), composeHash: "ab".repeat(32), verdict: "VERIFIED (4 pass)" },
-          async fetch() {
+          async fetch(_input: unknown, init?: { body?: unknown }) {
             self.calls++;
-            const body = { id: "chatcmpl-1", object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content: ANSWER }, finish_reason: "stop" }], usage: { prompt_tokens: 300, completion_tokens: 40 } };
+            if (typeof init?.body === "string") self.bodies.push(JSON.parse(init.body) as Record<string, unknown>);
+            const body = { id: "chatcmpl-1", object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content: self.content }, finish_reason: self.finishReason }], usage: { prompt_tokens: 300, completion_tokens: 40 } };
             return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json", "x-receipt-id": `rcpt-${self.calls}` } });
           },
           async verifyReceipt() {
@@ -186,6 +192,27 @@ describe("the AI decision bought from the gateway", () => {
     expect(w.provider.calls).toBe(1);
     // The I1 reads come first, and carry nothing of the request.
     expect(w.requests.slice(0, 2)).toEqual(["GET /attestation", "GET /model-attestation"]);
+  });
+
+  it("leaves the model room to reason: the request asks for AI_DECISION_MAX_TOKENS, and the gateway forwards it unchanged", async () => {
+    // DeepSeek V4.1 Flash reasons first: at the old 200 tokens its whole output was reasoning and the answer was empty (testnet, 5/12)
+    const w = await world();
+    expect((await w.decider.decide(REQUEST, w.context)).ok).toBe(true);
+    expect(w.provider.bodies).toHaveLength(1);
+    expect(w.provider.bodies[0]).toMatchObject({ max_tokens: AI_DECISION_MAX_TOKENS, temperature: 0 });
+    expect(AI_DECISION_MAX_TOKENS).toBeGreaterThanOrEqual(3000);
+    expect(AI_DECISION_MAX_TOKENS).toBeLessThanOrEqual(8192);
+  });
+
+  it("an empty answer cut by the output bound (finish_reason length) is no decision, and what was paid is still reported", async () => {
+    // what testnet showed at max_tokens 200 (5/12): the whole output went to reasoning, content ""
+    const w = await world();
+    w.provider.content = "";
+    w.provider.finishReason = "length";
+    const result = await w.decider.decide(REQUEST, w.context);
+    expect(result).toMatchObject({ ok: false, reason: "the AI's answer could not be read" });
+    if (result.ok) throw new Error("expected no decision");
+    expect(result.purchase).toEqual({ amount: 15_000n, txId: expect.stringMatching(/^0\.0\.7000-\d+-000000042$/), payee: w.gateway.payTo });
   });
 
   it("does not top up when the agent already holds one decision's price", async () => {

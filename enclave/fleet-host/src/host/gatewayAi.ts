@@ -86,7 +86,7 @@ export type GatewayAiOptions = {
   dailyCap?: bigint | null;
   /** What a top-up asks for when the agent has less than one decision. Default 0.36 USDC. */
   topUpAmount?: bigint;
-  /** The model's answer length bound. Default 200 tokens. */
+  /** The model's output bound, its reasoning included. Default `AI_DECISION_MAX_TOKENS`. */
   maxTokens?: number;
   fetch?: typeof globalThis.fetch;
   now?: () => number;
@@ -102,6 +102,14 @@ export function tokenBalanceReader(ethCall: EthCall, token: Address): (address: 
 
 /** What a turn without a decision paid: a settled purchase for the ledger, or a payment of unknown settlement. */
 type Paid = { purchase: AiPurchase | null; unconfirmed: AiUnconfirmedPayment | null };
+/**
+ * The output bound of one AI decision, its reasoning included. DeepSeek V4.1 Flash reasons before it
+ * answers: on testnet (5/12) it used 440 to more than 1,500 reasoning tokens for this prompt. At the
+ * old 200 it spent them all on reasoning and returned an empty answer (`finish_reason: length`), so
+ * the agent paid for a decision it could not read. The gateway caps any request at 8,192.
+ */
+export const AI_DECISION_MAX_TOKENS = 6000;
+
 const NOTHING_PAID: Paid = { purchase: null, unconfirmed: null };
 
 const fail = (reason: string, paid: Paid = NOTHING_PAID): AiDecisionResult => ({ ok: false, reason: reason.slice(0, 200), purchase: paid.purchase, unconfirmed: paid.unconfirmed });
@@ -190,7 +198,7 @@ export function createGatewayAiDecider(options: GatewayAiOptions): AiDecider {
       }
 
       // 3. The sealed call, paid in x402 by the agent after the I16 check.
-      const body = { model, messages: buildAiMessages(request), max_tokens: options.maxTokens ?? 200, temperature: 0 };
+      const body = { model, messages: buildAiMessages(request), max_tokens: options.maxTokens ?? AI_DECISION_MAX_TOKENS, temperature: 0 };
       const message = await sealInner(machine.hpkePublicKey, { v: 1, method: "POST", path: "/v1/chat/completions", headers: {}, body });
       const payer = createX402Payer({ signer: signerFor(agent), guard: guardOf(agent), payToReads: options.chain, fetch: fetchFn });
       let paid: Awaited<ReturnType<typeof payer.fetchPaying>>;

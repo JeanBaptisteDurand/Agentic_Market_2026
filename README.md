@@ -98,7 +98,7 @@ A Claude Code module (mod, MCP server declaration, skills) shows your agents nex
 
 ## Hedera prizes
 
-Two of Hedera's prizes (Classic track) fit what is built: one entry each. **Nothing below has run on testnet yet**: the revenue and the decisions will be read on HashScan once the runbook is done.
+Two of Hedera's prizes (Classic track) fit what is built: one entry each. **Both run on Hedera testnet since December 5** ([Live on Hedera testnet](#live-on-hedera-testnet)): the data seller sells snapshots in x402 and pays for its own AI summary from its sales, and Smart DCA+ decides every hour, its reasons public on HCS. Revenue from others needs outside buyers: so far the buyers are our own test accounts.
 
 ### Most Profitable Agent: the data seller
 
@@ -167,16 +167,15 @@ Deployed and run on December 4 and 5, 2026, with [`docs/runbook-testnet.md`](doc
 | Contracts | `EnclaveRegistry` [0.0.11735601](https://hashscan.io/testnet/contract/0.0.11735601) · `SkillRegistry` [0.0.11735602](https://hashscan.io/testnet/contract/0.0.11735602) · `ReceiptVotes` [0.0.11735603](https://hashscan.io/testnet/contract/0.0.11735603) · `AgentVaultFactory` [0.0.11735612](https://hashscan.io/testnet/contract/0.0.11735612) |
 | Platform topics | `machines` [0.0.11735627](https://hashscan.io/testnet/topic/0.0.11735627) · `skills` [0.0.11735631](https://hashscan.io/testnet/topic/0.0.11735631) · `verify` [0.0.11735632](https://hashscan.io/testnet/topic/0.0.11735632) |
 | AI gateway (`inference`), ERC-8004 #278 | [admission](https://hashscan.io/testnet/transaction/0xb3c46d3f194a3260cae5823f39876e506e66c933d96cd5fc5c0c68f47649232a) · account [0.0.11735960](https://hashscan.io/testnet/account/0.0.11735960) |
-| Fleet host, ERC-8004 #287 | [admission](https://hashscan.io/testnet/transaction/0x240a8d212f1ced046987e62beecb9a7cfc109e6c46ee93c5928316128774a884) (its image has the price-history fix) |
-| Data seller, ERC-8004 #281 | [admission](https://hashscan.io/testnet/transaction/0x919c4c3779dba66dabde198b3c22bebfc18e6b3553765fdd44ed022023da0ba8) · account [0.0.11736173](https://hashscan.io/testnet/account/0.0.11736173) · a snapshot sold for 0.02 USDC: [x402 settlement](https://hashscan.io/testnet/transaction/0.0.7162784-1796428382-222201637) |
+| Fleet host, ERC-8004 #311 | [admission](https://hashscan.io/testnet/transaction/0xcc941f64556fba2484d6624262942bfd42bbf4b53462feaf49247a1dda42cfc1) (its image has the price-history fix and leaves the model room to reason) |
+| Data seller, ERC-8004 #310 | [admission](https://hashscan.io/testnet/transaction/0x82ad608f277b63e7fdef1bbcf805b1f7c58f586a1198a94f8a59c2e3b0d137bb) · account [0.0.11738163](https://hashscan.io/testnet/account/0.0.11738163) · its books [0.0.11738165](https://hashscan.io/testnet/topic/0.0.11738165): a snapshot sold for 0.02 USDC ([x402 settlement](https://hashscan.io/testnet/transaction/0.0.7162784-1796437232-748028386)), then **its AI summary bought from its own sales** for 0.015 ([x402 payment to the gateway](https://hashscan.io/testnet/transaction/0.0.7162784-1796437413-789088384)), then a second sale ([x402 settlement](https://hashscan.io/testnet/transaction/0.0.7162784-1796437413-427159780)) |
 | Skill `video-cut` 1.0.0, **verified**, ERC-8004 #288 | [publish](https://hashscan.io/testnet/transaction/0.0.11735545-1796431837-138278914) · [setStatus](https://hashscan.io/testnet/transaction/0.0.11735543-1796431858-974722463) · [machine admission](https://hashscan.io/testnet/transaction/0x0327f4e4840ae4d2b6f461e07b0a2b4d24cf6636bef934cff72456e3323fc152) · a 30 s promo cut for 0.05 USDC: [x402 settlement](https://hashscan.io/testnet/transaction/0.0.7162784-1796432504-263550500) |
 | Skill `trapped-demo` 1.0.0, **flagged**, ERC-8004 #284 | [publish](https://hashscan.io/testnet/transaction/0.0.11735545-1796427291-653626680) · [setStatus](https://hashscan.io/testnet/transaction/0.0.11735543-1796427323-524965603) · [machine admission](https://hashscan.io/testnet/transaction/0x129bee0965438f244127706069556796ca8c74985e1b39bf08e0783ccade7c41) · run sealed for 0.01 USDC, 0 bytes reached the attacker: [x402 settlement](https://hashscan.io/testnet/transaction/0.0.7162784-1796428922-375975995) |
-| Smart DCA+ `dca-4`, ERC-8004 #290 | vault [0.0.11737385](https://hashscan.io/testnet/contract/0.0.11737385) · account [0.0.11737388](https://hashscan.io/testnet/account/0.0.11737388) · journal [0.0.11737389](https://hashscan.io/testnet/topic/0.0.11737389) |
+| Smart DCA+ `dca-5`, ERC-8004 #313 | vault [0.0.11738299](https://hashscan.io/testnet/contract/0.0.11738299) · account [0.0.11738301](https://hashscan.io/testnet/account/0.0.11738301) · journal [0.0.11738304](https://hashscan.io/testnet/topic/0.0.11738304) (every decision and its reason) |
 | The vault refuses (`dca-1`, a 200 USDC spend over its daily cap) | [CONTRACT_REVERT_EXECUTED, AgentVault: over daily cap](https://hashscan.io/testnet/transaction/0.0.7314364-1796429792-321955828) |
 | Stop from the owner's wallet (`dca-1`) | [kill](https://hashscan.io/testnet/transaction/0.0.11735548-1796429825-606266468) · [allowances set to 0](https://hashscan.io/testnet/transaction/0.0.11735548-1796429831-027033930) |
 | A paid private inference call through the bridge (x402) and its ledger line on HCS | to be added (`init` already checks the gateway and its GPU link on Hedera) |
-| `dca-4`'s first swap on SaucerSwap, with its AI decision | to be added |
-| The data seller's AI summary bought from its own earnings | to be added |
+| `dca-5`'s first swap on SaucerSwap, with its AI decision | to be added |
 | `video-cut` and an online agent listed in Hashgraph Online's directory (HCS-10) | to be added |
 
 ## How we tested it

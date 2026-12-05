@@ -2,7 +2,7 @@ import { silentLogger } from "@am/enclave-kit";
 import type { LedgerLine } from "@am/sdk";
 import { describe, expect, it } from "vitest";
 import { takeSnapshot } from "../src/snapshot.ts";
-import { checkFactualSummary, numbersSummary, SummaryService } from "../src/summary.ts";
+import { checkFactualSummary, numbersSummary, SUMMARY_MAX_TOKENS, SummaryService, summaryRequest } from "../src/summary.ts";
 import { clock, fakeChain, gatewayReads, mockGateway, summaryBuyer, testnetState } from "./helpers.ts";
 
 const FACTUAL = "On Hedera testnet, Chainlink and Supra put HBAR near 0.0502 USD while the SaucerSwap V2 pool prices it about 46.8 times higher.";
@@ -108,6 +108,14 @@ describe("data, not advice", () => {
 });
 
 describe("the AI summary, bought from our gateway", () => {
+  it("leaves the model room to reason before its one sentence (at the old 80 tokens a paid answer would be empty: the agent's prompt took 440 to 1,500+ reasoning tokens, testnet 5/12)", async () => {
+    const c = clock();
+    const body = summaryRequest(await snapshotAt(c), "deepseek/deepseek-v4.1-flash-1017");
+    expect(body).toMatchObject({ max_tokens: SUMMARY_MAX_TOKENS, temperature: 0 });
+    expect(SUMMARY_MAX_TOKENS).toBeGreaterThanOrEqual(3000);
+    expect(SUMMARY_MAX_TOKENS).toBeLessThanOrEqual(8192);
+  });
+
   it("is bought once per window and reused, with one usdc-cost line per purchase", async () => {
     const c = clock();
     const g = await mockGateway(FACTUAL);
@@ -135,6 +143,19 @@ describe("the AI summary, bought from our gateway", () => {
     expect(g.calls).toHaveLength(2);
     expect(book.lines).toHaveLength(2);
     expect(service.purchases).toBe(2);
+  });
+
+  it("an empty paid answer (a reasoning model out of output tokens) falls back to the numbers, and its cost line is still written", async () => {
+    const c = clock();
+    const g = await mockGateway("");
+    const { buyer } = summaryBuyer(g, { now: c.now });
+    const book = ledger();
+    const service = new SummaryService({ buyer, windowMs: 15 * 60_000, ledger: book, log: silentLogger, now: c.now });
+    const s = await service.summaryFor(await snapshotAt(c));
+    expect(s.source).toBe("numbers");
+    expect(s.fallbackReason).not.toBeNull();
+    expect(book.lines).toHaveLength(1);
+    expect(book.lines[0]).toMatchObject({ kind: "usdc-cost", amount: "15000", counterparty: g.account });
   });
 
   it("sends the facts and the no-advice rule to the gateway", async () => {

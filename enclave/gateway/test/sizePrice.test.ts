@@ -311,11 +311,11 @@ describe("a failed call the provider may have billed still counts against the da
 });
 
 describe("the small callers still pay the base price", () => {
-  // Their bodies at their largest (shapes and bounds of their builders, 4/12): all far under one unit.
+  // Their bodies at their largest (shapes and bounds of their builders; the output bounds of 5/12, room for the model's reasoning): all far under one unit.
   const fleetDecision = {
     model: FLASH,
     temperature: 0,
-    max_tokens: 200,
+    max_tokens: 6000,
     messages: [
       { role: "system", content: "You time and size one purchase that the owner's own rule already allows. ".repeat(6) },
       { role: "user", content: `Rule: smart-dca-plus. The rule proposes to buy up to 5.00 USDC of HBAR now: ${"r".repeat(300)}\nFacts:\n${Array.from({ length: 40 }, (_, i) => `fact${i}: ${"0.123456".repeat(4)}`).join("\n")}` },
@@ -324,7 +324,7 @@ describe("the small callers still pay the base price", () => {
   const sellerSummary = {
     model: FLASH,
     temperature: 0,
-    max_tokens: 80,
+    max_tokens: 6000,
     messages: [
       { role: "system", content: "You describe Hedera testnet measurements in ONE factual sentence of at most 200 characters. ".repeat(8) },
       { role: "user", content: JSON.stringify({ takenAt: "2026-12-05T10:00:00.000Z", chainlinkHbarUsd: { status: "fresh", usd: "0.27123456", ageSeconds: 30 }, supraHbarUsd: { status: "fresh", usd: "0.27123456", ageSeconds: 30 }, oracleGapBps: 12, saucerswapV2HbarPerTestUsdc: "3.6812", saucerswapV1HbarPerTestUsdc: "3.6901", poolPriceOverOraclePrice: "1.0021", v1VsV2GapBps: 24 }) },

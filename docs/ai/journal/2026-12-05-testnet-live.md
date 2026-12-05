@@ -64,15 +64,53 @@
   `video-cut` on `tdx.medium`; the build limit.
 - `docs/limits.md`, `README.md`.
 
+## 3 a.m.: the model's reasoning ate its whole answer
+
+`dca-4`'s second turn paid for its AI decision (the top-up gas was no longer the issue) and wrote
+"the AI's answer could not be read". The same request was replayed through the CLI's bridge with a
+throwaway wallet:
+- at `max_tokens` 200: `finish_reason: length`, 200 reasoning tokens, content `""`;
+- at 1,500: the same, all 1,500 tokens went to reasoning;
+- at 3,000 and 6,000: `stop` after 734 and 440 reasoning tokens, then a valid JSON decision
+  (`{"buy":true,"amount":"0.32",…}`), in 4.7 to 10.5 s;
+- asking for low reasoning effort did not shorten it (922 tokens).
+
+The agent's decision and the data seller's summary now ask for 6,000 tokens (`AI_DECISION_MAX_TOKENS`,
+`SUMMARY_MAX_TOKENS`). The data seller's old 80 was never measured, since no summary had been paid:
+its failure is expected from the agent's measurement. Both images were rebuilt from this branch
+(`9bcd716`), updated in place and admitted again: fleet host ERC-8004 #311, data seller #310.
+
+The operator's account ran out of HBAR at the second funding (`INSUFFICIENT_ACCOUNT_BALANCE`):
+the platform sent it 200 HBAR, and the admission ran again.
+
+Then, VERIFIED on testnet:
+- **the data seller paid for an AI summary from its own sales.** Its ledger topic `0.0.11738165`
+  has, in order: a sale of 0.02, then 0.015 to the gateway with a receipt, then a sale of 0.02. The
+  summary was model-written and passed the facts-only filter;
+- **`dca-5` was launched on the corrected host** (vault `0.0.11738299`, journal `0.0.11738304`, #313).
+  Its first turn waited: "The 24 h price range is 15.8% (limit 15.0%)", the recipe's own volatility
+  rule, kept as it is. Projected from Chainlink's rounds, the range falls under 15 % at the 04:24 UTC
+  turn if the price holds.
+
+An independent read-only check (three agents) reported:
+- **`video-cut`'s paid run used the AI plan** (3 segments, an exact fit; the fallback gives one
+  segment per clip). Its bound of 1,200 is code in the gate image, so raising it means a new gate
+  image and `video-cut` 1.0.1, after the filming;
+- **the refusal label:** it now reads the cause without the host's "refused by …:" prefix, and a
+  failed token call shows as "Refused: token transfer failed", with no barrier named;
+- **the tests now include the real failure:** an empty answer with `finish_reason: length` gives no
+  decision, and its payment is still reported;
+- **still open:** a paid empty decision is written to the journal as "no AI" (no receipt on the
+  line). The summary buyer drops `finish_reason`, so a cut but non-empty sentence could pass, which
+  is unlikely at 6,000.
+
 ## Decisions to check
 
 - **50 % venue gap on testnet.** The alternative was to drop V1 from the routes. The agent takes the
   venue that gives more, and the vault's floor and the minimum output still hold.
 - **The 72-hour history stays.** A 24-hour rule was tried, then reverted once the real cause was
   found. With the fix the agent sees 6 days.
-- **The deployed fleet host is `main` minus the top-up gas.** It has the history fix. The next
-  rebuild of the host takes the gas too. It was not redeployed tonight, so the overnight agent keeps
-  its hours.
+- **The deployed fleet host and data seller are `main`** since about 3:15 Paris time (images `sealcell-fleet-host@sha256:538c21c0…` and `sealcell-data-seller@sha256:88a9a284…`, both admitted again), so `dca-4` was stopped and a new agent launched on them.
 - **The demo owner sent its agent 0.05 USDC outside the vault, once,** to associate the token. That
   is 3 AI decisions. Later top-ups go through the vault under its cap.
 
