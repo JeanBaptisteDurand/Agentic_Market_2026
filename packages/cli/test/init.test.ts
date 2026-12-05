@@ -7,7 +7,8 @@ import { commandRunner } from "../src/init/exec.ts";
 import { runInit, type InitDeps } from "../src/init/index.ts";
 import { CLI_ENTRY } from "../src/init/mcpCommand.ts";
 import { modeOf } from "../src/secureFile.ts";
-import { TOKEN_REFERENCE_PLACEHOLDER, tokenFileReference } from "../src/init/opencode.ts";
+import { OWNED_ENTRIES_FILE, TOKEN_REFERENCE_PLACEHOLDER, entryHash, tokenFileReference } from "../src/init/opencode.ts";
+import { AGENT_NAME, COMMAND_NAMES } from "../src/opencode/commands.ts";
 import { loadWalletSecret, readBridgeToken, walletPath } from "../src/wallets.ts";
 import { tempDir } from "./helpers.ts";
 
@@ -150,6 +151,69 @@ describe("init", () => {
 
     await runInit(s.deps, { waitMs: 1000 });
     expect((await readdir(s.openCodeDir)).filter((f) => f.includes("backup"))).toHaveLength(1);
+  });
+
+  it("writes the /sealy commands and the sealy agent in each version's format (1.x command/agent.prompt, 2.x commands/agents.system)", async () => {
+    for (const [version, keys] of [["1.19.6", { command: "command", agent: "agent", prompt: "prompt", other: "commands" }], ["2.4.4", { command: "commands", agent: "agents", prompt: "system", other: "command" }]] as const) {
+      const s = await scenario({ opencode: version });
+      await runInit(s.deps, { waitMs: 1000 });
+      const oc = await readJson(join(s.openCodeDir, "opencode.json"));
+      expect(Object.keys(oc[keys.command]).sort()).toEqual([...COMMAND_NAMES].sort());
+      for (const name of COMMAND_NAMES) {
+        expect(oc[keys.command][name].description).toMatch(/^Sealy: /);
+        expect(typeof oc[keys.command][name].template).toBe("string");
+      }
+      expect(oc[keys.other]).toBeUndefined();
+      expect(oc[keys.agent][AGENT_NAME]).toMatchObject({ mode: "primary", model: `${BRAND.name}/deepseek/deepseek-v4.1-flash-1017` });
+      expect(oc[keys.agent][AGENT_NAME][keys.prompt]).toContain("Private AI");
+      expect(s.lines.join("\n")).toContain("/sealy-skills");
+      expect(await modeOf(join(s.config.configDir, OWNED_ENTRIES_FILE))).toBe(0o600);
+    }
+  });
+
+  it("keeps a /sealy command the person changed, and updates the ones still ours on the next run", async () => {
+    const s = await scenario({ opencode: "1.19.6" });
+    await runInit(s.deps, { waitMs: 1000 });
+    const path = join(s.openCodeDir, "opencode.json");
+    const oc = await readJson(path);
+    oc.command["sealy-skills"].template = "my own words";
+    // An older template of ours (its hash recorded by a former run): it must be replaced.
+    const older = { description: "Sealy: an older version", template: "older" };
+    oc.command["sealy-proofs"] = older;
+    await writeFile(path, JSON.stringify(oc, null, 2));
+    const ownedPath = join(s.config.configDir, OWNED_ENTRIES_FILE);
+    const owned = await readJson(ownedPath);
+    owned.entries["command:sealy-proofs"].unshift(entryHash(older));
+    await writeFile(ownedPath, JSON.stringify(owned));
+    s.lines.length = 0;
+    const second = await runInit(s.deps, { waitMs: 1000 });
+    expect(second.opencode.action).toBe("update");
+    const after = await readJson(path);
+    expect(after.command["sealy-skills"].template).toBe("my own words");
+    expect(after.command["sealy-proofs"].template).toContain("`proofs`");
+    expect(s.lines.join("\n")).toContain("Kept as you changed them: /sealy-skills");
+    // A third run changes nothing.
+    const text = await readFile(path, "utf8");
+    const third = await runInit(s.deps, { waitMs: 1000 });
+    expect(third.opencode.action).toBe("unchanged");
+    expect(await readFile(path, "utf8")).toBe(text);
+  });
+
+  it("moves our commands and agent to the new format when OpenCode changes version, never a command of the person's", async () => {
+    const s = await scenario({ opencode: "2.4.4" });
+    await runInit(s.deps, { waitMs: 1000 });
+    const path = join(s.openCodeDir, "opencode.json");
+    const oc = await readJson(path);
+    oc.commands["sealy-run"].template = "mine";
+    await writeFile(path, JSON.stringify(oc, null, 2));
+    await fakeBin(join(s.home, "bin"), "opencode", "1.19.6", join(s.home, "calls.log"));
+    await runInit(s.deps, { waitMs: 1000 });
+    const after = await readJson(path);
+    expect(after.commands).toEqual({ "sealy-run": { ...oc.commands["sealy-run"], template: "mine" } });
+    expect(after.command["sealy-run"]).toBeUndefined();
+    expect(Object.keys(after.command).sort()).toEqual(COMMAND_NAMES.filter((n) => n !== "sealy-run").sort());
+    expect(after.agents).toBeUndefined();
+    expect(after.agent[AGENT_NAME].prompt).toContain("Private AI");
   });
 
   it("never leaves a 2.x shape for OpenCode 1 (moving back from 2.x removes our 2.x entries)", async () => {

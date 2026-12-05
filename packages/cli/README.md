@@ -89,6 +89,27 @@ install it. `opencode` writes our entries to OpenCode's config the same way `ini
 backed up when changed) and adds `-m sealcell/<model>` unless your arguments choose a model. An
 interrupt typed in the terminal is the assistant's; when it exits, the bridge stops.
 
+## In OpenCode: `/sealy` and its commands
+
+`init` (and `sealcell opencode`) also write the person's entry points into OpenCode's config
+(`src/opencode/commands.ts`), in the format of its version: 1.x `command.<name> = { description,
+template }` and `agent.sealy = { description, mode, model, prompt }`; 2.x `commands.<name>` and
+`agents.sealy` with `system` for `prompt` (both versions read the other's keys too: checked with
+1.18.35 and 2.4.4).
+
+| Command | What it does (MCP tools it drives) |
+|---|---|
+| `/sealy` | one screen of help: the private AI, then the sealed skills, then the online agents, and the commands below |
+| `/sealy-skills [words]` | installed skills (their install records) and the store's (`skill_search`): status, price, rating, what each does; installs nothing |
+| `/sealy-agents` | your agents on chain (`fleet_list`, `fleet_status`: state, caps, spent today, last action) and the templates you can launch; launches only on your own rule (`fleet_plan`, then `fleet_launch` and its dialog) |
+| `/sealy-run <skill> <files…> [instruction]` | shows the price, files and outputs, asks, then `skill_run` |
+| `/sealy-proofs` | the machines this session uses (`proofs`): admission, expiry, GPU link, HashScan links |
+
+The agent `sealy` uses the sealed model (`sealcell/<model>`) with the same instructions as the help.
+A command or agent of one of these names that you changed is kept: an entry is ours only when it is
+what we write now or what a former run wrote (its sha256 is in `opencode-entries.json`, 0600, in the
+config folder); delete it and the next `init` writes ours again.
+
 ## The bridge (`up`)
 
 `127.0.0.1:8402` only. `Host` must be `127.0.0.1:<port>` or `localhost:<port>` (DNS rebinding);
@@ -139,6 +160,7 @@ No silent fallback: a refusal or a failure of the gateway is a clear error to th
 | `config.json` | 0600 | settings: `bridgePort`, `caps`, `gatewayUrl`, `gatewayKey`, `apiBaseUrl`, `faucetUrl`, `jsonRpcUrls`, `skillMachines`…; `discovered` lists the ones discovery wrote (the others are yours and never overwritten) |
 | `spend.json`, `leaks.json`, `credits.json`, `receipts.jsonl` | 0600 | the day's spending, the leak counter, credit packs, signed receipts |
 | `skills/<id>/` | 0700 | the exact manifest bytes and the install record |
+| `opencode-entries.json` | 0600 | the sha256 of the `/sealy…` commands and `sealy` agent we wrote into OpenCode (a changed one is kept) |
 
 Environment overrides: `SEALCELL_CONFIG_DIR`, `SEALCELL_GATEWAY_URL`, `SEALCELL_GATEWAY_KEY`,
 `SEALCELL_API_URL`, `SEALCELL_FAUCET_URL`, `SEALCELL_RPC_URLS` (comma separated),
