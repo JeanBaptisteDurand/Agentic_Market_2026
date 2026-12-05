@@ -113,7 +113,8 @@ export type ApiMachine = {
 };
 export type ApiMachines = {
   updatedAt: string;
-  registry: { contractId: string; link: string };
+  /** L'adresse EVM du registre ; null d'un indexeur qui ne la donne pas. */
+  registry: { address: string | null; contractId: string; link: string };
   verifiedCount: number;
   routes: { A: number; C: number };
   machines: ApiMachine[];
@@ -127,7 +128,7 @@ export function parseMachines(json: unknown): ApiMachines {
   const routes = obj(o.routes, "routes");
   return {
     updatedAt: iso(o.updatedAt, "updatedAt"),
-    registry: { contractId: str(reg.contractId, "registry.contractId"), link: link(reg.link, "registry.link") },
+    registry: { address: reg.address === undefined || reg.address === null ? null : str(reg.address, "registry.address").toLowerCase(), contractId: str(reg.contractId, "registry.contractId"), link: link(reg.link, "registry.link") },
     verifiedCount: int(o.verifiedCount, "verifiedCount"),
     routes: { A: int(routes.A, "routes.A"), C: int(routes.C, "routes.C") },
     machines: arr(o.machines, "machines").map((m, i) => {

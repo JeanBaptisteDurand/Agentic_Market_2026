@@ -7,7 +7,7 @@
 // ?demo=1 : les données d'exemple (src/data/example.ts), annoncées comme telles sur la page.
 import type { Agent, Service } from "@/data/market";
 import type { Receipt } from "@/data/feed";
-import { RUN_ID, countReceived, parseDemoOwner, parseDemoRun, parseFleet, parseLedger, parseMachines, parseSkills, type ApiDemoRun } from "@/data/indexer";
+import { RUN_ID, countReceived, parseDemoOwner, parseDemoRun, parseFleet, parseLedger, parseMachines, parseSkills, type ApiDemoRun, type ApiMachines } from "@/data/indexer";
 import { toAgents, toReading, toReceipts, toServices, type Reading } from "@/data/live";
 import * as ex from "@/data/example";
 import { BRAND } from "@/lib/brand";
@@ -131,6 +131,12 @@ export function createApi(o: Options = {}) {
       if (failOnce("receipts")) throw new ReadError("The indexer did not answer.");
       const ledger = parseLedger(await read("/api/ledger?kind=revenue&limit=40"));
       return mode === "empty" ? [] : toReceipts(ledger, 10);
+    },
+
+    /** La liste des machines telle que l'indexeur la lit sur Hedera (l'outil `machine_proofs` du chat). */
+    async machines(): Promise<ApiMachines> {
+      if (mode === "loading") return never();
+      return parseMachines(await read("/api/machines"));
     },
 
     /** Les machines admises maintenant, pour le panneau « Verify ». */

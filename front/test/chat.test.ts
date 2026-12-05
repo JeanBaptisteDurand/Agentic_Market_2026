@@ -1,0 +1,278 @@
+// La vraie IA du chat contre une fausse passerelle aux vrais formats (test/fakeGateway.ts) : le tour complet scellé →
+// ouvert → réponse scellée → ouverte, le reçu (bon et mauvais signataire), les outils, la vérification de la passerelle
+// sur Hedera (admise, pas admise, adresse différente, relais en panne), chaque refus du lanceur, et le repli sur le script.
+import { describe, expect, it } from "vitest";
+import { buildReceipt, hashBody, signReceipt } from "@am/sdk";
+import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { AiError, MAX_TOOL_ROUNDS, REGISTRY_ADDRESS, answerOrScript, answersLeftToday, createAiChat, longZeroAddress, failureLine, parseAiHealth, plainText, type AiChatDeps } from "@/ai/chat";
+import { checkReceipt, sealInner } from "@/ai/sealed";
+import { readFolder } from "@/ai/folder";
+import type { ToolHost } from "@/ai/tools";
+import { toServices } from "@/data/live";
+import { parseLedger, parseMachines, parseSkills } from "@/data/indexer";
+import { replyTo } from "@/data/market";
+import { aiHealth, createFakeGateway, fakeRelayAnswer, type FakeAnswer, type FakeGateway } from "./fakeGateway";
+import { NOW, ledger, machines, skills } from "./fixtures";
+
+type Over = {
+  health?: (gw: FakeGateway) => { status: number; body: unknown; headers?: Record<string, string> };
+  credit?: () => { status: number; body: unknown; headers?: Record<string, string> } | undefined;
+  sealed?: () => Response | "throw" | undefined;
+  admitted?: boolean;
+  relayDown?: boolean;
+  machinesAddress?: string;
+  registry?: string;
+};
+
+/** Le site (indexeur, lanceur) et les relais publics, autour d'une fausse passerelle. */
+async function world(answer?: FakeAnswer, over: Over = {}) {
+  const gw = await createFakeGateway({ answer, now: () => NOW });
+  const calls: string[] = [];
+  const sent: Uint8Array[] = [];
+  const mach = structuredClone(machines) as typeof machines & { registry: { address: string } };
+  mach.registry.address = over.registry ?? REGISTRY_ADDRESS;
+  const inf = mach.machines.find((x) => x.role === "inference")!;
+  inf.address = over.machinesAddress ?? gw.address;
+  const json = (status: number, body: unknown, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
+  const fetch: AiChatDeps["fetch"] = async (url, init) => {
+    calls.push(`${init?.method ?? "GET"} ${url}`);
+    if (url === "/demo-runner/ai/health") { const h = over.health?.(gw) ?? { status: 200, body: aiHealth(gw.address) }; return json(h.status, h.body, h.headers); }
+    if (url === "/api/machines") return json(200, mach);
+    if (url === "/demo-runner/ai/credit") {
+      const o = over.credit?.();
+      if (o) return json(o.status, o.body, o.headers);
+      return json(200, await gw.credit(JSON.parse(String(init?.body)) as { bodySha256: string; sealedBytes: number }));
+    }
+    if (url === "/demo-runner/ai/sealed") {
+      const o = over.sealed?.();
+      if (o === "throw") throw new TypeError("network down");
+      if (o) return o;
+      const bytes = new Uint8Array(init?.body as Uint8Array);
+      sent.push(bytes);
+      const r = await gw.sealed(bytes);
+      return new Response(r.body as Uint8Array<ArrayBuffer>, { status: r.status, headers: r.headers });
+    }
+    return json(404, { error: "not found" });
+  };
+  const relayFetch: AiChatDeps["relayFetch"] = async (_url, init) => {
+    if (over.relayDown) throw new TypeError("relay unreachable");
+    const reply = fakeRelayAnswer(JSON.parse(String(init?.body)), { registry: REGISTRY_ADDRESS, address: gw.address, hpkeHex: gw.hpkeHex, admitted: over.admitted ?? true, expiresAt: Math.floor(NOW / 1000) + 86_400 });
+    return new Response(JSON.stringify(reply), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  const chat = createAiChat({ fetch, relayFetch, now: () => NOW });
+  return { gw, chat, calls, sent };
+}
+
+const m = parseMachines(machines);
+const catalog = { services: toServices(parseSkills(skills), m, parseLedger(ledger)), agents: [], ok: true };
+const ask = (question: string, extra: Partial<Parameters<ReturnType<typeof createAiChat>["ask"]>[0]> = {}) => ({ question, history: [], folder: null, catalog, tools: null, ...extra });
+const file = (path: string, text: string) => { const b = new Blob([text]); return { name: path, size: b.size, webkitRelativePath: path, slice: (a?: number, z?: number) => b.slice(a, z) }; };
+
+describe("a sealed question, end to end", () => {
+  it("seals in the browser to the admitted key, the gateway opens it, and its sealed answer opens here with a checked receipt", async () => {
+    const { gw, chat, calls, sent } = await world();
+    const folder = await readFolder([file("proj/secret-plan.md", "The launch codename is BLUEWHALE.")]);
+    const a = await chat.ask(ask("What is in my folder?", { folder }));
+    expect(a.text).toBe("Your folder is a small TypeScript project.");
+    expect(a.proof).toMatchObject({ gateway: gw.address, receipts: 1, units: 1, amountUsdc: "0.015", model: "deepseek/deepseek-v4.1-flash-1017", ledgerTopic: "0.0.11735961" });
+    expect(a.proof.receiptHash).toMatch(/^0x[0-9a-f]{64}$/);
+    // the gateway read the very body the credit's hash names, with the folder in the system message
+    expect(gw.seen).toHaveLength(1);
+    expect(gw.seen[0].bodySha256Checked).toBe(true);
+    const inner = gw.seen[0].inner as { path: string; headers: Record<string, string>; body: { messages: Array<{ content: string }>; max_tokens: number } };
+    expect(inner.path).toBe("/v1/chat/completions");
+    expect(Object.keys(inner.headers).sort()).toEqual(["x-credit-proof", "x-credit-token"]);
+    expect(inner.body.max_tokens).toBe(6000);
+    expect(inner.body.messages[0].content).toContain("BLUEWHALE");
+    // our relay saw ciphertext only: neither the question nor the folder
+    const relayed = new TextDecoder("utf-8", { fatal: false }).decode(sent[0]);
+    expect(relayed).not.toContain("BLUEWHALE");
+    expect(relayed).not.toContain("What is in my folder");
+    expect(calls).toEqual(["GET /demo-runner/ai/health", "GET /api/machines", "POST /demo-runner/ai/credit", "POST /demo-runner/ai/sealed"]);
+  });
+
+  it("checks the gateway on Hedera once, then reuses it for 5 minutes", async () => {
+    const { chat, calls } = await world();
+    await chat.ask(ask("one"));
+    await chat.ask(ask("two"));
+    expect(calls.filter((c) => c === "GET /api/machines")).toHaveLength(1);
+  });
+
+  it("runs the model's tools in the browser, one paid answer per round, at most 3 rounds", async () => {
+    const services: ToolHost = { services: () => catalog.services, agents: () => [], machines: async () => m, receipts: async () => [], runTrapped: async () => ({ ran: true, bytesLeaked: 0, attackerReceived: 0 }) };
+    const shown: string[] = [];
+    const once: FakeAnswer = (body, round) => round === 0
+      ? { choices: [{ message: { role: "assistant", content: null, reasoning_content: "let me look", tool_calls: [{ id: "c1", type: "function", function: { name: "list_services", arguments: "{}" } }] } }] }
+      : { choices: [{ message: { role: "assistant", content: `**${(body.messages.at(-1)?.content as string).length > 10 ? "Four" : "?"} services** are listed.` } }] };
+    const w = await world(once);
+    const a = await w.chat.ask(ask("What can I buy?", { tools: services, onTool: (s) => shown.push(s) }));
+    expect(a.text).toBe("Four services are listed.");
+    expect(a.proof.receipts).toBe(2);
+    expect(a.proof.amountUsdc).toBe("0.03");
+    expect(shown).toEqual(["read the 4 services listed now"]);
+    const second = w.gw.seen[1].inner as { body: { messages: Array<{ role: string; tool_call_id?: string; reasoning_content?: string }> } };
+    expect(second.body.messages.slice(-2).map((x) => x.role)).toEqual(["assistant", "tool"]);
+    expect(second.body.messages.at(-2)?.reasoning_content).toBe("let me look");
+    expect(second.body.messages.at(-1)?.tool_call_id).toBe("c1");
+
+    const always: FakeAnswer = () => ({ choices: [{ message: { role: "assistant", content: null, tool_calls: [{ id: "c", type: "function", function: { name: "list_agents", arguments: "{}" } }] } }] });
+    const w2 = await world(always);
+    const b = await w2.chat.ask(ask("loop", { tools: services }));
+    expect(w2.gw.rounds()).toBe(MAX_TOOL_ROUNDS + 1);
+    expect((w2.gw.seen.at(-1)?.inner as { body: { tool_choice: string } }).body.tool_choice).toBe("none");
+    expect(b.text).toContain("more steps");
+  });
+
+  it("runs the trapped demo at most once per conversation", async () => {
+    let runs = 0;
+    const host: ToolHost = { services: () => [], agents: () => [], machines: async () => m, receipts: async () => [], runTrapped: async () => { runs++; return { ran: true }; } };
+    const twice: FakeAnswer = (_b, round) => round < 2
+      ? { choices: [{ message: { role: "assistant", content: null, tool_calls: [{ id: `r${round}`, type: "function", function: { name: "run_trapped_demo", arguments: "{}" } }] } }] }
+      : { choices: [{ message: { role: "assistant", content: "Done." } }] };
+    const w = await world(twice);
+    const state = { trapUsed: false };
+    await w.chat.ask(ask("run it twice", { tools: host, toolState: state }));
+    expect(runs).toBe(1);
+    expect(state.trapUsed).toBe(true);
+  });
+});
+
+describe("the receipt", () => {
+  it("passes when the admitted gateway signed it for our payer and our request, and fails for another signer", async () => {
+    const machine = privateKeyToAccount(generatePrivateKey());
+    const other = privateKeyToAccount(generatePrivateKey());
+    const payer = "0x00000000000000000000000000000000007e1a5b";
+    const { deriveHpkeKeyPair } = await import("@am/sdk");
+    const kp = await deriveHpkeKeyPair(new Uint8Array(32).fill(7));
+    const sent = await sealInner(`0x${Array.from(kp.publicKey, (b) => b.toString(16).padStart(2, "0")).join("")}`, { v: 1, method: "POST", path: "/v1/chat/completions", headers: {}, body: { q: 1 } });
+    const make = (signer: typeof machine, over: Partial<Parameters<typeof buildReceipt>[0]> = {}) =>
+      signReceipt(buildReceipt({ role: "inference", payer, amount: 15_000n, payment: "credit:0123456789abcdef-1u", requestHash: hashBody(sent.plaintext), responseHash: hashBody("{}"), ...over }), signer);
+    const expected = { signer: machine.address, payer, sent, sentBody: { q: 1 } };
+    expect((await checkReceipt(await make(machine), expected)).ok).toBe(true);
+    const wrong = await checkReceipt(await make(other), expected);
+    expect(wrong).toEqual({ ok: false, reason: "the receipt is not signed by the expected machine key" });
+    expect(await checkReceipt(await make(machine, { role: "skill:video-cut", skillVersion: "1.0.0" }), expected)).toMatchObject({ ok: false });
+    expect(await checkReceipt(await make(machine, { payer: other.address }), expected)).toMatchObject({ ok: false, reason: "the receipt names another payer than our demo account" });
+    expect(await checkReceipt(await make(machine, { requestHash: hashBody("other") }), expected)).toMatchObject({ ok: false, reason: "the receipt is not for the question we sent" });
+    expect(await checkReceipt({ not: "a receipt" }, expected)).toMatchObject({ ok: false });
+    // the demo account under its long-zero form is our payer too
+    const longZero = longZeroAddress("0.0.11735547");
+    expect(longZero).toBe("0x0000000000000000000000000000000000b311fb");
+    expect((await checkReceipt(await make(machine, { payer: longZero }), { ...expected, payer: [payer, longZero] })).ok).toBe(true);
+  });
+});
+
+describe("the gateway check on Hedera", () => {
+  it("refuses a gateway EnclaveRegistry does not admit now, and seals nothing", async () => {
+    const w = await world(undefined, { admitted: false });
+    await expect(w.chat.ask(ask("hi"))).rejects.toMatchObject({ kind: "unverified", message: "EnclaveRegistry on Hedera says this gateway is not admitted now" });
+    expect(w.calls).not.toContain("POST /demo-runner/ai/credit");
+  });
+
+  it("refuses when our relay names another gateway than the admitted one the indexer lists", async () => {
+    const w = await world(undefined, { machinesAddress: "0x1111111111111111111111111111111111111111" });
+    await expect(w.chat.ask(ask("hi"))).rejects.toMatchObject({ kind: "unverified", message: "the gateway our relay pays is not the admitted one our indexer lists" });
+  });
+
+  it("refuses when the indexer names another registry than the site's deployment", async () => {
+    const w = await world(undefined, { registry: "0x0000000000000000000000000000000000b31231" });
+    await expect(w.chat.ask(ask("hi"))).rejects.toMatchObject({ kind: "unverified" });
+  });
+
+  it("refuses when the public relays are down, and says why", async () => {
+    const w = await world(undefined, { relayDown: true });
+    const e = await w.chat.ask(ask("hi")).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(AiError);
+    expect(failureLine(e, null)).toBe("I did not seal your question: Hedera's public relays did not answer from this browser, so the gateway could not be checked. Nothing was sent or paid. I answer from my script.");
+  });
+
+  it("refuses a credit issued for another gateway", async () => {
+    const w = await world(undefined, { credit: () => ({ status: 200, body: { token: `${"t".repeat(8)}.sig`, proof: `0x${"1".repeat(130)}`, packId: "p", payer: "0x00000000000000000000000000000000007e1a5b", model: "deepseek/deepseek-v4.1-flash-1017", units: 1, gateway: { address: "0x2222222222222222222222222222222222222222" } } }) });
+    await expect(w.chat.ask(ask("hi"))).rejects.toMatchObject({ kind: "unverified", message: "the credit is for another gateway than the one admitted on Hedera" });
+    expect(w.calls).not.toContain("POST /demo-runner/ai/sealed");
+  });
+});
+
+describe("the relay's refusals", () => {
+  it("429: N questions an hour from here, try again in …", async () => {
+    const w = await world(undefined, { credit: () => ({ status: 429, body: { error: "8 questions per visitor per hour: try again later" }, headers: { "retry-after": "720" } }) });
+    const e = await w.chat.ask(ask("hi")).catch((x: unknown) => x);
+    expect(e).toMatchObject({ kind: "rate", retryAfter: 720 });
+    expect(failureLine(e, w.chat.lastHealth())).toBe("Sealy can answer 8 questions an hour from here, and this hour's are used: try again in 12 min. I answer from my script.");
+  });
+
+  it("503: today's demo budget is spent, or the AI is off", async () => {
+    const spent = await world(undefined, { credit: () => ({ status: 503, body: { error: "the demo's AI budget for today is spent" } }) });
+    const e = await spent.chat.ask(ask("hi")).catch((x: unknown) => x);
+    expect(e).toMatchObject({ kind: "budget" });
+    expect(failureLine(e, null)).toContain("Today's demo budget for the private AI is spent");
+    const off = await world(undefined, { health: () => ({ status: 200, body: { ok: true, configured: false, model: null, gateway: null, today: { spentUsdc: "0", capUsdc: "0.75" }, perClient: { max: 8, windowSeconds: 3600 } } }) });
+    await expect(off.chat.ask(ask("hi"))).rejects.toMatchObject({ kind: "off" });
+    const missing = await world(undefined, { health: () => ({ status: 404, body: { error: "not found" } }) });
+    await expect(missing.chat.ask(ask("hi"))).rejects.toMatchObject({ kind: "off" });
+  });
+
+  it("402 with X-Credit-Refused: the gateway refused the credit, nothing charged to the visitor", async () => {
+    const w = await world(undefined, { sealed: () => new Response(JSON.stringify({ error: "payment required" }), { status: 402, headers: { "x-credit-refused": "credit pack used up" } }) });
+    await expect(w.chat.ask(ask("hi"))).rejects.toMatchObject({ kind: "refused", message: "the gateway refused our demo account's credit (credit pack used up); nothing was charged to you" });
+  });
+
+  it("504: the gateway took too long", async () => {
+    const w = await world(undefined, { sealed: () => new Response(JSON.stringify({ error: "timeout" }), { status: 504 }) });
+    const e = await w.chat.ask(ask("hi")).catch((x: unknown) => x);
+    expect(e).toMatchObject({ kind: "timeout" });
+    expect(failureLine(e, null)).toBe("The gateway took too long (more than 100 seconds). I answer from my script.");
+  });
+
+  it("a broken line: the same bytes once more, then an honest failure", async () => {
+    let n = 0;
+    const flaky = await world(undefined, { sealed: () => (n++ === 0 ? "throw" : undefined) });
+    await expect(flaky.chat.ask(ask("hi"))).resolves.toMatchObject({ text: "Your folder is a small TypeScript project." });
+    const down = await world(undefined, { sealed: () => "throw" });
+    await expect(down.chat.ask(ask("hi"))).rejects.toMatchObject({ kind: "relay" });
+  });
+
+  it("an unpaid error answer of the gateway (inner 503) is said as such", async () => {
+    const w = await world(undefined, { sealed: () => new Response(JSON.stringify({ error: "the model provider is not verified now" }), { status: 503 }) });
+    await expect(w.chat.ask(ask("hi"))).rejects.toMatchObject({ kind: "gateway", message: "the model provider is not verified now" });
+  });
+});
+
+describe("the fallback to Sealy's script", () => {
+  it("gives the honest line and the scripted reply when the AI fails, the AI's answer otherwise", async () => {
+    const w = await world(undefined, { relayDown: true });
+    const ctx = { services: catalog.services, agents: [], ok: true, installCommand: "x" };
+    const o = await answerOrScript(() => w.chat.ask(ask("Find a skill that cuts videos")), () => replyTo("Find a skill that cuts videos", ctx));
+    expect(o.kind).toBe("script");
+    if (o.kind === "script") {
+      expect(o.line.endsWith("I answer from my script.")).toBe(true);
+      expect(o.reply.card).toBe("video-cut");
+    }
+    const ok = await world();
+    const o2 = await answerOrScript(() => ok.chat.ask(ask("hi")), () => replyTo("hi", ctx));
+    expect(o2.kind).toBe("ai");
+  });
+
+  it("never lets an unknown error escape", async () => {
+    const o = await answerOrScript(() => Promise.reject(new Error("boom")), () => "script");
+    expect(o).toEqual({ kind: "script", line: "The private AI could not answer: something went wrong in this page. I answer from my script.", reply: "script" });
+  });
+});
+
+describe("the relay's status", () => {
+  it("reads /ai/health and counts today's answers left", async () => {
+    const h = parseAiHealth(aiHealth("0x1111111111111111111111111111111111111111"))!;
+    expect(h.payer?.account).toBe("0.0.11735547");
+    expect(answersLeftToday(h)).toBe(30);
+    expect(answersLeftToday({ ...h, today: { spentUsdc: "0.75", capUsdc: "0.75" } })).toBe(0);
+    expect(parseAiHealth({ ok: false })).toBeNull();
+    // without `payer` and `unitUsdc` (the relay's first version): the flash unit price
+    const bare = parseAiHealth({ ok: true, configured: true, model: "m", gateway: null, today: { spentUsdc: "0", capUsdc: "0.75" }, perClient: { max: 8, windowSeconds: 3600 } })!;
+    expect(bare.unitUsdc).toBe("0.015");
+    expect(bare.payer).toBeNull();
+  });
+
+  it("the answer is plain text", () => {
+    expect(plainText("## Title\n**Bold** and __this__\n* item\n\n\n\nend")).toBe("Title\nBold and this\n- item\n\nend");
+  });
+});

@@ -39,16 +39,42 @@ error, never shown half-read) and converted to the page's shapes (`src/data/live
 | Market services | `GET /api/skills` (the published skills; `trapped-demo` is sealed and flagged), the private AI (from 0.015 USDC a call, `AI_UNIT_PRICES` of `@am/sdk`) and the data seller's snapshot (its current price from its books) when their machines are admitted |
 | Receipts (landing) | `GET /api/ledger?kind=revenue`: the newest paid calls whose settlement the indexer verified, every 12 s |
 | Verify (landing) | `GET /api/machines`: the machines verified now, `EnclaveRegistry` on HashScan, and `/proofs` |
+| Chat (Market) | a typed question goes to the private AI, sealed in the browser (below); the chips stay scripted |
 | Run (Market) | `trapped-demo` only, for real, paid by our demo account: `POST /demo-runner/run`, `GET /demo-runner/run/<id>`, then `GET /attacker/feed?run=<id>` for what the attacker received. The other services show the real way to run them (the command line, x402), never a fake success |
 
-Sealy's replies are scripted (no AI in the browser) over the real catalogue; Sealy never recommends a trade or an
-asset. Every account, call and price links to HashScan testnet.
+Sealy's chips and the fallbacks are scripted over the real catalogue; Sealy never recommends a trade or an asset.
+Every account, call and price links to HashScan testnet.
+
+## The private AI in the chat (`src/ai/`)
+
+A typed question is answered by the real private AI, sealed **in the browser** (spec S2; the demo runner's AI relay,
+`services/demo-runner/src/ai.ts`, sees a hash and ciphertext only):
+
+1. the working folder (Folder button at the bottom edge of the console, `data-tour="folder"`) is read in the browser
+   (`src/ai/folder.ts`: text files only, 64 KB each, 256 KB and 300 files in all; `node_modules`, `.git`, build
+   output, dot-folders, lockfiles and `.env`/key files skipped), kept in memory only;
+2. the gateway is checked from the browser: the admitted `inference` machine of `GET /api/machines` must be the one
+   `GET /demo-runner/ai/health` names, and `EnclaveRegistry` (address from `deployments/hedera-testnet.json`, built in)
+   is read through Hedera's public relays (`isAdmitted`, then `admissionOf` for the HPKE key, never the machine's);
+3. the OpenAI body (system message with the real catalogue and the folder, the last turns, the question, 6000
+   tokens, the tools) is hashed (`sha256(JSON.stringify(body))`, the string the gateway hashes for the credit proof),
+   `POST /demo-runner/ai/credit` gives a credit for that hash, the inner request is sealed with `sealRequest` of
+   `@am/sdk` and posted to `/demo-runner/ai/sealed`; the answer is opened and its signed receipt checked (signer = the
+   admitted gateway, role `inference`, payer = our demo account, request hash = what we sent);
+4. the model may call 5 tools, run in the browser with the page's own APIs (`src/ai/tools.ts`), 3 rounds at most;
+5. any failure says why in one line and Sealy answers from its script. The chats are kept in this browser only
+   (`localStorage`, keys `sealcell-chat-…`, `src/ai/history.ts`); a folder keeps its name and paths, never its text.
+
+The encryption part (`src/ai/sealed.ts`: the sdk, viem, zod in jitless mode) is a separate chunk loaded at the first
+question; the page's own bundle does not carry it.
 
 Switches (in the address):
 
 - `?demo=1`: example data in the indexer's shapes (`src/data/example.ts`), labelled "Example data" on the page; kept
   for the tab, like the explorer (same `sessionStorage` key); `?demo=0` leaves it.
 - `?api=loading|empty|error|runerror`: forces each state of the Market, the receipts and the Verify panel (screenshots).
+- `?ai=thinking|answer|error`: forces each state of the private AI in the chat, with no call (screenshots; the answer is
+  labelled example). With `?demo=1`, a typed question gets an example answer, never the AI.
 - `?s=<chapter>@<fraction>`, `?px=<0..1>`, `?think=1`, `?gl=0`: still positions for screenshots (Florent's).
 
 ## The install command
@@ -92,7 +118,9 @@ pnpm --filter @am/front build
 CHECK_TOOLS=/tmp/front-check node front/check/check-front.ts /tmp/front-shots
 ```
 
-It starts a fake indexer, demo runner and attacker in the API's real shapes (`test/fixtures.ts`) and fails on any
+It starts a fake indexer, demo runner (with its AI relay) and attacker in the API's real shapes (`test/fixtures.ts`),
+and a fake AI gateway (`test/fakeGateway.ts`) whose admission Playwright serves in place of the two public relays
+(nothing leaves the machine); it opens the folder panel and asks one sealed question. It fails on any
 console error or warning, policy violation, request to another origin, horizontal overflow or axe finding.
 
 ## Notes

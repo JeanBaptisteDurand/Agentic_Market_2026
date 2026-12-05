@@ -106,16 +106,18 @@ function placeDots() {
 }
 function hideDots() { dotsEl?.remove(); dotsEl = null; }
 let thinkLoop: gsap.core.Timeline | null = null;
-/** Sealy réfléchit pendant `ms`, puis l'eurêka ; la promesse se résout quand il est prêt à répondre. */
-export function sealThink(ms: number): Promise<void> {
+/** Sealy réfléchit pendant `ms` (ou jusqu'à ce que la promesse donnée se termine : la vraie IA du chat), puis
+ *  l'eurêka ; la promesse rendue se résout quand il est prêt à répondre. */
+export function sealThink(ms: number | Promise<unknown>): Promise<void> {
   const reduced = prefersReduced();
   thinkLoop?.kill();
-  sfx.hmm(ms / 1000);
+  const until = typeof ms === "number" ? new Promise<void>((r) => window.setTimeout(r, ms)) : ms.then(() => {}, () => {});
+  sfx.hmm(typeof ms === "number" ? ms / 1000 : 2.4);
   showDots(reduced);
   if (reduced) {
     // une seule pose immobile : yeux fermés, trois points fixes
     Object.assign(tk, { on: 1, eyeX: 0, eyeY: 0.04, tilt: 0, lid: 1, squash: 0.2, whisk: 0, wide: 0 });
-    return new Promise((res) => window.setTimeout(() => { tk.on = 0; tk.lid = 0; hideDots(); res(); }, ms));
+    return until.then(() => { tk.on = 0; tk.lid = 0; hideDots(); });
   }
   gsap.to(tk, { on: 1, lid: 1, eyeX: 0, eyeY: 0.04, tilt: 0, whisk: 0.4, duration: 0.22, ease: "power2.out" });
   gsap.to(water, { think: 1, duration: 0.6, ease: "power2.out" });
@@ -124,7 +126,7 @@ export function sealThink(ms: number): Promise<void> {
     .to(tk, { squash: 0.5, tilt: 0.03, duration: 0.45, ease: "sine.inOut" }, 0)
     .to(tk, { squash: 0.15, tilt: 0, duration: 0.55, ease: "sine.inOut" }, 0.55)
     .to({}, { duration: 0.1 }, 1.1);
-  return new Promise((res) => window.setTimeout(() => {
+  return new Promise((res) => void until.then(() => {
     thinkLoop?.kill(); thinkLoop = null;
     hideDots();
     // l'eurêka, court et petit : les yeux se rouvrent, un léger rebond, un carillon
@@ -135,7 +137,7 @@ export function sealThink(ms: number): Promise<void> {
       .to(water, { think: 0, duration: 0.5, ease: "power2.in" }, 0.1)
       .to(tk, { wide: 0, duration: 0.3, ease: "power2.inOut" }, 0.25)
       .to(tk, { on: 0, whisk: 0, duration: 0.3, ease: "power2.inOut" }, 0.35);
-  }, ms));
+  }));
 }
 
 export const motion = { hop: () => {}, look: (_x: number, _y: number) => {}, scatter: (_amount = 0.5) => {} };

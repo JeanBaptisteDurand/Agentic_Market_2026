@@ -4,7 +4,10 @@
  * data, the example data (`?demo=1`) and each forced state (`?api=`). For each view: every console error or
  * warning, every policy violation (`securitypolicyviolation`), every request to another origin, any horizontal
  * overflow, axe (WCAG 2.1 A and AA), and a full-page screenshot. On `/market`, the trapped skill is run through
- * the (fake) demo runner and its result must appear.
+ * the (fake) demo runner and its result must appear; the working folder panel is opened and fed files; and one
+ * question goes to the private AI, sealed in the page to a fake gateway (test/fakeGateway.ts) whose admission the
+ * page reads from Hedera's public relays: those two relays are answered here by Playwright (`page.route`, nothing
+ * leaves this machine), and the answer must come back with its receipt checked.
  *
  *   pnpm --filter @am/front build
  *   CHECK_TOOLS=<folder with playwright-core and axe-core> node front/check/check-front.ts <screenshots folder>
@@ -22,9 +25,15 @@ import { createServer, type Server } from "node:http";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { fleet, health, ledger, machines, skills } from "../test/fixtures.ts";
+import { aiHealth, createFakeGateway, fakeRelayAnswer, type FakeGateway } from "../test/fakeGateway.ts";
+import deployments from "../../deployments/hedera-testnet.json" with { type: "json" };
 
 const FRONT = resolve(import.meta.dirname, "..");
-const PORTS = { api: 18788, attacker: 18787, runner: 18789, site: 4321 };
+/** CHECK_ONLY=<regex> checks only the views whose name matches (for example `^market`). */
+const ONLY = process.env.CHECK_ONLY ? new RegExp(process.env.CHECK_ONLY) : null;
+/** CHECK_PORT_OFFSET moves every port (two checks on one machine at once). */
+const OFF = Number(process.env.CHECK_PORT_OFFSET ?? 0) || 0;
+const PORTS = { api: 18788 + OFF, attacker: 18787 + OFF, runner: 18789 + OFF, site: 4321 + OFF };
 const RUN = "0123456789abcdef0123456789abcdef";
 
 const PAGES: Array<[string, string]> = [
@@ -36,6 +45,12 @@ const PAGES: Array<[string, string]> = [
   ["market-empty", "/market?api=empty&demo=0"],
   ["market-error", "/market?api=error&demo=0"],
   ["landing-empty", "/?api=empty&demo=0"],
+  // the private AI of the chat: the folder panel, a real sealed answer (fake gateway), and its forced states
+  ["market-folder", "/market?demo=0"],
+  ["market-ai", "/market?demo=0"],
+  ["market-ai-thinking", "/market?ai=thinking&demo=0"],
+  ["market-ai-answer", "/market?ai=answer&demo=0"],
+  ["market-ai-error", "/market?ai=error&demo=0"],
   // still positions of the landing (`?s=`, src/lib/clock.ts), for the screenshots of each chapter
   ["at-demo", "/?s=demo@0.02"],
   ["at-receipts", "/?s=live@0.5"],
@@ -54,11 +69,19 @@ function json(res: import("node:http").ServerResponse, status: number, body: unk
   res.end(JSON.stringify(body));
 }
 
-/** The fake services, in the real shapes. */
-function startFakes(): Server[] {
+/** The public relays' origins (web/csp.ts `connect-src`): answered by the fake registry, never reached. */
+const RELAYS = /^https:\/\/(?:testnet\.hashio\.io|296\.rpc\.thirdweb\.com)\//;
+const REGISTRY = deployments.contracts.EnclaveRegistry.address;
+
+/** The fake services, in the real shapes. The indexer lists the fake gateway as the admitted `inference` machine. */
+function startFakes(gw: FakeGateway): Server[] {
+  const listed = structuredClone(machines);
+  (listed.registry as { address: string }).address = REGISTRY;
+  const inference = listed.machines.find((m) => m.role === "inference");
+  if (inference) inference.address = gw.address;
   const api = createServer((req, res) => {
     const url = req.url ?? "";
-    if (url === "/api/machines") return json(res, 200, machines);
+    if (url === "/api/machines") return json(res, 200, listed);
     if (url === "/api/skills") return json(res, 200, skills);
     if (url.startsWith("/api/ledger")) return json(res, 200, ledger);
     if (url === "/api/health") return json(res, 200, health);
@@ -67,6 +90,22 @@ function startFakes(): Server[] {
   }).listen(PORTS.api, "127.0.0.1");
   let polls = 0;
   const runner = createServer((req, res) => {
+    // the AI relay (services/demo-runner/src/ai.ts): status, a credit for one hash, the sealed bytes relayed
+    if (req.url === "/ai/health") return json(res, 200, aiHealth(gw.address));
+    if (req.url === "/health") return json(res, 200, { ok: true, configured: true, account: "0.0.11735547" });
+    if (req.method === "POST" && (req.url === "/ai/credit" || req.url === "/ai/sealed")) {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        const body = Buffer.concat(chunks);
+        if (req.url === "/ai/credit") {
+          void gw.credit(JSON.parse(body.toString("utf8")) as { bodySha256: string; sealedBytes: number }).then((c) => json(res, 200, c));
+          return;
+        }
+        void gw.sealed(new Uint8Array(body)).then((r) => { res.writeHead(r.status, r.headers ?? {}); res.end(Buffer.from(r.body)); });
+      });
+      return;
+    }
     if (req.method === "POST" && req.url === "/run") { polls = 0; return json(res, 202, { runId: RUN, status: "running", startedAt: new Date().toISOString() }); }
     if (req.url === `/run/${RUN}`) {
       polls++;
@@ -102,7 +141,8 @@ async function main() {
   const { chromium } = req("playwright-core") as typeof import("playwright-core");
   const axeSource = readFileSync(req.resolve("axe-core/axe.min.js"), "utf8");
 
-  const fakes = startFakes();
+  const gw = await createFakeGateway({ answer: (body) => ({ object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content: `Your folder holds ${String(body.messages[0]?.content ?? "").includes("=== main.ts") ? "src/main.ts, a small TypeScript entry point" : "nothing I can see"}. Sealed answer from the fake gateway of the browser check.` }, finish_reason: "stop" }] }) });
+  const fakes = startFakes(gw);
   const preview = spawn("pnpm", ["exec", "vite", "preview", "--port", String(PORTS.site), "--strictPort"], {
     cwd: FRONT,
     env: { ...process.env, API_PORT: String(PORTS.api), ATTACKER_PORT: String(PORTS.attacker), DEMO_RUNNER_PORT: String(PORTS.runner) },
@@ -115,8 +155,11 @@ async function main() {
     const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
     for (const [vname, viewport] of VIEWS) {
       for (const [pname, path] of PAGES) {
+        if (ONLY && !ONLY.test(pname)) continue;
         const ctx = await browser.newContext({ viewport, reducedMotion: "no-preference" });
         const page = await ctx.newPage();
+        // a loaded machine (several checks at once) can be slow: actions wait up to 90 s
+        page.setDefaultTimeout(90_000);
         const issues: string[] = [];
         await page.addInitScript(() => {
           const w = window as unknown as { __csp: string[] };
@@ -130,7 +173,12 @@ async function main() {
           else issues.push(`console ${m.type()}: ${m.text().slice(0, 300)}`);
         });
         page.on("pageerror", (e) => issues.push(`page error: ${e.message}`));
-        page.on("request", (r) => { const u = new URL(r.url()); if (u.origin !== base && !["data:", "blob:"].includes(u.protocol)) issues.push(`request to another origin: ${r.url()}`); });
+        // the public relays are answered here, on this machine, for the AI views only (the page reads the gateway's admission)
+        const relayed = pname.startsWith("market-ai") || pname === "market-folder";
+        if (relayed) {
+          await page.route(RELAYS, (route) => route.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify(fakeRelayAnswer(JSON.parse(route.request().postData() ?? "{}"), { registry: REGISTRY, address: gw.address, hpkeHex: gw.hpkeHex, admitted: true, expiresAt: Math.floor(Date.now() / 1000) + 86_400 })) }));
+        }
+        page.on("request", (r) => { const u = new URL(r.url()); if (u.origin !== base && !["data:", "blob:"].includes(u.protocol) && !(relayed && RELAYS.test(r.url()))) issues.push(`request to another origin: ${r.url()}`); });
         page.on("response", (r) => { if (r.status() >= 400) issues.push(`HTTP ${r.status()} ${r.url()}`); });
         const res = await page.goto(base + path, { waitUntil: "load" });
         if (!res?.headers()["content-security-policy"]?.includes("img-src 'self'")) issues.push("the page arrived without the site's Content-Security-Policy header");
@@ -147,10 +195,41 @@ async function main() {
           if (vname === "phone") await page.click("#mk-tab-services");
           await page.click('button[aria-label="Run trapped-demo for real, sealed"]');
           try {
-            await page.waitForSelector("text=nothing received", { timeout: 40_000 });
+            await page.waitForSelector("text=nothing received", { timeout: 90_000 });
           } catch {
-            issues.push("the trapped run's result did not appear");
+            const log = await page.evaluate(() => document.querySelector(".mk-log")?.textContent?.slice(-400) ?? "");
+            issues.push(`the trapped run's result did not appear (the chat ends with: ${log})`);
           }
+          await page.waitForTimeout(1500);
+        }
+        // the working folder: the panel opens from the side of the chat and lists what it kept
+        if (pname === "market-folder" || pname === "market-ai") {
+          await page.click('[data-tour="folder"]');
+          await page.setInputFiles("input[data-folder-files]", [
+            { name: "main.ts", mimeType: "text/plain", buffer: Buffer.from("export const main = () => 42;\n") },
+            { name: "README.md", mimeType: "text/markdown", buffer: Buffer.from("# check\nA small project.\n") },
+            { name: "logo.png", mimeType: "image/png", buffer: Buffer.from([137, 80, 78, 71, 0, 0]) },
+          ]);
+          try {
+            await page.waitForSelector(".mk-files li", { timeout: 10_000 });
+          } catch {
+            issues.push("the folder panel did not list the files");
+          }
+          // Sealy swims to his new place under the panel before the picture
+          if (pname === "market-folder") await page.waitForTimeout(2500);
+          if (pname === "market-folder") await page.screenshot({ path: join(out, `market-folder-open-${vname}.png`) });
+        }
+        // one question to the private AI, sealed in the page; its answer must come back with the receipt checked
+        if (pname === "market-ai") {
+          await page.click('.mk-drawer-head button');
+          await page.fill("#mk-q", "What is in my folder?");
+          await page.click('.mk-input button[type="submit"]');
+          try {
+            await page.waitForSelector("text=signed receipt checked", { timeout: 90_000 });
+          } catch {
+            issues.push("the private AI's sealed answer did not appear with its checked receipt");
+          }
+          if (gw.seen.length === 0 || !gw.seen.every((x) => x.bodySha256Checked)) issues.push("the fake gateway did not get a question whose body matched its credit");
           await page.waitForTimeout(1500);
         }
         const csp: string[] = await page.evaluate(() => (window as unknown as { __csp: string[] }).__csp);

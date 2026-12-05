@@ -19,10 +19,17 @@ import { startWater, water } from "@/components/Water";
 import { SiteNav } from "@/components/SiteNav";
 import { Logo } from "@/components/Logo";
 import { startPixelTitles } from "@/components/PixelTitle";
-import { PROMPTS, replyTo, type Agent, type Service, type Attestation } from "@/data/market";
-import { api, type ApiState } from "@/data/api";
-import { CLI_FROM_CLONE, cliCommand } from "@/lib/brand";
+import { PROMPTS, replyTo, type Agent, type Service, type Attestation, type Reply } from "@/data/market";
+import { api, type ApiState, type RunOutcome } from "@/data/api";
+import { CLI_FROM_CLONE, cliCommand, oneShotCommand } from "@/lib/brand";
 import { UnpublishedNote } from "@/components/Unpublished";
+import { ChatsDrawer, FolderDrawer } from "@/components/ChatDrawers";
+import { readFolder, folderMemo, type Folder, type FolderMemo } from "@/ai/folder";
+import { answerOrScript, answersLeftToday, createAiChat, exampleAnswer, failureLine, AiError, type AiHealth, type Outcome, type Proof } from "@/ai/chat";
+import { browserStore, createHistory, newChatId, titleOf, type ChatSummary, type SavedLine } from "@/ai/history";
+import type { Turn } from "@/ai/context";
+import type { ToolHost, TrapSummary } from "@/ai/tools";
+import { HASHSCAN, accountUrl } from "@/data/live";
 
 declare global { interface Window { __frontReady?: boolean } }
 
@@ -30,6 +37,8 @@ type Role = "code" | "proof" | "money" | "threat";
 type Line = {
   id: number; who: "you" | "sealy" | "sys"; text: string; role?: Role; href?: string; card?: string; shown: number;
   open?: "agents" | "services"; command?: string; next?: string[]; retry?: string;
+  /** une réponse de la vraie IA privée, et sa preuve (passerelle admise, reçu signé vérifié) */
+  proof?: Proof; ai?: boolean;
 };
 type Tab = "agents" | "chat" | "services";
 
@@ -38,14 +47,25 @@ const ago = (ts: string) => {
   return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.floor(s / 60)} min ago` : s < 86400 ? `${Math.floor(s / 3600)} h ago` : `${Math.floor(s / 86400)} d ago`;
 };
 const ATT: Record<Attestation, string> = { verified: "Machine verified", pending: "Check pending", revoked: "Not admitted now" };
-const INSTALL = cliCommand("init");
+// the one line that installs everything and starts OpenCode through the sealed bridge (the hosted installer)
+const INSTALL = oneShotCommand("opencode");
 /** Une commande du CLI lancée depuis un clone : pas de bouton Copy (elle ne marche que dans le dépôt), la note le dit. */
 const fromClone = (cmd: string) => cmd.startsWith(`node ${CLI_FROM_CLONE}`);
+// l'ordre des explications, partout dans le chat : l'IA privée, puis les compétences scellées, puis les agents en ligne
 const HELLO = api.demo
-  ? "Hi! I'm Sealy. Ask me for a skill, or pick a chip. This page shows example data."
-  : "Hi! I'm Sealy. Ask me for a skill, or pick a chip. Everything here is live on Hedera testnet.";
+  ? "Hi! I'm Sealy. This page shows example data: a typed question gets an example answer here, not the private AI. Ask for a skill, or pick a chip."
+  : "Hi! I'm Sealy. Ask me anything: a private AI answers, sealed in your browser to a machine Hedera admitted. I also find sealed skills and online agents.";
 // ?think=1 fige Sealy en réflexion (captures)
 const FREEZE_THINK = new URLSearchParams(location.search).get("think") === "1";
+// ?ai=thinking|answer|error : les états de la vraie IA, sans aucun appel (captures)
+const AI_MODE = ((m) => (m === "thinking" || m === "answer" || m === "error" ? m : null))(new URLSearchParams(location.search).get("ai"));
+/** La vraie IA privée, scellée depuis ce navigateur (src/ai/chat.ts), et l'historique gardé dans ce navigateur. */
+const aiChat = createAiChat();
+const chatHistory = createHistory(browserStore());
+/** Les demandes du script (les puces, « Try again ») ; tout autre texte tapé va à l'IA privée quand elle répond. */
+const SCRIPTED = new Set([...PROMPTS, "try again"].map((p) => p.toLowerCase()));
+const shortHex = (h: string) => `${h.slice(0, 6)}…${h.slice(-4)}`;
+type AiState = { health: AiHealth | null; payer: string | null; state: "reading" | "on" | "off" };
 
 function Status({ a }: { a: Attestation }) {
   return (
@@ -103,6 +123,34 @@ function SvcStatus({ s }: { s: Service }) {
   );
 }
 
+/** Sous une réponse de la vraie IA : à qui elle a été scellée, le reçu signé vérifié, qui a payé. */
+function ProofLine({ p }: { p: Proof }) {
+  return (
+    <p className="mk-proof">
+      <span className="mk-sys-mark" aria-hidden="true" />
+      <span>
+        Sealed to the gateway <a href="/inference">{shortHex(p.gateway)}</a> admitted on Hedera · signed receipt{p.receipts > 1 ? `s checked (${p.receipts})` : " checked"} <code title={p.receiptHash}>{shortHex(p.receiptHash)}</code> · paid by our demo account: {p.units} unit{p.units === 1 ? "" : "s"}, {p.amountUsdc} USDC
+        {p.ledgerTopic && <> · <a href={`${HASHSCAN}/topic/${p.ledgerTopic}`} target="_blank" rel="noreferrer">its books on HashScan</a></>}
+        {p.example && <span className="mk-simtag">example</span>}
+      </span>
+    </p>
+  );
+}
+
+/** Près de la saisie : gratuit ici, qui paie, combien de réponses restent aujourd'hui. */
+function FreeLine({ ai }: { ai: AiState }) {
+  if (api.demo) return <p className="mk-free" data-front-free>Example data: a typed question gets an example answer here, not the private AI.</p>;
+  if (ai.state === "reading") return <p className="mk-free" data-front-free>Reading the private AI's status…</p>;
+  if (ai.state === "off" || !ai.health) return <p className="mk-free" data-front-free>The private AI is not switched on here now: Sealy answers from its script.</p>;
+  const left = answersLeftToday(ai.health);
+  return (
+    <p className="mk-free" data-front-free>
+      Free here: our shared test wallet {ai.payer ? <a href={accountUrl(ai.payer)} target="_blank" rel="noreferrer">{ai.payer}</a> : "account"} pays each sealed answer, {ai.health.unitUsdc} USDC, on Hedera testnet. {left === 0 ? "Today's answers are used up." : `${left} answer${left === 1 ? "" : "s"} left today.`}
+      {AI_MODE && <span className="mk-simtag">example</span>}
+    </p>
+  );
+}
+
 /** Les états d'une colonne avant sa liste : lecture de l'indexeur, échec, liste vide. */
 function ColState({ state, what, onRetry }: { state: ApiState; what: "agents" | "services"; onRetry: () => void }) {
   if (state === "ready") return null;
@@ -138,7 +186,7 @@ export default function Market() {
   const [verifiedOnly, setVerifiedOnly] = useState(false);
   const [input, setInput] = useState("");
   const [lines, setLines] = useState<Line[]>([]);
-  const [thinking, setThinking] = useState(FREEZE_THINK);
+  const [thinking, setThinking] = useState(FREEZE_THINK || AI_MODE === "thinking");
   const queue = useRef<Line[]>([]);
   const typing = useRef<number | null>(null);
   const nextId = useRef(1);
@@ -157,6 +205,30 @@ export default function Market() {
   const loaded = useRef<Promise<void>>(Promise.resolve());
   const data = useRef({ agents: [] as Agent[], services: [] as Service[], ok: true, installCommand: INSTALL });
   const setBusyBoth = (v: boolean) => { busy.current = v; setIsBusy(v); };
+  // ----- la vraie IA privée : le dossier de travail (en mémoire seulement), l'historique (dans ce navigateur), l'état -----
+  const [panel, setPanel] = useState<"folder" | "chats" | null>(null);
+  const [folder, setFolder] = useState<Folder | null>(null);
+  const folderRef = useRef<Folder | null>(null);
+  const [reading, setReading] = useState(false);
+  const [memo, setMemo] = useState<FolderMemo | null>(null);
+  const [chats, setChats] = useState<ChatSummary[]>(() => chatHistory.list());
+  const chatId = useRef<string | null>(null);
+  const chatCreated = useRef("");
+  const toolState = useRef({ trapUsed: false });
+  const [ai, setAi] = useState<AiState>({ health: null, payer: null, state: "reading" });
+  const [aiWaiting, setAiWaiting] = useState(AI_MODE === "thinking");
+  const linesRef = useRef<Line[]>([]);
+  linesRef.current = lines;
+  /** relit l'état de l'IA (combien de réponses restent aujourd'hui, qui paie) ; rien n'est vérifié ni payé ici */
+  const readAi = () => {
+    if (api.demo) { setAi({ health: null, payer: null, state: "off" }); return; }
+    if (AI_MODE) { setAi({ health: { configured: true, model: "deepseek/deepseek-v4.1-flash-1017", gateway: null, payer: null, unitUsdc: "0.015", today: { spentUsdc: "0.30", capUsdc: "0.75" }, perClient: { max: 8, windowSeconds: 3600 } }, payer: "0.0.11735547", state: "on" }); return; }
+    aiChat.health().then(
+      (h) => aiChat.payerAccount(h).then((payer) => setAi({ health: h, payer, state: h.configured ? "on" : "off" })),
+      () => aiChat.payerAccount(null).then((payer) => setAi({ health: null, payer, state: "off" })),
+    );
+  };
+  useEffect(readAi, []);
   // bloc 2, branché le 5/12 : l'indexeur se lit au chargement (machines, compétences, livres, flotte de démo)
   const load = () => {
     setAgentsState("loading"); setServicesState("loading");
@@ -189,9 +261,10 @@ export default function Market() {
     if (next.who === "you") { setLines((ls) => [...ls, { ...next, shown: next.text.length }]); window.setTimeout(pump, 120); return; }
     setLines((ls) => [...ls, next]);
     const reduced = prefersReduced();
+    const step = next.ai ? Math.max(1, Math.ceil(next.text.length / 110)) : 1;
     let n = 0;
     typing.current = window.setInterval(() => {
-      n = reduced ? next.text.length : n + 1;
+      n = reduced ? next.text.length : Math.min(next.text.length, n + step);
       if (next.who === "sealy" && n % 2 === 0 && /[a-z]/i.test(next.text.slice(n - 2, n))) sfx.syllable(next.text.slice(n - 2, n), state.mood === "evil");
       setLines((ls) => ls.map((l) => (l.id === next.id ? { ...l, shown: n } : l)));
       if (n >= next.text.length) {
@@ -319,24 +392,102 @@ export default function Market() {
       sealReady.then(() => sealThink(600000));
       return;
     }
+    if (AI_MODE) {
+      // ?ai= : une question d'exemple et l'état voulu de la vraie IA, sans aucun appel (captures)
+      const q = "What does my folder do?";
+      queue.current.push({ id: nextId.current++, who: "sealy", text: HELLO, shown: 1e4 }, { id: nextId.current++, who: "you", text: q, shown: 1e4 });
+      setLines([...queue.current.splice(0)]);
+      const s = section.current;
+      if (AI_MODE === "thinking") {
+        if (s) { s.dataset.face = "thinking"; s.dataset.say = ""; }
+        sealReady.then(() => sealThink(new Promise(() => {})));
+      } else if (AI_MODE === "answer") {
+        const a = exampleAnswer(q, null);
+        say(a.text, "proof", { proof: a.proof, ai: true });
+      } else {
+        push({ who: "sys", text: failureLine(new AiError("unverified", "Hedera's public relays did not answer from this browser, so the gateway could not be checked"), null), role: "threat" });
+        loaded.current.then(() => scripted(q));
+      }
+      return;
+    }
     say(HELLO, "welcome");
     return () => { if (typing.current !== null) window.clearInterval(typing.current); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const ask = (q: string) => {
-    const t = q.trim().slice(0, 200);
+  /** La réponse du script (les intentions et le vrai catalogue, src/data/market.ts). */
+  const scripted = (t: string) => showReply(replyTo(t, data.current));
+  const showReply = (r: Reply) => {
+    if (r.agents) setVerifiedOnly(true);
+    say(r.text, r.face, { card: r.card, open: r.open, command: r.command, next: r.next });
+  };
+  /** Les échanges montrés (questions et réponses de Sealy, sans l'accueil ni les lignes du système), pour le modèle. */
+  const turnsOf = (ls: readonly Line[]): Turn[] => ls.filter((l) => (l.who === "you" || l.who === "sealy") && l.text !== HELLO).map((l) => ({ who: l.who as Turn["who"], text: l.text }));
+
+  /** Ce que les outils de Sealy peuvent lire et faire : les API de même origine de la page, rien d'autre. */
+  const toolHost: ToolHost = {
+    services: () => data.current.services,
+    agents: () => data.current.agents,
+    machines: () => api.machines(),
+    receipts: () => api.receipts(),
+    runTrapped: async (): Promise<TrapSummary> => {
+      const s = data.current.services.find((x) => x.runnable);
+      if (!s) return { ran: false, message: "trapped-demo is not listed now" };
+      setRunningSvc(s.id);
+      push({ who: "sys", text: `${s.name} starts in a sealed machine, admitted on Hedera`, role: "code" });
+      const res = await api.runTrapped();
+      await presentRun(s, res, true);
+      setRunningSvc(null);
+      if (!res.ok) return { ran: false, message: res.message };
+      const r = res.run.result;
+      return { ran: true, attempted: r?.attempted ?? null, bytesLeaked: r?.bytesLeaked ?? 0, attackerReceived: res.received, paymentLink: res.run.paymentLink };
+    },
+  };
+
+  /**
+   * Une question tapée, à la vraie IA privée : scellée dans ce navigateur vers la passerelle admise sur Hedera, payée par
+   * notre portefeuille de test partagé. Sealy réfléchit tant qu'elle n'a pas répondu ; tout échec le dit et rend la
+   * réponse du script. En mode exemple (?demo=1), une réponse d'exemple, sans appel.
+   */
+  const askAi = (t: string, history: Turn[]) => {
+    const s = section.current;
+    setThinking(true);
+    setAiWaiting(true);
+    if (s) { s.dataset.face = "thinking"; s.dataset.say = ""; }
+    const catalog = Promise.race([loaded.current, new Promise<void>((r) => window.setTimeout(r, 3000))]);
+    const outcome: Promise<Outcome<Reply>> = api.demo
+      ? new Promise((r) => window.setTimeout(() => r({ kind: "ai", answer: exampleAnswer(t, folderRef.current) }), 1400))
+      : catalog.then(() => answerOrScript(() => aiChat.ask({
+        question: t,
+        history,
+        folder: folderRef.current,
+        catalog: { services: data.current.services, agents: data.current.agents, ok: data.current.ok },
+        tools: toolHost,
+        toolState: toolState.current,
+        onTool: (shown, href) => push({ who: "sys", text: `Sealy ${shown}`, role: "code", ...(href ? { href } : {}) }),
+      }), () => replyTo(t, data.current), aiChat.lastHealth));
+    sealThink(outcome).then(() => outcome).then((o) => {
+      setThinking(false);
+      setAiWaiting(false);
+      if (o.kind === "ai") say(o.answer.text, "proof", { proof: o.answer.proof, ai: true });
+      else { push({ who: "sys", text: o.line, role: "threat" }); showReply(o.reply); }
+    }).finally(() => { setBusyBoth(false); readAi(); });
+  };
+
+  /** Une demande : les puces et « Try again » vont au script ; un texte tapé va à l'IA privée quand elle répond ici. */
+  const ask = (q: string, typed = false) => {
+    const t = q.trim().slice(0, typed ? 1000 : 200);
     if (!t || busy.current) return;
     setBusyBoth(true);
     setInput("");
     setTab("chat");
+    const history = turnsOf([...linesRef.current, ...queue.current]);
     push({ who: "you", text: t });
+    if (typed && !SCRIPTED.has(t.toLowerCase()) && (api.demo || ai.state !== "off")) { askAi(t, history); return; }
     // « Try again » relit l'indexeur avant de répondre
     if (/^try again$/i.test(t) && !data.current.ok) load();
     think(() => {
-      const r = replyTo(t, data.current);
-      if (r.agents) setVerifiedOnly(true);
-      say(r.text, r.face, { card: r.card, open: r.open, command: r.command, next: r.next });
+      scripted(t);
       setBusyBoth(false);
     });
   };
@@ -396,50 +547,135 @@ export default function Market() {
         ? `Example run of ${s.name}, not on Hedera: nothing runs and nothing is paid. Watch what a real run shows.`
         : `Starting ${s.name} in a sealed machine, for real. Our demo account pays its ${s.price_usdc} USDC. Watch the network.`, "seal");
       push({ who: "sys", text: `${s.name} starts in a sealed machine, admitted on Hedera`, role: "code" });
-      api.runTrapped().then((res) => {
-        if (!res.ok) {
-          // le lanceur a refusé : rien n'a tourné. Accepté puis perdu, échoué ou trop long : on ne sait pas, on renvoie
-          // à la page /trapped, qui suit chaque lancement
-          push({ who: "sys", text: res.message, role: "threat", ...(res.started ? { href: "/trapped" } : {}) });
-          say(res.started
-            ? `The run did not finish here. Check the trapped page for what it did and what it paid.`
-            : `${s.name} did not run. You paid nothing. You can try again.`, "repair", res.started ? {} : { retry: s.id });
-          done();
-          return;
-        }
-        const r = res.run.result;
-        const marked = r?.markedValues ?? null;
-        push(
-          { who: "sys", text: r?.attempted === false ? "the skill did not try the network this time" : `the skill reads ${marked === null ? "the fake values" : marked === 1 ? "1 fake value" : `${marked} fake values`} from a .env and tries to send them`, role: "threat" },
-          { who: "sys", text: `${r?.bytesLeaked ?? 0} bytes left the machine${r?.reason ? `: ${r.reason}` : ""}`, role: (r?.bytesLeaked ?? 0) === 0 ? "proof" : "threat" },
-        );
-        const tried = r?.attempted !== false;
-        // la compétence piégée : Sealy passe en méchant, l'eau vire au rouge, puis tout revient au calme
-        if (tried) gsap.delayedCall(2.6, () => {
-          state.mood = "evil";
-          document.documentElement.dataset.phase = "evil";
-          gsap.to(water, { evil: 1, duration: 0.6, ease: "power3.inOut" });
-          sfx.gotcha(); sealMotion.scatter(0.4);
-          emit();
-          push({ who: "sealy", text: "Gotcha. It tried to mail a .env." });
-        });
-        gsap.delayedCall(tried ? 6 : 1.5, () => {
-          if (tried) {
-            state.mood = "kind";
-            document.documentElement.dataset.phase = "market";
-            gsap.to(water, { evil: 0, duration: 0.9, ease: "power2.inOut" });
-            emit();
-          }
-          const got = res.received;
-          push({ who: "sys", text: got === 0 ? "the attacker's feed for this run: nothing received" : got < 0 ? "the attacker's feed could not be read" : `the attacker's feed for this run: ${got} ${got === 1 ? "value" : "values"}`, role: got === 0 ? "proof" : "threat", href: "/trapped" });
-          if (res.run.paymentLink && !api.demo) push({ who: "sys", text: `paid ${s.price_usdc} USDC with x402 on Hedera, by our demo account`, role: "money", href: res.run.paymentLink });
-          say(got === 0
-            ? api.demo ? "That's the story: sealed, nothing reaches the attacker. Run it for real with ?demo=0." : "It tried to steal the .env. Sealed, nothing reached the attacker. The payment is on HashScan."
-            : got < 0 ? "The run is done, but I couldn't read the attacker's feed. Check it on the trapped page." : "Something reached the attacker. That should not happen: check the trapped page.", got === 0 ? "proof" : "repair");
-          done();
-        });
-      });
+      api.runTrapped().then((res) => presentRun(s, res, false)).then(done);
     });
+  };
+
+  /**
+   * Le déroulé d'un lancement de la compétence piégée dans le fil (le bouton Run, ou l'outil de l'IA) : ce qu'elle a
+   * tenté, ce qui est sorti, Sealy qui passe en méchant, ce que le faux attaquant a reçu, le paiement. Demandé par l'IA
+   * (`tool`), Sealy ne conclut pas : la réponse du modèle le fait. Se résout quand le déroulé est fini.
+   */
+  const presentRun = (s: Service, res: RunOutcome, tool: boolean) => new Promise<void>((done) => {
+    if (!res.ok) {
+      // le lanceur a refusé : rien n'a tourné. Accepté puis perdu, échoué ou trop long : on ne sait pas, on renvoie
+      // à la page /trapped, qui suit chaque lancement
+      push({ who: "sys", text: res.message, role: "threat", ...(res.started ? { href: "/trapped" } : {}) });
+      if (!tool) say(res.started
+        ? `The run did not finish here. Check the trapped page for what it did and what it paid.`
+        : `${s.name} did not run. You paid nothing. You can try again.`, "repair", res.started ? {} : { retry: s.id });
+      done();
+      return;
+    }
+    const r = res.run.result;
+    const marked = r?.markedValues ?? null;
+    push(
+      { who: "sys", text: r?.attempted === false ? "the skill did not try the network this time" : `the skill reads ${marked === null ? "the fake values" : marked === 1 ? "1 fake value" : `${marked} fake values`} from a .env and tries to send them`, role: "threat" },
+      { who: "sys", text: `${r?.bytesLeaked ?? 0} bytes left the machine${r?.reason ? `: ${r.reason}` : ""}`, role: (r?.bytesLeaked ?? 0) === 0 ? "proof" : "threat" },
+    );
+    const tried = r?.attempted !== false;
+    // la compétence piégée : Sealy passe en méchant, l'eau vire au rouge, puis tout revient au calme
+    if (tried) gsap.delayedCall(2.6, () => {
+      state.mood = "evil";
+      document.documentElement.dataset.phase = "evil";
+      gsap.to(water, { evil: 1, duration: 0.6, ease: "power3.inOut" });
+      sfx.gotcha(); sealMotion.scatter(0.4);
+      emit();
+      push({ who: "sealy", text: "Gotcha. It tried to mail a .env." });
+    });
+    gsap.delayedCall(tried ? 6 : 1.5, () => {
+      if (tried) {
+        state.mood = "kind";
+        document.documentElement.dataset.phase = "market";
+        gsap.to(water, { evil: 0, duration: 0.9, ease: "power2.inOut" });
+        emit();
+      }
+      const got = res.received;
+      push({ who: "sys", text: got === 0 ? "the attacker's feed for this run: nothing received" : got < 0 ? "the attacker's feed could not be read" : `the attacker's feed for this run: ${got} ${got === 1 ? "value" : "values"}`, role: got === 0 ? "proof" : "threat", href: "/trapped" });
+      if (res.run.paymentLink && !api.demo) push({ who: "sys", text: `paid ${s.price_usdc} USDC with x402 on Hedera, by our demo account`, role: "money", href: res.run.paymentLink });
+      if (!tool) say(got === 0
+        ? api.demo ? "That's the story: sealed, nothing reaches the attacker. Run it for real with ?demo=0." : "It tried to steal the .env. Sealed, nothing reached the attacker. The payment is on HashScan."
+        : got < 0 ? "The run is done, but I couldn't read the attacker's feed. Check it on the trapped page." : "Something reached the attacker. That should not happen: check the trapped page.", got === 0 ? "proof" : "repair");
+      done();
+    });
+  });
+
+  // ----- l'historique : chaque conversation est gardée dans ce navigateur, une fois l'écriture de Sealy finie -----
+  const toSaved = (l: Line): SavedLine => ({ who: l.who, text: l.text, ...(l.role ? { role: l.role } : {}), ...(l.href ? { href: l.href } : {}), ...(l.proof ? { proof: l.proof } : {}) });
+  useEffect(() => {
+    if (api.demo || AI_MODE || FREEZE_THINK || isBusy || !chatHistory.available) return;
+    if (!lines.some((l) => l.who === "you")) return;
+    const t = window.setTimeout(() => {
+      const ls = linesRef.current;
+      if (!chatId.current) { chatId.current = newChatId(); chatCreated.current = new Date().toISOString(); }
+      const first = ls.find((l) => l.who === "you");
+      // du dossier, seulement son nom et ses chemins (history.ts le garantit aussi)
+      chatHistory.save({ id: chatId.current, title: titleOf(first?.text ?? ""), createdAt: chatCreated.current, lines: ls.filter((l) => l.text !== HELLO).map(toSaved), folder: folderRef.current ? folderMemo(folderRef.current) : memo });
+      setChats(chatHistory.list());
+    }, 900);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lines, isBusy]);
+  /** vide la console : plus d'écriture en cours, plus de lignes en attente */
+  const resetConsole = () => {
+    if (typing.current !== null) { window.clearInterval(typing.current); typing.current = null; }
+    queue.current = [];
+  };
+  const newChat = () => {
+    if (busy.current) return;
+    resetConsole();
+    chatId.current = null;
+    toolState.current = { trapUsed: false };
+    setMemo(null);
+    setLines([]);
+    setPanel(null);
+    say(HELLO, "welcome");
+  };
+  const openChat = (id: string) => {
+    if (busy.current) return;
+    const c = chatHistory.load(id);
+    if (!c) { setChats(chatHistory.list()); return; }
+    resetConsole();
+    chatId.current = c.id;
+    chatCreated.current = c.createdAt;
+    toolState.current = { trapUsed: false };
+    setMemo(c.folder);
+    const restored: Line[] = [{ id: nextId.current++, who: "sealy", text: HELLO, shown: HELLO.length }, ...c.lines.map((l) => ({ ...l, id: nextId.current++, shown: l.text.length }))];
+    if (c.folder && !folderRef.current) {
+      const text = `this chat had the folder “${c.folder.name}” attached (${c.folder.paths.length} file${c.folder.paths.length === 1 ? "" : "s"}): its text was not kept, add it again to use it`;
+      restored.push({ id: nextId.current++, who: "sys", role: "code", text, shown: text.length });
+    }
+    setLines(restored);
+    setPanel(null);
+    const s = section.current;
+    if (s) { s.dataset.face = "welcome"; s.dataset.say = ""; }
+  };
+  const deleteChat = (id: string) => {
+    chatHistory.remove(id);
+    setChats(chatHistory.list());
+    if (id === chatId.current) { chatId.current = null; newChat(); setPanel("chats"); }
+  };
+  const deleteAll = () => {
+    chatHistory.removeAll();
+    setChats([]);
+    chatId.current = null;
+    newChat();
+    setPanel("chats");
+  };
+  // ----- le dossier de travail : lu dans ce navigateur, gardé en mémoire seulement -----
+  const pickFolder = (fl: FileList) => {
+    setReading(true);
+    readFolder(Array.from(fl)).then((f) => {
+      folderRef.current = f;
+      setFolder(f);
+      setMemo(null);
+      push({ who: "sys", role: "proof", text: `${f.loose ? "files" : `folder “${f.name}”`} added: ${f.files.length} text file${f.files.length === 1 ? "" : "s"}, read in your browser only` });
+    }).finally(() => setReading(false));
+  };
+  const removeFolder = () => {
+    if (folderRef.current) push({ who: "sys", role: "code", text: `folder “${folderRef.current.name}” removed` });
+    folderRef.current = null;
+    setFolder(null);
   };
 
   const shownServices = useMemo(() => services.filter((s) => (!sealedOnly || s.sealed) && (!query || (s.name + " " + s.description).toLowerCase().includes(query.toLowerCase().trim()))), [query, sealedOnly, services]);
@@ -517,7 +753,7 @@ export default function Market() {
         </section>
 
         {/* centre : la console, où c'est toujours la tête de Sealy qui répond */}
-        <section ref={section} id="mk-panel-chat" className="mk-col mk-console" data-idle={lines.some((l) => l.who === "you") ? "0" : "1"} data-chapter="market" data-face="welcome" data-say="" data-thinking={thinking ? "1" : "0"} aria-labelledby="mk-chat-h">
+        <section ref={section} id="mk-panel-chat" className="mk-col mk-console" data-idle={panel || lines.some((l) => l.who === "you") ? "0" : "1"} data-panel={panel ?? undefined} data-chapter="market" data-face="welcome" data-say="" data-thinking={thinking ? "1" : "0"} aria-labelledby="mk-chat-h">
           <h2 id="mk-chat-h" className="sr-only">Ask Sealy</h2>
           {/* la place de Sealy : elle se pose à côté de la réponse en cours ; lui y nage (Seal.tsx lisse le trajet) */}
           <div ref={dock} className="seal-spot mk-dock" data-seal-full="1" data-seal-fine="1" data-bubble="up" data-bubble-narrow="top" aria-hidden="true" />
@@ -535,10 +771,11 @@ export default function Market() {
               );
               const card = l.card ? services.find((x) => x.id === l.card) : null;
               return (
-                <div key={l.id} className={`mk-sealy${l.id === activeId && !thinking ? " is-active" : ""}`}>
+                <div key={l.id} className={`mk-sealy${l.id === activeId && !thinking ? " is-active" : ""}${l.ai ? " mk-ai" : ""}`}>
                   <span className="mk-who" aria-hidden={l.id === activeId && !thinking}>Sealy</span>
                   <div className="mk-sealy-body">
                     <p><span className="sr-only">Sealy: </span>{t}<span className="mk-rest" aria-hidden="true">{l.text.slice(l.shown)}</span>{api.demo && <span className="mk-simtag">example</span>}</p>
+                    {done && l.proof && <ProofLine p={l.proof} />}
                     {done && l.command && <Cmd text={l.command} copied={copied === l.command} onCopy={copyCmd} />}
                     {done && (l.open || l.next || l.retry) && l.id === activeId && (
                       <div className="mk-follow">
@@ -565,21 +802,34 @@ export default function Market() {
               <div className="mk-sealy mk-thinking is-active" role="status">
                 <span className="mk-who" aria-hidden="true">Sealy</span>
                 <p className="mk-sealy-body">
-                  <span className="mk-think-txt sr-only">Sealy is thinking</span>
+                  <span className={`mk-think-txt${aiWaiting ? "" : " sr-only"}`}>{aiWaiting ? "sealed, waiting for the gateway" : "Sealy is thinking"}</span>
                 </p>
               </div>
             )}
           </div>
+          {panel === "folder" && <FolderDrawer folder={folder} reading={reading} memo={memo} onPick={pickFolder} onRemove={removeFolder} onClose={() => setPanel(null)} />}
+          {panel === "chats" && <ChatsDrawer chats={chats} current={chatId.current} available={chatHistory.available} busy={isBusy} onOpen={openChat} onDelete={deleteChat} onDeleteAll={deleteAll} onNew={newChat} onClose={() => setPanel(null)} />}
           <div className="mk-strip" aria-hidden="true" />
           <div className="mk-chips" aria-label="Suggested requests" data-front-free>
             {PROMPTS.map((p) => <button key={p} className="mk-chip" disabled={isBusy} onClick={() => ask(p)}>{p}</button>)}
           </div>
-          <form className="mk-input" data-front-free onSubmit={(e) => { e.preventDefault(); ask(input); }}>
+          <div className="mk-ctx" data-front-free>
+            <button type="button" className={`mk-ctx-btn${folder ? " has-folder" : ""}`} data-tour="folder" aria-expanded={panel === "folder"} {...(panel === "folder" ? { "aria-controls": "mk-folder-panel" } : {})} onClick={() => setPanel(panel === "folder" ? null : "folder")}>
+              <svg viewBox="0 0 14 12" width="14" height="12" aria-hidden="true"><path d="M1 2h4l1.5 1.5H13V11H1z" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg>
+              {folder ? <span className="mk-ctx-name">{folder.loose ? "" : `${folder.name} · `}{folder.files.length} file{folder.files.length === 1 ? "" : "s"}</span> : "Add a folder"}
+            </button>
+            <button type="button" className="mk-ctx-btn" aria-expanded={panel === "chats"} {...(panel === "chats" ? { "aria-controls": "mk-chats-panel" } : {})} onClick={() => setPanel(panel === "chats" ? null : "chats")}>
+              Chats{chats.length ? ` · ${chats.length}` : ""}
+            </button>
+            <button type="button" className="mk-ctx-btn" disabled={isBusy} onClick={newChat}>New chat</button>
+          </div>
+          <form className="mk-input" data-front-free onSubmit={(e) => { e.preventDefault(); ask(input, true); }}>
             <label className="sr-only" htmlFor="mk-q">Ask Sealy</label>
-            <input id="mk-q" value={input} maxLength={200} onChange={(e) => setInput(e.target.value)} placeholder="Ask for a skill, an agent, a price" autoComplete="off" />
+            <input id="mk-q" value={input} maxLength={1000} onChange={(e) => setInput(e.target.value)} placeholder={folder ? `Ask about ${folder.loose ? "your files" : folder.name}, or anything` : "Ask anything, or for a skill, an agent, a price"} autoComplete="off" />
             {/* la seule action pleine de l'écran, et seulement quand il y a quelque chose à envoyer */}
             <button className={`btn btn-md ${input.trim() && !isBusy ? "btn-paper" : "btn-line"}`} type="submit" disabled={!input.trim() || isBusy} aria-busy={isBusy || undefined}>{isBusy ? "Wait" : "Send"}</button>
           </form>
+          <FreeLine ai={ai} />
         </section>
 
         {/* droite : les services */}
