@@ -19,12 +19,17 @@ import { SiteNav } from "@/components/SiteNav";
 import { Logo } from "@/components/Logo";
 import { startPixelTitles } from "@/components/PixelTitle";
 import { installTextures } from "@/components/MarketFx";
-import { agents, services, PROMPTS, replyTo, type Service, type Attestation } from "@/data/market";
+import { PROMPTS, replyTo, type Agent, type Service, type Attestation } from "@/data/market";
+import { api, type ApiState } from "@/data/api";
 
 declare global { interface Window { __frontReady?: boolean } }
 
 type Role = "code" | "proof" | "money" | "threat";
-type Line = { id: number; who: "you" | "sealy" | "sys"; text: string; role?: Role; href?: string; card?: string; shown: number };
+type Line = {
+  id: number; who: "you" | "sealy" | "sys"; text: string; role?: Role; href?: string; card?: string; shown: number;
+  open?: "agents" | "services"; command?: boolean; next?: string[]; retry?: string;
+};
+type Tab = "agents" | "chat" | "services";
 
 const ago = (ts: string) => {
   const s = Math.max(1, Math.floor(Date.now() / 1000 - parseFloat(ts)));
@@ -54,6 +59,40 @@ function Price({ s }: { s: Service }) {
   );
 }
 
+/** Le bouton Run : occupé pendant que le service tourne (aria-busy, « Running »), inactif pendant une autre demande. */
+function RunButton({ s, running, busy, onRun }: { s: Service; running: boolean; busy: boolean; onRun: () => void }) {
+  return (
+    <button className={`btn btn-line btn-md${running ? " is-running" : ""}`} disabled={busy} aria-busy={running || undefined} onClick={onRun}
+      aria-label={running ? `${s.name} is running` : `Run ${s.name}`}>
+      {running ? "Running" : "Run"}
+    </button>
+  );
+}
+
+/** Les états d'une colonne avant sa liste : lecture de l'indexeur, échec, liste vide. */
+function ColState({ state, what, onRetry }: { state: ApiState; what: "agents" | "services"; onRetry: () => void }) {
+  if (state === "ready") return null;
+  if (state === "loading") return (
+    <div className="mk-state mk-loading" role="status">
+      <span className="sr-only">Reading the {what} from the indexer</span>
+      {[0, 1, 2].map((i) => <div key={i} className="mk-ghost" aria-hidden="true"><i /><i /><i /></div>)}
+    </div>
+  );
+  if (state === "error") return (
+    <div className="mk-state mk-error" role="alert">
+      <p className="mk-state-h">The indexer did not answer.</p>
+      <p>The {what} list could not be read. Nothing else is affected.</p>
+      <button className="btn btn-line btn-md" onClick={onRetry}>Try again</button>
+    </div>
+  );
+  return (
+    <div className="mk-state mk-none">
+      <p className="mk-state-h">{what === "agents" ? "No agent is indexed yet." : "No skill is listed yet."}</p>
+      <p>{what === "agents" ? "Agents appear here once they make a call on Hedera." : "Skills appear here once a creator lists one."}</p>
+    </div>
+  );
+}
+
 export default function Market() {
   const waterCv = useRef<HTMLCanvasElement>(null);
   const section = useRef<HTMLElement>(null);
@@ -73,6 +112,24 @@ export default function Market() {
   const dock = useRef<HTMLDivElement>(null);
   const ringsCv = useRef<HTMLCanvasElement>(null);
   const [runningSvc, setRunningSvc] = useState<string | null>(null);
+  // bloc 2 : l'indexeur (simulé) se lit au chargement ; chaque colonne a ses états
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [services, setServices] = useState<Service[]>([]);
+  const [agentsState, setAgentsState] = useState<ApiState>("loading");
+  const [servicesState, setServicesState] = useState<ApiState>("loading");
+  const [isBusy, setIsBusy] = useState(false);
+  const [flash, setFlash] = useState<"agents" | "services" | null>(null);
+  const [copied, setCopied] = useState(false);
+  const loaded = useRef<Promise<void>>(Promise.resolve());
+  const data = useRef({ agents: [] as Agent[], services: [] as Service[], ok: true });
+  const setBusyBoth = (v: boolean) => { busy.current = v; setIsBusy(v); };
+  const load = () => {
+    setAgentsState("loading"); setServicesState("loading");
+    const a = api.agents().then((r) => { data.current.agents = r.items; setAgents(r.items); setAgentsState(r.items.length ? "ready" : "empty"); return true; }, () => { setAgentsState("error"); return false; });
+    const v = api.services().then((r) => { data.current.services = r.items; setServices(r.items); setServicesState(r.items.length ? "ready" : "empty"); return true; }, () => { setServicesState("error"); return false; });
+    loaded.current = Promise.all([a, v]).then(([x, y]) => { data.current.ok = x && y; });
+  };
+  useEffect(load, []);
 
   // ----- le fond, l'horloge, les titres, Sealy -----
   useEffect(() => {
@@ -213,7 +270,7 @@ export default function Market() {
     if (s) { s.dataset.face = "thinking"; s.dataset.say = ""; }
     const d = prefersReduced() ? 900 : 1200 + Math.random() * 600;
     // la vraie animation de réflexion, sur la grande tête, puis l'eurêka (Seal.tsx, sealThink)
-    sealThink(d).then(() => { setThinking(false); then(); });
+    Promise.all([sealThink(d), loaded.current]).then(() => { setThinking(false); then(); });
   };
 
   useEffect(() => {
@@ -233,29 +290,61 @@ export default function Market() {
   }, []);
 
   const ask = (q: string) => {
-    const t = q.trim();
+    const t = q.trim().slice(0, 200);
     if (!t || busy.current) return;
-    busy.current = true;
+    setBusyBoth(true);
     setInput("");
     setTab("chat");
     push({ who: "you", text: t });
+    // « Try again » relit l'indexeur avant de répondre
+    if (/^try again$/i.test(t) && !data.current.ok) load();
     think(() => {
-      const r = replyTo(t);
+      const r = replyTo(t, data.current);
       if (r.agents) setVerifiedOnly(true);
-      say(r.text, r.face, { card: r.card });
-      busy.current = false;
+      say(r.text, r.face, { card: r.card, open: r.open, command: r.command, next: r.next });
+      setBusyBoth(false);
     });
+  };
+  /** ouvre la colonne dont parle Sealy : l'onglet au téléphone, un signal sur la colonne au bureau */
+  const openCol = (c: "agents" | "services") => {
+    setTab(c);
+    setFlash(c);
+    window.setTimeout(() => setFlash(null), 1400);
+    const el = document.getElementById(c === "agents" ? "mk-agents-h" : "mk-services-h");
+    el?.closest<HTMLElement>(".mk-col")?.focus({ preventScroll: window.innerWidth > 760 });
+    if (window.innerWidth <= 760) window.scrollTo(0, 0);
+  };
+  const copyCmd = async () => {
+    try { await navigator.clipboard.writeText("npx claudus init"); } catch { /* le texte reste sélectionnable */ }
+    setCopied(true); sfx.click();
+    window.setTimeout(() => setCopied(false), 1600);
   };
 
   const run = (s: Service, verb: "Run" | "Install") => {
     if (busy.current) return;
-    busy.current = true;
-    setRunningSvc(s.id);
-    window.setTimeout(() => setRunningSvc(null), 8000);
+    setBusyBoth(true);
     setTab("chat");
     push({ who: "you", text: `${verb} ${s.name}` });
     const r = s.hashscan_url;
-    think(() => {
+    // installer une compétence scellée : rien ne tourne, Sealy donne la ligne à lancer
+    if (verb === "Install" && !s.trap) {
+      think(() => {
+        say(s.sealed
+          ? `${s.name} installs with one line. Then call it by name from Claude Code or OpenCode, and every call runs sealed.`
+          : `${s.name} is not sealed. I'd look at the sealed ones first.`, s.sealed ? "welcome" : "repair", { command: s.sealed });
+        setBusyBoth(false);
+      });
+      return;
+    }
+    setRunningSvc(s.id);
+    think(() => api.run(s.id).then((res) => {
+      if (!res.ok) {
+        // la machine scellée ne répond pas : rien n'a tourné, rien n'a été payé
+        push({ who: "sys", text: "the sealed machine did not answer", role: "threat" });
+        say(`${s.name} did not start. Nothing ran and nothing was paid. You can try again.`, "repair", { retry: s.id });
+        setRunningSvc(null); setBusyBoth(false);
+        return;
+      }
       if (s.trap) {
         say("Starting it in a sealed machine. Watch the network.", "seal");
         push(
@@ -279,7 +368,7 @@ export default function Market() {
           gsap.to(water, { evil: 0, duration: 0.9, ease: "power2.inOut" });
           emit();
           say("That skill tried to steal your .env. Sealed, it could not reach anything. I'd skip that one.", "repair");
-          busy.current = false;
+          setRunningSvc(null); setBusyBoth(false);
         });
         return;
       }
@@ -288,18 +377,18 @@ export default function Market() {
         { who: "sys", text: "Hedera checked the machine's attestation", role: "proof", href: r },
         { who: "sys", text: `${s.name} runs sealed, with no network`, role: "code" },
         { who: "sys", text: `paid ${s.price_usdc} USDC with x402 on Hedera`, role: "money", href: r },
-        { who: "sys", text: "receipt on HashScan", role: "proof", href: agents.find((a) => a.id === s.agent_id)?.last_call?.hashscan_url ?? r },
+        { who: "sys", text: "receipt on HashScan", role: "proof", href: data.current.agents.find((a) => a.id === s.agent_id)?.last_call?.hashscan_url ?? r },
       );
       gsap.delayedCall(2.4, () => sfx.seal());
       gsap.delayedCall(3.6, () => sfx.coin());
       gsap.delayedCall(5.4, () => {
         say(`Done. ${s.name} ran in a machine the chain verified, and the receipt is on HashScan.`, "end");
-        busy.current = false;
+        setRunningSvc(null); setBusyBoth(false);
       });
-    });
+    }));
   };
 
-  const shownServices = useMemo(() => services.filter((s) => (!sealedOnly || s.sealed) && (!query || (s.name + " " + s.description).toLowerCase().includes(query.toLowerCase()))), [query, sealedOnly]);
+  const shownServices = useMemo(() => services.filter((s) => (!sealedOnly || s.sealed) && (!query || (s.name + " " + s.description).toLowerCase().includes(query.toLowerCase().trim()))), [query, sealedOnly, services]);
   // les lames entrent dans la baie l'une après l'autre (CSS) ; le son du loquet suit, si le son est ouvert
   const bladeKey = shownServices.filter((x) => x.sealed).map((x) => x.id).join(",");
   useEffect(() => {
@@ -311,35 +400,49 @@ export default function Market() {
   const shownAgents = useMemo(() => {
     const q = agentQuery.trim().toLowerCase();
     return agents.filter((a) => (!verifiedOnly || a.attestation === "verified") && (!q || a.name.toLowerCase().includes(q) || a.account_id.includes(q)));
-  }, [verifiedOnly, agentQuery]);
+  }, [verifiedOnly, agentQuery, agents]);
+  const tabKeys = (e: React.KeyboardEvent) => {
+    const order: Tab[] = ["agents", "chat", "services"];
+    const i = order.indexOf(tab);
+    const n = e.key === "ArrowRight" ? (i + 1) % 3 : e.key === "ArrowLeft" ? (i + 2) % 3 : e.key === "Home" ? 0 : e.key === "End" ? 2 : -1;
+    if (n < 0) return;
+    e.preventDefault();
+    setTab(order[n]);
+    document.getElementById(`mk-tab-${order[n]}`)?.focus();
+  };
 
   return (
     <div className="page market-page">
       <canvas ref={waterCv} className="water" aria-hidden="true" />
       <SiteNav page="market" />
       <main className="mk" data-tab={tab}>
-        <header className="mk-head">
+        <header className="mk-head" data-front-free>
           <h1 className="mk-title calm">Market</h1>
           <p className="mk-sim calm">Simulated data. The indexer is not connected yet: every name, account and price here is a placeholder, linked to HashScan testnet.</p>
         </header>
-        <div className="mk-tabs" role="tablist" aria-label="Market panels">
+        <div className="mk-tabs" role="tablist" aria-label="Market panels" onKeyDown={tabKeys}>
           {(["agents", "chat", "services"] as const).map((t) => (
-            <button key={t} role="tab" aria-selected={tab === t} className="mk-tab" onClick={() => { setTab(t); window.scrollTo(0, 0); }}>{t === "chat" ? "Chat" : t === "agents" ? "Agents" : "Services"}</button>
+            <button key={t} id={`mk-tab-${t}`} role="tab" aria-selected={tab === t} aria-controls={`mk-panel-${t}`} tabIndex={tab === t ? 0 : -1}
+              className={`mk-tab${flash === t ? " is-flash" : ""}`} onClick={() => { setTab(t); window.scrollTo(0, 0); }}>
+              {t === "chat" ? "Chat" : t === "agents" ? "Agents" : "Services"}
+              {t === "chat" && isBusy && tab !== "chat" && <i className="mk-tab-dot" aria-label="Sealy is answering" />}
+            </button>
           ))}
         </div>
 
         {/* gauche : les agents on-chain, avec leur recherche */}
-        <section className="mk-col mk-agents" aria-labelledby="mk-agents-h">
-          <div className="mk-col-head">
+        <section id="mk-panel-agents" className={`mk-col mk-agents${flash === "agents" ? " is-flash" : ""}`} aria-labelledby="mk-agents-h" tabIndex={-1} data-state={agentsState}>
+          <div className="mk-col-head" data-front-free>
             <h2 id="mk-agents-h" className="mk-h2" data-pixel>Agents on-chain</h2>
-            <label className="mk-check"><input type="checkbox" checked={verifiedOnly} onChange={(e) => setVerifiedOnly(e.target.checked)} /> Verified only</label>
+            <label className="mk-check"><input type="checkbox" disabled={agentsState !== "ready"} checked={verifiedOnly} onChange={(e) => setVerifiedOnly(e.target.checked)} /> Verified only</label>
           </div>
-          <label className="sr-only" htmlFor="mk-agent-search">Search agents by name or account</label>
-          <input id="mk-agent-search" className="mk-search" value={agentQuery} onChange={(e) => setAgentQuery(e.target.value)} placeholder="Search name or 0.0.x account" autoComplete="off" />
-          <ul className="mk-list" data-lenis-prevent>
+          <label className="sr-only" htmlFor="mk-agent-search" data-front-free>Search agents by name or account</label>
+          <input id="mk-agent-search" className="mk-search" disabled={agentsState !== "ready"} value={agentQuery} onChange={(e) => setAgentQuery(e.target.value)} placeholder="Search name or 0.0.x account" autoComplete="off" />
+          <ColState state={agentsState} what="agents" onRetry={load} />
+          <ul className="mk-list" data-lenis-prevent hidden={agentsState !== "ready"}>
             {shownAgents.map((a) => (
               <li key={a.id} className={`mk-agent mk-agent-${a.attestation}`}>
-                <div className="mk-agent-top"><span className="mk-name">{a.name}</span><Status a={a.attestation} /></div>
+                <div className="mk-agent-top" data-front-free><span className="mk-name">{a.name}</span><Status a={a.attestation} /></div>
                 <a className="mk-acct" href={a.hashscan_url} target="_blank" rel="noreferrer">{a.account_id}</a>
                 <div className="mk-agent-foot">
                   {a.last_call ? <a href={a.last_call.hashscan_url} target="_blank" rel="noreferrer">Last call {ago(a.last_call.consensus_timestamp)}</a> : <span>No call yet</span>}
@@ -347,16 +450,21 @@ export default function Market() {
                 </div>
               </li>
             ))}
-            {!shownAgents.length && <li className="mk-empty">No agent matches. Try another name or account, or untick Verified only.</li>}
+            {agentsState === "ready" && !shownAgents.length && (
+              <li className="mk-empty">
+                <p>No agent matches “{agentQuery.trim() || "Verified only"}”.</p>
+                <button className="btn btn-ghost btn-md" onClick={() => { setAgentQuery(""); setVerifiedOnly(false); }}>Clear the search</button>
+              </li>
+            )}
           </ul>
         </section>
 
         {/* centre : la console, où c'est toujours la tête de Sealy qui répond */}
-        <section ref={section} className="mk-col mk-console" data-idle={lines.some((l) => l.who === "you") ? "0" : "1"} data-chapter="market" data-face="welcome" data-say="" data-thinking={thinking ? "1" : "0"} aria-labelledby="mk-chat-h">
+        <section ref={section} id="mk-panel-chat" className="mk-col mk-console" data-idle={lines.some((l) => l.who === "you") ? "0" : "1"} data-chapter="market" data-face="welcome" data-say="" data-thinking={thinking ? "1" : "0"} aria-labelledby="mk-chat-h">
           <h2 id="mk-chat-h" className="sr-only">Ask Sealy</h2>
           {/* la place de Sealy : elle se pose à côté de la réponse en cours ; lui y nage (Seal.tsx lisse le trajet) */}
           <div ref={dock} className="seal-spot mk-dock" data-seal-full="1" data-seal-fine="1" data-bubble="up" data-bubble-narrow="top" aria-hidden="true" />
-          <div ref={logRef} className="mk-log" aria-live="polite" onClick={finish} data-lenis-prevent>
+          <div ref={logRef} className="mk-log" data-front-free aria-live="polite" onClick={finish} data-lenis-prevent>
             {lines.map((l) => {
               const t = l.text.slice(0, l.shown);
               const done = l.shown >= l.text.length;
@@ -367,19 +475,32 @@ export default function Market() {
                   {l.href && done ? <a href={l.href} target="_blank" rel="noreferrer">{t}</a> : t}
                 </p>
               );
-              const card = l.card ? services.find((s) => s.id === l.card) : null;
+              const card = l.card ? services.find((x) => x.id === l.card) : null;
               return (
                 <div key={l.id} className={`mk-sealy${l.id === activeId && !thinking ? " is-active" : ""}`}>
                   <span className="mk-who" aria-hidden={l.id === activeId && !thinking}>Sealy</span>
                   <div className="mk-sealy-body">
                     <p><span className="sr-only">Sealy: </span>{t}<span className="mk-rest" aria-hidden="true">{l.text.slice(l.shown)}</span><span className="mk-simtag">simulated</span></p>
+                    {done && l.command && (
+                      <div className="mk-cmd">
+                        <code><span aria-hidden="true">$ </span>npx claudus init</code>
+                        <button className="btn btn-line btn-md" onClick={copyCmd} aria-live="polite">{copied ? "Copied" : "Copy"}</button>
+                      </div>
+                    )}
+                    {done && (l.open || l.next || l.retry) && l.id === activeId && (
+                      <div className="mk-follow">
+                        {l.open && <button className="mk-chip" onClick={() => openCol(l.open!)}>{l.open === "agents" ? "Open the agents" : "Open the services"}</button>}
+                        {l.retry && <button className="mk-chip" disabled={isBusy} onClick={() => { const v = services.find((x) => x.id === l.retry); if (v) run(v, "Run"); }}>Try again</button>}
+                        {l.next?.map((n) => <button key={n} className="mk-chip" disabled={isBusy} onClick={() => ask(n)}>{n}</button>)}
+                      </div>
+                    )}
                     {card && done && (
                       <div className={`mk-card mk-card-inline${card.trap ? " is-trap" : ""}`}>
                         <div><span className="mk-name">{card.name}</span><p className="mk-desc">{card.description}</p></div>
                         <div className="mk-card-actions">
                           <Price s={card} />
-                          <button className="btn btn-line btn-md" onClick={() => run(card, "Run")}>Run</button>
-                          <button className="btn btn-ghost btn-md" onClick={() => run(card, "Install")}>Install</button>
+                          <RunButton s={card} running={runningSvc === card.id} busy={isBusy} onRun={() => run(card, "Run")} />
+                          <button className="btn btn-ghost btn-md" disabled={isBusy} onClick={() => run(card, "Install")}>Install</button>
                         </div>
                       </div>
                     )}
@@ -397,34 +518,35 @@ export default function Market() {
             )}
           </div>
           <div className="mk-strip" aria-hidden="true" />
-          <div className="mk-chips" aria-label="Suggested requests">
-            {PROMPTS.map((p) => <button key={p} className="mk-chip" onClick={() => ask(p)}>{p}</button>)}
+          <div className="mk-chips" aria-label="Suggested requests" data-front-free>
+            {PROMPTS.map((p) => <button key={p} className="mk-chip" disabled={isBusy} onClick={() => ask(p)}>{p}</button>)}
           </div>
-          <form className="mk-input" onSubmit={(e) => { e.preventDefault(); ask(input); }}>
+          <form className="mk-input" data-front-free onSubmit={(e) => { e.preventDefault(); ask(input); }}>
             <label className="sr-only" htmlFor="mk-q">Ask Sealy</label>
-            <input id="mk-q" value={input} onChange={(e) => setInput(e.target.value)} placeholder="Ask for a skill, an agent, a price" autoComplete="off" />
+            <input id="mk-q" value={input} maxLength={200} onChange={(e) => setInput(e.target.value)} placeholder="Ask for a skill, an agent, a price" autoComplete="off" />
             {/* la seule action pleine de l'écran, et seulement quand il y a quelque chose à envoyer */}
-            <button className={`btn btn-md ${input.trim() ? "btn-paper" : "btn-line"}`} type="submit">Send</button>
+            <button className={`btn btn-md ${input.trim() && !isBusy ? "btn-paper" : "btn-line"}`} type="submit" disabled={!input.trim() || isBusy} aria-busy={isBusy || undefined}>{isBusy ? "Wait" : "Send"}</button>
           </form>
         </section>
 
         {/* droite : les services */}
-        <section className="mk-col mk-services" aria-labelledby="mk-services-h">
-          <div className="mk-col-head">
+        <section id="mk-panel-services" className={`mk-col mk-services${flash === "services" ? " is-flash" : ""}`} aria-labelledby="mk-services-h" tabIndex={-1} data-state={servicesState}>
+          <div className="mk-col-head" data-front-free>
             <h2 id="mk-services-h" className="mk-h2" data-pixel>Services</h2>
-            <label className="mk-check"><input type="checkbox" checked={sealedOnly} onChange={(e) => setSealedOnly(e.target.checked)} /> Sealed only</label>
+            <label className="mk-check"><input type="checkbox" disabled={servicesState !== "ready"} checked={sealedOnly} onChange={(e) => setSealedOnly(e.target.checked)} /> Sealed only</label>
           </div>
-          <label className="sr-only" htmlFor="mk-search">Search services</label>
-          <input id="mk-search" className="mk-search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search skills" autoComplete="off" />
+          <label className="sr-only" htmlFor="mk-search" data-front-free>Search services</label>
+          <input id="mk-search" className="mk-search" disabled={servicesState !== "ready"} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search skills" autoComplete="off" />
           {/* seizième retour : une carte de service scellé emprunte seulement la silhouette d'une lame (forme longue,
               un cran de poignée au bord, un voyant) ; le service non scellé est une carte simple */}
           {/* dix-huitième retour : des rectangles nets ; un service scellé porte un filet lichen à gauche et la mention
               « Sealed in TDX » avec son point d'état, un service non scellé porte « Not sealed » en rouge */}
-          <div className="mk-svc-scroll" data-lenis-prevent>
+          <ColState state={servicesState} what="services" onRetry={load} />
+          <div className="mk-svc-scroll" data-lenis-prevent hidden={servicesState !== "ready"}>
             <ul className="mk-list mk-svcs" aria-label="Services">
               {shownServices.map((s) => (
                 <li key={s.id} className={`mk-svc${s.sealed ? " is-sealed" : " is-open"}${runningSvc === s.id ? " is-running" : ""}`}>
-                  <div className="mk-card-top">
+                  <div className="mk-card-top" data-front-free>
                     <span className="mk-name">{s.name}</span>
                     {s.sealed
                       ? <span className="svc-status svc-sealed"><i className="svc-dot" aria-hidden="true" />Sealed in TDX</span>
@@ -433,13 +555,18 @@ export default function Market() {
                   <p className="mk-desc">{s.description}</p>
                   <div className="mk-card-actions">
                     <Price s={s} />
-                    <button className="btn btn-line btn-md" onClick={() => run(s, "Run")}>Run</button>
-                    <button className="btn btn-ghost btn-md" onClick={() => run(s, "Install")}>Install</button>
+                    <RunButton s={s} running={runningSvc === s.id} busy={isBusy} onRun={() => run(s, "Run")} />
+                    <button className="btn btn-ghost btn-md" disabled={isBusy} onClick={() => run(s, "Install")}>Install</button>
                   </div>
                 </li>
               ))}
             </ul>
-            {!shownServices.length && <p className="mk-empty">No skill matches. Try another word, or untick Sealed only.</p>}
+            {servicesState === "ready" && !shownServices.length && (
+              <div className="mk-empty">
+                <p>No skill matches “{query.trim() || "Sealed only"}”.</p>
+                <button className="btn btn-ghost btn-md" onClick={() => { setQuery(""); setSealedOnly(false); }}>Clear the search</button>
+              </div>
+            )}
           </div>
         </section>
       </main>
