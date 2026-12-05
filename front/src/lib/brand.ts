@@ -2,7 +2,7 @@
 // est publié sur npm). Le nom vient de `BRAND` de `@am/sdk` (packages/sdk/src/brand.ts) : le front ne l'importe pas
 // (il garderait viem et zod dans le paquet de la page), un test vérifie que les deux disent la même chose
 // (test/brand.test.ts).
-export const BRAND = { name: "sealcell", displayName: "Sealcell" } as const;
+export const BRAND = { name: "sealcell", displayName: "Sealy" } as const;
 
 /** Le dépôt public : tant que le CLI n'est pas sur npm, on le lance depuis un clone (son README dit comment). */
 export const REPO_URL = "https://github.com/JeanBaptisteDurand/Agentic_Market_2026";

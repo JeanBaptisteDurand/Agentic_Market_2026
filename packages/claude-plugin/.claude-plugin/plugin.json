@@ -2,7 +2,7 @@
   "name": "sealcell",
   "version": "0.1.0",
   "description": "Online agents beside the chat: a pane with your agents on Hedera testnet, their budgets and last actions, a line above the prompt, and the MCP tools to plan, launch and manage them. The pane reads public data and signs nothing; every fleet spend asks you to confirm in a dialog.",
-  "author": { "name": "Sealcell team" },
+  "author": { "name": "Sealy team" },
   "license": "MIT",
   "keywords": ["hedera", "agents", "mcp", "testnet"],
   "types": "./types/index.d.ts",

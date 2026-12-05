@@ -209,7 +209,7 @@ describe("register-hol", () => {
     expect(text).toContain("listing agent:0.0.7019100/dca-1");
     expect(text.indexOf("listing skill:video-cut")).toBeLessThan(text.indexOf("listing agent:"));
     expect(text).toContain('TopicCreate memo "hcs-10:0:60:1"');
-    expect(text).toContain('"display_name": "video-cut · Sealcell"');
+    expect(text).toContain('"display_name": "video-cut · Sealy"');
     expect(text).toContain('{"o":0,"c":"data:application/json;base64,');
     expect(text).toContain("dry run: nothing sent; the plan is complete");
     for (const key of [FAKE_HOL_KEY, FAKE_PLATFORM_KEY]) for (const form of keyForms(key)) expect(text).not.toContain(form);
@@ -221,7 +221,7 @@ describe("register-hol", () => {
     const code = await registerHolCli(["--dry-run", ...BASE_ARGS, "--deployments", d.path], { env: {}, ...io }, fakeWorld().deps);
     expect(code).toBe(1);
     expect(io.text()).toContain("missing for a real run: HOL_ACCOUNT_ID, HOL_PRIVATE_KEY");
-    expect(io.text()).toContain('"display_name": "video-cut · Sealcell"');
+    expect(io.text()).toContain('"display_name": "video-cut · Sealy"');
   });
 
   it("testnet only: refuses mainnet, a mainnet mirror node, the local mode, and a deployments file of another chain", async () => {

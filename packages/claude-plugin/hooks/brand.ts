@@ -7,7 +7,7 @@ export const BRAND = {
   /** CLI name, config folder name, slash command name. */
   name: 'sealcell',
   /** Name shown on screen. */
-  displayName: 'Sealcell',
+  displayName: 'Sealy',
 } as const
 
 /** The pane (spec S7 § 3.2): id `online-agents`, title "Online agents". */

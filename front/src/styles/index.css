@@ -146,7 +146,7 @@ html[data-phase="evil"] .receipt { background: var(--c-evil-frame); color: var(-
 
 /* fin : Sealy fait un clin d'œil, la feuille du pied de page */
 /* douzième retour : à la fin, Sealy se pose juste au-dessus du titre final et y reste, dans le flux de la page ; on
-   défile ensuite vers le pied de page sans qu'il suive (plus caché derrière le mot « Sealcell ») */
+   défile ensuite vers le pied de page sans qu'il suive (plus caché derrière le mot « Sealy ») */
 .c-end { min-height: 0; }
 .c-end .stage { position: relative; height: max(46vh, 360px); }
 .c-end .seal-spot { top: calc(var(--nav-h) + 3vh); height: min(36vh, 360px); width: 28vw; }
