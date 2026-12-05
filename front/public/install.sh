@@ -12,6 +12,22 @@
 #   https://github.com/JeanBaptisteDurand/Agentic_Market_2026/blob/main/front/public/install.sh
 set -eu
 
+# Sealy says hello (the team's art, sealy.ascii), with the shell's own read and printf only.
+while IFS= read -r line; do printf '%s\n' "$line"; done <<'SEALY_ART'
+               ▄▄▄▄
+         ▄▄████████████▄▄
+       ▄██████████████████▄
+      ████▀▀██████████▀▀████            ▄▄▄▄   ▄▄▄▄▄▄   ▄▄▄▄   ▄▄      ▄▄  ▄▄
+     ████ ▀  ████████ ▀  ████          ██  ▀▀  ██      ██  ██  ██      ██  ██
+    ▄████▄  ▄████████▄  ▄████▄          ▀▀█▄▄  ██▀▀▀   ██▄▄██  ██       ▀██▀
+     ██████████▀▀▀▀██████████          ▄▄  ██  ██      ██  ██  ██        ██
+▀▀▀▀▀▀████▀█████▄▄█████▀████▀▀▀▀▀▀      ▀▀▀▀   ▀▀▀▀▀▀  ▀▀  ▀▀  ▀▀▀▀▀▀    ▀▀
+▀▀▀▀▀ ▀█▄██▀██▄▀▄▄▀▄██▀██▄█▀ ▀▀▀▀▀
+ ▀▀▀▀▀   ▀██████████████▀   ▀▀▀▀▀
+             ▀▀▀▀▀▀▀▀
+SEALY_ART
+echo
+
 CLIENT="${1:-}"
 HERE="$(pwd)"
 SITE="${SEALY_SITE:-https://sealy-ia-harness.xyz}"
