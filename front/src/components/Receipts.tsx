@@ -44,6 +44,8 @@ export function Receipts() {
     if (box.current) io.observe(box.current);
     const id = window.setInterval(() => {
       if (!visible.current || document.hidden) return;
+      // au clavier ou au survol, la rangée ne bouge pas sous la main (un reçu en focus ne disparaît pas)
+      if (box.current?.matches(":hover, :focus-within")) return;
       setItems((xs) => [simulatedReceipt(Date.now()), ...xs].slice(0, 10));
     }, 5200);
     return () => { io.disconnect(); window.clearInterval(id); };
