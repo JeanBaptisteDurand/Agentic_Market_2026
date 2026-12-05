@@ -40,6 +40,30 @@ export default function App() {
       bar.style.top = `${(p * (1 - k) * 100).toFixed(2)}vh`;
     };
     gsap.ticker.add(barTick);
+    // 6/12 : la barre répond à la souris : on la tire, un clic sur le rail y saute ; les arrêts suivent la position
+    const rail = document.querySelector<HTMLElement>(".scrollbar");
+    let drag: { y0: number; s0: number } | null = null;
+    const jump = (y: number) => {
+      const t = Math.max(0, Math.min(document.documentElement.scrollHeight - window.innerHeight, y));
+      lenis?.scrollTo(t, { immediate: true, force: true });
+      window.scrollTo(0, t);
+      ScrollTrigger.update();
+    };
+    const perPx = () => { const H = document.documentElement.scrollHeight, h = window.innerHeight; return (H - h) / Math.max(1, h - (bar?.offsetHeight ?? 0)); };
+    const onRailDown = (e: PointerEvent) => {
+      if (!rail || !bar || e.button !== 0) return;
+      e.preventDefault();
+      if (e.target !== bar) jump((e.clientY - bar.offsetHeight / 2) * perPx());
+      drag = { y0: e.clientY, s0: window.scrollY };
+      rail.setPointerCapture(e.pointerId);
+      rail.dataset.drag = "1";
+    };
+    const onRailMove = (e: PointerEvent) => { if (drag) jump(drag.s0 + (e.clientY - drag.y0) * perPx()); };
+    const onRailUp = () => { if (!drag || !rail) return; drag = null; delete rail.dataset.drag; steps.refresh(); };
+    rail?.addEventListener("pointerdown", onRailDown);
+    rail?.addEventListener("pointermove", onRailMove);
+    rail?.addEventListener("pointerup", onRailUp);
+    rail?.addEventListener("pointercancel", onRailUp);
 
     // chapitre actif = celui qui tient le milieu de l'écran ; la houle change d'humeur par chapitre (Phantom :
     // une ambiance par phase, ici dans l'eau même)
@@ -183,7 +207,10 @@ export default function App() {
       });
     });
 
-    return () => { stopSteps(); stopPixels(); document.removeEventListener("click", onClickSound); mm.revert(); triggers.forEach((t) => t.kill()); gsap.ticker.remove(wTick); gsap.ticker.remove(barTick); w?.dispose(); };
+    return () => {
+      stopSteps(); stopPixels(); document.removeEventListener("click", onClickSound); mm.revert(); triggers.forEach((t) => t.kill()); gsap.ticker.remove(wTick); gsap.ticker.remove(barTick); w?.dispose();
+      rail?.removeEventListener("pointerdown", onRailDown); rail?.removeEventListener("pointermove", onRailMove); rail?.removeEventListener("pointerup", onRailUp); rail?.removeEventListener("pointercancel", onRailUp);
+    };
   }, []);
 
   return (

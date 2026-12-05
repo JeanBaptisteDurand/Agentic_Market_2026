@@ -167,8 +167,12 @@ html[data-phase="evil"] .receipt { background: var(--c-evil-frame); color: var(-
 .legal { margin: 0; color: var(--c-ink-soft); }
 
 /* l'ascenseur maison : une barre crème fine à droite (Oryzo) */
-.scrollbar { position: fixed; right: 0; top: 0; width: 6px; height: 100vh; z-index: 55; pointer-events: none; }
-.scrollbar span { position: absolute; right: 0; width: 6px; background: var(--c-cream); min-height: 40px; }
+/* 6/12 : elle répond à la souris (testeurs : « on ne peut ni la tirer ni cliquer ») : on tire la barre, un clic sur le
+   rail y saute (App.tsx) ; la zone sensible fait 14 px, la barre s'élargit au survol */
+.scrollbar { position: fixed; right: 0; top: 0; width: 14px; height: 100vh; z-index: 55; pointer-events: auto; cursor: pointer; touch-action: none; }
+.scrollbar span { position: absolute; right: 0; width: 6px; background: var(--c-cream); min-height: 40px; cursor: grab; transition: width 0.15s ease-out; }
+.scrollbar:hover span, .scrollbar[data-drag] span { width: 10px; }
+.scrollbar[data-drag] span { cursor: grabbing; }
 html[data-phase="evil"] .scrollbar span { background: var(--c-evil-ink); }
 @media (min-width: 1024px) { html { scrollbar-width: none; } html::-webkit-scrollbar { display: none; } }
 

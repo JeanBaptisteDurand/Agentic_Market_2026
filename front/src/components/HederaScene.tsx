@@ -15,6 +15,9 @@ import { Chip, Legend, Pill, Rack } from "@/components/schema/kit";
 import { readHedera, type HederaProofs } from "@/data/hedera";
 import { DEMO } from "@/data/api";
 import { INSTALLER_URL } from "@/lib/brand";
+import { sfx } from "@/lib/sound";
+import { arrowsState, clampStep, KEY_OWNERS, stepForKey } from "@/lib/slides";
+import { SlideArrows, setArrows } from "@/components/SlideArrows";
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -35,11 +38,11 @@ export const HEDERA_STEPS: Step[] = [
 ];
 const P1 = 6; // pas du premier panneau
 const PANELS = ["On Hedera", "In your assistant"];
-// le temps du schéma : panneau 1 de 0 à 6, glissement de 6 à 7, panneau 2 de 7 à 12
+// le temps du schéma : panneau 1 de 0 à 6, glissement de 6 à 7, panneau 2 de 7 à 12. 6/12 (testeurs : « très long à
+// défiler ») : la page passe la partie en un seul arrêt ; les onze pas se parcourent avec les flèches (Back, Next, ← et
+// →), chacun joue son animation, les paquets tournent en boucle. La course passe de 900 à 100svh.
 const TOTAL = 12;
 const tOfStep = (i: number) => (i < P1 ? i : i + 1);
-const stepOfT = (t: number) => (t < P1 ? Math.min(P1 - 1, Math.floor(t)) : t < P1 + 1 ? P1 - 1 + (t >= P1 + 0.5 ? 1 : 0) : Math.min(HEDERA_STEPS.length - 1, P1 + Math.floor(t - P1 - 1)));
-const STOPS = HEDERA_STEPS.map((_, i) => (tOfStep(i) + 0.94) / TOTAL);
 
 /** Un paquet qui suit son trajet (en unités du viewBox) au pas i. */
 const Pk = ({ i, role, path }: { i: number; role: string; path: number[][] }) => <rect className={`pk pk-${role} hp${i}`} width="10" height="10" opacity="0" data-path={JSON.stringify(path)} />;
@@ -53,7 +56,7 @@ function HederaAgent() {
       <rect x="0" y="0" width="1152" height="616" rx="8" className="plate" />
       {Array.from({ length: 90 }, (_, i) => <rect key={i} x={24 + i * 12} y="487" width="2" height="2" className="ground" />)}
       {/* les objets posés */}
-      <g className="h0">
+      <g className="hs0">
         <rect x="48" y="96" width="192" height="120" rx="4" className="obj" />
         <rect x="60" y="108" width="168" height="96" rx="2" className="obj-in" />
         <rect x="76" y="128" width="120" height="8" rx="2" className="code-line-s" />
@@ -94,14 +97,14 @@ function HederaAgent() {
         <text x="1008" y="508" className="node">SaucerSwap</text>
       </g>
       {/* 1. une phrase, un brouillon, ta confirmation */}
-      <g className="hk h1">
+      <g className="hk hs1">
         <path d="M240 152 H456" className="ln-code" />
         <Pill x={348} y={152} text="fleet_plan" role="code" />
         <g className="pop"><rect x="280" y="184" width="144" height="48" rx="4" className="obj" /><path d="M296 208 l6 6 l12 -12" className="check-cream" /><text x="324" y="213" className="tiny start">you confirm</text></g>
       </g>
       <Pk i={0} role="code" path={[[240, 152], [456, 152]]} />
       {/* 2. la clé naît dans l'hôte ; Hedera l'a admis */}
-      <g className="hk h2">
+      <g className="hk hs2">
         <path d="M696 88 H972" className="ln-proof" />
         <Pill x={832} y={88} text="admitted" role="proof" />
         <g className="pop"><circle cx="556" cy="206" r="12" className="key" /><path d="M568 206 H608 M596 206 v10 M604 206 v8" className="key" /><text x="576" y="252" className="tiny">agent key</text></g>
@@ -109,7 +112,7 @@ function HederaAgent() {
       </g>
       <Pk i={1} role="proof" path={[[696, 88], [972, 88]]} />
       {/* 3. il dépense depuis ton compte, par ton coffre : deux autorisations HIP-336 */}
-      <g className="hk h3">
+      <g className="hk hs3">
         <path d="M576 280 V376" className="ln-code" />
         <path d="M240 384 H456" className="ln-money h-allow" />
         <path d="M240 448 H456" className="ln-money h-allow" />
@@ -118,13 +121,13 @@ function HederaAgent() {
       </g>
       <Pk i={2} role="money" path={[[240, 384], [456, 384]]} />
       {/* 4. il échange sur SaucerSwap, au-dessus du plancher écrit sur la chaîne */}
-      <g className="hk h4">
+      <g className="hk hs4">
         <path d="M696 420 H912" className="ln-money" />
         <Pill x={804} y={420} text="floor on chain" role="money" />
       </g>
       <Pk i={3} role="money" path={[[696, 420], [912, 420]]} />
       {/* 5. chaque décision dans son journal HCS ; le coffre refuse le reste */}
-      <g className="hk h5">
+      <g className="hk hs5">
         <path d="M696 256 H912" className="ln-code" />
         <Pill x={804} y={256} text="each decision" role="code" />
         <path d="M680 280 V372" className="ln-threat" />
@@ -132,7 +135,7 @@ function HederaAgent() {
       </g>
       <Pk i={4} role="code" path={[[696, 256], [912, 256]]} />
       {/* 6. tu l'arrêtes depuis ton compte, sans l'enclave */}
-      <g className="hk h6">
+      <g className="hk hs6">
         <g className="pop"><Pill x={348} y={416} text="stop, allowances to 0" role="code" /></g>
       </g>
       <Pk i={5} role="code" path={[[240, 416], [456, 416]]} />
@@ -148,7 +151,7 @@ function HederaSite() {
       aria-label="How it lives in our installer and site. One line installs Sealy for OpenCode or Claude Code. init makes two wallets, takes the demo credit, discovers the machines and checks the gateway's admission on Hedera. In Claude Code, the skills launch-online-agent and manage-online-agents drive the MCP fleet tools. Every fleet spend opens a confirmation dialog with a mandatory field. The Agents and Proofs pages read it all from Hedera.">
       <rect x="0" y="0" width="1152" height="616" rx="8" className="plate" />
       {Array.from({ length: 90 }, (_, i) => <rect key={i} x={24 + i * 12} y="487" width="2" height="2" className="ground" />)}
-      <g className="h0">
+      <g className="hs0">
         <rect x="48" y="64" width="384" height="96" rx="4" className="obj" />
         <line x1="48" y1="88" x2="432" y2="88" className="detail" />
         {[0, 1, 2].map((k) => <rect key={k} x={64 + k * 12} y="73" width="6" height="6" className="vent" />)}
@@ -180,33 +183,33 @@ function HederaSite() {
         <text x="1060" y="508" className="node">Proofs</text>
       </g>
       {/* 7. une ligne installe tout */}
-      <g className="hk h7">
+      <g className="hk hs7">
         <path d="M240 160 V256" className="ln-code" />
         <Pill x={240} y={208} text="one line" role="code" />
       </g>
       <Pk i={6} role="code" path={[[240, 160], [240, 256]]} />
       {/* 8. init vérifie sur Hedera */}
-      <g className="hk h8">
+      <g className="hk hs8">
         <path d="M432 432 H496 V40 H1008 V68" className="ln-proof" />
         <Pill x={760} y={40} text="admission checked" role="proof" />
         <g className="pop">{[0, 1, 2, 3].map((k) => <path key={k} d={`M75 ${324 + k * 36} l4 4 l8 -8`} className="check-cream" />)}</g>
       </g>
       <Pk i={7} role="proof" path={[[432, 432], [496, 432], [496, 40], [1008, 40], [1008, 68]]} />
       {/* 9. deux compétences, les outils de la flotte */}
-      <g className="hk h9">
+      <g className="hk hs9">
         <path d="M432 288 H528" className="ln-code" />
         <g className="pop"><Pill x={672} y={140} text="launch-online-agent" role="code" /><Pill x={672} y={180} text="manage-online-agents" role="code" /></g>
       </g>
       <Pk i={8} role="code" path={[[432, 288], [528, 288]]} />
       {/* 10. un dialogue avant toute dépense */}
-      <g className="hk h10">
+      <g className="hk hs10">
         <path d="M672 296 V352" className="ln-code" />
         <Pill x={672} y={324} text="mandatory field" role="code" />
         <g className="pop"><path d="M771 416 l4 4 l8 -8" className="check-cream" /></g>
       </g>
       <Pk i={9} role="code" path={[[672, 296], [672, 352]]} />
       {/* 11. on le lit sur le site */}
-      <g className="hk h11">
+      <g className="hk hs11">
         <path d="M1008 184 V296 H956 V312 M1008 296 H1060 V312" className="ln-proof" />
         <Pill x={1008} y={240} text="read from Hedera" role="proof" />
       </g>
@@ -221,7 +224,7 @@ function HederaAgentPhone() {
   return (
     <svg className="schema schema-phone hb-svg" viewBox="0 0 400 600" aria-hidden="true">
       <rect x="0" y="0" width="400" height="600" rx="8" className="plate" />
-      <g className="h0">
+      <g className="hs0">
         <rect x="24" y="40" width="112" height="72" rx="4" className="obj" />
         {[0, 1].map((k) => <rect key={k} x="36" y={60 + k * 16} width={k ? 56 : 80} height="6" rx="2" className="code-line-s" />)}
         <text x="80" y="132" className="node-s">You</text>
@@ -249,17 +252,17 @@ function HederaAgentPhone() {
         {[0, 1].map((k) => <line key={k} x1="240" y1={476 + k * 20} x2={k ? 320 : 360} y2={476 + k * 20} className="detail" />)}
         <text x="300" y="540" className="node-s">HCS journal</text>
       </g>
-      <g className="hk h1"><path d="M136 76 H216" className="ln-code" /><Pill x={176} y={76} text="plan" role="code" /><g className="pop"><path d="M60 150 l5 5 l10 -10" className="check-cream" /><text x="80" y="160" className="tiny start">confirm</text></g></g>
+      <g className="hk hs1"><path d="M136 76 H216" className="ln-code" /><Pill x={176} y={76} text="plan" role="code" /><g className="pop"><path d="M60 150 l5 5 l10 -10" className="check-cream" /><text x="80" y="160" className="tiny start">confirm</text></g></g>
       <Pk i={0} role="code" path={[[136, 76], [216, 76]]} />
-      <g className="hk h2"><path d="M216 168 H160 V236 H96" className="ln-proof" /><Pill x={160} y={200} text="admitted" role="proof" /><g className="pop"><circle cx="280" cy="128" r="10" className="key" /><path d="M290 128 H322 M312 128 v8" className="key" /></g></g>
+      <g className="hk hs2"><path d="M216 168 H160 V236 H96" className="ln-proof" /><Pill x={160} y={200} text="admitted" role="proof" /><g className="pop"><circle cx="280" cy="128" r="10" className="key" /><path d="M290 128 H322 M312 128 v8" className="key" /></g></g>
       <Pk i={1} role="proof" path={[[216, 168], [160, 168], [160, 236], [96, 236]]} />
-      <g className="hk h3"><path d="M296 184 V300" className="ln-code" /><path d="M136 336 H216" className="ln-money h-allow" /><path d="M136 372 H216" className="ln-money h-allow" /><Pill x={176} y={354} text="HIP-336" role="money" /></g>
+      <g className="hk hs3"><path d="M296 184 V300" className="ln-code" /><path d="M136 336 H216" className="ln-money h-allow" /><path d="M136 372 H216" className="ln-money h-allow" /><Pill x={176} y={354} text="HIP-336" role="money" /></g>
       <Pk i={2} role="money" path={[[136, 336], [216, 336]]} />
-      <g className="hk h4"><path d="M256 388 V424 H100 V456" className="ln-money" /><Pill x={178} y={424} text="floor" role="money" /></g>
+      <g className="hk hs4"><path d="M256 388 V424 H100 V456" className="ln-money" /><Pill x={178} y={424} text="floor" role="money" /></g>
       <Pk i={3} role="money" path={[[256, 388], [256, 424], [100, 424], [100, 456]]} />
-      <g className="hk h5"><path d="M376 120 H392 V488 H376" className="ln-code" /><path d="M344 184 V296" className="ln-threat" /><g className="pop"><rect x="336" y="294" width="16" height="6" className="breach" /><Pill x={344} y={240} text="refused" role="threat" /></g></g>
+      <g className="hk hs5"><path d="M376 120 H392 V488 H376" className="ln-code" /><path d="M344 184 V296" className="ln-threat" /><g className="pop"><rect x="336" y="294" width="16" height="6" className="breach" /><Pill x={344} y={240} text="refused" role="threat" /></g></g>
       <Pk i={4} role="code" path={[[376, 120], [392, 120], [392, 488], [376, 488]]} />
-      <g className="hk h6"><g className="pop"><Pill x={176} y={318} text="stop" role="code" /></g></g>
+      <g className="hk hs6"><g className="pop"><Pill x={176} y={318} text="stop" role="code" /></g></g>
       <Pk i={5} role="code" path={[[136, 318], [216, 318]]} />
     </svg>
   );
@@ -269,7 +272,7 @@ function HederaSitePhone() {
   return (
     <svg className="schema schema-phone hb-svg" viewBox="0 0 400 600" aria-hidden="true">
       <rect x="0" y="0" width="400" height="600" rx="8" className="plate" />
-      <g className="h0">
+      <g className="hs0">
         <rect x="24" y="24" width="352" height="72" rx="4" className="obj" />
         <text x="40" y="54" className="tiny start">$ curl -fsSL</text>
         <text x="40" y="78" className="tiny start">{INSTALLER_URL.replace(/^https:\/\//, "")} | sh</text>
@@ -291,15 +294,15 @@ function HederaSitePhone() {
         <text x="254" y="546" className="node-s">Agents</text>
         <text x="338" y="546" className="node-s">Proofs</text>
       </g>
-      <g className="hk h7"><path d="M120 96 V136" className="ln-code" /></g>
+      <g className="hk hs7"><path d="M120 96 V136" className="ln-code" /></g>
       <Pk i={6} role="code" path={[[120, 96], [120, 136]]} />
-      <g className="hk h8"><path d="M216 296 H312 V204" className="ln-proof" /><Pill x={264} y={264} text="checked" role="proof" /><g className="pop">{[0, 1, 2, 3].map((k) => <path key={k} d={`M42 ${191 + k * 32} l4 4 l7 -7`} className="check-cream" />)}</g></g>
+      <g className="hk hs8"><path d="M216 296 H312 V204" className="ln-proof" /><Pill x={264} y={264} text="checked" role="proof" /><g className="pop">{[0, 1, 2, 3].map((k) => <path key={k} d={`M42 ${191 + k * 32} l4 4 l7 -7`} className="check-cream" />)}</g></g>
       <Pk i={7} role="proof" path={[[216, 296], [312, 296], [312, 204]]} />
-      <g className="hk h9"><path d="M120 328 V360" className="ln-code" /><g className="pop"><Pill x={200} y={416} text="launch-online-agent" role="code" /><Pill x={200} y={448} text="manage-online-agents" role="code" /></g></g>
+      <g className="hk hs9"><path d="M120 328 V360" className="ln-code" /><g className="pop"><Pill x={200} y={416} text="launch-online-agent" role="code" /><Pill x={200} y={448} text="manage-online-agents" role="code" /></g></g>
       <Pk i={8} role="code" path={[[120, 328], [120, 360]]} />
-      <g className="hk h10"><path d="M120 472 V504" className="ln-code" /><g className="pop"><path d="M158 549 l4 4 l8 -8" className="check-cream" /></g></g>
+      <g className="hk hs10"><path d="M120 472 V504" className="ln-code" /><g className="pop"><path d="M158 549 l4 4 l8 -8" className="check-cream" /></g></g>
       <Pk i={9} role="code" path={[[120, 472], [120, 504]]} />
-      <g className="hk h11"><path d="M340 176 H392 V488 H254 V504 M338 488 V504" className="ln-proof" /></g>
+      <g className="hk hs11"><path d="M340 176 H392 V488 H254 V504 M338 488 V504" className="ln-proof" /></g>
       <Pk i={10} role="proof" path={[[340, 176], [392, 176], [392, 488], [338, 488], [338, 504]]} />
     </svg>
   );
@@ -325,6 +328,8 @@ export function HederaScene() {
   const sec = useRef<HTMLElement>(null);
   const [still] = useState(() => prefersReduced());
   const [proofs, setProofs] = useState<HederaProofs | null>(null);
+  // les flèches du schéma, branchées par l'effet de la scène
+  const arrows = useRef({ prev: () => {}, next: () => {} });
 
   useEffect(() => {
     let alive = true;
@@ -357,47 +362,72 @@ export function HederaScene() {
         onToggle: (self) => { if (self.isActive) setStep(k === 0 ? P1 - 1 : HEDERA_STEPS.length - 1); } }));
       return () => ts.forEach((t) => t.kill());
     }
-    // les pas : un groupe par pas (h1 à h11), un paquet par pas (hp0 à hp10), les pas passés à 45 %
+    // les pas : un groupe par pas (hs1 à hs11 ; 6/12 : plus h1 à h11, qui prenaient les styles des titres .h1 et .h2 de la
+    // page, d'où « you confirm » et « admitted » serrés dans une autre largeur), un paquet par pas (hp0 à hp10)
     gsap.set(q(".hk"), { opacity: 0 });
     gsap.set(q(".pop"), { scale: 0, transformOrigin: "50% 50%" });
     const tl = gsap.timeline({ paused: true, defaults: { ease: "none" } });
+    setArrows(s, false, false);
     HEDERA_STEPS.forEach((_, i) => {
       const t0 = tOfStep(i);
-      if (i > 0 && i !== P1) tl.to(q(`.h${i}`), { opacity: 0.45, duration: 0.15 }, t0);
-      tl.to(q(`.h${i + 1}`), { opacity: 1, duration: 0.15 }, t0);
+      if (i > 0 && i !== P1) tl.to(q(`.hs${i}`), { opacity: 0.45, duration: 0.15 }, t0);
+      tl.to(q(`.hs${i + 1}`), { opacity: 1, duration: 0.15 }, t0);
       q(`.hp${i}`).forEach((el) => {
         const path = JSON.parse((el as SVGElement).dataset.path || "[]") as number[][];
         if (path.length < 2) return;
         const [f, ...rest] = path;
         tl.fromTo(el, { x: f![0]! - 5, y: f![1]! - 5, opacity: 1 }, { keyframes: [...rest.map((p) => ({ x: p[0]! - 5, y: p[1]! - 5, duration: 0.5 / rest.length })), { opacity: 0, duration: 0.05 }], immediateRender: false, ease: "power1.inOut" }, t0 + 0.12);
       });
-      const pops = q(`.h${i + 1} .pop`);
+      const pops = q(`.hs${i + 1} .pop`);
       if (pops.length) tl.to(pops, { scale: 1, duration: 0.2, ease: "back.out(1.6)", stagger: 0.04 }, t0 + 0.5);
     });
     // 6. arrêté sans l'enclave : l'hôte s'éteint, les deux autorisations tombent à zéro
     tl.to(q(".h-rack"), { opacity: 0.3, duration: 0.2 }, tOfStep(5) + 0.3).to(q(".h-allow"), { opacity: 0.2, duration: 0.2 }, tOfStep(5) + 0.3);
     // à la fin de chaque panneau, tout se rallume (le récapitulatif)
-    tl.to(q(".h1, .h2, .h3, .h4, .h5"), { opacity: 1, duration: 0.1 }, P1 - 0.06);
-    tl.to(q(".h7, .h8, .h9, .h10"), { opacity: 1, duration: 0.1 }, TOTAL - 0.06).to({}, { duration: 0.05 }, TOTAL);
-    const stTrig = ScrollTrigger.create({
-      trigger: s, start: "top top", end: "bottom bottom", scrub: 0.6,
-      onUpdate: (self) => {
-        const t = self.progress * TOTAL;
-        tl.time(Math.min(TOTAL, t));
-        const slide = gsap.parseEase("power2.inOut")(gsap.utils.clamp(0, 1, t - P1));
-        if (track) track.style.transform = `translate3d(${(-slide * 100).toFixed(3)}vw, 0, 0)`;
-        setStep(stepOfT(t));
-      },
-    });
-    return () => { stTrig.kill(); tl.kill(); };
+    tl.to(q(".hs1, .hs2, .hs3, .hs4, .hs5"), { opacity: 1, duration: 0.1 }, P1 - 0.06);
+    tl.to(q(".hs7, .hs8, .hs9, .hs10"), { opacity: 1, duration: 0.1 }, TOTAL - 0.06).to({}, { duration: 0.05 }, TOTAL);
+    // le temps du schéma suit les flèches : il joue le pas suivant (1 s par pas, le glissement entre les deux panneaux
+    // compris) ou revient vite au précédent
+    const clock = { t: 0 };
+    const apply = () => {
+      tl.time(Math.min(TOTAL, clock.t));
+      const slide = gsap.parseEase("power2.inOut")(gsap.utils.clamp(0, 1, clock.t - P1));
+      if (track) track.style.transform = `translate3d(${(-slide * 100).toFixed(3)}vw, 0, 0)`;
+    };
+    let cur = -1;
+    let play: gsap.core.Tween | null = null;
+    const show = (i: number) => {
+      cur = clampStep(i, HEDERA_STEPS.length);
+      const target = tOfStep(cur) + 0.94;
+      play?.kill();
+      const back = target < clock.t;
+      play = gsap.to(clock, { t: target, duration: back ? 0.35 : Math.min(2.2, Math.max(0.5, target - clock.t)), ease: back ? "power2.out" : "none", onUpdate: apply });
+      setStep(cur);
+      const a = arrowsState(cur, HEDERA_STEPS.length);
+      setArrows(s, a.prev, a.next);
+    };
+    const step = (d: number) => { if (cur < 0) return; const k = clampStep(cur + d, HEDERA_STEPS.length); if (k !== cur) { sfx.step(); show(k); } };
+    arrows.current = { prev: () => step(-1), next: () => step(1) };
+    // le premier pas se joue quand la partie arrive à l'écran
+    const enter = ScrollTrigger.create({ trigger: s, start: "top 55%", end: "bottom 45%", onToggle: (self) => { if (self.isActive && cur < 0) show(0); } });
+    const onKey = (e: KeyboardEvent) => {
+      if (cur < 0 || !enter.isActive || (e.target as Element | null)?.closest?.(KEY_OWNERS)) return;
+      const k = stepForKey(e.key, cur, HEDERA_STEPS.length);
+      if (k === null) return;
+      e.preventDefault();
+      sfx.step();
+      show(k);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => { play?.kill(); enter.kill(); tl.kill(); window.removeEventListener("keydown", onKey); arrows.current = { prev: () => {}, next: () => {} }; };
   }, [still]);
 
   return (
     <section ref={sec} id="hedera" className={`planche chapter c-hedera${still ? " is-still" : ""}`} data-chapter="hedera" data-face="welcome" data-phase="proof" data-swell="0.8"
-      aria-labelledby="hedera-title" data-say={HEDERA_STEPS[0]!.say} data-stops={STOPS.map((v) => v.toFixed(4)).join(",")}>
+      aria-labelledby="hedera-title" data-say={HEDERA_STEPS[0]!.say} data-stops="0">
       <div className="stage">
         <h2 id="hedera-title" className="lock-title calm">Built for Hedera</h2>
-        <div className="seal-spot" data-side="schema" data-bubble="top" aria-hidden="true" />
+        <div className="seal-spot" data-side="schema" data-bubble="top" data-bubble-floor="52" aria-hidden="true" />
         <div className="sol-track">
           <div className="sol-panel hb-panel-1" data-front-free>
             <HederaAgent />
@@ -419,6 +449,7 @@ export function HederaScene() {
         </div>
         <ol className="sr-only">{HEDERA_STEPS.map((st, i) => <li key={i}>{st.say}</li>)}</ol>
         {still && <ol className="hb-says calm">{HEDERA_STEPS.map((st, i) => <li key={i}>{st.say}</li>)}</ol>}
+        {!still && <SlideArrows label="Built for Hedera" onPrev={() => arrows.current.prev()} onNext={() => arrows.current.next()} />}
       </div>
     </section>
   );

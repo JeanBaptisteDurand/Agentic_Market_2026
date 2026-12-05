@@ -11,11 +11,12 @@
 html[data-phase="evil"] .lock-title { color: var(--c-evil-ink); }
 
 /* ---------- la démo : une scène, deux panneaux sur une piste horizontale ---------- */
-.c-demo { min-height: 820svh; }
+.c-demo { min-height: 300svh; }
 
 .c-demo .stage { overflow: clip; }
 .c-demo .seal-spot[data-side="center"] { left: 56vw; top: 22vh; width: 28vw; height: 52vh; }
-.c-demo .seal-spot { transition: left 0.9s var(--e-out), top 0.9s var(--e-out), width 0.9s var(--e-out), height 0.9s var(--e-out); }
+/* 6/12 : Sealy change de place en 0,5 s (0,9 s avant) */
+.c-demo .seal-spot { transition: left 0.5s var(--e-out), top 0.5s var(--e-out), width 0.5s var(--e-out), height 0.5s var(--e-out); }
 .c-demo .seal-spot[data-side="right"] { left: 62vw; translate: none; top: 26vh; width: 28vw; height: 50vh; }
 .c-demo .seal-spot[data-side="schema"] { left: 77vw; translate: none; top: 30vh; width: 19vw; height: 28vh; }
 .sol-track { position: absolute; inset: 0 auto 0 0; width: 200vw; display: flex; will-change: transform; }
@@ -197,7 +198,7 @@ html[data-phase="evil"] .receipt { background: var(--c-evil-frame); color: var(-
   .lock-title { position: static; order: -1; padding-top: calc(var(--nav-h) + 12px); }
   .chapter .lock-title + .seal-spot { margin-top: 28px !important; }
 
-  .c-demo { min-height: 760svh !important; display: block; padding-bottom: 0; }
+  .c-demo { min-height: 300svh !important; display: block; padding-bottom: 0; }
   .c-demo .stage { position: sticky !important; top: 0; height: 100svh; display: block; padding: 0; }
   .c-demo .lock-title { position: absolute; top: var(--lock-top); left: var(--margin); margin: 0; padding: 0; background: none; }
   .c-demo .seal-spot[data-side] { position: absolute !important; left: 2vw !important; right: auto !important; translate: none !important; top: calc(var(--nav-h) + 50px) !important; width: 46vw !important; height: 25svh !important; margin: 0; }
@@ -364,7 +365,8 @@ html[data-phase="evil"] .nav::before {
    Le panneau se pose sur celui du schéma pendant le défilement ; la baie est celle du premier schéma, au même endroit,
    et sa fenêtre accueille Sealy (la place « console » est calculée sur la même géométrie que la plaque). */
 .c-demo { --sw: min(68vw, calc((100svh - var(--below-lock) - 4vh) * 1152 / 616)); }
-.c-demo { min-height: 1100svh; }
+/* 6/12 : les pas du schéma se parcourent aux flèches, la page ne s'y arrête qu'une fois (1100svh avant) */
+.c-demo { min-height: 300svh; }
 .sol-console { position: absolute; top: 0; left: 100vw; width: 100vw; height: 100%; pointer-events: none; }
 .schema-console-phone { display: none; }
 :is(.schema, .schema-kit) .window { fill: color-mix(in oklab, var(--c-ink) 70%, black); stroke: var(--c-paper-soft); stroke-width: 1; }
@@ -379,7 +381,7 @@ html[data-phase="evil"] .nav::before {
 .console-says { display: none; }
 
 @media (max-width: 760px) {
-  .c-demo { --swp: min(94vw, calc((100svh - var(--nav-h) - 48px - 200px) * 400 / 600)); min-height: 1020svh !important; }
+  .c-demo { --swp: min(94vw, calc((100svh - var(--nav-h) - 48px - 200px) * 400 / 600)); min-height: 300svh !important; }
   .schema-console-desk { display: none; }
   .schema.schema-console-phone { display: block; left: 50%; translate: -50% 0; top: calc(var(--nav-h) + 48px); width: var(--swp); }
   .c-demo .seal-spot[data-side="console"] {
@@ -423,7 +425,8 @@ html[data-phase="evil"] .nav::before {
 :is(.schema, .schema-kit) .tdx-c { fill: var(--c-cream); font-size: 15px; font-weight: 700; letter-spacing: 0.06em; text-anchor: middle; }
 :is(.schema, .schema-kit) .check-cream { fill: none; stroke: var(--c-cream); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
 :is(.schema, .schema-kit) .key { fill: none; stroke: var(--c-cream); stroke-width: 3; }
-.c-hedera { min-height: 1000svh; }
+/* 6/12 : un seul arrêt, les onze pas aux flèches (1000svh avant) */
+.c-hedera { min-height: 200svh; }
 .c-hedera .stage { overflow: clip; }
 .c-hedera .seal-spot[data-side="schema"] { left: 77vw; translate: none; top: 30vh; width: 19vw; height: 28vh; }
 .hb-panel { margin: 0; font-size: var(--fs-small); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--c-cream); }
@@ -434,7 +437,7 @@ html[data-phase="evil"] .nav::before {
 .hb-sub, .hb-says { display: none; }
 
 @media (max-width: 760px) {
-  .c-hedera { min-height: 900svh !important; display: block; padding-bottom: 0; }
+  .c-hedera { min-height: 200svh !important; display: block; padding-bottom: 0; }
   .c-hedera .stage { position: sticky !important; top: 0; height: 100svh; display: block; padding: 0; }
   .c-hedera .lock-title { position: absolute; top: var(--lock-top); left: var(--margin); margin: 0; padding: 0; background: none; }
   .c-hedera .seal-spot[data-side] { position: absolute !important; left: 4vw !important; right: auto !important; translate: none !important; top: calc(100svh - 180px) !important; width: 30vw !important; height: 150px !important; margin: 0; }
@@ -461,4 +464,30 @@ html[data-phase="evil"] .nav::before {
 @media (min-width: 761px) {
   .dp-evil, .dp-sorry { top: calc(var(--below-lock) + 4vh); translate: none; }
   .dp-sorry { gap: var(--s-4); }
+}
+
+/* ---------- 6/12 : les flèches des deux schémas (« The fix », « Built for Hedera ») ----------
+   Au trait crème des boutons des reçus ; en bas à droite, sous la légende du pas ; éteintes aux deux bouts. */
+.slide-arrows { position: absolute; right: var(--margin); bottom: 6vh; z-index: 4; display: flex; gap: 8px; }
+.slide-arrow {
+  display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 14px; border: 0; background: transparent;
+  color: var(--c-cream); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer;
+  box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--c-cream) 55%, transparent);
+  transition: background-color 0.15s ease-out, box-shadow 0.15s ease-out;
+}
+.slide-arrow:hover:not(:disabled) { box-shadow: inset 0 0 0 1.5px var(--c-cream); background: color-mix(in oklab, var(--c-cream) 10%, transparent); }
+.slide-arrow:disabled { opacity: 0.35; cursor: default; }
+@media (max-width: 760px) {
+  .slide-arrows { bottom: 10px; gap: 6px; }
+  .slide-arrow { height: 32px; padding: 0 10px; font-size: 14px; }
+}
+@media (prefers-reduced-motion: reduce) { .slide-arrows { display: none; } }
+
+/* 6/12 : un écran bas (1280 × 720, un portable sous Linux avec la barre du navigateur) : le moment Sorry tient en
+   entier sous le titre verrouillé, son bouton compris */
+@media (min-width: 761px) and (max-height: 820px) {
+  .dp-sorry { gap: 12px; }
+  .sorry-title { font-size: clamp(1.5rem, 4.4vh, 2.6rem); }
+  .dp-sorry .sf-num { font-size: clamp(3.5rem, 12vh, 9rem); }
+  .dp-sorry .note { padding-top: 8px; }
 }

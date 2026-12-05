@@ -1,7 +1,10 @@
 // Le défilement verrouillé par partie (douzième retour de l'owner : « verrouiller le scroll à chaque partie, chaque
 // scroll va jouer la démo en restant bloqué dessus »). Chaque chapitre ([data-chapter]) déclare ses arrêts
 // (data-stops : fractions de sa course collante) ; un geste (molette, trackpad, glissement, flèches, Page, Espace)
-// avance d'un arrêt, jamais plus : un verrou tient pendant la transition (~0,85 s) et absorbe les rafales du trackpad.
+// avance d'un arrêt, jamais plus : un verrou tient pendant la transition et absorbe les rafales du trackpad.
+// 6/12 (testeurs : « les transitions sont très lentes ») : une transition dure 0,45 à 0,8 s (0,75 à 1,25 s avant), le
+// verrou se lève 60 ms après ; les schémas « The fix » et « Built for Hedera » ne prennent plus qu'un arrêt chacun
+// (leurs pas se parcourent avec leurs flèches, src/lib/slides.ts).
 // La démo et le schéma sont des arrêts comme les autres ; les boutons (Run the demo, Install) avancent d'un pas.
 // GSAP Observer (Context7 /greensock/gsap : type "wheel,touch", wheelSpeed -1, onUp suivant, onDown précédent,
 // preventDefault) ; Lenis arrêté, déplacé seulement par scrollTo({ force: true }) sur l'horloge GSAP.
@@ -13,6 +16,7 @@ import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { lenis } from "@/lib/clock";
 import { prefersReduced } from "@/lib/utils";
 import { sfx } from "@/lib/sound";
+import { stepDuration } from "@/lib/slides";
 
 gsap.registerPlugin(Observer, ScrollTrigger);
 
@@ -60,7 +64,7 @@ function goTo(i: number, opts: { duration?: number; sound?: boolean } = {}) {
   i = Math.max(0, Math.min(stops.length - 1, i));
   const from = index;
   index = i;
-  const d = opts.duration ?? Math.min(1.25, 0.75 + Math.abs(stops[i].y - window.scrollY) / 6000);
+  const d = opts.duration ?? stepDuration(Math.abs(stops[i].y - window.scrollY));
   busy = true;
   if (opts.sound !== false && i !== from) sfx.step();
   listeners.forEach((f) => f(i, stops[i]));
@@ -72,7 +76,7 @@ function goTo(i: number, opts: { duration?: number; sound?: boolean } = {}) {
   lenis.scrollTo(stops[i].y, {
     duration: d, force: true, lock: true,
     easing: (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2),
-    onComplete: () => window.setTimeout(() => (busy = false), 140),
+    onComplete: () => window.setTimeout(() => (busy = false), 60),
   });
 }
 
