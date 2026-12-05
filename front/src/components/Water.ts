@@ -169,7 +169,7 @@ uniform vec3 uGlow;
 uniform vec3 uEvilGlow;
 uniform vec2 uView;
 uniform float uEvil;
-uniform vec3 uThinkTint;       // le cuivre des « ondes de réflexion »
+uniform vec3 uThinkTint;       // la crème neutre des « ondes de réflexion » (dix-septième retour)
 uniform float uThink;
 
 uniform float uH;
@@ -189,7 +189,7 @@ void main() {
   vec3 ground = mix(mix(uInk, uGlow, glow * 0.75), mix(uEvilGround, uEvilGlow, glow * 0.75), uEvil);
   vec3 dot_ = mix(uFoam, uEvilFoam, uEvil);
   // les anneaux (une tête qui émerge, un cadre d'eau) sortent en crème doux, au-dessus de l'écume
-  vec3 ringCol = mix(mix(mix(uFoam, uPaper, 0.72), mix(uEvilFoam, uEvilInk, 0.7), uEvil), uThinkTint, uThink * 0.85);
+  vec3 ringCol = mix(mix(mix(uFoam, uPaper, 0.72), mix(uEvilFoam, uEvilInk, 0.7), uEvil), uThinkTint, uThink * 0.5);
   dot_ = mix(dot_, ringCol, smoothstep(0.3, 0.55, cv.g));
   vec3 col = on ? dot_ : ground;
   gl_FragColor = vec4(col, 1.0);
@@ -206,6 +206,10 @@ export const water = {
   setSeal: (_x: number, _y: number, _r: number) => {},
   /** les anneaux du cou, à la position de l'instant (force 0 : aucun) */
   setNeck: (_x: number, _y: number, _r: number, _amp: number) => {},
+  /** les anneaux du cou à l'instant, pour un calque posé au-dessus des panneaux (le marché) */
+  neckNow: { x: 0, y: 0, r: 0, amp: 0 },
+  /** vrai : les anneaux du cou sont dessinés par ce calque, plus dans l'eau */
+  neckOverlay: false,
   swell: 1,
   evil: 0,
   /** 0 à 1 : Sealy réfléchit (anneaux plus lents, plus larges, teintés de cuivre) */
@@ -255,7 +259,7 @@ export function startWater(canvas: HTMLCanvasElement, opts: { reduced: boolean }
     uFoam: { value: new THREE.Vector3(...tok("--c-foam")) }, uEvilFoam: { value: new THREE.Vector3(...tok("--c-evil-foam")) },
     uGlow: { value: new THREE.Vector3(...tok("--c-glow")) }, uEvilGlow: { value: new THREE.Vector3(...tok("--c-evil-glow")) },
     uView: { value: new THREE.Vector2(1, 1) },
-    uThinkTint: { value: new THREE.Vector3(...rgbOr(root.getPropertyValue("--c-copper"), [0.88, 0.54, 0.31])) }, uThink: { value: 0 },
+    uThinkTint: { value: new THREE.Vector3(...rgbOr(root.getPropertyValue("--c-cream"), [0.94, 0.89, 0.81])) }, uThink: { value: 0 },
   };
   const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const geo = new THREE.PlaneGeometry(2, 2);
@@ -293,7 +297,11 @@ export function startWater(canvas: HTMLCanvasElement, opts: { reduced: boolean }
     push({ x, y, amp, type: FOAM, size, seed: Math.random() });
   };
   water.setSeal = (x, y, r) => seal.set(x, y, r);
-  water.setNeck = (x, y, r, amp) => neck.set(x, y, r, opts.reduced ? 0 : amp);
+  water.setNeck = (x, y, r, amp) => {
+    const a = opts.reduced ? 0 : amp;
+    Object.assign(water.neckNow, { x, y, r, amp: a });
+    neck.set(x, y, r, water.neckOverlay ? 0 : a);
+  };
   water.ok = true;
 
   // le curseur (ou le doigt) trempé dans l'eau : une ride tous les 70 px parcourus, donc plus nombreuses quand il
