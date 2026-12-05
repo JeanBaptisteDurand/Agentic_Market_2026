@@ -1,8 +1,9 @@
 /**
  * The whole site on one local origin, routed as the VPS's edge routes it (`ops/vps/Caddyfile.sealcell`):
- * Florent's front (`front/dist`: the landing at `/`, the Market at `/market`, its files), the
- * explorer (`web/dist`: `/proofs`, `/skills/<id>`, `/agents/<name>?owner=…`, … and every other path,
- * SPA fallback), the discovery files, and the local services behind their prefixes. Every response
+ * Florent's front (`front/dist`: the landing at `/`, the Market at `/market`, the Proofs page at
+ * `/proofs`, `/skills`, `/skills/<id>`, `/agents`, `/agents/<name>?owner=…`, `/templates`,
+ * `/data-seller`, `/inference`, `/trapped`, `/measurement`, its files), the explorer (`web/dist`:
+ * its own files and every other path, SPA fallback), the discovery files, and the local services behind their prefixes. Every response
  * of both apps carries the site's Content-Security-Policy (`web/csp.ts`), as on the edge. For the
  * filming and for the browser check (`scripts/check-site.ts`); it replaces `vite preview` for
  * showing the whole site.
@@ -43,12 +44,18 @@ export type SiteRoute =
   | { kind: "well-known"; file: string }
   | { kind: "verify-report"; file: string };
 
-/** The front's two pages (one `index.html`; it picks the page from the path). Caddyfile: `@front_pages`. */
-export const FRONT_PAGES = ["/", "/market", "/market/"] as const;
+/**
+ * The proof pages, since December 5 the "Proofs" page of the front (one page, eight tabs), at the
+ * URLs the README, the video plan and on-chain report links use: `/proofs`, `/skills`,
+ * `/skills/<id>`, `/agents`, `/agents/<name>?owner=<0.0.x>`, `/templates`, `/data-seller`,
+ * `/inference`, `/trapped`, `/measurement`, each with or without a final `/`
+ * (`front/src/pages/proofs/routes.ts` opens the tab of each).
+ */
+export const PROOF_PAGES = ["/proofs", "/proofs/", "/skills", "/skills/*", "/agents", "/agents/*", "/templates", "/templates/", "/data-seller", "/data-seller/", "/inference", "/inference/", "/trapped", "/trapped/", "/measurement", "/measurement/"] as const;
+/** The front's pages (one `index.html`; it picks the page from the path). Caddyfile: `@front_pages`. */
+export const FRONT_PAGES = ["/", "/market", "/market/", ...PROOF_PAGES] as const;
 /** The front's files (Caddyfile: `@front_files`); a missing one is a 404, never a fallback. */
 export const FRONT_FILES = ["/assets/*", "/seal/*", "/phoque.glb", "/water-still.png", "/install.sh"] as const;
-/** The explorer's pages, at the URLs the README, the video plan and on-chain report links use. */
-export const EXPLORER_PAGES = ["/proofs", "/skills", "/skills/<id>", "/agents", "/agents/<name>?owner=<0.0.x>", "/templates", "/data-seller", "/inference", "/trapped", "/measurement"] as const;
 
 /**
  * The services' prefixes, each with the Caddyfile directive that serves it on the edge (a test

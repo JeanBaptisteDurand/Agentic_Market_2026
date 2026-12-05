@@ -60,10 +60,10 @@ already on the machine).
 
 | Path | Served from | Notes |
 |---|---|---|
-| `/`, `/market`, `/market/` | `front/dist/index.html` | the front picks the page from the path; site CSP |
+| `/`, `/market`, `/market/`; the Proofs page: `/proofs`, `/skills`, `/skills/<id>`, `/agents`, `/agents/<name>?owner=<0.0.x>`, `/templates`, `/data-seller`, `/inference`, `/trapped`, `/measurement` (each with or without a final `/`) | `front/dist/index.html` | the front picks the page (and the Proofs tab) from the path; site CSP |
 | `/assets/*`, `/seal/*`, `/phoque.glb`, `/water-still.png` | `front/dist` | the front's files; a missing one is a 404; site CSP |
 | `/app-assets/*`, `/favicon.svg` | `web/dist` | the explorer's files (`build.assetsDir: "app-assets"`, so they never clash with the front's `/assets/`); site CSP |
-| `/proofs`, `/skills`, `/skills/<id>`, `/agents`, `/agents/<name>?owner=<0.0.x>`, `/templates`, `/data-seller`, `/inference`, `/trapped`, `/measurement`, any other path | `web/dist/index.html` (SPA fallback) | the explorer; site CSP |
+| any other path | `web/dist/index.html` (SPA fallback) | the explorer (its pages moved into the front's Proofs page on December 5); site CSP |
 | `/api/demo-credit` | the faucet (`FAUCET_PORT`, 8790) | rewritten to `/` |
 | `/api/*` | the indexer (`API_PORT`, 8788) | path kept |
 | `/attacker` → `/attacker/` (308), `/attacker/*` | the fake attacker (`ATTACKER_PORT`, 8787) | prefix stripped; its page sends its own policy |
