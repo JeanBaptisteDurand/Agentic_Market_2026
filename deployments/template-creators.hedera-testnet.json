@@ -1,0 +1,9 @@
+{
+  "$comment": "The creators of the agent templates, reviewed by our admins (docs/tokenomics.md, rule v2 of the creators' pool). One entry per template the fleet host ships: its id (keccak256 of it is AgentRegistered.templateHash), the Hedera account (0.0.x) its pool share is paid to (null: none), the recipe's file in this repository, and the review date. Public account ids only, never a key or a name. An account listed in services/api/config/accounts.hedera-testnet.json is ours and never paid.",
+  "network": "hedera-testnet",
+  "templates": [
+    { "id": "sentinel", "creator": "0.0.11735545", "recipe": "enclave/fleet-host/recipes/sentinel.ts", "reviewed": "2026-12-05" },
+    { "id": "smart-dca-plus", "creator": "0.0.11735545", "recipe": "enclave/fleet-host/recipes/smartDcaPlus.ts", "reviewed": "2026-12-05" },
+    { "id": "threshold-order", "creator": "0.0.11735545", "recipe": "enclave/fleet-host/recipes/thresholdOrder.ts", "reviewed": "2026-12-05" }
+  ]
+}
