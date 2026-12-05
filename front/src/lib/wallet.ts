@@ -1,7 +1,9 @@
 // Le wallet du visiteur, sur la page Publish (5/12, JB : « une seule page avec la connexion du wallet, et le fait qu'il
 // faut se connecter avec le wallet pour profiter de tout »). Un wallet EVM de navigateur (EIP-1193 : MetaMask, Rabby…)
-// sur Hedera testnet (chaîne 296). La page lit seulement l'adresse : elle ne demande aucune signature, n'envoie aucune
-// transaction et ne garde rien (ni stockage, ni envoi à nos serveurs). Le compte 0.0.x et l'association à l'USDC de
+// sur Hedera testnet (chaîne 296). La page Publish lit seulement l'adresse : elle ne demande aucune signature, n'envoie
+// aucune transaction et ne garde rien (ni stockage, ni envoi à nos serveurs). Depuis le 5/12 au soir, le Chat peut aussi
+// demander au wallet de signer les commandes des agents du visiteur (`sendCall`, plus bas) : chaque transaction passe
+// par une carte de confirmation dans le chat, puis par la fenêtre du wallet lui-même ; rien n'est signé par nous. Le compte 0.0.x et l'association à l'USDC de
 // Circle sont lus sur le mirror node public de Hedera, la seule origine de plus dans la politique du site (web/csp.ts).
 // Aucun accès au navigateur au chargement du module : les tests l'appellent avec un faux wallet et un faux fetch.
 
@@ -131,3 +133,50 @@ export async function countAgents(account: string, f: FetchLike): Promise<number
 }
 
 export const shortAddress = (a: string): string => `${a.slice(0, 6)}…${a.slice(-4)}`;
+
+// ---------------------------------------------------------------- signer (le Chat : les agents du visiteur)
+
+/** Un appel de contrat à faire signer par le wallet du visiteur. */
+export type WalletCall = { to: string; data: `0x${string}` };
+/** Ce qu'est devenue une transaction : envoyée et réussie, refusée par le contrat, ou sans reçu dans le temps donné. */
+export type SentCall = { hash: string; status: "success" | "reverted" | "unknown"; link: string };
+
+export const HASHSCAN_TX = "https://hashscan.io/testnet/transaction";
+
+/** Le refus du visiteur dans son wallet (EIP-1193, code 4001). */
+export const isUserRejection = (e: unknown): boolean => (e as { code?: unknown } | null)?.code === 4001;
+
+/**
+ * Fait signer un appel par le wallet du visiteur, sur Hedera testnet : passe d'abord le wallet sur la chaîne 296 s'il
+ * est ailleurs (sa propre fenêtre), puis `eth_sendTransaction` (la fenêtre du wallet, où il voit et signe), puis attend
+ * le reçu par le wallet (`eth_getTransactionReceipt`, `tries` lectures espacées de `waitMs`).
+ */
+export async function sendCall(p: Eip1193, from: string, call: WalletCall, o: { sleep?: (ms: number) => Promise<void>; tries?: number; waitMs?: number } = {}): Promise<SentCall> {
+  if (!ADDRESS.test(from.toLowerCase()) || !ADDRESS.test(call.to.toLowerCase()) || !/^0x[0-9a-f]*$/i.test(call.data)) throw new Error("This call is not well formed: nothing was sent.");
+  if (!onHedera(chainOf(await p.request({ method: "eth_chainId" })))) await switchToHedera(p);
+  if (!onHedera(chainOf(await p.request({ method: "eth_chainId" })))) throw new Error("Your wallet is still on another network: nothing was sent.");
+  const hash = await p.request({ method: "eth_sendTransaction", params: [{ from: from.toLowerCase(), to: call.to.toLowerCase(), data: call.data, value: "0x0", chainId: HEDERA_TESTNET_CHAIN_ID }] });
+  if (typeof hash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(hash)) throw new Error("The wallet gave no transaction hash.");
+  const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const tries = o.tries ?? 20;
+  let status: SentCall["status"] = "unknown";
+  for (let i = 0; i < tries; i++) {
+    let r: unknown = null;
+    try { r = await p.request({ method: "eth_getTransactionReceipt", params: [hash] }); } catch { r = null; }
+    const st = typeof r === "object" && r !== null ? (r as { status?: unknown }).status : undefined;
+    if (st === "0x1" || st === 1 || st === "0x01") { status = "success"; break; }
+    if (st === "0x0" || st === 0 || st === "0x00") { status = "reverted"; break; }
+    await sleep(o.waitMs ?? 1500);
+  }
+  return { hash, status, link: `${HASHSCAN_TX}/${hash}` };
+}
+
+/** `eth_call` par le wallet (une lecture, rien n'est signé) ; null si le wallet ne répond pas. */
+export async function walletRead(p: Eip1193, to: string, data: `0x${string}`): Promise<string | null> {
+  try {
+    const r = await p.request({ method: "eth_call", params: [{ to: to.toLowerCase(), data }, "latest"] });
+    return typeof r === "string" && /^0x[0-9a-fA-F]*$/.test(r) ? r : null;
+  } catch {
+    return null;
+  }
+}

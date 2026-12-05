@@ -11,7 +11,8 @@ import deployments from "../../../deployments/hedera-testnet.json";
 import { parseMachines, type ApiMachines } from "@/data/indexer";
 import { bodySha256, chatBody, type Catalog, type ChatBody, type ChatMessage, type ToolCall, type Turn } from "@/ai/context";
 import type { Folder } from "@/ai/folder";
-import { runTool, type ToolHost } from "@/ai/tools";
+import { runTool, toolsFor, type ToolHost } from "@/ai/tools";
+import type { PageContext } from "@/ai/context";
 import { decisionResult, isFileTool, prepareProposal, runReadTool, type FileHost, type Proposal } from "@/ai/fileTools";
 import type * as Sealed from "@/ai/sealed";
 
@@ -193,6 +194,13 @@ export function plainText(s: string): string {
 
 /** Des unités de base USDC (6 décimales) en texte : 15000 → "0.015", 30000 → "0.03". */
 export const formatUsdc = (base: bigint) => `${base / 1_000_000n}.${(base % 1_000_000n).toString().padStart(6, "0").replace(/0+$/, "").padEnd(2, "0")}`;
+
+/** Ce que le message système dit des compétences allumées et du wallet (les hôtes de la page Chat seulement). */
+function pageContext(t: ToolHost): PageContext | undefined {
+  if (!t.chatSkills && !t.agentControl) return undefined;
+  const w = t.agentControl?.wallet() ?? null;
+  return { skills: t.chatSkills ? t.chatSkills().map((s) => ({ id: s.id, runsHere: s.runnable })) : null, wallet: t.agentControl ? (w ? { address: w.address, account: w.account } : null) : undefined };
+}
 
 export type AskInput = {
   question: string;
@@ -387,7 +395,7 @@ export function createAiChat(deps: AiChatDeps = {}) {
       const h = await health();
       const gw = await gateway(h);
       const files = input.files ?? null;
-      const body = chatBody({ model: gw.model, catalog: input.catalog, folder: input.folder, history: input.history, question: input.question, tools: input.tools !== null, files: files !== null });
+      const body = chatBody({ model: gw.model, catalog: input.catalog, folder: input.folder, history: input.history, question: input.question, tools: input.tools !== null, files: files !== null, ...(input.tools ? { toolSpecs: toolsFor(input.tools), page: pageContext(input.tools) } : {}) });
       const state = input.toolState ?? { trapUsed: false };
       let receipts = 0;
       let units = 0;
@@ -431,7 +439,7 @@ export function createAiChat(deps: AiChatDeps = {}) {
               continue;
             }
             if (!input.tools) { results.push({ shown: `asked for an unknown tool (${name.slice(0, 40)})`, content: JSON.stringify({ error: `unknown tool ${name.slice(0, 40)}` }) }); continue; }
-            results.push(await runTool(name, input.tools, state).catch(() => ({ shown: `could not read ${name}`, content: JSON.stringify({ error: "the page could not run this tool now" }) } as Done)));
+            results.push(await runTool(name, input.tools, state, call.function.arguments).catch(() => ({ shown: `could not read ${name}`, content: JSON.stringify({ error: "the page could not run this tool now" }) } as Done)));
           }
           if (proposals.length > 0 && files) {
             const decided = await files.decide(proposals.map((x) => x.p)).catch(() => proposals.map(() => ({ choice: "failed" as const, error: "the page could not show the change" })));

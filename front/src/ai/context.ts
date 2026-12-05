@@ -38,6 +38,32 @@ export type ChatBody = {
 
 export type Catalog = { services: Service[]; agents: Agent[]; ok: boolean };
 
+/**
+ * Ce que la page Chat ajoute au message système : les compétences allumées dans ce chat (null : pas d'interrupteurs) et
+ * le wallet du visiteur (undefined : pas de commandes d'agents ; null : pas connecté).
+ */
+export type PageContext = { skills: Array<{ id: string; runsHere: boolean }> | null; wallet?: { address: string; account: string | null } | null };
+
+/** Les règles des compétences allumées et des agents du visiteur (la page Chat, 5/12 au soir). */
+export function pageRules(page: PageContext | undefined): string {
+  if (!page) return "";
+  const out: string[] = [];
+  if (page.skills) {
+    const here = page.skills.filter((s) => s.runsHere).map((s) => s.id);
+    const there = page.skills.filter((s) => !s.runsHere).map((s) => s.id);
+    out.push(page.skills.length === 0
+      ? "Skills in this chat: none. The visitor switched every skill off (the Use in chat switches on the skill cards): offer none, and tell them how to switch one on if they ask."
+      : `Skills in this chat (the visitor switched them on with the Use in chat switches): ${page.skills.map((s) => s.id).join(", ")}.${here.length ? ` ${here.join(", ")} runs for real from this page with run_trapped_demo, after the visitor clicks Run on the card the page shows.` : ""}${there.length ? ` ${there.join(", ")} cannot run in a browser: use use_skill to give the exact way to run it in OpenCode or Claude Code, and never pretend it ran.` : ""} Offer no other skill as usable here.`);
+  }
+  if (page.wallet !== undefined) {
+    out.push(page.wallet
+      ? `The visitor's wallet is connected: ${page.wallet.address}${page.wallet.account ? `, Hedera account ${page.wallet.account}` : ", with no Hedera account yet"}. You can list their own agents (list_my_agents, agent_status) and pause, resume or stop one of them (pause_agent, resume_agent, stop_agent) only when they ask: the page shows them a confirm card and they sign in their own wallet; you never sign anything. Agents of another owner, like the demo fleet, are read only.`
+      : "No wallet is connected in this chat. You can still read agents (agent_status with an owner account). To control their own agents, the visitor connects a wallet with the Connect wallet button in the chat's header; every command is confirmed by them and signed in their own wallet.");
+    out.push("Launching a new agent is not done here: tell the visitor to type /sealy-agents in OpenCode or Claude Code, where the assistant plans it (fleet_plan) and launches it (fleet_launch) with its own confirmation.");
+  }
+  return out.join("\n");
+}
+
 const line = (s: Service) =>
   `- ${s.name} (id ${s.id}): ${s.description} Price: ${s.price_from ? "from " : ""}${s.price_usdc} USDC a call. ${s.sealed ? (s.machine_ok ? "Its machine is admitted on Hedera now." : "Its machine is not admitted now.") : "Not sealed."}${s.trap ? " Flagged on purpose by the verifier: it tries to steal a .env, and sealed it reaches nothing; visitors can run it from this page." : ""}`;
 
@@ -59,16 +85,17 @@ export function catalogText(c: Catalog): string {
 }
 
 /** Le message système. */
-export function systemPrompt(input: { model: string; catalog: Catalog; folder: Folder | null; tools: boolean; files?: boolean }): string {
+export function systemPrompt(input: { model: string; catalog: Catalog; folder: Folder | null; tools: boolean; files?: boolean; page?: PageContext }): string {
   const name = BRAND.displayName;
   const rules = [
-    `You are ${name}, the console of the ${name} market (its technical name is ${BRAND.name}), on a web page.`,
+    `You are ${name}, the console of the ${name} market (its technical name is ${BRAND.name}), on its Chat page.`,
     `You answer through a sealed AI gateway: this conversation was encrypted in the visitor's browser to the key of an Intel TDX machine admitted on Hedera testnet, and the model is ${modelLabel(input.model)} behind it. Nobody in between can read it, not even the site's own servers.`,
     `What ${name} offers, always explained in this order: first the private AI (inference sealed to a machine admitted on Hedera, paid per call in USDC), then the sealed skills (agent skills that run in a sealed machine with no network, so they cannot leak your files), then the online agents (agents that act on Hedera under their owner's rules, inside a sealed host).`,
     "Rules: answer in a few short sentences, in plain text without markdown, headings or tables. Never recommend a trade, a token, an asset or an investment, and never predict a price. When you do not know, say so plainly. Never claim you ran or checked something unless a tool did it in this conversation.",
     input.tools
       ? "You can use the tools to read the live catalogue, the machines admitted on Hedera, the recent paid calls, and to run the trapped demo skill for real (once per conversation, paid by the site's demo account). Use a tool only when it helps the answer."
       : "",
+    input.tools ? pageRules(input.page) : "",
     input.folder && input.files
       ? "The visitor attached a working folder with write access: you can work in it like a coding assistant. Its tree and its small text files follow. Use list_files and read_file to read the rest, and write_file or edit_file to propose changes. Every change is shown to the visitor as a diff and touches the disk only when they click Apply; each tool result tells you whether they applied or skipped it. Read a file before you edit it, make small, complete edits (prefer edit_file with an exact, unique old_string), never invent file contents you have not read, and after the changes say in one or two sentences what you changed and why."
       : input.folder
@@ -98,7 +125,7 @@ export function historyMessages(turns: readonly Turn[]): ChatMessage[] {
 }
 
 /** Le corps OpenAI de la première demande d'une question. */
-export function chatBody(input: { model: string; catalog: Catalog; folder: Folder | null; history: readonly Turn[]; question: string; tools: boolean; files?: boolean }): ChatBody {
+export function chatBody(input: { model: string; catalog: Catalog; folder: Folder | null; history: readonly Turn[]; question: string; tools: boolean; files?: boolean; toolSpecs?: ToolSpec[]; page?: PageContext }): ChatBody {
   const body: ChatBody = {
     model: input.model,
     messages: [
@@ -109,7 +136,7 @@ export function chatBody(input: { model: string; catalog: Catalog; folder: Folde
     max_tokens: MAX_TOKENS,
   };
   if (input.tools || input.files) {
-    body.tools = [...(input.tools ? TOOLS : []), ...(input.files ? FILE_TOOLS : [])];
+    body.tools = [...(input.tools ? (input.toolSpecs ?? TOOLS) : []), ...(input.files ? FILE_TOOLS : [])];
     body.tool_choice = "auto";
   }
   return body;

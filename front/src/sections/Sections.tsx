@@ -120,7 +120,7 @@ function Verify() {
 export function End() {
   return (
     <section id="end" className="planche chapter c-end" data-chapter="end" data-face="end" data-phase="end" data-swell="1" aria-labelledby="end-title"
-      data-say="That's the tour. Run the line, or try a skill in the Market.">
+      data-say="That's the tour. Run the line, or try a skill in the Chat.">
       <div className="stage" aria-hidden="true">
         <div className="seal-spot" data-bubble="up" />
       </div>
@@ -136,7 +136,7 @@ export function End() {
               <a href="#demo" onClick={go("demo")}>Demo</a>
               <a href="#live" onClick={go("live")}>Receipts</a>
               <a href="#proof" onClick={go("proof")}>Verify</a>
-              <a href="/market">Market</a>
+              <a href="/chat">Chat</a>
             </nav>
             <div className="footer-cols">
               <ul aria-label="On Hedera">

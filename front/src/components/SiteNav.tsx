@@ -2,7 +2,7 @@
 // Market, à la page docs et à la page install, le hero de l'accueil »). Le 5/12, les pages de l'explorateur (servies
 // sur le même domaine : /skills, /agents, /proofs) remplacent « Docs soon » ; la doc est le dépôt, au pied de page.
 // Sur l'accueil, les liens de l'accueil passent par le défilement verrouillé (steps) ; ailleurs, ce sont de vraies
-// adresses (/#demo, /market, /#welcome). Le 5/12 (lane tourtech), la page Technologie (/technology) entre dans la liste ;
+// adresses (/#demo, /chat, /#welcome). Le 5/12 au soir, « Market » devient « Chat » (/chat ; /market en reste l'alias). Le 5/12 (lane tourtech), la page Technologie (/technology) entre dans la liste ;
 // le 5/12 au soir, la page Publish (/publish : le wallet, publier une compétence ou un agent).
 import { useEffect, useRef, useState } from "react";
 import gsap from "gsap";
@@ -29,7 +29,7 @@ function SoundToggle() {
 type Item = { key: string; label: string; href: string; part?: string; soon?: boolean };
 const ITEMS: Item[] = [
   { key: "demo", label: "Demo", href: "/#demo", part: "demo" },
-  { key: "market", label: "Market", href: "/market" },
+  { key: "chat", label: "Chat", href: "/chat" },
   { key: "skills", label: "Skills", href: "/skills" },
   { key: "agents", label: "Agents", href: "/agents" },
   { key: "proofs", label: "Proofs", href: "/proofs" },
@@ -40,7 +40,7 @@ const ITEMS: Item[] = [
 // le chapitre actif de l'accueil, rapporté aux entrées
 const ACTIVE_OF: Record<string, string> = { welcome: "install", trap: "demo" };
 
-export function SiteNav({ page }: { page: "landing" | "market" | "technology" | "proofs" | "publish" }) {
+export function SiteNav({ page }: { page: "landing" | "chat" | "technology" | "proofs" | "publish" }) {
   const [menu, setMenu] = useState(false);
   const [active, setActive] = useState(page === "landing" ? "install" : page);
   const ref = useRef<HTMLElement>(null);

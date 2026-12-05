@@ -23,7 +23,8 @@ describe("the front's routes", () => {
     expect(pageOf("/technology")).toBe("technology");
     expect(pageOf("/technology/")).toBe("technology");
     expect(pageOf("/Technology")).toBe("technology");
-    expect(pageOf("/market")).toBe("market");
+    expect(pageOf("/market")).toBe("chat");
+    expect(pageOf("/chat")).toBe("chat");
     expect(pageOf("/")).toBe("landing");
     expect(pageOf("/technology/x")).toBe("landing");
   });

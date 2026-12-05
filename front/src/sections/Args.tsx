@@ -103,7 +103,7 @@ export function PrivateAi({ live, failed }: Props) {
             <div className="arg-command">
               <p className="arg-kicker">One line installs it</p>
               <code className="arg-line"><span aria-hidden="true">$ </span>{oneShotCommand("opencode")}</code>
-              <p className="note arg-note">For OpenCode; Claude Code's line is <a href="#welcome">at the top</a>. The <a href="/market">Market's chat</a> does the same in your browser.</p>
+              <p className="note arg-note">For OpenCode; Claude Code's line is <a href="#welcome">at the top</a>. The <a href="/chat">Chat page</a> does the same in your browser.</p>
             </div>
           </div>
           <div className="arg-side">
