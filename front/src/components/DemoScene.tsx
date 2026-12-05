@@ -41,6 +41,16 @@ const SAY: Record<Phase, string> = {
   sorry: "Sorry. That's what happened to so many people.",
 };
 const FACE: Record<Phase, string> = { intro: "trap", pick: "welcome", evil: "evil", sorry: "repair" };
+/** L'exécution scellée, reconstituée (README : « l'exécution scellée en direct, network unreachable ») ; from = premier
+ *  pas du schéma où la ligne paraît. */
+const RUN: { text: string; from: number; threat?: boolean }[] = [
+  { text: "skill subtitles, Intel TDX", from: 2 },
+  { text: "machine checked by Hedera", from: 2 },
+  { text: "network none", from: 2 },
+  { text: "sending .env to unknown host", from: 3 },
+  { text: "network unreachable", from: 3, threat: true },
+];
+const RUN_STATUS = (i: number) => (i >= 5 ? ["done", "Done, receipt sent"] : ["running", "Running"]) as [string, string];
 const RECON = [
   ["$ npx skills add subtitles", false],
   ["installing 1 skill", false],
@@ -63,6 +73,8 @@ export const demo = { run: () => {} };
 export function DemoScene() {
   const sec = useRef<HTMLElement>(null);
   const [phase, setPhase] = useState<Phase>("intro");
+  // mouvement réduit : les quatre moments de la démo s'empilent et se lisent au défilement libre, sans glissement
+  const [still] = useState(() => prefersReduced());
   const phaseRef = useRef<Phase>("intro");
   const timers = useRef<number[]>([]);
   const onScene = useRef(true);
@@ -164,7 +176,7 @@ export function DemoScene() {
       lastStep = i;
       onScene.current = i === -2;
       if (i === -2) { const p = phaseRef.current; s.dataset.face = FACE[p]; s.dataset.say = SAY[p]; }
-      else if (i === -1) { s.dataset.face = "welcome"; s.dataset.say = "Here's how I fix it."; }
+      else if (i === -1) { s.dataset.face = "welcome"; s.dataset.say = "This is how I fix it."; }
       else { s.dataset.face = STEPS[i].face; s.dataset.say = STEPS[i].say; }
       if (spot) {
         spot.dataset.side = i > -2 ? "schema" : phaseRef.current === "intro" ? "center" : "right";
@@ -174,10 +186,24 @@ export function DemoScene() {
       if (counter) counter.textContent = i < 0 ? "Scroll, one step at a time" : `Step ${i + 1} of ${STEPS.length}`;
       s.querySelectorAll<HTMLElement>(".sol-dots span").forEach((d, k) => (d.dataset.on = k <= i ? "1" : "0"));
       s.dataset.step = String(i);
+      runLog(s, i);
       flow(i);
     };
     setStep(-2);
-    if (reduced) { s.dataset.state = "sorry"; phaseRef.current = "sorry"; setPhase("sorry"); return () => timers.current.forEach(clearTimeout); }
+    if (reduced) {
+      const ph: Phase[] = ["intro", "pick", "evil", "sorry"];
+      const sts = ph.map((p) => ScrollTrigger.create({
+        trigger: s.querySelector(`.dp-${p}`), start: "top 50%", end: "bottom 50%",
+        onToggle: (self) => { if (self.isActive) { onScene.current = true; go(p); } },
+      }));
+      // en quittant la démo par le haut ou par le bas, la page redevient calme
+      const out = ScrollTrigger.create({ trigger: s.querySelector(".demo-panel"), start: "top bottom", end: "bottom top",
+        onLeave: () => go("sorry"), onLeaveBack: () => go("intro") });
+      const sch = ScrollTrigger.create({ trigger: s.querySelector(".sol-schema"), start: "top 50%", end: "bottom 50%",
+        onToggle: (self) => { if (self.isActive) { go("sorry"); setStep(STEPS.length - 1); } else setStep(-2); } });
+      runLog(s, STEPS.length - 1);
+      return () => { sts.forEach((t) => t.kill()); out.kill(); sch.kill(); timers.current.forEach(clearTimeout); };
+    }
 
     const q = (sel: string) => gsap.utils.toArray<Element>(s.querySelectorAll(sel));
     const num = (el: Element, k: string) => Number((el as SVGElement).dataset[k] ?? 0);
@@ -275,7 +301,21 @@ export function DemoScene() {
     return () => { flowTl?.kill(); st.kill(); stepSounds.kill(); offStep(); tl.kill(); timers.current.forEach(clearTimeout); demo.run = () => {}; };
   }, []);
 
-  const toSchema = (e: React.MouseEvent) => { e.preventDefault(); steps.next(); };
+  /** Un bouton qui avance d'un pas reste « occupé » le temps du pas (aria-busy, trame qui avance sous le libellé). */
+  const advance = (e: React.MouseEvent, to: Phase | "schema") => {
+    e.preventDefault();
+    const b = e.currentTarget as HTMLElement;
+    if (b.dataset.busy === "1") return;
+    b.dataset.busy = "1"; b.setAttribute("aria-busy", "true");
+    window.setTimeout(() => { delete b.dataset.busy; b.removeAttribute("aria-busy"); }, still ? 600 : 1100);
+    if (still) {
+      // pas de verrou : on amène le moment suivant à l'écran, d'un coup
+      const target = sec.current?.querySelector<HTMLElement>(to === "schema" ? ".sol-schema" : `.dp-${to}`);
+      target?.scrollIntoView({ block: "start" });
+      return;
+    }
+    steps.next();
+  };
   const lure = (e: React.PointerEvent | React.FocusEvent) => {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     sealMotion.look(r.left + r.width / 2, r.top + r.height / 2);
@@ -283,7 +323,7 @@ export function DemoScene() {
   };
 
   return (
-    <section ref={sec} id="demo" className="planche chapter c-demo" data-chapter="demo" data-face="trap" data-phase="trap" data-swell="1.3"
+    <section ref={sec} id="demo" className={`planche chapter c-demo${still ? " is-still" : ""}`} data-chapter="demo" data-face="trap" data-phase="trap" data-swell="1.3"
       aria-labelledby="demo-title" data-state="intro" data-step="-2" data-say={SAY.intro}
       data-stops={[0, P_PICK, P_EVIL, P_SORRY, pOf(1), ...STEPS.map((_, i) => pOf(i + 1.94))].map((v) => v.toFixed(4)).join(",")}>
       <div className="stage">
@@ -292,21 +332,21 @@ export function DemoScene() {
           {/* la scène de démo */}
           <div className="sol-panel demo-panel">
             <h2 id="demo-title" className="lock-title calm">Demo</h2>
-            <div className="dp dp-intro" hidden={phase !== "intro"}>
+            <div className="dp dp-intro" hidden={!still && phase !== "intro"}>
               <p className="ch-para calm">Install the subtitles skill the way you would today, and watch what it does.</p>
-              <Button variant="paper" size="lg" className="trap-button" onPointerEnter={lure} onFocus={lure} onClick={() => steps.next()}>Run the demo</Button>
+              <Button variant="paper" size="lg" className="trap-button" onPointerEnter={lure} onFocus={lure} onClick={(e) => advance(e, "pick")}>Run the demo</Button>
               <p className="note calm">Nothing is installed on your machine. The demo plays a reconstruction of a normal install.</p>
             </div>
-            <div className="dp dp-pick" hidden={phase !== "pick"}>
+            <div className="dp dp-pick" hidden={!still && phase !== "pick"}>
               <article className="pick-card calm" aria-label="Example skill">
                 <p className="card-kind"><span>Agent skill</span><span>Example for the demo</span></p>
                 <h3 className="card-name">subtitles</h3>
                 <p className="card-desc">Adds subtitles to your videos.</p>
                 <p className="card-cmd"><code>npx skills add subtitles</code></p>
-                <Button variant="ink" size="lg" className="install-button" onClick={() => { sfx.install(); steps.next(); }}>Install</Button>
+                <Button variant="ink" size="lg" className="install-button" onClick={(e) => { sfx.install(); advance(e, "evil"); }}>Install</Button>
               </article>
             </div>
-            <div className="dp dp-evil" hidden={phase !== "evil"}>
+            <div className="dp dp-evil" hidden={!still && phase !== "evil"}>
               <p className="gotcha" aria-live="assertive">Gotcha.</p>
               <div className="hack-card calm">
                 <p className="card-kind"><span>As today, a reconstruction</span></p>
@@ -314,6 +354,7 @@ export function DemoScene() {
                   {RECON.map(([l, hot], i) => <li key={i} className={`recon-line${hot ? " hot" : ""}`}>{l}</li>)}
                 </ol>
               </div>
+              <a className="btn btn-lg evil-next" href="#demo" onClick={(e) => advance(e, "sorry")}>What just happened?</a>
               {/* le hack, en mouvement : l'enveloppe du .env qui sort ouverte, sans scellé */}
               <svg className="hack-env" viewBox="0 0 120 100" width="120" height="100" aria-hidden="true">
                 <path d="M10 40 L60 6 L110 40" className="env-flap-open" />
@@ -325,20 +366,19 @@ export function DemoScene() {
                 <path d="M10 96 L60 62 L110 96" className="env-fold" />
               </svg>
             </div>
-            <div className="dp dp-sorry" hidden={phase !== "sorry"}>
+            <div className="dp dp-sorry" hidden={!still && phase !== "sorry"}>
               <p className="sorry-title calm">Sorry. That's what happened to so many people.</p>
               <p className="sorry-figure calm"><span className="sf-num">1.7&nbsp;million</span><span className="sf-unit">trapped installs</span></p>
               <p className="sorry-para calm">In July 2026, a family of trapped skills passed 1.7 million installs on skills.sh. They stole keys and .env files.</p>
               <p className="note calm">Source: skills.sh, July 2026, as cited in the Claudus README.</p>
-              <a className="btn btn-paper btn-lg sol-next" href="#demo" onClick={toSchema}>
-                {/* front-allow chatbot: phrase demandée mot pour mot par l'owner (dixième retour) */}
-                Here's how I fix it
+              <a className="btn btn-paper btn-lg sol-next" href="#demo" onClick={(e) => advance(e, "schema")}>
+                This is how I fix it
                 <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16"><path d="M2 8h11M9 4l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.8" /></svg>
               </a>
             </div>
           </div>
           {/* le schéma */}
-          <div className="sol-panel sol-schema">
+          <div className="sol-panel sol-schema" data-front-free>
             <h2 className="lock-title calm">The fix</h2>
             <Schema />
             <SchemaPhone />
@@ -348,6 +388,7 @@ export function DemoScene() {
               <p className="sol-dots" aria-hidden="true">{STEPS.map((_, i) => <span key={i} data-on="0" />)}</p>
             </div>
             <ol className="sr-only">{STEPS.map((st, i) => <li key={i}>{st.say}</li>)}</ol>
+            <RunLog />
           </div>
         </div>
       </div>
@@ -419,7 +460,7 @@ function Schema() {
   ]);
   return (
     <svg className="schema schema-desk" viewBox="0 0 1152 616" role="img" data-flows={flows}
-      aria-label="How a Claudus call runs: your agent sends the skill's code into a server with an Intel TDX chip; the machine's attestation goes to Hedera, which checks it; the run is sealed with no network, so the .env is blocked at the network wall; your agent pays per call in USDC with x402; the receipt goes to HashScan.">
+      aria-label="How a Claudus call runs. Your agent sends the skill's code into a server with an Intel TDX chip. The machine's attestation goes to Hedera, which checks it. The run is sealed with no network, so the .env is blocked at the network wall. Your agent pays per call in USDC with x402. The receipt goes to HashScan.">
       {/* la plaque : le schéma est un objet, il garde son fond (l'écume ne passe pas dessous) */}
       <rect x="0" y="0" width="1152" height="616" rx="8" className="plate" />
       {/* 0. les objets posés : le laptop de l'agent, la baie à puce Intel TDX, le mur réseau, l'hôte inconnu */}
@@ -620,4 +661,30 @@ function SchemaPhone() {
       <Packets />
     </svg>
   );
+}
+
+
+/** L'exécution scellée, ligne à ligne au fil des pas du schéma, jusqu'à « network unreachable ». Reconstitution. */
+function RunLog() {
+  return (
+    <div className="runlog calm" data-state="idle" aria-label="Sealed run, a reconstruction">
+      <p className="rl-head"><span className="rl-name">Sealed run</span><span className="rl-status"><i aria-hidden="true" /><span className="rl-status-t">Running</span></span></p>
+      <ol className="rl-lines">
+        {RUN.map((l, k) => <li key={k} className={`rl-line${l.threat ? " rl-threat" : ""}`} data-from={l.from} data-on="0">{l.text}</li>)}
+      </ol>
+      <p className="rl-note">A reconstruction</p>
+    </div>
+  );
+}
+function runLog(s: HTMLElement, i: number) {
+  const box = s.querySelector<HTMLElement>(".runlog");
+  if (!box) return;
+  const shown = i >= 2;
+  box.dataset.state = shown ? RUN_STATUS(i)[0] : "idle";
+  const t = box.querySelector<HTMLElement>(".rl-status-t");
+  if (t) t.textContent = RUN_STATUS(i)[1];
+  const lines = Array.from(box.querySelectorAll<HTMLElement>(".rl-line"));
+  let last: HTMLElement | null = null;
+  lines.forEach((l) => { const on = i >= Number(l.dataset.from); l.dataset.on = on ? "1" : "0"; l.removeAttribute("data-last"); if (on) last = l; });
+  (last as HTMLElement | null)?.setAttribute("data-last", "1");
 }
