@@ -1,4 +1,4 @@
-// Le nom et la commande d'installation honnête : Sealcell partout, jamais l'ancien nom de travail, et jamais une
+// Le nom et la commande d'installation honnête : Sealy partout, jamais l'ancien nom de travail, et jamais une
 // commande `npx` sans version exacte (le nom npm n'est pas à nous : red team, S8-1 et S8-2).
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";

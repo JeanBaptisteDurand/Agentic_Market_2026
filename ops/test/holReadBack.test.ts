@@ -10,7 +10,7 @@ const TOPIC = "0.0.7019604";
 const PROFILE = {
   version: "1.0",
   type: 1,
-  display_name: "video-cut · Sealcell",
+  display_name: "video-cut · Sealy",
   inboundTopicId: "0.0.7019603",
   outboundTopicId: "0.0.7019602",
   base_account: "0.0.7019600",
@@ -35,7 +35,7 @@ describe("the profile read-back on the mirror node (read-only, bounded, validate
     const seen: string[] = [];
     const r = await read(world(), seen);
     expect(r).toMatchObject({ ok: true, inboundTopicId: "0.0.7019603", outboundTopicId: "0.0.7019602", error: null });
-    expect(r.profile).toMatchObject({ display_name: "video-cut · Sealcell", base_account: "0.0.7019600" });
+    expect(r.profile).toMatchObject({ display_name: "video-cut · Sealy", base_account: "0.0.7019600" });
     expect(seen).toEqual([`/api/v1/accounts/${ACCOUNT}?transactions=false`, `/api/v1/topics/${TOPIC}`, `/api/v1/topics/${TOPIC}/messages?limit=${PROFILE_READ_LIMITS.maxMessages + 1}&order=asc`]);
   });
 
