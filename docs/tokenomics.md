@@ -15,8 +15,8 @@ our own: "paid in tokens" means paid in Circle USDC, an HTS token.
 |---|---|---|
 | Anyone publishes a skill (`docs/creators.md`); the verifier marks each version `verified` or `flagged` | `SkillRegistry` (`0.0.11735602`) | yes: `trapped-demo` (flagged) and `video-cut` (verified) |
 | Every paid call is split **85 % creator, 10 % operator, 5 % platform**, in one HTS transfer made by the skill's own sealed machine | the machine's account, its ledger topic (`docs/contracts/skill-machine.md`) | yes: `video-cut` paid calls |
-| Votes bound to paid receipts: only the payer can vote, once per paid receipt signed by the admitted machine, rating 1 to 5, weighted by the amount paid | `ReceiptVotes` (`0.0.11735603`) | the contract, yes; **no vote cast yet** |
-| The creators' pool, rule v1 | `ops/scripts/rewards-epoch.ts`, `rewards-epoch` messages on the `skills` topic (`0.0.11735631`) | the script and its dry run against testnet, yes; **no epoch paid yet** (the lead runs `--send`) |
+| Votes bound to paid receipts: only the payer can vote, once per paid receipt signed by the admitted machine, rating 1 to 5, weighted by the amount paid | `ReceiptVotes` (`0.0.11735603`) | the contract, yes; **one vote so far** (December 5, 17:50 UTC: 5/5 on `video-cut`, by our own test wallet that paid for a cut, [the vote](https://hashscan.io/testnet/transaction/0x846144659c3cccd9df7b37e44c4d60c49f3fe2c3124e67e25998542ee1893495)) |
+| The creators' pool, rule v1 | `ops/scripts/rewards-epoch.ts`, `rewards-epoch` messages on the `skills` topic (`0.0.11735631`) | the script and its dry run against testnet, yes; **epoch 1 recorded** (December 5, 17:50 UTC, [its message](https://hashscan.io/testnet/transaction/0.0.11735479-1796493053-472598720) on the `skills` topic): nothing paid, since its only eligible skill, `video-cut`, is ours |
 
 ### The split of one call
 
@@ -143,5 +143,5 @@ and the window's paid calls; the tallies at that moment are recorded, not proven
 - **Ours excluded.** No account of the team or the platform is ever paid by the pool.
 - **The window ends at "now"** on the machine that runs the script (seconds); a line written in the
   same second as the run may fall in the next epoch.
-- **No vote has been cast on testnet yet**, and both live skills are ours: the first epochs pay
-  nobody, and say so on chain.
+- **Both live skills are ours**: epoch 1 (one vote, by our own test wallet) paid nobody and says so on
+  chain; outside creators' skills are the ones the pool pays.
