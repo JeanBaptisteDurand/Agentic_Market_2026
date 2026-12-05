@@ -246,7 +246,7 @@ Times are from fresh clones on an Apple M5 laptop: `install`, `typecheck` and `i
 with it and fetches pnpm 10.26.2, the repository's pinned version) and the assistant you choose. The npm
 package is not published yet, so each line starts from a fresh clone.
 
-With **OpenCode**, recommended for privacy: it is open source and talks only to the sealed bridge (install it first if needed: `npm install -g opencode-ai`). Run in a terminal, this line asks which assistant to use, OpenCode by default:
+With **OpenCode**, recommended for privacy: it is open source and talks only to the sealed bridge (if it is missing, the installer installs it for you: `opencode-ai` 1.18.35 in `~/.sealy/opencode`, no sudo). Run in a terminal, this line asks which assistant to use, OpenCode by default:
 
 ```sh
 curl -fsSL https://sealy-ia-harness.xyz/install.sh | sh
