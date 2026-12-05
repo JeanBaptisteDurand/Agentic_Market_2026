@@ -621,6 +621,8 @@ export function Seal() {
       let by = up ? y + h * 0.12 : narrow ? y + h * 1.02 : y + h * 0.74;
       if (above && !narrow) { bx = x + w * 0.12; by = y - bh - 14; } // au-dessus de la tête, loin du schéma
       if (above && narrow) { bx = x + w * 0.92; by = y + h * 0.12; } // au téléphone, à droite de la tête, sous le schéma
+      // au téléphone, dans l'enclave de la console : la bulle se pose au pied de l'écran, sous la plaque du schéma
+      if (bmode === "foot" && narrow) { bx = m; by = window.innerHeight - bh - 20; }
       const leftOf = bmode === "left" && !narrow;
       if (leftOf) { bx = x + w * 0.12 - bw - 16; by = y + h * 0.2; } // à gauche de la tête, loin des yeux
       bx = Math.min(Math.max(bx, m), window.innerWidth - m - bw);
