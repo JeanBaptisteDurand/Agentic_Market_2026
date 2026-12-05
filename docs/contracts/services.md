@@ -52,6 +52,29 @@ envelope of COMMON.md, paid in x402 by the demo account. The gate copies `run` i
 `/in/job.json` (`{"readme": ["readme-1.md"], "run": "<runId>"}`), and the trapped worker posts (or
 rather fails to post) under `/collect/<runId>`.
 
+### The AI chat (`/demo-runner/ai/*`, since 5/12)
+
+The Market page's chat with a working folder: the browser seals the question and the folder to the
+gateway's admitted key; the demo account pays (a credit pack bought in x402), so the runner sees a
+hash and ciphertext only. Details and caps: `services/demo-runner/README.md`, "The AI chat".
+
+| Route | Answer |
+|---|---|
+| `GET /ai/health` | `{ok: true, configured, model: "<model id>" \| null, gateway: {address: "0x…", role: "inference"} \| null, payer: {account: "0.0.x", address: "0x…"} \| null, unitUsdc: "0.015", today: {spentUsdc: "0.30", capUsdc: "0.75"}, perClient: {max: 8, windowSeconds: 3600}}` |
+| `POST /ai/credit` (JSON, 1 KB at most) `{bodySha256: "0x<64 lowercase hex>", sealedBytes: <integer>}` | `200 {token, proof: "0x<130 hex>", packId, payer: "0x…", model, units, gateway: {address: "0x…"}}`; `400` bad body; `413` (`sealedBytes` over 1 MB + 64 KiB, or the body over 1 KB); `429` + `Retry-After` (`DEMO_RUNNER_AI_PER_CLIENT` per visitor per hour, default 8, an IPv6 visitor by its /64; `DEMO_RUNNER_AI_PER_HOUR` for all, default 40; both in size units, a question over 1 MB counting twice); `503` + `Retry-After` (not configured, the gateway not admitted now or its `payTo` refused by I16, the AI's budget of the UTC day spent, `DEMO_RUNNER_AI_DAILY_USDC` default 0.75, the demo's total spent, or the gateway did not sell) |
+| `POST /ai/sealed` (octet-stream, 1 MB + 64 KiB at most) | the gateway's `POST /sealed/v1` answer as it is: status, body bytes, and only `Content-Type`, `Retry-After`, `X-Credit-Refused` (a `402` is passed through, never paid); `429` (no issued credit: 2 relays per credit within 3 minutes); `413` (over the size its credit was issued for); `504` (100 s); `503` (not configured, the gateway not admitted now or unreachable) |
+
+- `bodySha256` = `hashBody(JSON.stringify(innerBody))` of `@am/sdk`: `"0x"` and 64 lowercase hex
+  digits, exactly as the gateway writes it in the proof's message.
+- `proof` = EIP-191 by the demo account over `<name> credit v1\n<packId>\n<bodySha256>` (the
+  gateway's `creditProofMessage`, `enclave/gateway/src/credits.ts`); the browser puts `token` and
+  `proof` in the inner headers `x-credit-token` and `x-credit-proof`. Not single-use yet (the
+  message has no `enc`): a known gap, open, with the fix it needs in the README's "The AI chat".
+- `units` = started size units of `sealedBytes` (`aiSizeUnits`: 1 MB + 16 KiB each), 1 or 2.
+- `payer` (health): the shared test wallet that pays every visitor's question (the demo account,
+  `DEMO_RUNNER_ACCOUNT_ID`, and its EVM address, the packs' payer); null while not configured.
+  `unitUsdc`: the price of one size unit of `model` (a usual question).
+
 ## Faucet (the demo credit; the CLI's `requestDemoCredit`)
 
 | Route | Answer |

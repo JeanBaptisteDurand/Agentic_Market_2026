@@ -616,6 +616,11 @@ explorer (`web/dist`: `/proofs`, `/skills`, `/agents`, … every other path, its
 On the VPS, from the repository root (the server's `.env` holds the faucet's and the demo runner's
 settings, `SITE_DOMAIN`, `API_DEMO_OWNER`, `SEALCELL_EDGE_BIND`):
 
+The Market's AI chat goes through the demo runner (`services/demo-runner/README.md`, "The AI
+chat"): set `DEMO_RUNNER_GATEWAY_URL=<the gateway machine's URL of § 5>` in the server's `.env`
+(and, to change the defaults, `DEMO_RUNNER_AI_DAILY_USDC` 0.75, `DEMO_RUNNER_AI_PER_CLIENT` 8,
+`DEMO_RUNNER_AI_PER_HOUR` 40, `DEMO_RUNNER_AI_MODEL`); it pays from the demo runner's 2 USDC.
+
 ```sh
 git pull && pnpm install --frozen-lockfile
 node ops/scripts/preflight.ts --dotenv <server .env> --only network,faucet,demo-runner,site
@@ -641,6 +646,7 @@ curl -s http://127.0.0.1:18790/api/health          # the deployment is read, no 
 curl -s http://127.0.0.1:18788/health               # the faucet: "configured":true
 curl -s https://<site domain>/faucet/health         # the faucet through the edge (the CLI posts to /api/demo-credit, same service)
 curl -s http://127.0.0.1:18789/health               # the demo runner: "configured":true, "cap":"2.00"
+curl -s http://127.0.0.1:18789/ai/health            # the AI chat: "configured":true, the gateway's address, "capUsdc":"0.75"
 curl -s https://<site domain>/api/machines          # the gateway, the fleet host and the skill machines, verified
 # the landing and the Market (the front), with the site's policy
 curl -sI https://<site domain>/ | grep -iE '^HTTP|content-security-policy'          # 200, the policy

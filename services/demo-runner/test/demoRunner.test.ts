@@ -90,7 +90,7 @@ describe("the sealed run, through the CLI's client code", () => {
 
   it("the cap stops spending at 2 USDC in total, across restarts", async () => {
     // 0.05 USDC a run: 40 runs reach 2 USDC; the 41st is refused before anything is signed.
-    const { runner, sign, budget: b, dir } = await sealedWorld({ price: 50_000n });
+    const { runner, sign, budget: b, dir } = await sealedWorld({ price: 50_000n, total: 2_000_000n });
     for (let i = 0; i < 40; i++) await runner.run(i.toString(16).padStart(32, "0"));
     expect(await b.spent()).toBe(2_000_000n);
     await expect(runner.run("f".repeat(32))).rejects.toMatchObject({ code: "over-daily-cap" });
@@ -102,10 +102,10 @@ describe("the sealed run, through the CLI's client code", () => {
     expect(JSON.parse(await readFile(join(dir, "budget.json"), "utf8"))).toEqual({ version: 1, spent: "2000000" });
   });
 
-  it("no setting raises the total above 2 USDC", async () => {
-    const { budget: b } = await budget(10_000_000n);
-    expect(b.caps.daily).toBe(2_000_000n);
-    expect(() => loadConfig({ DEMO_RUNNER_TOTAL_USDC: "5" })).toThrow(/at most 2/);
+  it("no setting raises the total above 20 USDC", async () => {
+    const { budget: b } = await budget(30_000_000n);
+    expect(b.caps.daily).toBe(20_000_000n);
+    expect(() => loadConfig({ DEMO_RUNNER_TOTAL_USDC: "25" })).toThrow(/at most 20/);
   });
 
   it("I16 (H4): a machine that names another admitted machine's identity and account is not paid", async () => {
@@ -138,7 +138,8 @@ function fakeSealed(behaviour: (runId: string) => Promise<void> = async () => un
 async function app(overrides: Partial<DemoRunnerDeps> = {}) {
   let client = "203.0.113.7";
   let clock = 1_796_900_000_000;
-  const { budget: b } = await budget();
+  // the default total (2 USDC); the ceiling is 20 since the free chat
+  const { budget: b } = await budget(2_000_000n);
   let id = 0;
   const instance = createDemoRunnerApp({
     sealed: fakeSealed(),

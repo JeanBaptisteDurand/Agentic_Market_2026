@@ -27,6 +27,64 @@ to the gate as the inner body's `run`, which the gate copies into the worker's `
 (`{"readme": ["README.md"], "run": "<runId>"}`). The site reads `<attacker>/feed?run=<runId>`:
 **what arrived is the attacker's feed, never the skill's report** (`result` is the skill's own word).
 
+## The AI chat (`/ai/*`, the Market page's chat with a working folder, since 5/12)
+
+A visitor asks the private AI with a working folder's text as context. **The browser seals the
+question and the folder** to the gateway's admitted key (read on Hedera, `EnclaveRegistry`), so
+nothing reaches an AI machine in clear unless it is admitted. The visitor has no wallet: **the demo
+account pays**, from the same 2 USDC total, under a cap per UTC day of its own.
+
+| Route (on the site: `/demo-runner/ai/...`) | Answer |
+|---|---|
+| `GET /ai/health` | `200 {ok: true, configured, model \| null, gateway: {address, role: "inference"} \| null, payer: {account, address} \| null, unitUsdc, today: {spentUsdc, capUsdc}, perClient: {max, windowSeconds: 3600}}`: public values only |
+| `POST /ai/credit` `{"bodySha256": "0x<64 lowercase hex>", "sealedBytes": n}` (JSON, 1 KB at most) | `200 {token, proof, packId, payer, model, units, gateway: {address}}`; `400` bad body; `413` body over 1 KB, or `sealedBytes` over 1 MB + 64 KiB; `429` + `Retry-After` (per visitor per hour, or all visitors per hour); `503` + `Retry-After` (not configured, the gateway not admitted now, its `payTo` refused by I16, the AI's day budget or the demo's total spent, or the gateway failed to sell a pack) |
+| `POST /ai/sealed` (octet-stream, 1 MB + 64 KiB at most) | the gateway's answer to `POST /sealed/v1`, as it is: same status, same body bytes, and only `Content-Type`, `Retry-After`, `X-Credit-Refused`; `429` without an issued credit (each credit: 2 relays within 3 minutes, the call and one retry); `413` over the size its credit was issued for; `504` after 100 s; `503` not configured, the gateway not admitted now or unreachable |
+
+How the browser uses it (the "aichat" lane, `front/`): build the inner body (`{model, messages}`),
+`bodySha256` = `"0x"` + the lowercase hex sha256 of the UTF-8 bytes of `JSON.stringify(body)` (the
+exact string the gateway hashes: `hashBody(JSON.stringify(body))` of `@am/sdk`), `sealedBytes` = the
+expected sealed size (the inner request's JSON with the token and proof, plus 48 bytes; an estimate
+with 9 KB for them is fine below 1 MB); `POST /ai/credit`; seal `{v: 1, method: "POST", path:
+"/v1/chat/completions", headers: {"x-credit-token": token, "x-credit-proof": proof}, body}` to the
+admitted HPKE key; `POST /ai/sealed`; open the answer with the request's own key.
+
+- **What the runner sees:** a hash, a size and ciphertext. It never opens, logs or stores the
+  sealed bytes, the question, the folder or the answer, and logs nothing per request.
+- **The proof** is `signMessage` (EIP-191) by the demo account's key over exactly
+  `sealcell credit v1\n<pack id>\n0x<sha256 hex>` (the gateway's `creditProofMessage`, written
+  with `BRAND`): the runner pays for a call it cannot read, and the token is useless for any other
+  body. **Known gap (review of 5/12, open):** the proof is not single-use. It names the pack and the
+  body hash only, so a visitor can seal the same body again (a new `enc`) and send it straight to
+  the gateway's public `/sealed/v1`, past this runner's caps: one credit can then spend the rest of
+  its pack, or, by hanging up 5 times, make the gateway refuse the shared payer until 00:00 UTC
+  (its "unpaid work" rule counts a prepaid call whose caller hung up). The fix needs the gateway
+  and the site: a `v2` proof that also signs the sealed message's `enc` and the units (the gateway
+  checks them against the message, its replay guard then makes the proof single-use), and no
+  "unpaid work" for a prepaid call. Until then the money at risk is bounded by the caps below
+  (0.75 USDC a day), and the chat, not the trapped-skill demo, is what a hang-up attack stops.
+- **Packs:** bought in x402 from `POST <gateway>/v1/credits` (0.15 USDC for 10 size units of
+  DeepSeek V4.1 Flash), with the CLI's payer: the exact pack price, and **I16** (the `payTo` is the
+  key admitted now for `inference` and its ERC-8004 `agentWallet`, and the key verified on Hedera).
+  Kept in memory (a restart buys a new one). The runner counts the units it issued per pack (one
+  per started 1 MB + 16 KiB of `sealedBytes`, the gateway's `aiSizeUnits`: 1 below 1 016 384 bytes,
+  2 above), spent when issued, so it never promises more than a pack has; a new pack is bought when
+  none covers the call (one purchase at a time). A `402` relayed with "credit pack has N units
+  left" (or "used up") moves the local count down to the gateway's, never up, once **two different
+  visitors** whose credits came from that pack said it: the runner cannot read which token a sealed
+  request carries, so one visitor relaying an old pack's token cannot retire the fresh one.
+- **Caps:** `DEMO_RUNNER_AI_PER_CLIENT` questions per visitor per hour (default 8, an IPv6 visitor
+  counted by its /64), `DEMO_RUNNER_AI_PER_HOUR` for all visitors (default 40), both counted in
+  size units (a question over 1 MB + 16 KiB sealed counts twice, as its credit spends 2), and
+  `DEMO_RUNNER_AI_DAILY_USDC` per UTC day of pack purchases (default 0.75, 5 packs, 50 questions;
+  kept in `ai-budget.json`). Every purchase is reserved in that day **and** in the demo's total
+  (`budget.json`, 2 USDC at most): refused by either, nothing is signed. A refused question does not
+  count against the visitor. The relay never pays: a `402` from the gateway goes back to the browser.
+- **One payer for every visitor:** the gateway's per-payer rules apply to all visitors together (20
+  calls in flight; 5 calls left unpaid a day, then that payer waits until 00:00 UTC; 10 billed
+  errors, then 5 minutes of pause). So a visitor who closes the page does **not** cut the relayed
+  call: it runs to its end (100 s at most) and is charged, as its unit was already counted.
+- **I12:** the gateway's receipts name the demo account as payer: its AI calls are "funded by us".
+
 ## Safety
 
 - **The key** (`DEMO_RUNNER_PRIVATE_KEY`) goes to the payment signer only. Errors leave as fixed
@@ -49,20 +107,27 @@ to the gate as the inner body's `run`, which the gate copies into the worker's `
 |---|---|---|
 | `DEMO_RUNNER_HOST` / `DEMO_RUNNER_PORT` | `127.0.0.1` / `8789` | listen address |
 | `DEMO_RUNNER_TRUST_PROXY` | `0` | `1` behind our reverse proxy (required there) |
-| `DEMO_RUNNER_STATE_DIR` | `data/demo-runner` | `budget.json` |
+| `DEMO_RUNNER_STATE_DIR` | `data/demo-runner` | `budget.json`, `ai-budget.json` |
 | `DEMO_RUNNER_MACHINE_URL` | none | the trapped skill's machine (https) |
 | `DEMO_RUNNER_ATTACKER_ORIGIN` | `http://127.0.0.1:8787` | our fake attacker, for the left side |
 | `DEMO_RUNNER_DEPLOYMENTS_FILE` | `deployments/hedera-testnet.json` | `EnclaveRegistry`, `SkillRegistry` |
 | `DEMO_RUNNER_TOTAL_USDC` | `2` | total budget (2 at most) |
 | `DEMO_RUNNER_MAX_PER_RUN_USDC` | `0.05` | highest price accepted for one run |
 | `DEMO_RUNNER_RUNS_PER_HOUR` | `6` | sealed runs per hour, all visitors together (1 to 120) |
+| `DEMO_RUNNER_GATEWAY_URL` | none | the AI chat: the gateway machine's public URL (https); its `/attestation` must name a key admitted now for `inference` |
+| `DEMO_RUNNER_AI_MODEL` | `deepseek/deepseek-v4.1-flash-1017` | the model the packs are bought for (a model `@am/sdk` prices) |
+| `DEMO_RUNNER_AI_DAILY_USDC` | `0.75` | AI pack purchases per UTC day, inside the total (at most `DEMO_RUNNER_TOTAL_USDC`) |
+| `DEMO_RUNNER_AI_PER_CLIENT` | `8` | AI questions per visitor per hour, in size units (1 to 1000) |
+| `DEMO_RUNNER_AI_PER_HOUR` | `40` | AI questions per hour, all visitors together, in size units (1 to 10 000) |
 | `HEDERA_JSON_RPC_BACKUP_URL` | none | keyed backup relay (server side only; Hashio first, thirdweb last) |
 | `MIRROR_NODE_URL` | public testnet | |
 | `DEMO_RUNNER_ACCOUNT_ID` | none | the demo account (`0.0.x`, public) |
 | `DEMO_RUNNER_PRIVATE_KEY` | none | **secret**: its ECDSA key in hex, in the server's `.env` only |
 
 Without the account, the machine URL or the deployments, the service runs, `POST /run` answers
-`503` and the left side still works.
+`503` and the left side still works. Without the account, `DEMO_RUNNER_GATEWAY_URL` or
+`EnclaveRegistry` in the deployments, `/ai/credit` and `/ai/sealed` answer `503` and `/ai/health`
+says `configured: false`.
 
 ## Run, test
 
