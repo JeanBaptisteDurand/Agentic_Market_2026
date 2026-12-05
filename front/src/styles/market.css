@@ -1,0 +1,64 @@
+/* La page Market (treizième retour), mode « Operate » : trois panneaux posés sur l'eau, chacun avec son fond d'encre
+   (ce sont des objets), une colonne par rôle ; au téléphone, trois onglets. */
+.mk {
+  position: relative; z-index: 10; box-sizing: border-box; min-height: 100svh;
+  padding: calc(var(--nav-h) + 12px) var(--margin) 24px;
+  display: grid; grid-template-columns: minmax(250px, 0.95fr) minmax(0, 1.5fr) minmax(280px, 1.05fr); grid-template-rows: auto minmax(0, 1fr);
+  gap: 16px 20px; color: var(--c-cream);
+}
+.mk-head { grid-column: 1 / -1; display: flex; align-items: flex-end; justify-content: space-between; gap: var(--s-5); flex-wrap: wrap; }
+.mk-title { margin: 0; font-size: clamp(2.5rem, calc(96 * var(--u)), 5.5rem); font-weight: 800; font-variation-settings: "wdth" 62; text-transform: uppercase; line-height: 0.86; letter-spacing: -0.01em; }
+.mk-sim { margin: 0; max-width: 56ch; font-family: var(--f-mono); font-size: 14px; line-height: 1.5; color: var(--c-paper-soft); }
+.mk-tabs { display: none; }
+.mk-col {
+  box-sizing: border-box; height: calc(100svh - var(--nav-h) - 12px - clamp(2.5rem, calc(96 * var(--u)), 5.5rem) - 56px); min-height: 520px;
+  background: var(--c-ink); border: 1.5px solid color-mix(in oklab, var(--c-paper-soft) 28%, var(--c-ink));
+  padding: 14px; display: flex; flex-direction: column; gap: 12px; overflow: hidden;
+}
+.mk-col-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.mk-h2 { margin: 0; font-size: 22px; font-weight: 800; font-variation-settings: "wdth" 70; text-transform: uppercase; letter-spacing: 0.01em; line-height: 1; }
+.mk-check { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--c-paper-soft); cursor: pointer; }
+.mk-check input { accent-color: var(--c-cream); width: 16px; height: 16px; }
+.mk-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; min-height: 0; flex: 1; scrollbar-width: thin; }
+.mk-name { font-weight: 700; font-size: 17px; }
+.mk-agent { padding: 10px 12px; background: color-mix(in oklab, var(--c-ink) 78%, var(--c-foam)); display: grid; gap: 4px; }
+.mk-agent-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.mk-acct { font-family: var(--f-mono); font-size: 15px; color: var(--c-paper-soft); text-decoration-thickness: 1px; }
+.mk-agent-foot { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; color: var(--c-paper-soft); }
+.mk-agent-foot a { color: var(--c-cream); }
+.mk-status { display: inline-flex; align-items: center; gap: 5px; font-size: 13.5px; font-weight: 600; white-space: nowrap; }
+.mk-status-verified { color: var(--c-proof); }
+.mk-status-pending { color: var(--c-paper-soft); }
+.mk-status-revoked { color: var(--c-threat-text); }
+
+/* la console */
+.mk-console { display: grid; grid-template-rows: 176px minmax(0, 1fr) auto auto; gap: 10px; }
+.mk-seal { position: relative; }
+.mk-console .seal-spot { position: absolute; left: 4px; top: 6px; width: 170px; height: 164px; translate: none; }
+.mk-log {
+  overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 18px 4px 0 0; scrollbar-width: thin;
+  /* les messages anciens s'effacent sous la zone de Sealy, sans ligne coupée */
+  mask-image: linear-gradient(to bottom, transparent 0, #000 22px); /* front-allow gradient: masque de défilement, pas une couleur */
+}
+/* comme une conversation : les messages s'empilent au-dessus des demandes, jamais de grand vide entre eux */
+.mk-log > :first-child { margin-top: auto; }
+.mk-sealy p { margin: 0; font-size: 17px; line-height: 1.45; }
+.mk-who { display: inline-block; margin-right: 10px; font-weight: 800; font-variation-settings: "wdth" 70; text-transform: uppercase; font-size: 14px; letter-spacing: 0.04em; }
+.mk-rest { color: transparent; }
+.mk-simtag { margin-left: 10px; font-family: var(--f-mono); font-size: 13px; color: var(--c-paper-soft); }
+.mk-you { margin: 0; align-self: flex-end; max-width: 80%; background: var(--c-cream); color: var(--c-ink); padding: 8px 12px; font-size: 16px; font-weight: 560; }
+.mk-sys { margin: 0; display: flex; align-items: center; gap: 10px; font-family: var(--f-mono); font-size: 14px; }
+.mk-sys a { color: inherit; }
+.mk-sys-mark { width: 8px; height: 8px; flex: none; background: currentColor; }
+.mk-sys-code { color: var(--c-cream); }
+.mk-sys-proof { color: var(--c-proof); }
+.mk-sys-money { color: var(--c-money); }
+.mk-sys-threat { color: var(--c-threat-text); }
+.mk-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.mk-chip { border: 1.5px solid var(--c-cream); background: transparent; color: var(--c-cream); font: inherit; font-size: 14px; font-weight: 560; padding: 7px 11px; cursor: pointer; transition: background-color 0.18s var(--e-out), color 0.18s var(--e-out); }
+.mk-chip:hover, .mk-chip:focus-visible { background: var(--c-cream); color: var(--c-ink); }
+.mk-input { display: flex; gap: 8px; }
+.mk-input input, .mk-search { flex: 1 0 auto; min-width: 0; height: 44px; box-sizing: border-box; padding: 0 12px; background: color-mix(in oklab, var(--c-ink) 80%, black); border: 1.5px solid var(--c-paper-soft); color: var(--c-cream); font: inherit; font-size: 16px; }
+.mk-search { flex: none; }
+.mk-input input::placeholder, .mk-search::placeholder { color: var(--c-paper-soft); }
+.mk-input input:focus-visible, .mk-search:focus-visible { outline: 2px solid var(--c-cream); outline-offset: 2px; }
