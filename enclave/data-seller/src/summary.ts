@@ -196,7 +196,7 @@ export function summaryRequest(snapshot: Snapshot, model: string): Record<string
   return {
     model,
     temperature: 0,
-    max_tokens: 80,
+    max_tokens: SUMMARY_MAX_TOKENS,
     messages: [
       {
         role: "system",
@@ -207,6 +207,14 @@ export function summaryRequest(snapshot: Snapshot, model: string): Record<string
     ],
   };
 }
+
+/**
+ * The output bound of one summary, the model's reasoning included. DeepSeek V4.1 Flash reasons
+ * before it answers (440 to more than 1,500 tokens for a short task, measured on testnet 5/12): at
+ * the old 80 every paid summary came back empty and the snapshot fell back to the plain numbers.
+ * The gateway caps any request at 8,192; the one-sentence rule is in the prompt and in the filter.
+ */
+export const SUMMARY_MAX_TOKENS = 6000;
 
 /** What buys a chat completion (the skill base's `PlanBuyer`). */
 export type SummaryBuyer = {
