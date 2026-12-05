@@ -12,7 +12,7 @@
  * checking its record `<out>/<id>-<version>.worker-image.json`, or `--worker-record <file>`, names
  * the same build inputs as the package now: `src/reuse.ts`; never rebuilt then).
  * Settings (environment, see the README): VERIFIER_PUSH_REPOSITORY, VERIFIER_MACHINE_TEMPLATE,
- * VERIFIER_REPORT_BASE_URL, VERIFIER_DEMO_SKILLS, VERIFIER_DEPLOYMENTS_FILE,
+ * VERIFIER_REPORT_BASE_URL, VERIFIER_DEMO_SKILLS, VERIFIER_DEPLOYMENTS_FILE, VERIFIER_BUILD_TIMEOUT_MS,
  * HEDERA_JSON_RPC_BACKUP_URL; live only: VERIFIER_ACCOUNT_ID, VERIFIER_PRIVATE_KEY (never printed).
  *
  * Exit codes: 0 a status was given (any status), 1 the verifier failed (nothing set), 2 bad usage
@@ -75,7 +75,11 @@ async function main(): Promise<void> {
     .then((t) => DeploymentsSchema.parse(JSON.parse(t)))
     .catch(() => null);
 
-  const docker = dockerCli(env.DOCKER_BINARY ? { binary: env.DOCKER_BINARY } : {});
+  // A machine image built on another architecture is emulated: video-cut's ffmpeg layer then takes
+  // longer than the 15-minute default (measured 5/12 on an ARM Mac): VERIFIER_BUILD_TIMEOUT_MS raises it.
+  const buildTimeoutText = env.VERIFIER_BUILD_TIMEOUT_MS?.trim() ?? "";
+  if (buildTimeoutText !== "" && !/^[1-9]\d{4,7}$/.test(buildTimeoutText)) throw new UsageError("VERIFIER_BUILD_TIMEOUT_MS must be a whole number of milliseconds, 10000 to 99999999");
+  const docker = dockerCli({ ...(env.DOCKER_BINARY ? { binary: env.DOCKER_BINARY } : {}), ...(buildTimeoutText !== "" ? { buildTimeoutMs: Number(buildTimeoutText) } : {}) });
   const demoSkills = new Set((env.VERIFIER_DEMO_SKILLS ?? "trapped-demo").split(",").map((s) => s.trim()).filter(Boolean));
 
   // The published fingerprints: from the command line, else from SkillRegistry once the manifest is read.

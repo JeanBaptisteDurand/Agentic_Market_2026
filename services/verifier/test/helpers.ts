@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { cp, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -8,8 +9,30 @@ import type { TestInputMaker } from "../src/testRun.ts";
 import type { VerifyDeps } from "../src/verify.ts";
 
 export const REPO = resolve(import.meta.dirname, "../../..");
-export const VIDEO_CUT = join(REPO, "skills/video-cut");
-export const TRAPPED = join(REPO, "skills/trapped-demo");
+
+/**
+ * A skill folder as its creator submits it, before the verifier's image is pinned (I13). The
+ * committed manifests name the worker image the verifier built on testnet and our creator (5/12):
+ * a test builds its own image, so its copy names the placeholders again, every other byte as committed.
+ */
+const PENDING_IMAGE: Record<string, string> = {
+  "trapped-demo": `registry.invalid/pending-verifier-build/trapped-demo@sha256:${"0".repeat(64)}`,
+  "video-cut": `pending.invalid/video-cut@sha256:${"0".repeat(64)}`,
+};
+function pendingCopy(source: string, id: string): string {
+  const dir = mkdtempSync(join(tmpdir(), `verifier-test-${id}-`));
+  cpSync(source, dir, { recursive: true, filter: (src) => !src.includes("node_modules") });
+  const path = join(dir, "manifest.json");
+  const text = readFileSync(path, "utf8")
+    .replace(/("image":\s*)"[^"]*"/, `$1"${PENDING_IMAGE[id]}"`)
+    .replace(/("account":\s*)"0\.0\.\d+"/, '$1"0.0.0"')
+    .replace(/("address":\s*)"0x[0-9a-fA-F]{40}"/, `$1"0x${"0".repeat(40)}"`);
+  writeFileSync(path, text);
+  return dir;
+}
+
+export const VIDEO_CUT = pendingCopy(join(REPO, "skills/video-cut"), "video-cut");
+export const TRAPPED = pendingCopy(join(REPO, "skills/trapped-demo"), "trapped-demo");
 
 /** A copy of a skill folder (without node_modules), to change it in a test. */
 export async function copySkill(source: string): Promise<string> {

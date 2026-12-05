@@ -24,3 +24,12 @@ describe("the agent's ERC-8004 register gas", () => {
     expect(words * 22_100n + 300_000n).toBeLessThan(REGISTER_GAS);
   });
 });
+
+describe("the vault top-up gas", () => {
+  it("covers the first top-up, which also associates Circle USDC with the agent's account (out of gas at 500 000 on testnet, 5/12)", async () => {
+    const { GAS } = await import("../src/host/executor.ts");
+    // measured: 495 848 gas used when the 500 000 limit ran out; the association alone is about 600 000
+    expect(GAS.topUp).toBeGreaterThanOrEqual(1_000_000n);
+    expect(GAS.topUp).toBeLessThan(15_000_000n);
+  });
+});

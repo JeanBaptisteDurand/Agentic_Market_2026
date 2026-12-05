@@ -453,24 +453,42 @@ image. The order below is the one the scripts support. Run it in a shell where `
    # <reports dir>/trapped-demo-1.0.0.worker-image.json records it with its build inputs
    ```
 
+   On an Apple Silicon Mac the `linux/amd64` build is emulated: `video-cut`'s ffmpeg layer took more
+   than the 15-minute default (5/12, report `rejected: … the build timed out`). Set
+   `VERIFIER_BUILD_TIMEOUT_MS=5400000` (90 min) for that run.
+
 2. **The final manifest** (its exact bytes are the on-chain manifest hash, I5): in
    `skills/trapped-demo/manifest.json`, `image` = that worker image, `creator` = the skill creator's
    account and address (`addresses.ts`). Commit it on `main`.
 
-3. **The machine template** (`VERIFIER_MACHINE_TEMPLATE`): `mrtd`, `rtmr0`, `rtmr1`, `rtmr2` of a
-   `tdx.small` dstack 0.6.6 machine (printed by `admit.ts --offline` at step 6: the same for every
-   machine of that size), and the skill machine's app-compose with the worker image written
-   `{{WORKER_IMAGE}}`:
+3. **The skill's machine first, then the machine template from what it serves**
+   (`VERIFIER_MACHINE_TEMPLATE`). Phala rebuilds the app-compose it measures: it adds `features`,
+   `port_policy`, `storage_fs`, `key_provider`, `key_provider_id`, `init_script` and `name`, and orders
+   `allowed_envs` as the secrets file. The `docker_compose_file` stays ours, but the hash is not the
+   builder's. So the template and `--expected-compose` (8) are made from the app-compose the
+   machine serves in `/attestation`: its sha256 is the `composeHash` that RTMR3 measured (`admit.ts`
+   checks both). Done this way for both skills on 5 Dec; every admission check passed.
 
    ```sh
    cp skills/trapped-demo/machine/compose.example.json skills/trapped-demo/machine/compose.json
    # fill: EnclaveRegistry, SkillRegistry, gate image digest (step 4), worker image (1),
    # workerEnv.TRAPPED_DEMO_ATTACKER_ORIGIN = https://<site domain> (a bare origin: step 10 routes /collect/ to the attacker)
-   node enclave/skill-base/src/cli/compose.ts --skill trapped-demo --config skills/trapped-demo/machine/compose.json --out out/trapped-demo --worker-template
-   # writes app-compose.template.json (worker image written {{WORKER_IMAGE}})
-   # the template: { mrtd, rtmr0, rtmr1, rtmr2, appCompose: the CONTENT of that file (an object, not its path) }
-   node -e 'const f=require("fs"); const [o,a,m,r0,r1,r2]=process.argv.slice(1); f.writeFileSync(o, JSON.stringify({mrtd:m,rtmr0:r0,rtmr1:r1,rtmr2:r2,appCompose:JSON.parse(f.readFileSync(a,"utf8"))},null,2)+"\n")' \
-     <template> out/trapped-demo/app-compose.template.json <mrtd> <rtmr0> <rtmr1> <rtmr2>
+   node enclave/skill-base/src/cli/compose.ts --skill trapped-demo --config skills/trapped-demo/machine/compose.json --out out/trapped-demo
+   node enclave/deploy/src/cli/deploy-phala.ts --name sealcell-trapped-demo --compose out/trapped-demo/docker-compose.yml \
+     --instance-type tdx.small --env-file <skill machine secrets file> --role skill:trapped-demo
+   # video-cut: --instance-type tdx.medium (its worker asks 1.5 CPUs; on tdx.small Docker refuses:
+   # "Range of CPUs is from 0.01 to 1.00", app-compose.service failed), and --vm-size tdx.medium below
+   # then PUBLIC_URL in two steps, as step 5 (read the URL, update the same machine), and wait for /health
+   curl -s <skill machine URL>/attestation \
+     | node -e 'let s="";process.stdin.on("data",(c)=>(s+=c)).on("end",()=>process.stdout.write(JSON.parse(s).appCompose))' \
+     > out/trapped-demo/app-compose.served.json
+   node enclave/deploy/src/cli/admit.ts --machine <skill machine URL> --role skill:trapped-demo --vm-size tdx.small \
+     --route C --expected-compose out/trapped-demo/app-compose.served.json --dry-run > <dry run file>
+   # every check ok except image-allowed (7 comes later); plan.measurements has this machine's MRTD and RTMRs
+   # the template: this machine's mrtd and rtmr0-2 (rtmr0 depends on the size) and the served
+   # app-compose (an object) with the worker image written {{WORKER_IMAGE}}, exactly once
+   node -e 'const f=require("fs"); const [out,served,dry,img]=process.argv.slice(1); const t=f.readFileSync(served,"utf8"); const d=f.readFileSync(dry,"utf8"); const m=JSON.parse(d.slice(d.indexOf("{"))).plan.measurements; if (t.split(img).length !== 2) throw new Error("the worker image must appear once"); f.writeFileSync(out, JSON.stringify({mrtd:m.mrTd,rtmr0:m.rtMr0,rtmr1:m.rtMr1,rtmr2:m.rtMr2,appCompose:JSON.parse(t.split(img).join("{{WORKER_IMAGE}}"))},null,2)+"\n")' \
+     <template> out/trapped-demo/app-compose.served.json <dry run file> <worker image>
    ```
 
 4. **The verifier's dry run with the template**: the report has `measured.imageId` and
@@ -526,24 +544,16 @@ image. The order below is the one the scripts support. Run it in a shell where `
      ~/.foundry/bin/forge script script/AllowImage.s.sol:AllowImage --rpc-url "$RPC" --broadcast --slow && cd ..
    ```
 
-8. **The skill's machine**: the compose of 3 (with the real worker image; its `composeHash` must be
-   the one in the template), deployed and admitted as steps 5 and 6 with `--role skill:trapped-demo`
-   (its secrets file: `MACHINE_OPERATOR`). `admit.ts` refuses a skill machine without the app-compose
-   it must be running (`--expected-compose`). **Not yet run on Phala:** step 5's measurement shows
-   that Phala rebuilds the app-compose, so the machine's `composeHash` will not be the builder's
-   and this check (`compose-expected`) will refuse it until the skill compose is built in Phala's
-   app-compose format or the check compares the docker compose file (asked of the deploy lane on
-   December 5). Compare the docker compose file as in step 5 meanwhile:
+8. **The skill's machine is admitted** (it runs since 3; its secrets file: `MACHINE_OPERATOR`,
+   `PUBLIC_URL`, `HEDERA_JSON_RPC_BACKUP_URL`). The verifier's `composeHash` (6) is the served one,
+   so `AllowImage` (7) allowed exactly what the machine measured. `admit.ts` refuses a skill machine
+   without the app-compose it must be running (`--expected-compose`):
 
    ```sh
-   node enclave/skill-base/src/cli/compose.ts --skill trapped-demo --config skills/trapped-demo/machine/compose.json --out out/trapped-demo
-   # composeHash = the verifier's measured composeHash (allowImage.composeHash of 6)
-   node enclave/deploy/src/cli/deploy-phala.ts --name sealcell-trapped-demo --compose out/trapped-demo/docker-compose.yml \
-     --instance-type tdx.small --env-file <skill machine secrets file> --role skill:trapped-demo
    node enclave/deploy/src/cli/admit.ts --machine <skill machine URL> --role skill:trapped-demo --vm-size tdx.small \
-     --route C --expected-compose out/trapped-demo/app-compose.json --dry-run      # every check ok (the image is allowed at 7)
+     --route C --expected-compose out/trapped-demo/app-compose.served.json --dry-run      # every check ok
    node enclave/deploy/src/cli/admit.ts --machine <skill machine URL> --role skill:trapped-demo --vm-size tdx.small \
-     --route C --expected-compose out/trapped-demo/app-compose.json --wait-identity
+     --route C --expected-compose out/trapped-demo/app-compose.served.json --wait-identity
    ```
 
    At boot, after its 25 HBAR and its ledger topic, every machine paid in x402 (the gateway, the

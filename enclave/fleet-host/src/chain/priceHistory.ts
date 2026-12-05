@@ -40,19 +40,22 @@ export function createChainlinkHistory(options: ChainlinkHistoryOptions) {
   const spacing = options.targetSpacingSeconds ?? 2 * 3600;
   const maxReads = options.maxReadsPerRefresh ?? 48;
   const cache = new Map<bigint, ChainlinkRound>();
-  /** Rounds known not to exist (before the phase started). */
-  const missing = new Set<bigint>();
   let stride: bigint | null = null;
 
+  /**
+   * A round from the cache, or read once. A failed read is never remembered: a relay's error (a rate
+   * limit, a timeout) and a round that does not exist read the same, and remembering it as missing cut
+   * the history at that round for the host's whole life (measured 5/12 on testnet: 38 h kept of the
+   * feed's 6 days, so a "7-day" average over 38 h). The walk stops at it and the next refresh reads it
+   * again: one read per refresh, and the history grows back once the relay answers.
+   */
   async function round(id: bigint, budget: { reads: number }): Promise<ChainlinkRound | null | "budget"> {
     const cached = cache.get(id);
     if (cached) return cached;
-    if (missing.has(id)) return null;
     if (budget.reads >= maxReads) return "budget";
     budget.reads++;
     const r = await readChainlinkRound(options.ethCall, options.aggregator, id, options.decimals);
-    if (r === null) missing.add(id);
-    else cache.set(id, r);
+    if (r !== null) cache.set(id, r);
     return r;
   }
 

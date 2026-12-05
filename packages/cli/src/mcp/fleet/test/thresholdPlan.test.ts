@@ -6,7 +6,7 @@
  */
 import { decodeHcsMessage, OrderMessageSchema, parseRulesJson } from "@am/sdk";
 import { describe, expect, it } from "vitest";
-import { readUntil, readSoftLimit, saysNoAi } from "../plan.ts";
+import { readUntil, readSoftLimit, saysNoAi, SMART_DCA_VENUE_GAP_BPS } from "../plan.ts";
 import { createFleetTools } from "../tools.ts";
 import { fakeFleet, START_MS, VAULT_ID } from "./fakes.ts";
 
@@ -84,6 +84,14 @@ describe("fleet_plan: the green light on Smart DCA+, and no AI", () => {
     if (!out.ok || !("draft" in out)) return;
     expect(out.draft.rules.tokens[0]).toMatchObject({ maxPerOp: 1_500_000, softLimit: 1_000_000 });
     expect(out.draft.summary).toBe("Draft: Smart DCA+ · 1.50/trade · 3.00/day · 2 days · asks you above 1.00 · total budget 6 USDC + 0.80 USDC AI + 25 HBAR · floor ≥ 0.1973 HBAR/USDC");
+  });
+
+  it("sends the host a 50 % venue gap for Smart DCA+ (testnet's thin V1 and V2 pools differ by 27 %)", async () => {
+    const { f, tools, out } = await plan("buy HBAR every hour when it's cheap, max 2 USDC a day, for a week");
+    if (!out.ok || !("draft" in out)) throw new Error("plan failed");
+    expect(await tools.call("fleet_launch", { draftId: out.draft.draftId })).toMatchObject({ ok: true, agent: { templateId: "smart-dca-plus" } });
+    expect(f.launches[0]).toMatchObject({ template: "smart-dca-plus", params: { maxVenueGapBps: SMART_DCA_VENUE_GAP_BPS } });
+    expect(SMART_DCA_VENUE_GAP_BPS).toBe(5000);
   });
 
   it("without AI: aiModel null, no Circle USDC in the rules, no AI budget", async () => {

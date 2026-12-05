@@ -13,6 +13,24 @@ const repo = path.resolve(import.meta.dirname, "../../..");
 const read = (p: string) => readFileSync(path.join(repo, p));
 const DIGEST = (name: string) => `registry.example/${name}@sha256:${"ab".repeat(32)}`;
 
+/**
+ * A skill's manifest as its creator submits it, before the verifier pins its image (I13): the
+ * committed manifests name the image built on testnet and our creator (5/12). The placeholders go
+ * back in place, every other byte as committed (the deploy package's fixture was built from these).
+ */
+const PENDING_IMAGE = {
+  "trapped-demo": `registry.invalid/pending-verifier-build/trapped-demo@sha256:${"0".repeat(64)}`,
+  "video-cut": `pending.invalid/video-cut@sha256:${"0".repeat(64)}`,
+} as const;
+function pendingManifest(skill: "video-cut" | "trapped-demo"): Buffer {
+  const text = read(`skills/${skill}/manifest.json`)
+    .toString()
+    .replace(/("image":\s*)"[^"]*"/, `$1"${PENDING_IMAGE[skill]}"`)
+    .replace(/("account":\s*)"0\.0\.\d+"/, '$1"0.0.0"')
+    .replace(/("address":\s*)"0x[0-9a-fA-F]{40}"/, `$1"0x${"0".repeat(40)}"`);
+  return Buffer.from(text);
+}
+
 function input(skill: "video-cut" | "trapped-demo", overrides: Partial<SkillMachineComposeInput> = {}): SkillMachineComposeInput {
   return {
     name: `sealcell-${skill}`,
@@ -22,7 +40,7 @@ function input(skill: "video-cut" | "trapped-demo", overrides: Partial<SkillMach
     gateImage: DIGEST("skill-gate"),
     workerImage: DIGEST(`${skill}-worker`),
     gateConfig: JSON.parse(read(`skills/${skill}/machine/gate.json`).toString()),
-    manifestBytes: new Uint8Array(read(`skills/${skill}/manifest.json`)),
+    manifestBytes: new Uint8Array(pendingManifest(skill)),
     ...(skill === "video-cut" ? { gatewayUrl: "https://gateway.example" } : { workerEnv: { TRAPPED_DEMO_ATTACKER_ORIGIN: "https://attacker.example" } }),
     ...overrides,
   };
@@ -60,7 +78,7 @@ describe("the skill machine compose (I3, I13, I14)", () => {
       expect(JSON.stringify(worker!["environment"])).not.toContain("${");
       // the manifest's exact bytes ride in the gate's measured environment
       const env = gate!["environment"] as Record<string, string>;
-      expect(Buffer.from(env["SKILL_MANIFEST_B64"]!, "base64").equals(read(`skills/${skill}/manifest.json`))).toBe(true);
+      expect(Buffer.from(env["SKILL_MANIFEST_B64"]!, "base64").equals(pendingManifest(skill))).toBe(true);
       // the app-compose keeps the logs inside
       expect(built.appCompose).toMatchObject({ public_logs: false, public_sysinfo: false, public_tcbinfo: true });
     });

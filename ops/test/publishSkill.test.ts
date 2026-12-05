@@ -69,10 +69,17 @@ function fakeChain(options: { chainId?: number; initial?: OnChainSkill; owner?: 
 }
 
 describe("publish-skill", () => {
-  it("dry run on the repository's manifest: refused, because it still names the placeholder image and creator", async () => {
+  it("dry run on a manifest as its creator submits it: refused, because it still names the placeholder image and creator", async () => {
+    // the repository's manifest now names the verifier's image and our creator (testnet, 5/12):
+    // the package as it was before the runbook's step 2, placeholders back in
+    const dir = mkdtempSync(join(tmpdir(), "ops-skill-pending-"));
+    const m = JSON.parse(readFileSync(join(REPO_ROOT, "skills/trapped-demo/manifest.json"), "utf8"));
+    m.image = `registry.invalid/pending-verifier-build/trapped-demo@sha256:${"0".repeat(64)}`;
+    m.creator = { account: "0.0.0", address: `0x${"0".repeat(40)}` };
+    writeFileSync(join(dir, "manifest.json"), `${JSON.stringify(m, null, 2)}\n`);
     const d = withTopics();
     const io = capture();
-    const code = await publishSkillCli([join(REPO_ROOT, "skills/trapped-demo"), "--image-id", IMAGE_ID, "--dry-run", "--offline", "--deployments", d.path], { env: ENV, ...io });
+    const code = await publishSkillCli([dir, "--image-id", IMAGE_ID, "--dry-run", "--offline", "--deployments", d.path], { env: ENV, ...io });
     expect(code).toBe(1);
     expect(io.text()).toContain("FAIL image: the manifest still names the placeholder image");
     expect(io.text()).toContain("FAIL creator: the manifest's creator is the placeholder");

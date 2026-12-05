@@ -75,6 +75,38 @@ describe("Chainlink round history", () => {
     expect(third.reads).toBe(0);
   });
 
+  it("reads a round again after a failed read: one relay error does not cut the history for good", async () => {
+    const count = 2400;
+    const feed = chainlinkFeed(count, (n) => 5_000_000n + BigInt(n));
+    let failing: bigint | null = null;
+    let failures = 0;
+    const flaky = {
+      ...feed,
+      functions: {
+        ...feed.functions,
+        // The relay fails once on the 6th round the walk asks for (a rate limit), then answers.
+        getRoundData: (id: bigint) => {
+          const n = id & ((1n << 64n) - 1n);
+          if (failing === null && failures === 0 && n < BigInt(count) - 400n) failing = n;
+          if (n === failing && failures === 0) {
+            failures++;
+            throw new Error("429 Too Many Requests");
+          }
+          return feed.functions.getRoundData(id);
+        },
+      },
+    };
+    const history = createChainlinkHistory({ ethCall: fakeEthCall({ [CHAINLINK]: flaky }), aggregator: CHAINLINK });
+    const first = await history.refresh(NOW);
+    expect(failures).toBe(1);
+    const cut = first.samples.at(-1)!.at - first.samples[0]!.at;
+    expect(cut).toBeLessThan(3 * 86_400);
+    // The next refreshes read the failed round again and walk on: the full 7 days come back.
+    await history.refresh(NOW);
+    const third = await history.refresh(NOW);
+    expect(third.samples.at(-1)!.at - third.samples[0]!.at).toBeGreaterThanOrEqual(7 * 86_400 - 2 * 3600);
+  });
+
   it("stops at the first round of the phase", async () => {
     const ethCall = fakeEthCall({ [CHAINLINK]: chainlinkFeed(30, () => 5_000_000n) });
     const history = createChainlinkHistory({ ethCall, aggregator: CHAINLINK });
