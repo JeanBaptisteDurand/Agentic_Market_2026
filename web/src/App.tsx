@@ -271,7 +271,7 @@ function Footer() {
         </div>
         <div>
           {demo ? (
-            <p>These figures are examples: nothing has run on Hedera testnet yet. The proofs say what a machine runs, not that its code has no bug.</p>
+            <p>These figures are examples, not read from Hedera testnet. The proofs say what a machine runs, not that its code has no bug.</p>
           ) : (
             <p>Every figure here is read from the Hedera mirror node by our indexer, and links to its proof on HashScan. The proofs say what a machine runs, not that its code has no bug.</p>
           )}

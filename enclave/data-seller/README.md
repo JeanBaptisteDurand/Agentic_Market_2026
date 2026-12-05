@@ -29,8 +29,8 @@ summaries from the gateway. Spec S6 § 2 ter. Testnet only. Data, not advice.
 - A snapshot with no fact at all is not sold (503, nothing charged), and neither is one asked while
   the adaptive price has stopped sales.
 - The admission publishes the machine's public URL in `machine-proof` (when it is a public https
-  host). The indexer (`/api/machines`) and `well-known` read it from there; the site does not
-  show it yet (an open request to the web lane).
+  host). The indexer (`/api/machines`) and `well-known` read it from there; the site's
+  `/data-seller` page shows it ("Buy a snapshot: `GET <url>/v1/snapshot`").
 
 ## Test
 

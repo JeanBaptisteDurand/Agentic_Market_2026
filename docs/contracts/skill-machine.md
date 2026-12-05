@@ -30,9 +30,10 @@ worker service against an allowlist (§ 1.1); `checkDockerCompose` runs it, and 
 (`checkSkillComposeBinding`: the manifest in the gate's environment is the role's skill, agrees with
 the gate config, names the worker image unless still a placeholder), for every `skill:<id>` role and
 every compose with a `gate` or `worker` service: the deploy wrapper and the admission script (on the
-served app-compose) cannot skip them. The admission of a skill machine also requires the compose
-hash the operator built from the registered inputs (`admit.ts --expected-compose`). Build it with
-`node enclave/skill-base/src/cli/compose.ts --skill <id> --config skills/<id>/machine/compose.json --out out/<id>`.
+served app-compose) cannot skip them. The admission of a skill machine also requires the app-compose
+it must be running (`admit.ts --expected-compose`): on Phala, the one the deployed machine serves in its
+`/attestation`, since Phala rebuilds the app-compose around the docker compose file that
+`node enclave/skill-base/src/cli/compose.ts --skill <id> --config skills/<id>/machine/compose.json --out out/<id>` builds (runbook step 8.3).
 
 ### 1.1 What `checkSkillCompose` accepts
 
@@ -299,7 +300,7 @@ and per cost:
 | a paid call | `revenue`, the payer, the x402 settlement, the receipt hash (the kit) |
 | the plan | `usdc-cost`, the gateway's account, 15 000, the x402 settlement, the gateway's receipt hash |
 | the split | `usdc-cost`, the creator's account, the total paid out, the split's transaction, `receiptHash: null` |
-| HBAR fees | the operator's 25 HBAR once (the kit); later fees come out of them and are not written again |
+| HBAR fees | the operator's 25 HBAR once (the kit; not written on testnet so far: the deployed images' look-up of the funding on the mirror node gets an empty first page and does not follow the link to the next; fixed for the next images in PR #97); later fees come out of them and are not written again |
 | the VM | `offchain-cost`, `vendor: "phala"`, once a day (`VM_COST_MICRO_USD_PER_DAY`) |
 
 The plan's line (the gateway's receipt hash) and the split's line, as written on HCS:

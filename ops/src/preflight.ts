@@ -66,9 +66,10 @@ export const OPERATOR_MACHINES = ["gateway", "fleet host", "video-cut", "trapped
 export const MACHINE_FUNDING_HBAR = 25n;
 /**
  * HBAR (ESTIMATED) per machine for its admissions: route C ≈ 0.22 M gas (enclave/deploy README),
- * at ≈ 1.73 HBAR per M gas ≈ 0.4 HBAR, charged on the gas limit (≈ 2× the use) ≈ 1 HBAR; twice
- * (the admission, and one renewal before the finals on 10/12), plus a retry with a new quote: 3.
- * The machines topic messages cost ≈ 0.002 HBAR each (negligible).
+ * charged as used at 180 to 200 tinybars per gas ≈ 0.4 to 0.45 HBAR, plus ≈ 0.35 HBAR of machines
+ * topic messages (17 proof chunks and a verdict, 0.008 to 0.021 HBAR each, measured 4 and 5/12),
+ * counted ≈ 1 HBAR; twice (the admission, and one renewal before the finals on 10/12), plus a retry
+ * with a new quote: 3.
  */
 export const ADMISSION_HBAR_PER_MACHINE = 3n;
 /** A margin for one machine deployed again (a new image: funded and admitted again): 25 + 3, rounded up. */

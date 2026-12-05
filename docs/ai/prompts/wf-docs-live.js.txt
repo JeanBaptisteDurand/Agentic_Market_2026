@@ -1,0 +1,60 @@
+export const meta = {
+  name: 'judges-docs-live',
+  description: 'Bring docs/status.md and the ETHGlobal submission draft up to the live testnet state, each written, checked by a skeptic against the chain, then fixed',
+  phases: [
+    { title: 'Write', detail: 'one writer per document' },
+    { title: 'Check', detail: 'a skeptic verifies every claim against the chain and the repo' },
+    { title: 'Fix', detail: 'apply the checked corrections' },
+  ],
+}
+
+const CHECK = {
+  type: 'object',
+  properties: {
+    verdict: { type: 'string', enum: ['ok', 'fix'] },
+    corrections: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          where: { type: 'string' },
+          problem: { type: 'string' },
+          evidence: { type: 'string' },
+          replacement: { type: 'string' },
+        },
+        required: ['where', 'problem', 'replacement'],
+      },
+    },
+  },
+  required: ['verdict', 'corrections'],
+}
+
+const FACTS = `Sources of truth (read them, do not trust this summary over them):
+- The code repository's main branch, checked out read-only at <repo> (do not edit it): README.md (sections "Status at a glance", "Hedera prizes" and the table "Live on Hedera testnet"), docs/limits.md, docs/ai/journal/2026-12-05-testnet-live.md, docs/runbook-testnet.md, deployments/hedera-testnet.json.
+- The team's notes: <team notes>/<submission draft> (French) and <team notes>/<journal> (entries of 4 and 5 December).
+- Hedera testnet's public mirror node, https://testnet.mirrornode.hedera.com/api/v1/ (transactions/<id>, topics/<id>/messages with base64 JSON, accounts/<id>, accounts/<id>/tokens). Verify each HashScan link you cite: the transaction exists and its result is SUCCESS (or CONTRACT_REVERT_EXECUTED for the vault's refusal).
+- Since noon on 5 December the site is ONE site: Florent's front (front/, his design, now wired to the live indexer, named Sealcell) at / and /market, and the explorer pages (web/) at /proofs, /skills, /agents, /templates, /data-seller, /inference, /trapped, /measurement (PRs #93, #94 and #95; read their bodies with gh pr view <n> --repo JeanBaptisteDurand/Agentic_Market_2026). It runs on the VPS behind our own Caddy; the public address https://sealcell.62-171-153-35.sslip.io answers only once JB adds one block to the front Caddy, so say 'the public site' with that address and check it with curl: if it does not answer yet, write it as pending. The CLI is not published on npm. Key live facts on 5 December 2026 (verify them): 5 sealed machines admitted by route C and verified now (the AI gateway ERC-8004 #278, the fleet host #311, the data seller #310, skill machines trapped-demo #284 and video-cut #288); the replaced machines' keys were revoked; video-cut 1.0.0 verified and trapped-demo 1.0.0 flagged; paid x402 calls (a data seller snapshot 0.02 USDC, a sealed trapped-demo run 0.01 USDC that sent 0 bytes, a video-cut promo 0.05 USDC that used the AI plan); the data seller bought its own AI summary from its sales (ledger topic 0.0.11738165); the Smart DCA+ agent dca-5 (journal topic 0.0.11738304, vault contract 0.0.11738299, ERC-8004 #313) has made several buys decided by DeepSeek V4.1 Flash through its vault on SaucerSwap V2 since 04:24 UTC on 5 December, and one AI-decided wait; the vault refused a 200 USDC spend over its daily cap (dca-1); stop with allowances set to 0 (dca-1). Revenue from others (external) is still none: every buyer so far is one of our own accounts. Read the agent's journal for the current count of buys and waits.
+Hard rules: edit only the one file named in your task; never commit, push, or touch any other file; never read .env files or keys; testnet only; label any fact you could not verify as such rather than guessing.`
+
+const DOCS = [
+  {
+    key: 'status',
+    file: '<repo>/docs/status.md',
+    task: `Update the code repository's status page, the file <repo>/docs/status.md (English; judges read it). Its last update says Friday 22:45, after PR #84, and that nothing runs on testnet. Bring it to the state of main at 8121bd7 (after PR #95), Saturday 5 December. Keep its structure and tone: update the "Last update" line, the lanes table where the state changed (testnet: deployed and run), and add a "Merged since the last update (PR #85 to #95)" table with one line per PR (read each PR's title and body with: gh pr view <n> --repo JeanBaptisteDurand/Agentic_Market_2026). Add a short "Live on Hedera testnet" paragraph that points to the README's table rather than copying it, and keep "what is still open" honest (the HOL directory, the public site, external revenue none yet, video-cut 1.0.1 for its plan bound, the panel never run in a live session).`,
+  },
+  {
+    key: 'submission',
+    file: '<team notes>/<submission draft>',
+    task: `Fill the ETHGlobal submission draft, the file <team notes>/<submission draft> (French notes around English form fields, each field in a code block with its character count and limit). Its section "Ce qu'il faut remplir après le déploiement" lists the placeholders: search for "<HashScan:" and "<after deployment:". Replace each with the verified live fact or HashScan link; where something did not happen (the HOL directory, an external buyer, test S8 of the panel), write it plainly as not done, as the draft's own instructions say. Update the description's last line about what runs on testnet. Keep every field within its character limit and update the counts written next to it (count them with a script). Do not invent wording the sources do not support; prefer the README's own sentences. Add at the top a dated line: "Rempli le 5/12 vers midi avec les preuves du réseau de test".`,
+  },
+]
+
+const results = await pipeline(
+  DOCS,
+  (d) => agent(`${d.task}\n\n${FACTS}`, { label: `write: ${d.key}`, phase: 'Write' }),
+  (written, d) => agent(`You are a skeptical checker. Another agent has just edited ${d.file} to bring it up to the live Hedera testnet state (see the task it was given below). Read the file. For EVERY factual claim, number, count, ERC-8004 id, account, topic, transaction id and HashScan link in the parts that describe the live state, check it against the sources: open each transaction and topic on the mirror node, compare counts with the repository and the agent's journal. Also check character limits where the file states them. Report each wrong, unverifiable or overstated claim with the evidence and the exact replacement text. Do not edit the file.\n\nThe writer's task was:\n${d.task}\n\n${FACTS}`, { label: `check: ${d.key}`, phase: 'Check', schema: CHECK }),
+  (check, d) => check && check.verdict === 'fix' && check.corrections.length > 0
+    ? agent(`Apply these checked corrections to ${d.file}, exactly where they point, and nothing else. Recount any character count you change. Corrections (JSON):\n${JSON.stringify(check.corrections, null, 1)}\n\n${FACTS}`, { label: `fix: ${d.key}`, phase: 'Fix' }).then((r) => ({ key: d.key, corrections: check.corrections.length, fixed: r }))
+    : { key: d.key, corrections: 0, fixed: 'nothing to fix' },
+)
+return results

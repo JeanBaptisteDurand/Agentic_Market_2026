@@ -119,12 +119,14 @@ const result = await runAdmission(doc, plan, {
 let identity: Awaited<ReturnType<typeof checkIdentity>> | null = null;
 if (values["wait-identity"]) {
   for (let i = 0; i < 60; i++) {
-    const latest = await fetchAttestation(values.machine!);
-    if (latest.erc8004.agentId !== null) {
-      identity = await checkIdentity(latest, reads!);
+    // the admission is sent: a failed poll never loses its result
+    const latest = await fetchAttestation(values.machine!).catch(() => null);
+    if (latest !== null && latest.erc8004.agentId !== null) {
+      identity = await checkIdentity(latest, reads!).catch((error: unknown) => ({ name: "erc8004", ok: false, detail: error instanceof Error ? error.message : "the identity could not be read" }));
       break;
     }
     await new Promise((resolve) => setTimeout(resolve, 10_000));
   }
 }
 printJson({ ...result, identity });
+writes.close?.();

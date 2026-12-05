@@ -79,8 +79,8 @@ element, `img-src 'self' data:` (data: images only, for the pixel titles in brow
 - the market's dithered textures are fixed files (`src/assets/tx/`, built under `/assets/`, written and checked by `test/textures.test.ts` from
   `src/lib/dither.ts` and `tokens.css`), not `data:` images made at run time;
 - the pixel titles' mask is painted by a CSS paint worklet (`src/components/px-worklet.js`, built under `/assets/`, loaded as a script of the site);
-  a browser without paint worklets (Firefox, Safari) shows the titles without the build, unless the page's policy
-  allows `data:` images (development);
+  a browser without paint worklets (Firefox, Safari) paints the same mask on a canvas, used as a `data:` image, which
+  the site's policy allows since PR #95;
 - no font or image is inlined as `data:` (`assetsInlineLimit: 0`); the seal model has no embedded image (no `blob:`).
 
 The check in a real browser (both pages, 1440 and 390 px, live, example and forced states, the trapped run):

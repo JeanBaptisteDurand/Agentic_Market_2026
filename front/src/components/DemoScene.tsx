@@ -29,7 +29,7 @@ type Phase = "intro" | "pick" | "evil" | "sorry";
 /** Les pas : ce que dit Sealy (sa bulle) et l'étiquette courte du pas. Mots du README. */
 const STEPS: { label: string; say: string; face: string }[] = [
   { label: "Into a machine, not your laptop", say: "Your skill's code goes into a server with an Intel TDX chip. Not onto your laptop.", face: "live" },
-  { label: "Hedera checks the machine", say: "The machine shows Hedera its attestation. Hedera checks it before anything runs.", face: "seal" },
+  { label: "Hedera admits the machine", say: "The machine shows its Intel attestation. Our verifier checks it, and Hedera records the proof before anything runs.", face: "seal" },
   { label: "Sealed, no network", say: "Then the run is sealed. No network in or out.", face: "seal" },
   { label: "The .env stays put", say: "If the skill tries to mail your .env, the envelope hits the wall. Network unreachable.", face: "proof" },
   { label: "Paid per call in USDC", say: "Your agent pays per call, in USDC, with x402 on Hedera.", face: "welcome" },
@@ -54,7 +54,7 @@ const FACE: Record<Phase, string> = { intro: "trap", pick: "welcome", evil: "evi
  *  pas du schéma où la ligne paraît. */
 const RUN: { text: string; from: number; threat?: boolean }[] = [
   { text: "skill subtitles, Intel TDX", from: 2 },
-  { text: "machine checked by Hedera", from: 2 },
+  { text: "machine admitted on Hedera", from: 2 },
   { text: "network none", from: 2 },
   { text: "sending .env to unknown host", from: 3 },
   { text: "network unreachable", from: 3, threat: true },
@@ -505,7 +505,7 @@ function Schema() {
   ]);
   return (
     <svg className="schema schema-desk" viewBox="0 0 1152 616" role="img" data-flows={flows}
-      aria-label={`How a ${BRAND.displayName} call runs. Your agent sends the skill's code into a server with an Intel TDX chip. The machine's attestation goes to Hedera, which checks it. The run is sealed with no network, so the .env is blocked at the network wall. Your agent pays per call in USDC with x402. The receipt goes to HashScan.`}>
+      aria-label={`How a ${BRAND.displayName} call runs. Your agent sends the skill's code into a server with an Intel TDX chip. Our verifier checks the machine's attestation, and Hedera records the proof. The run is sealed with no network, so the .env is blocked at the network wall. Your agent pays per call in USDC with x402. The receipt goes to HashScan.`}>
       {/* la plaque : le schéma est un objet, il garde son fond (l'écume ne passe pas dessous) */}
       <rect x="0" y="0" width="1152" height="616" rx="8" className="plate" />
       {/* 0. les objets posés : le laptop de l'agent, la baie à puce Intel TDX, le mur réseau, l'hôte inconnu */}

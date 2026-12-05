@@ -434,7 +434,7 @@ export default function Market() {
           push({ who: "sys", text: got === 0 ? "the attacker's feed for this run: nothing received" : got < 0 ? "the attacker's feed could not be read" : `the attacker's feed for this run: ${got} ${got === 1 ? "value" : "values"}`, role: got === 0 ? "proof" : "threat", href: "/trapped" });
           if (res.run.paymentLink && !api.demo) push({ who: "sys", text: `paid ${s.price_usdc} USDC with x402 on Hedera, by our demo account`, role: "money", href: res.run.paymentLink });
           say(got === 0
-            ? api.demo ? "That's the story: sealed, nothing reaches the attacker. Run it for real without ?demo=1." : "It tried to steal the .env. Sealed, nothing reached the attacker. The payment is on HashScan."
+            ? api.demo ? "That's the story: sealed, nothing reaches the attacker. Run it for real with ?demo=0." : "It tried to steal the .env. Sealed, nothing reached the attacker. The payment is on HashScan."
             : got < 0 ? "The run is done, but I couldn't read the attacker's feed. Check it on the trapped page." : "Something reached the attacker. That should not happen: check the trapped page.", got === 0 ? "proof" : "repair");
           done();
         });

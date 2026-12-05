@@ -27,8 +27,8 @@ machine, and the host signs its birth certificate with its admitted key, citing 
 - The owner can always stop the agent without the host (I8). The Sentinel can only pause (I17).
   Above the soft limit, nothing runs without the owner's approval (I18).
 - The agents' EVM writes use fixed gas limits (`GAS` in `host/executor.ts`, `REGISTER_GAS` 3 M),
-  never the relay's estimate, which lags (B2). Plan each agent's HBAR at ≈ 0.67 HBAR per swap
-  (`docs/runbook-testnet.md` step 12).
+  never the relay's estimate, which lags (B2). Plan each agent's HBAR at about 2 HBAR per swap: on testnet, `dca-5`'s
+  swaps cost 1.85 to 1.95 HBAR each (December 5; 0.67 was the local network's figure, `docs/limits.md`).
 
 ## Test
 

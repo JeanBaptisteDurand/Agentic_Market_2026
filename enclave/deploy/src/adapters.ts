@@ -116,6 +116,12 @@ export function createAdmissionWrites(options: {
       const hash = await evm.writeContract({ ...call, gas: await estimateGasLimit(reader, { ...call, account: evm.account }) });
       return send(hash);
     },
+    close() {
+      // the SDK client's 24-hour address-book update timer (set when the client is built, cleared by
+      // close()) keeps Node's event loop alive: unclosed, `admit.ts` printed its result and never
+      // exited (December 5, 2026)
+      client.close();
+    },
   };
 }
 

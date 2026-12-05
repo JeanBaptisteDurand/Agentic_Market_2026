@@ -20,7 +20,7 @@ It has two halves:
 | `subtitles` | files: one `.srt` (`application/x-subrip`) | 16 KiB | its UTF-8 text, in `job.subtitles` |
 | `seconds` | text | 2 characters | `job.targetSeconds`, through `parseSecondsInput` (5 to 60, 30 when absent) |
 
-It returns `promo` (`promo.mp4`) and `report` (`report.json`). `permissions.maxInputBytes` is 30 MiB plus 64 KiB for everything else. The `image` is an unpullable placeholder (`pending.invalid/…@sha256:` and 64 zeros) and the `creator` is `0.0.0` with the zero address, until the verifier and the publication fill them.
+It returns `promo` (`promo.mp4`) and `report` (`report.json`). `permissions.maxInputBytes` is 30 MiB plus 64 KiB for everything else. The `image` is the worker image the verifier built, pinned by sha256, and the `creator` is the team's skill creator account (`0.0.11735545`) with its address: both were filled at publication on Hedera testnet, and the file's exact bytes are the manifest hash on `SkillRegistry`.
 
 ## One paid call, seen from the gate
 

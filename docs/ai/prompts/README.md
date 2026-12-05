@@ -1,6 +1,6 @@
 # The prompts given to the coding agents during the event
 
-Published because ETHGlobal asks teams who build with coding agents from specs to publish their prompts. Local paths are replaced by placeholders (`<repo>`, `<scratchpad>`, `<prompts>`, and `~` for the home folder); nothing else was edited.
+Published because ETHGlobal asks teams who build with coding agents from specs to publish their prompts. Local paths are replaced by placeholders (`<repo>`, `<scratchpad>`, `<prompts>`, `<team notes>`, `<submission draft>`, `<journal>`, and `~` for the home folder); nothing else was edited.
 
 | File | What it is |
 |---|---|
@@ -36,8 +36,16 @@ The briefs added after PR #60, in the order the lanes ran (each brief's journal 
 | [`brief-rehearsal4.md`](brief-rehearsal4.md) | the last full regression on a local Hedera network | #78 |
 | [`brief-redteam2.md`](brief-redteam2.md) | the second red team's goals (run by `wf-redteam2.js.txt`) | #79 |
 | [`brief-polish9.md`](brief-polish9.md) | the walkthrough's requests: a control case for the sealed side's Docker test, the payment-window test | #80 |
-| [`brief-docs4.md`](brief-docs4.md) | the judges' documents brought to PR #80 (this pass) | this pass |
+| [`brief-docs4.md`](brief-docs4.md) | the judges' documents brought to PR #80 | #81 |
 
 The step that resumed a lane's builder after a merge broke its tests (for example the fleet hardening after the load tests, [`../journal/2026-12-04-hardfleet.md`](../journal/2026-12-04-hardfleet.md), last section) was a one-off prompt, not a saved file. The simulated jury that `brief-docs3.md` cites read the repository outside it; its synthesis is not copied here, and the brief lists what it asked to fix.
+
+The documents pass of December 5, after the product went live on testnet (PR #97, journal [`../journal/2026-12-05-docs-final.md`](../journal/2026-12-05-docs-final.md)):
+
+| File | What it is |
+|---|---|
+| [`wf-docs-live.js.txt`](wf-docs-live.js.txt) | `docs/status.md` and the team's submission draft brought to the live state: one writer per document, a skeptic who checks every claim on the mirror node, then the fixes. |
+| [`wf-stale-docs-sweep.js.txt`](wf-stale-docs-sweep.js.txt) | Three readers, each over one slice of the judge-facing documents (and the pages' own words), report what the live state contradicts; one skeptic per slice re-checks each finding on the chain and in the code. Report only: the lead applied the confirmed corrections. |
+| [`wf-verify-doc-fixes.js.txt`](wf-verify-doc-fixes.js.txt) | Three more skeptics re-check the corrections that only one skeptic had proposed, before they were applied. |
 
 What each run did, what it decided and what its reviewer found are in [`../journal/`](../journal/README.md).

@@ -126,9 +126,11 @@ image built by the verifier** (`repo@sha256:…`, pushed). That image is the one
 runs: the creator's checked stages, then the verifier's wrapper stage (`USER 0:0`, `/ctl`, the skill
 base's supervisor as entry point, `SKILL_WORKER_COMMANDS`); see `services/verifier/README.md` § 5
 and 6. The verifier reads the machine as a template file: `{"mrtd": "0x…48 bytes", "rtmr0": …,
-"rtmr1": …, "rtmr2": …, "appCompose": {…}}`, where `appCompose` is the app-compose of
-`skillMachineCompose()` (`@am/skill-base/compose`) with the worker image written `{{WORKER_IMAGE}}`
-(exactly once): `node enclave/skill-base/src/cli/compose.ts … --worker-template` writes it. The CLI
+"rtmr1": …, "rtmr2": …, "appCompose": {…}}`, where `appCompose` is the app-compose the
+skill's deployed machine serves in its `/attestation` (on Phala, not `skillMachineCompose()`'s: Phala
+rebuilds it), with the worker image written `{{WORKER_IMAGE}}` (exactly once): runbook step 8.3
+writes it from the served app-compose and the admission dry run's registers (`--worker-template`
+writes our builder's form, which a Phala machine does not run). The CLI
 writes `<out>/<skill>-<version>.worker-image.json` = `{skill, version, workerImage, workerDigest,
 composeHash, imageId, supervisorSha256, modes, status}`: `workerImage` goes in the skill compose's
 settings (`skills/<id>/machine/compose.json`) and in the manifest's `image`.

@@ -9,7 +9,8 @@ import { ProofsView } from "../src/pages/Proofs.tsx";
 describe("demo mode's own words", () => {
   it("the footer says the figures are examples, not read from the mirror node nor linked to HashScan", () => {
     render(<App client={createDemoClient()} />);
-    expect(screen.getByText(/These figures are examples: nothing has run on Hedera testnet yet/)).toBeTruthy();
+    expect(screen.getByText(/These figures are examples, not read from Hedera testnet/)).toBeTruthy();
+    expect(screen.queryByText(/nothing has run on Hedera testnet/)).toBeNull();
     expect(screen.queryByText(/Every figure here is read from the Hedera mirror node/)).toBeNull();
   });
 

@@ -142,7 +142,10 @@ In the clear, `x-receipt` = base64url of the signed receipt's JSON (`{ receipt, 
 ## The books (`ledger-<agent>`, written by the machine's own account)
 
 - `hbar-fee`: the operator's 25 HBAR, once (they pay every later HCS fee; the facilitator pays the
-  x402 fees);
+  x402 fees). Not written on testnet so far (5/12): the deployed images look for that funding with
+  an `order=asc` mirror-node query and no time bound, which testnet's mirror node answers with an
+  empty page; since PR #97 the kit starts at the account's creation (`findFunding`,
+  `enclave/kit/src/hedera.ts`), for the next images;
 - `revenue`: one per paid call, by its receipt hash, `counterparty` = the payer's account (for the
   I12 classification);
 - `usdc-cost`: one per AI summary bought, by the gateway's receipt hash, `counterparty` = the
@@ -245,10 +248,10 @@ A raise from 0.02 to 0.025 USDC:
 ```sh
 cp enclave/data-seller/deploy/data-seller.example.json enclave/data-seller/deploy/data-seller.json  # fill the TODOs
 node enclave/data-seller/src/cli/compose.ts --config enclave/data-seller/deploy/data-seller.json --out out/data-seller
-docker buildx build -f enclave/deploy/docker/machine.Dockerfile \
+docker buildx build --platform linux/amd64 -f enclave/deploy/docker/machine.Dockerfile \
   --build-arg PACKAGE=@am/data-seller --build-arg ENTRY=enclave/data-seller/src/main.ts \
   -t <registry>/sealcell-data-seller:0.1.0 --push .
-node enclave/deploy/src/cli/admit.ts --machine https://<machine> --role data-seller --vm-size tdx.small --route A --dry-run
+node enclave/deploy/src/cli/admit.ts --machine https://<machine> --role data-seller --vm-size tdx.small --route C --dry-run
 ```
 
 ## Discovery: its public URL (4/12)
@@ -261,10 +264,9 @@ being fetched by us:
   `<SITE_URL>/data-seller` (its page on our site, how to buy); its `agentURI` on the identity
   registry is `<PUBLIC_URL>/.well-known/agent-registration.json`, so the URL is on chain too;
 - **its `machine-proof` message** on the `machines` topic, field `publicUrl` (optional,
-  hcs-messages.md). **Pending (4/12):** the admission (`enclave/deploy`, `machineProofMessage`) does
-  not write it yet; it is to write it from the `--machine` URL it reads `/attestation` from (request 1
-  of `docs/ai/journal/2026-12-04-loose.md`). Until then `/api/machines` gives `publicUrl: null` and
-  the discovery files list the seller only with `--data-seller-url`. Once written, the indexer gives
+  hcs-messages.md). Written by the admission (`admit.ts`, `machineProofMessage`) from the `--machine` URL it reads
+  `/attestation` from, when `publicMachineUrl` accepts it (since PR #51; every `machine-proof` on
+  testnet carries one); the discovery files also take `--data-seller-url`. The indexer gives
   it in `/api/machines` (`publicUrl`, validated, never fetched), and the site's `/data-seller` page
   shows it with the buying example below;
 - **the discovery files** (`services/well-known`): the UCP profile's paid routes list

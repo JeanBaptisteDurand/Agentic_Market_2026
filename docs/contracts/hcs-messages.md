@@ -46,13 +46,13 @@ result of its admission, pointing to the proof by sequence number.
 | `role` | `inference`, `fleet-host`, `verifier`, `data-seller` or `skill:<id>` |
 | `address` | the machine key's EVM address (lowercase): its account, its receipt signer |
 | `hpkePublicKey` | its X25519 HPKE public key (32 bytes) |
-| `composeHash` | sha256 of the docker compose |
+| `composeHash` | sha256 of the app-compose the machine runs, which RTMR3 measured (on Phala, Phala's own app-compose around our docker compose file) |
 | `quote` | the TDX quote, base64 |
 | `eventLog` | optional: base64 of the dstack event log JSON (may go in a second message) |
 | `osImage` | `dstack-0.6.6` (I14) |
 | `vmSize` | the Phala size (`tdx.small`): RTMR0 depends on it |
 | `publicUrl` | optional (since 4/12; older proofs lack it): the machine's public URL, its `PUBLIC_URL` (e.g. the data seller's, whose paid route is `GET <publicUrl>/v1/snapshot`). Written by the admission (`admit.ts`, `machineProofMessage`): the `--machine` URL when `publicMachineUrl` accepts it, left out otherwise; readers accept its absence. https, a public DNS host name (no special-use name such as `localhost`, `.local`, `.internal`), no user, query, fragment or `@`, no trailing slash, 200 characters at most (sdk `publicMachineUrl`, `PublicMachineUrlSchema`). Discovery only: the indexer reads it from the newest proof of the (key, role), shows it in `/api/machines` and **never fetches it** |
-| `imageId`, `route` (`A` on chain, `C` our verifier), `verdict` (`admitted`, `refused`), `reason`, `expiresAt` (unix seconds), `admissionTxId`, `proofSequence` | the verdict |
+| `imageId`, `route` (`A` on chain, `C` our verifier), `verdict` (`admitted`, `refused`), `reason`, `expiresAt` (unix seconds), `admissionTxId` (null in every verdict so far: `admit.ts` writes null), `proofSequence` | the verdict |
 
 <!-- schema: MachinesTopicMessageSchema -->
 ```json
@@ -390,7 +390,7 @@ while it is a safe integer, else a decimal string (`"4200000000000000000000"`; F
 `parseJsonUint` reads both, and the schema accepts each value in one form only). Every swap must
 name an allowed route and give a non-zero `amountOutMin` at or above `amountIn × minRate / 1e18`.
 Smart DCA+ allows SaucerSwap USDC `0.0.5449` → WHBAR `0.0.15058` on the V2 pool at 0.3 %
-(`0x000bb8`) and on the V1 pair, `minRate` 0 for now (the test pools price HBAR about 47× the
+(`0x000bb8`) and on the V1 pair, `minRate` set at launch to half of each pool's own rate (the price floor, PR #69; the test vector below keeps 0, and the test pools price HBAR about 47× the
 oracles, test S9: a floor must come from the pools themselves). The vault's key of a route is
 `routeKey(venue, path)` = keccak256(abi.encode(uint8 venue, bytes path)), `swapRouteKey` in the
 sdk.
