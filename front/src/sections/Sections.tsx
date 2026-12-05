@@ -29,17 +29,17 @@ function Note({ children, className = "" }: { children: React.ReactNode; classNa
 export function Welcome() {
   return (
     <section id="welcome" className="planche chapter c-welcome" data-chapter="welcome" data-stops="0" data-face="welcome" data-phase="welcome" data-swell="1.1" aria-labelledby="h1"
-      data-say="Hi, I'm Sealy. Run that line and I'll set you up.">
+      data-say="Hi, I'm Sealy. Run that line: your coding agent gets a private AI.">
       <div className="stage">
         <div className="seal-spot" aria-hidden="true" />
         <div className="hero">
           <h1 id="h1" className="h1 calm">
-            <span className="h1-line">Install agent skills</span>
-            <span className="h1-line">without trusting them</span>
+            <span className="h1-line">Private AI in</span>
+            <span className="h1-line">Claude Code</span>
           </h1>
           <div className="hero-body">
-            <p className="lead calm">Each runs sealed, with no network.</p>
-            <p className="body rule calm">Nothing touches your code, your files or your money unless the machine was verified and its proof made public on Hedera first.</p>
+            <p className="lead calm">Or in OpenCode. One line, one click: every prompt goes sealed to an AI machine Hedera verified, and nobody in between can read it.</p>
+            <p className="body rule calm">Then agent skills that run sealed, with no network: nothing touches your code, your files or your money unless the machine was verified on Hedera first.</p>
             <CommandBand className="welcome-command calm" />
           </div>
         </div>
