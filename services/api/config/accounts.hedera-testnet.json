@@ -1,10 +1,26 @@
 {
   "$comment": "Public Hedera account ids only (0.0.x), never a key or a name. Each role is explained in accounts.hedera-testnet.example.json. Until team has 5 entries and platform, operators, verifier, faucet and demoRunner are set, /api/revenue says the classification is incomplete and shows no external figure.",
-  "team": [],
-  "platform": [],
-  "operators": [],
-  "verifier": [],
-  "faucet": [],
-  "demoRunner": [],
+  "team": [
+    "0.0.10367920",
+    "0.0.10367997",
+    "0.0.11735545",
+    "0.0.11735548"
+  ],
+  "platform": [
+    "0.0.11735479",
+    "0.0.11735541"
+  ],
+  "operators": [
+    "0.0.11735542"
+  ],
+  "verifier": [
+    "0.0.11735543"
+  ],
+  "faucet": [
+    "0.0.11735546"
+  ],
+  "demoRunner": [
+    "0.0.11735547"
+  ],
   "testAgents": []
 }

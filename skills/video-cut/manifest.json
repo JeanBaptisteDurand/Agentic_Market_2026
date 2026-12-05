@@ -52,7 +52,7 @@
     ]
   },
   "runtime": "sealed",
-  "image": "pending.invalid/video-cut@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "image": "ghcr.io/jeanbaptistedurand/sealcell-workers@sha256:f1ae3d07c4c145543eaaf3c3b494d13a4d15ea1cd69567b64574ac676888d44b",
   "permissions": {
     "network": "none",
     "files": "in/out",
@@ -65,7 +65,7 @@
     "platform": 500
   },
   "creator": {
-    "account": "0.0.0",
-    "address": "0x0000000000000000000000000000000000000000"
+    "account": "0.0.11735545",
+    "address": "0x1082686c956d559c41aadb03cc0032240dbe560f"
   }
 }

@@ -20,15 +20,15 @@ import { copySkill, deps, fakeBuilder, fakeSandbox, REPO, REPOSITORY, TRAPPED, V
 const reg = (byte: string) => `0x${byte.repeat(48)}` as `0x${string}`;
 const read = (p: string) => readFile(join(REPO, p));
 
-async function composeInput(skill: "video-cut" | "trapped-demo"): Promise<Omit<SkillMachineComposeInput, "workerImage">> {
+async function composeInput(skill: "video-cut" | "trapped-demo", dir: string): Promise<Omit<SkillMachineComposeInput, "workerImage">> {
   return {
     name: `sealcell-${skill}`,
     imageVersion: "0.1.0",
     enclaveRegistry: "0x00000000000000000000000000000000006b1a01",
     skillRegistry: "0x00000000000000000000000000000000006b1a02",
     gateImage: `registry.example.org/sealcell-skill-gate@sha256:${"ab".repeat(32)}`,
-    gateConfig: JSON.parse((await read(`skills/${skill}/machine/gate.json`)).toString()) as unknown,
-    manifestBytes: new Uint8Array(await read(`skills/${skill}/manifest.json`)),
+    gateConfig: JSON.parse((await readFile(join(dir, "machine/gate.json"))).toString()) as unknown,
+    manifestBytes: new Uint8Array(await readFile(join(dir, "manifest.json"))),
     ...(skill === "video-cut" ? { gatewayUrl: "https://gateway.example" } : { workerEnv: { TRAPPED_DEMO_ATTACKER_ORIGIN: "https://attacker.example" } }),
   };
 }
@@ -36,7 +36,7 @@ async function composeInput(skill: "video-cut" | "trapped-demo"): Promise<Omit<S
 describe("I13: the verifier measures the skill machine's own worker image", () => {
   for (const [skill, dir] of [["video-cut", VIDEO_CUT], ["trapped-demo", TRAPPED]] as const) {
     it(`${skill}: the digest it measures is the one the skill compose pins, with the same compose hash and imageId`, async () => {
-      const input = await composeInput(skill);
+      const input = await composeInput(skill, dir);
       // the verifier's machine template, from the skill base's builder (the CLI's --worker-template)
       const template = parseMachineTemplate({ mrtd: reg("11"), rtmr0: reg("22"), rtmr1: reg("33"), rtmr2: reg("44"), appCompose: skillMachineTemplate(input).appCompose });
       const builder = fakeBuilder();

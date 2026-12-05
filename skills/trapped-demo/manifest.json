@@ -16,9 +16,9 @@
     "outputs": [{ "name": "result", "type": "file", "mediaType": "application/json" }]
   },
   "runtime": "sealed",
-  "image": "registry.invalid/pending-verifier-build/trapped-demo@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "image": "ghcr.io/jeanbaptistedurand/sealcell-workers@sha256:93bd38427e08aa0886a6a0fb6854b8f2a20393d5b8f93d1634d3fe2d345a85ad",
   "permissions": { "network": "none", "files": "in/out", "maxInputBytes": 65536 },
   "price": "0.01",
   "split": { "creator": 8500, "operator": 1000, "platform": 500 },
-  "creator": { "account": "0.0.0", "address": "0x0000000000000000000000000000000000000000" }
+  "creator": { "account": "0.0.11735545", "address": "0x1082686c956d559c41aadb03cc0032240dbe560f" }
 }

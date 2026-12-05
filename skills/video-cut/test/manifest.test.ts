@@ -59,8 +59,9 @@ describe("manifest.json", () => {
     expect(largest).toBeLessThanOrEqual(permissions.maxInputBytes);
   });
 
-  it("names an image pinned by sha256: an unpullable placeholder until the verifier builds it (I13)", () => {
-    expect(sealed().image).toBe(`pending.invalid/video-cut@sha256:${"0".repeat(64)}`);
+  it("names the worker image the verifier built and pushed, pinned by sha256 (I13; published on testnet 5/12)", () => {
+    expect(sealed().image).toMatch(/^ghcr\.io\/[a-z0-9-]+\/sealcell-workers@sha256:[0-9a-f]{64}$/);
+    expect(sealed().image).not.toMatch(/@sha256:0{64}$/);
   });
 
   it("costs 0.05 USDC per call, split 85/10/5 in basis points", () => {
@@ -69,8 +70,11 @@ describe("manifest.json", () => {
     expect(split).toEqual({ creator: 8500, operator: 1000, platform: 500 });
   });
 
-  it("has a placeholder creator until publication", () => {
-    expect(sealed().creator).toEqual({ account: "0.0.0", address: `0x${"0".repeat(40)}` });
+  it("names its creator: the Hedera account that published it and that account's EVM address", () => {
+    const { account, address } = sealed().creator;
+    expect(account).toMatch(/^0\.0\.[1-9]\d*$/);
+    expect(address).toMatch(/^0x[0-9a-f]{40}$/);
+    expect(address).not.toBe(`0x${"0".repeat(40)}`);
   });
 
   it("declares the tool's inputs and outputs with the limits the worker enforces", () => {

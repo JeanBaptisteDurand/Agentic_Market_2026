@@ -122,6 +122,7 @@ without network**, not the detection.
 | `VERIFIER_PUSH_REPOSITORY` | none | registry repository for built images (`ghcr.io/<org>/<name>-skills`); without it the image stays local and no `imageId` is computed |
 | `VERIFIER_MACHINE_TEMPLATE` | none | JSON file `{mrtd, rtmr0, rtmr1, rtmr2, appCompose}`: the skill machine's registers and app-compose with the worker image written `{{WORKER_IMAGE}}` (also `--machine-template`) |
 | `VERIFIER_REPORT_BASE_URL` | none | https base where `--out` is served (the `reportUrl` of the `verify` message); required to publish |
+| `VERIFIER_BUILD_TIMEOUT_MS` | 900000 (15 min) | the Docker build's limit; an emulated `linux/amd64` build on an Apple Silicon Mac needs more (`video-cut`'s ffmpeg layer went past 15 min on 5/12: 5400000) |
 | `VERIFIER_DEMO_SKILLS` | `trapped-demo` | our skills that are demos on purpose: their summary ends with "(demo, harmless)" |
 | `VERIFIER_DEPLOYMENTS_FILE` | `deployments/hedera-testnet.json` | `SkillRegistry` and the `verify` topic |
 | `HEDERA_JSON_RPC_BACKUP_URL` | none | keyed backup relay, server side only (Hashio first, thirdweb last) |

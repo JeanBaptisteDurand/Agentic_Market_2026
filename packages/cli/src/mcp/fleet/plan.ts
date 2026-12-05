@@ -570,12 +570,21 @@ export function transcribe(instruction: string, ctx: PlanContext): { ok: true; s
       days,
       budget: { saucerUsdc: budgetUsdc.toString(), circleUsdc: budgetAi.toString(), hbar: hbar.toString() },
       watch: [],
-      params: {},
+      params: { maxVenueGapBps: SMART_DCA_VENUE_GAP_BPS },
       endsAt: null,
       createdAt: new Date(ctx.nowMs).toISOString(),
     },
   };
 }
+
+/**
+ * How far SaucerSwap's V1 and V2 quotes may differ before Smart DCA+ does nothing "in doubt": 50 %,
+ * where the recipe's default is 25 %. Testnet's two test-USDC pools are thin and nobody arbitrages
+ * them: V2 gives 26.7 % more HBAR than V1, the same at every turn since 4 Dec (measured 5/12), so
+ * at 25 % the agent would never buy. Each swap still has its floor in the vault (50 % of the pool's
+ * quote at launch) and its own minimum output; the agent always takes the venue that gives more.
+ */
+export const SMART_DCA_VENUE_GAP_BPS = 5000;
 
 /**
  * The rules again, with the end date counted from the launch, and the routes' floors measured at
