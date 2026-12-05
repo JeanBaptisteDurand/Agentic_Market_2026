@@ -33,7 +33,15 @@ const STEPS: { label: string; say: string; face: string }[] = [
   { label: "The .env stays put", say: "If the skill tries to mail your .env, the envelope hits the wall. Network unreachable.", face: "proof" },
   { label: "Paid per call in USDC", say: "Your agent pays per call, in USDC, with x402 on Hedera.", face: "welcome" },
   { label: "A receipt on HashScan", say: "Every call leaves a receipt. Check it on HashScan yourself.", face: "proof" },
+  // 2026-12-05 : Sealy, la console, tourne lui aussi dans une enclave (faits : Agentic_Market_2026, README,
+  // enclave/gateway et enclave/kit : la passerelle d'IA, machine Intel TDX admise sur Hedera ; clés nées en mémoire ;
+  // requêtes scellées à sa clé admise ; aucun prompt ni réponse journalisé ; un reçu signé par appel payé)
+  { label: "Sealy runs in an enclave", say: "I'm the console between you and the skills. And I run in an enclave too.", face: "welcome" },
+  { label: "Hedera admitted its machine", say: "My keys are born inside a machine with an Intel TDX chip. Hedera admitted it before I answer anyone.", face: "seal" },
+  { label: "Sealed, no prompt kept", say: "What you type is sealed to that machine's key. It keeps no prompt, and signs a receipt for every paid call.", face: "proof" },
 ];
+/** les pas du schéma de la console (les trois derniers) */
+const CONSOLE_FROM = 6;
 const SAY: Record<Phase, string> = {
   intro: "Want to see a skill run? Press the button.",
   pick: "Look, this skill adds subtitles to your videos. Click Install.",
@@ -63,7 +71,7 @@ const RECON = [
 // douzième retour : la démo se joue au défilement, un arrêt par moment (proposition, carte, Gotcha, Sorry), puis le
 // glissement et les six pas du schéma ; les boutons avancent d'un arrêt
 const P_PICK = 0.022, P_EVIL = 0.044, P_SORRY = 0.066;
-const A = 0.075, B = 0.15, TOTAL = 7.2;
+const A = 0.075, B = 0.15, TOTAL = 10.2;
 const tOf = (p: number) => (p < A ? 0 : p < B ? (p - A) / (B - A) : 1 + ((p - B) / (1 - B)) * (TOTAL - 1));
 const pOf = (t: number) => (t <= 1 ? A + t * (B - A) : B + ((t - 1) / (TOTAL - 1)) * (1 - B));
 
@@ -179,8 +187,11 @@ export function DemoScene() {
       else if (i === -1) { s.dataset.face = "welcome"; s.dataset.say = "This is how I fix it."; }
       else { s.dataset.face = STEPS[i].face; s.dataset.say = STEPS[i].say; }
       if (spot) {
-        spot.dataset.side = i > -2 ? "schema" : phaseRef.current === "intro" ? "center" : "right";
-        spot.dataset.bubble = i > -2 || phaseRef.current !== "intro" || isNarrow() ? "top" : "up";
+        const inConsole = i >= CONSOLE_FROM;
+        spot.dataset.side = inConsole ? "console" : i > -2 ? "schema" : phaseRef.current === "intro" ? "center" : "right";
+        // dans l'enclave : la bulle à droite de la tête au bureau, au pied de l'écran au téléphone
+        spot.dataset.bubble = inConsole ? "up" : i > -2 || phaseRef.current !== "intro" || isNarrow() ? "top" : "up";
+        if (inConsole) spot.dataset.bubbleNarrow = "foot"; else delete spot.dataset.bubbleNarrow;
       }
       if (caption) caption.textContent = i < 0 ? "How Claudus fixes it" : STEPS[i].label;
       if (counter) counter.textContent = i < 0 ? "Scroll, one step at a time" : `Step ${i + 1} of ${STEPS.length}`;
@@ -200,9 +211,11 @@ export function DemoScene() {
       const out = ScrollTrigger.create({ trigger: s.querySelector(".demo-panel"), start: "top bottom", end: "bottom top",
         onLeave: () => go("sorry"), onLeaveBack: () => go("intro") });
       const sch = ScrollTrigger.create({ trigger: s.querySelector(".sol-schema"), start: "top 50%", end: "bottom 50%",
-        onToggle: (self) => { if (self.isActive) { go("sorry"); setStep(STEPS.length - 1); } else setStep(-2); } });
-      runLog(s, STEPS.length - 1);
-      return () => { sts.forEach((t) => t.kill()); out.kill(); sch.kill(); timers.current.forEach(clearTimeout); };
+        onToggle: (self) => { if (self.isActive) { go("sorry"); setStep(CONSOLE_FROM - 1); } else if (self.direction < 0) setStep(-2); } });
+      const con = ScrollTrigger.create({ trigger: s.querySelector(".sol-console"), start: "top 50%", end: "bottom 50%",
+        onToggle: (self) => { if (self.isActive) setStep(STEPS.length - 1); else if (self.direction < 0) setStep(CONSOLE_FROM - 1); } });
+      runLog(s, CONSOLE_FROM - 1);
+      return () => { sts.forEach((t) => t.kill()); out.kill(); sch.kill(); con.kill(); timers.current.forEach(clearTimeout); };
     }
 
     const q = (sel: string) => gsap.utils.toArray<Element>(s.querySelectorAll(sel));
@@ -220,6 +233,8 @@ export function DemoScene() {
     gsap.set(q(".pop"), { scale: 0, transformOrigin: "50% 50%" });
     gsap.set(q(".k3-door"), { scaleY: 0, transformOrigin: "50% 0%" });
     gsap.set(q(".shackle"), { y: -8 });
+    gsap.set(q(".sol-console, .c7, .c8, .c9"), { opacity: 0 });
+    gsap.set(q(".c7-frame"), { scaleY: 0, transformOrigin: "50% 100%" });
     const C = "cubic-bezier(.2,1,.2,1)";
     const draw = (sel: string, at: number, d = 0.3) => {
       const xs = q(`${sel} .draw-x, ${sel} .draw-xr`), ys = q(`${sel} .draw-y, ${sel} .draw-yd`);
@@ -273,8 +288,29 @@ export function DemoScene() {
       .to(q(".m6"), { keyframes: [{ y: (_i, el) => num(el, "dy"), duration: 0.22 }, { x: (_i, el) => num(el, "dx"), duration: 0.3 }], ease: "power2.inOut" }, 6.22)
       .to(q(".k6 .pop"), { scale: 1, duration: 0.2, ease: "back.out(1.6)" }, 6.75)
       // au dernier pas, tout se rallume : le récapitulatif du flux complet
-      .to(q(".k1, .k2, .k3, .k4, .k5"), { opacity: 1, duration: 0.2 }, 6.8)
-      .to({}, { duration: 0.2 }, 7);
+      .to(q(".k1, .k2, .k3, .k4, .k5"), { opacity: 1, duration: 0.2 }, 6.8);
+    // 7. la console : le premier schéma s'efface, Sealy vient au centre, l'enclave se referme autour de lui
+    tl.to(q(".schema-desk, .schema-phone, .runlog"), { opacity: 0, duration: 0.3 }, 7)
+      .to(q(".sol-console"), { opacity: 1, duration: 0.3 }, 7.05)
+      .to(q(".c7"), { opacity: 1, duration: 0.1 }, 7.1)
+      .fromTo(q(".c7-frame"), { scaleY: 0 }, { scaleY: 1, duration: 0.45, ease: C }, 7.15);
+    // 8. l'attestation monte à Hedera, qui admet la machine : le sceau vert se pose sur le coin de l'enclave
+    tl.to(q(".c7-you"), { opacity: 0.45, duration: 0.15 }, 8)
+      .to(q(".c8"), { opacity: 1, duration: 0.1 }, 8);
+    draw(".c8", 8.02, 0.3);
+    tl.to(q(".m8"), { opacity: 1, duration: 0.05 }, 8.25)
+      .to(q(".m8"), { y: (_i, el) => num(el, "dy"), duration: 0.3, ease: "power2.inOut" }, 8.28)
+      .to(q(".m8"), { opacity: 0, duration: 0.08 }, 8.6)
+      .to(q(".c8 .pop"), { scale: 1, duration: 0.2, ease: "back.out(1.6)" }, 8.6);
+    // 9. ta question part scellée vers la clé de la machine ; le reçu signé file vers HashScan
+    tl.to(q(".c8, .c7-you"), { opacity: 0.45, duration: 0.15 }, 9)
+      .to(q(".c9"), { opacity: 1, duration: 0.1 }, 9);
+    draw(".c9", 9.02, 0.3);
+    tl.to(q(".m9"), { opacity: 1, duration: 0.05 }, 9.1)
+      .to(q(".m9"), { keyframes: [{ y: (_i, el) => num(el, "dy"), duration: 0.2 }, { x: (_i, el) => num(el, "dx"), duration: 0.25 }], ease: "power2.inOut" }, 9.12)
+      .to(q(".m9"), { opacity: 0, duration: 0.06 }, 9.58)
+      .to(q(".c9 .pop"), { scale: 1, duration: 0.2, ease: "back.out(1.6)", stagger: 0.03 }, 9.6)
+      .to({}, { duration: 0.2 }, 10);
 
     const st = ScrollTrigger.create({
       trigger: s, start: "top top", end: "bottom bottom", scrub: 0.6,
@@ -389,6 +425,13 @@ export function DemoScene() {
             </div>
             <ol className="sr-only">{STEPS.map((st, i) => <li key={i}>{st.say}</li>)}</ol>
             <RunLog />
+          </div>
+          {/* 2026-12-05 : la console. Au défilement, posée sur le panneau du schéma ; en mouvement réduit, son propre écran */}
+          <div className="sol-panel sol-console" data-front-free>
+            {still && <h2 className="lock-title calm">The console</h2>}
+            <ConsoleSchema />
+            <ConsoleSchemaPhone />
+            {still && <ol className="console-says calm">{STEPS.slice(CONSOLE_FROM).map((st, i) => <li key={i}>{st.say}</li>)}</ol>}
           </div>
         </div>
       </div>
@@ -577,6 +620,139 @@ function Schema() {
   );
 }
 
+/** La console dans son enclave (2026-12-05), dans la langue du premier schéma : la même baie à puce Intel TDX, au même
+ *  endroit (R), dont la fenêtre accueille Sealy ; Hedera au-dessus, tirets verts et sceau sur le coin ; toi à gauche, ta
+ *  question scellée à la clé de la machine ; le reçu signé file vers HashScan. viewBox 1152 × 616, grille de 8. */
+function ConsoleSchema() {
+  // la baie du premier schéma, élargie d'une colonne et centrée sur la plaque pour que Sealy y tienne au milieu
+  const R = { x: 440, y: 192, w: 272, h: 288 };
+  const uy = 208, uh = 58, cy = uy + uh / 2, mid = R.x + R.w / 2;
+  const flows = JSON.stringify([null, null, null, null, null, null, null,
+    [[[mid, 192], [mid, 132]], "proof"],
+    [[[128, 336], [128, 296], [R.x, 296]], "code"],
+  ]);
+  return (
+    <svg className="schema schema-console schema-console-desk" viewBox="0 0 1152 616" role="img" data-flows={flows}
+      aria-label="Sealy, the console, runs in an enclave: the AI gateway, a machine with an Intel TDX chip. Its keys are born inside it, Hedera admitted it, what you type is sealed to its key, it keeps no prompt, and every paid call gets a signed receipt on HashScan.">
+      <rect x="0" y="0" width="1152" height="616" rx="8" className="plate" />
+      {Array.from({ length: 90 }, (_, i) => <rect key={i} x={24 + i * 12} y="487" width="2" height="2" className="ground" />)}
+      {/* 7. toi, et l'enclave qui se referme autour de Sealy */}
+      <g className="c7">
+        <g className="c7-you">
+          <rect x="48" y="336" width="160" height="120" rx="4" className="obj" />
+          <line x1="48" y1="360" x2="208" y2="360" className="detail" />
+          {[0, 1, 2].map((k) => <rect key={k} x={64 + k * 12} y="345" width="6" height="6" className="vent" />)}
+          <rect x="64" y="380" width="96" height="8" rx="2" className="code-line-s" />
+          <rect x="64" y="400" width="64" height="8" rx="2" className="code-line-s" />
+          <text x="128" y="508" className="node">You</text>
+          <text x="128" y="532" className="tiny">your question</text>
+        </g>
+        <rect x={R.x} y={R.y} width={R.w} height={R.h} rx="4" className="rack c7-frame" />
+        <rect x={R.x + 16} y={uy} width={R.w - 32} height={uh} rx="2" className="unit" />
+        <rect x={R.x + 32} y={cy - 22} width="44" height="44" rx="2" className="chip-body" />
+        {[-12, 0, 12].map((o) => <g key={o}><line x1={R.x + 26} y1={cy + o} x2={R.x + 32} y2={cy + o} className="pin" /><line x1={R.x + 76} y1={cy + o} x2={R.x + 82} y2={cy + o} className="pin" /></g>)}
+        <Logo name="intel" x={R.x + 36} y={cy - 18} w="36" h="36" className="ink-logo" />
+        <text x={R.x + 96} y={cy + 5} className="tdx">TDX</text>
+        <rect x={R.x + 16} y={uy + uh + 8} width={R.w - 32} height={R.y + R.h - (uy + uh + 8) - 16} rx="2" className="window" />
+        <text x={mid} y="508" className="node">AI gateway, Sealy</text>
+        <text x={mid} y="532" className="tiny">Intel TDX machine</text>
+      </g>
+      {/* 8. Hedera admet la machine */}
+      <g className="c8">
+        <circle cx={mid} cy="64" r="32" className="obj" />
+        <Logo name="hedera" x={mid - 20} y="44" w="40" h="40" />
+        <text x={mid} y="120" className="node">Hedera</text>
+        <line x1={mid} y1="132" x2={mid} y2={R.y} className="ln-proof draw-y" />
+        <g className="pop">
+          <circle cx={R.x + R.w} cy={R.y} r="18" className="seal-proof" />
+          <path d={`M${R.x + R.w - 8} ${R.y} l5 6 l11 -12`} className="check-ink" />
+        </g>
+        <g className="pop"><Pill x={mid} y={162} text="admitted" role="proof" /></g>
+      </g>
+      <rect x={mid - 6} y={R.y - 12} width="12" height="12" className="m8 mv pk-proof" data-dy="-56" />
+      {/* 9. ta question, scellée à la clé admise ; rien n'est gardé ; le reçu signé file vers HashScan */}
+      <g className="c9">
+        <line x1="128" y1="336" x2="128" y2="296" className="ln-code draw-y" />
+        <line x1="128" y1="296" x2={R.x} y2="296" className="ln-code draw-x" />
+        <line x1="672" y1="72" x2="672" y2={R.y} className="ln-code draw-y" />
+        <line x1="672" y1="72" x2="864" y2="72" className="ln-code draw-x" />
+        <rect x="864" y="48" width="240" height="48" rx="4" className="obj" />
+        <Logo name="hedera" x="880" y="60" w="24" h="24" />
+        <text x="916" y="77" className="node start">HashScan</text>
+        <g className="pop"><Pill x={300} y={296} text="sealed" role="code" /></g>
+        <g className="pop"><Pill x={768} y={72} text="signed receipt" role="proof" /></g>
+        <g className="pop"><rect x="860" y="44" width="248" height="56" rx="6" className="ok-ring" /></g>
+        <g className="pop"><Pill x={mid} y={564} text="no prompt kept" role="code" /></g>
+      </g>
+      <g className="m9 mv" data-dy={296 - 336} data-dx={R.x - 128 - 24}>
+        <rect x="116" y="326" width="24" height="18" rx="2" className="env-seal" />
+        <path d="M116 326 l12 9 l12 -9" className="env-seal-fold" />
+        <rect x="124" y="336" width="8" height="7" rx="1" className="env-seal-lock" />
+      </g>
+      <Packets />
+    </svg>
+  );
+}
+
+/** La console au téléphone : viewBox 400 × 600 ; la baie au milieu accueille Sealy, la bulle passe au pied de l'écran. */
+function ConsoleSchemaPhone() {
+  const R = { x: 90, y: 150, w: 220, h: 270 };
+  const uy = 162, uh = 52, cy = uy + uh / 2;
+  const flows = JSON.stringify([null, null, null, null, null, null, null,
+    [[[200, 150], [200, 112]], "proof"],
+    [[[40, 470], [40, 300], [90, 300]], "code"],
+  ]);
+  return (
+    <svg className="schema schema-console schema-console-phone" viewBox="0 0 400 600" aria-hidden="true" data-flows={flows}>
+      <rect x="0" y="0" width="400" height="600" rx="8" className="plate" />
+      <g className="c7">
+        <g className="c7-you">
+          <rect x="16" y="470" width="100" height="64" rx="4" className="obj" />
+          <line x1="16" y1="486" x2="116" y2="486" className="detail" />
+          <rect x="28" y="500" width="60" height="6" rx="2" className="code-line-s" />
+          <rect x="28" y="514" width="40" height="6" rx="2" className="code-line-s" />
+          <text x="66" y="560" className="node-s">You</text>
+        </g>
+        <rect x={R.x} y={R.y} width={R.w} height={R.h} rx="4" className="rack c7-frame" />
+        <rect x={R.x + 10} y={uy} width={R.w - 20} height={uh} rx="2" className="unit" />
+        <rect x={R.x + 22} y={cy - 17} width="34" height="34" rx="2" className="chip-body" />
+        <Logo name="intel" x={R.x + 25} y={cy - 14} w="28" h="28" className="ink-logo" />
+        <text x={R.x + 66} y={cy + 5} className="tdx-s">TDX</text>
+        <rect x={R.x + 10} y={uy + uh + 8} width={R.w - 20} height={R.y + R.h - (uy + uh + 8) - 10} rx="2" className="window" />
+      </g>
+      <g className="c8">
+        <circle cx="200" cy="56" r="24" className="obj" />
+        <Logo name="hedera" x="184" y="40" w="32" h="32" />
+        <text x="200" y="100" className="node-s">Hedera</text>
+        <line x1="200" y1="112" x2="200" y2={R.y} className="ln-proof draw-y" />
+        <g className="pop">
+          <circle cx={R.x + R.w} cy={R.y} r="13" className="seal-proof" />
+          <path d={`M${R.x + R.w - 6} ${R.y} l4 5 l8 -9`} className="check-ink" />
+        </g>
+        <g className="pop"><Pill x={200} y={131} text="admitted" role="proof" /></g>
+      </g>
+      <rect x="195" y={R.y - 10} width="10" height="10" className="m8 mv pk-proof" data-dy="-38" />
+      <g className="c9">
+        <line x1="40" y1="300" x2="40" y2="470" className="ln-code draw-y" />
+        <line x1="40" y1="300" x2={R.x} y2="300" className="ln-code draw-x" />
+        <line x1="272" y1="44" x2="272" y2={R.y} className="ln-code draw-y" />
+        <rect x="282" y="24" width="110" height="40" rx="4" className="obj" />
+        <text x="337" y="49" className="node-s">HashScan</text>
+        <line x1="272" y1="44" x2="282" y2="44" className="ln-code draw-x" />
+        <g className="pop"><Pill x={40} y={400} text="sealed" role="code" /></g>
+        <g className="pop"><Pill x={304} y={108} text="receipt" role="proof" /></g>
+        <g className="pop"><rect x="278" y="20" width="118" height="48" rx="6" className="ok-ring" /></g>
+        <g className="pop"><Pill x={240} y={452} text="no prompt kept" role="code" /></g>
+      </g>
+      <g className="m9 mv" data-dy={300 - 470} data-dx={R.x - 40 - 20}>
+        <rect x="30" y="462" width="20" height="15" rx="2" className="env-seal" />
+        <path d="M30 462 l10 7 l10 -7" className="env-seal-fold" />
+      </g>
+      <Packets />
+    </svg>
+  );
+}
+
 /** Le même schéma recomposé en hauteur pour le téléphone : viewBox 400 × 600. */
 function SchemaPhone() {
   const R = { x: 136, y: 168, w: 128, h: 240 };
@@ -679,7 +855,7 @@ function RunLog() {
 function runLog(s: HTMLElement, i: number) {
   const box = s.querySelector<HTMLElement>(".runlog");
   if (!box) return;
-  const shown = i >= 2;
+  const shown = i >= 2 && i < CONSOLE_FROM;
   box.dataset.state = shown ? RUN_STATUS(i)[0] : "idle";
   const t = box.querySelector<HTMLElement>(".rl-status-t");
   if (t) t.textContent = RUN_STATUS(i)[1];
