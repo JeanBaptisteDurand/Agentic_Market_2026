@@ -1,6 +1,6 @@
 # The prompts given to the coding agents during the event
 
-Published because ETHGlobal asks teams who build with coding agents from specs to publish their prompts. Local paths are replaced by placeholders (`<repo>`, `<scratchpad>`, `<prompts>`, and `~` for the home folder); nothing else was edited.
+Published because ETHGlobal asks teams who build with coding agents from specs to publish their prompts. Local paths are replaced by placeholders (`<repo>`, `<scratchpad>`, `<prompts>`, `<team notes>`, `<submission draft>`, `<journal>`, and `~` for the home folder); nothing else was edited.
 
 | File | What it is |
 |---|---|
@@ -36,7 +36,7 @@ The briefs added after PR #60, in the order the lanes ran (each brief's journal 
 | [`brief-rehearsal4.md`](brief-rehearsal4.md) | the last full regression on a local Hedera network | #78 |
 | [`brief-redteam2.md`](brief-redteam2.md) | the second red team's goals (run by `wf-redteam2.js.txt`) | #79 |
 | [`brief-polish9.md`](brief-polish9.md) | the walkthrough's requests: a control case for the sealed side's Docker test, the payment-window test | #80 |
-| [`brief-docs4.md`](brief-docs4.md) | the judges' documents brought to PR #80 (this pass) | this pass |
+| [`brief-docs4.md`](brief-docs4.md) | the judges' documents brought to PR #80 | #81 |
 
 The step that resumed a lane's builder after a merge broke its tests (for example the fleet hardening after the load tests, [`../journal/2026-12-04-hardfleet.md`](../journal/2026-12-04-hardfleet.md), last section) was a one-off prompt, not a saved file. The simulated jury that `brief-docs3.md` cites read the repository outside it; its synthesis is not copied here, and the brief lists what it asked to fix.
 

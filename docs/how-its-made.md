@@ -209,7 +209,7 @@ Exact versions, from the `package.json` files, `contracts/foundry.toml`, `contra
 
 ## What is not done
 
-- **On Hedera testnet, not everything yet:** the public site waits for one block in the server's front Caddy (runbook step 10), the Hashgraph Online listing has run only as a dry run (step 12 bis), the indexer knows 4 of the team's 5 accounts (step 9), and no outside buyer has paid yet ([`status.md`](status.md#what-is-still-open)).
+- **On Hedera testnet, not everything yet:** the public site waits for one block in the server's front Caddy (runbook step 10), the Hashgraph Online listing has run only as a dry run (step 12 bis), the indexer's `team` list lacks the other members' own accounts (step 9), and one outside buyer has paid so far (a data seller snapshot, December 5, 15:14 UTC) ([`status.md`](status.md#what-is-still-open)).
 - **Thursday tests still open:** S2 (route A on Hedera; route C is the route in use) and S8 (the pane in a real session). S3, S4's model provider half and S5 passed on testnet on December 4 and 5, the parts of S1 and S7 that need keys ran inside the product there, and S0 (the network's state) was read again on December 5 ([`spikes.md`](spikes.md)).
 - **The measurement** ("before and after" on public repositories): the tooling is merged (`demo/measurement/`, PR #33, [`measurement.md`](measurement.md)); no run yet, and its repositories, task and model wait for the team's confirmation (measure journal).
 - **`store_publish`** answers `not-supported`; skills are published by the team's script (`ops/scripts/publish-skill.ts`, which now has a creator-only mode). No outside creator's skill yet.

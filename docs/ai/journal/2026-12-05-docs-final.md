@@ -45,12 +45,12 @@ the chain or in the code, and fix what the checks find. Branch `docs/status-fina
   account is the public relay's (it pays for everyone's EVM transactions); their senders are other
   accounts. `dca-5` kept buying.
 
-## Code fixed (each with a test that fails without the fix)
+## Code fixed (each with a test that fails without the fix, except the last)
 
 - **`admit.ts` never exited.** It printed its result and kept running: the operator's Hedera client
   (`createAdmissionWrites`) was never closed, and the SDK client's 24-hour address-book update
   timer (set when the client is built, cleared by `close()`) keeps Node's event loop alive (the
-  final review found the timer; grpc-js unrefs its sessions). Every admission of December 5 hung after its result (eight processes found and stopped,
+  final review found the timer; grpc-js unrefs its sessions). Every admission of December 4 and 5 hung after its result (eight processes found and stopped,
   their admissions all complete). The writes adapter gets `close()`, which `admit.ts` calls after
   printing (`enclave/deploy/test/closeClient.test.ts`). Checked with a probe of the same client: a
   free receipt query, then exit in 3 s with `close()`, still alive at 45 s without it.
@@ -64,6 +64,10 @@ the chain or in the code, and fix what the checks find. Branch `docs/status-fina
   `packages/cli/src/init/funding.ts`): the same empty page, so "its funder is not known yet" at
   every run. Same fix (`packages/cli/test/funderOf.test.ts`). The demo credit path was not affected
   (the faucet names the funder).
+
+- **`admit.ts --wait-identity` could lose a sent admission's result:** a failed `/attestation` poll
+  or identity read threw before the result was printed; a failed poll is now retried and a failed
+  identity read is reported (`erc8004`, not ok). No test covers it (the final review's finding).
 
 ## On the chain
 

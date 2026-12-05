@@ -99,7 +99,7 @@ set -a; . ./.env; set +a     # OPERATOR_ID, OPERATOR_KEY, VERIFIER_KEY
 node enclave/deploy/src/cli/admit.ts --machine https://<machine> --role inference \
   --vm-size tdx.small --route C --wait-identity
 
-# route C (the quote verified off chain with @phala/dcap-qvl, then signed by our verifier key)
+# the same, with the machines topic given on the command line instead of read from deployments/hedera-testnet.json
 node enclave/deploy/src/cli/admit.ts --machine https://<machine> --role inference \
   --vm-size tdx.small --route C --machines-topic 0.0.<machines> --wait-identity
 ```
@@ -123,8 +123,10 @@ What it sends, in order:
 
 1. 25 HBAR to the machine's EVM address (creates its hollow account; the machine completes the
    account with its first transaction, the creation of its ledger topic. It is meant to write the
-   25 HBAR as its HBAR cost in its own ledger, but on testnet no machine has: its look-up of that
-   transfer on the mirror node, `order=asc` with no timestamp, gets an empty first page);
+   25 HBAR as its HBAR cost in its own ledger, but on testnet no machine has so far: the deployed
+   images look that transfer up on the mirror node with `order=asc` and no timestamp, which gets an
+   empty first page; since PR #97 the kit starts at the account's creation (`findFunding`,
+   `enclave/kit/src/hedera.ts`), for the next images);
 2. route C: the quote verified off chain first (TCB status `UpToDate`, `SWHardeningNeeded` or
    `ConfigurationAndSWHardeningNeeded`), before anything is paid or published; the event log is
    replayed again against the RTMR3 of the *verified* report, and the `imageId` that is signed is
