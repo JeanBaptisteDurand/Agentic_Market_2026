@@ -4,6 +4,8 @@
 // profiter de tout »). Le style est celui de la page Technologie (tech.css : le verre sur l'eau, les capitales
 // étroites) et les onglets ceux de la page Proofs. Le texte suit docs/creators.md et docs/tokenomics.md : ce qui
 // tourne est dit tel quel ; ce qui n'est pas construit (la paie des créateurs de modèles d'agents) est marqué « Next ».
+// Les étapes d'une compétence suivent docs/creators.md § 4 : notre build et notre rapport, puis la publication par le
+// créateur avec notre manifest final, puis notre statut sur Hedera et la machine (SkillRegistry refuse un statut avant).
 // Rendu pur (aucun accès au navigateur) : la page (src/pages/Publish.tsx) lui passe l'état, le test le rend côté serveur.
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
@@ -17,11 +19,16 @@ export type PublishTab = "skill" | "agent";
 
 export type WalletView =
   | { state: "none" }
-  | { state: "idle" }
+  | { state: "idle"; note?: string }
   | { state: "connecting" }
   | { state: "error"; message: string }
-  | { state: "wrong-chain"; address: string }
+  | { state: "wrong-chain"; address: string; note?: string }
   | { state: "connected"; address: string; account: HederaAccount | null; accountFailed: boolean; skills: StoreSkill[] | null; agents: number | null };
+
+/** L'onglet d'une ancre : /publish#agent ouvre « Publish an agent », toute autre ancre « Publish a skill ». */
+export const tabOfHash = (hash: string): PublishTab => (hash.replace(/^#/, "").toLowerCase() === "agent" ? "agent" : "skill");
+/** Les ancres qui choisissent un onglet ; une autre (le lien d'évitement, #pb-main) ne change pas d'onglet. */
+export const isTabHash = (hash: string): boolean => ["", "#", "#skill", "#agent"].includes(hash.toLowerCase());
 
 /** A template launched with one sentence (the indexer's `/api/templates`; the data seller, a machine of its own, is not one). */
 export type Template = { name: string; sentence: string };
@@ -94,10 +101,18 @@ function Steps({ steps, label }: { steps: Step[]; label: string }) {
 }
 
 const usdcLine: Record<NonNullable<HederaAccount["usdc"]>, string> = {
-  associated: "Ready: your account holds Circle USDC, so your share of each call can arrive.",
-  auto: "Not associated with Circle USDC yet, but your account takes automatic associations: a payout can still arrive.",
-  missing: `Associate Circle USDC (${USDC_TOKEN_ID}) to receive your payouts: otherwise Hedera refuses the transfer and the machine keeps your share until it can retry.`,
+  associated: "Ready: your account is associated with Circle USDC, so your share of each call can arrive.",
+  auto: "Not associated with Circle USDC yet, but your account has a free automatic association slot: a payout can still arrive. Associating is safer.",
+  missing: `Associate Circle USDC (${USDC_TOKEN_ID}) before your first paid call: otherwise Hedera refuses the transfer, the machine lists your share in failedSplits (its GET /skill), and nothing pays it automatically.`,
 };
+const NOT_READ = "Not read: the mirror node cannot be reached right now. This page reads it again every 30 s.";
+
+/** La ligne « Payouts in USDC » : ce que le mirror node a dit, ou qu'il n'a pas pu le dire ; jamais un tiret muet. */
+function payoutLine(a: HederaAccount | null, failed: boolean): string {
+  if (a === null) return failed ? NOT_READ : "Reading…";
+  if (!a.account) return "No account yet, so nothing can be paid to it.";
+  return a.usdc ? usdcLine[a.usdc] : NOT_READ;
+}
 
 /** Le wallet : pourquoi le connecter, puis ce que Hedera et notre indexeur savent de lui. */
 export function WalletPanel({ wallet, onConnect, onSwitch, onDisconnect }: Pick<PublishProps, "wallet" | "onConnect" | "onSwitch" | "onDisconnect">) {
@@ -118,12 +133,12 @@ export function WalletPanel({ wallet, onConnect, onSwitch, onDisconnect }: Pick<
         {wallet.state === "none" && (
           <p className="note">No browser wallet found. Install MetaMask or another EVM wallet, then come back: this page adds Hedera testnet to it. In OpenCode or Claude Code, the one-line install makes a wallet for you.</p>
         )}
-        {wallet.state === "idle" && <p className="note">Not connected.</p>}
+        {wallet.state === "idle" && <p className="note">{wallet.note ?? "Not connected."}</p>}
         {wallet.state === "connecting" && <p className="note">Waiting for your wallet…</p>}
         {wallet.state === "error" && <p className="note pb-warn">{wallet.message}</p>}
         {wallet.state === "wrong-chain" && (
           <div className="pb-wallet-row">
-            <p className="note pb-warn">Your wallet ({shortAddress(wallet.address)}) is on another network. Everything here is on Hedera testnet.</p>
+            <p className="note pb-warn">{wallet.note ? `${wallet.note} ` : ""}Your wallet ({shortAddress(wallet.address)}) is on another network. Everything here is on Hedera testnet.</p>
             <Button variant="paper" onClick={onSwitch}>Switch to Hedera testnet</Button>
           </div>
         )}
@@ -140,16 +155,16 @@ function Connected({ wallet }: { wallet: Extract<WalletView, { state: "connected
       <div><dt>Address</dt><dd><Out href={`${HASHSCAN}/account/${wallet.address}`}><code>{wallet.address}</code></Out></dd></div>
       <div>
         <dt>Hedera account</dt>
-        <dd>{a === null ? (wallet.accountFailed ? "Not read: the mirror node cannot be reached right now." : "Reading…") : a.account ? <Out href={`${HASHSCAN}/account/${a.account}`}>{a.account}</Out> : "None yet: an account is created the first time HBAR is sent to this address (the Hedera portal's faucet does it)."}</dd>
+        <dd>{a === null ? (wallet.accountFailed ? NOT_READ : "Reading…") : a.account ? <Out href={`${HASHSCAN}/account/${a.account}`}>{a.account}</Out> : "None yet: an account is created the first time HBAR is sent to this address (the Hedera portal's faucet does it)."}</dd>
       </div>
-      <div><dt>Payouts in USDC</dt><dd>{a?.usdc ? usdcLine[a.usdc] : a === null ? "…" : "–"}</dd></div>
+      <div><dt>Payouts in USDC</dt><dd>{payoutLine(a, wallet.accountFailed)}</dd></div>
       <div>
         <dt>Your skills</dt>
         <dd>{wallet.skills === null ? "…" : wallet.skills.length === 0 ? "None yet: publish one below." : wallet.skills.map((s) => <span key={s.id} className="pb-mine"><a href={`/skills/${s.id}`}>{s.id}</a> {s.version}, {s.status}, {s.price} USDC a call{s.earned !== null ? `, ${s.earned} USDC earned so far` : ""}</span>)}</dd>
       </div>
       <div>
         <dt>Your online agents</dt>
-        <dd>{a?.account ? (wallet.agents === null ? <a href={`/agents?owner=${a.account}`}>See them</a> : wallet.agents === 0 ? "None yet: launch one from OpenCode or Claude Code." : <a href={`/agents?owner=${a.account}`}>{wallet.agents} {wallet.agents === 1 ? "agent" : "agents"}</a>) : "–"}</dd>
+        <dd>{a === null ? (wallet.accountFailed ? NOT_READ : "Reading…") : a.account ? (wallet.agents === null ? <a href={`/agents?owner=${a.account}`}>See them</a> : wallet.agents === 0 ? "None yet: launch one from OpenCode or Claude Code." : <a href={`/agents?owner=${a.account}`}>{wallet.agents} {wallet.agents === 1 ? "agent" : "agents"}</a>) : "None: an agent's owner is a Hedera account."}</dd>
       </div>
     </dl>
   );
@@ -169,6 +184,13 @@ export const MY_AGENT: RecipeInfo<MyParams> = {
 };
 // + decide(): one decision per turn`;
 
+/** Les créateurs de dehors, d'après l'indexeur ; rien tant qu'il ne peut pas classer un créateur (I12). */
+function outside(store: readonly StoreSkill[]): string {
+  if (store.length === 0 || store.some((s) => s.external === null)) return "";
+  const n = store.filter((s) => s.external === true).length;
+  return n === 0 ? " No outside creator has published yet." : ` ${n} of them from outside creators.`;
+}
+
 function SkillTab({ store, storeFailed }: Pick<PublishProps, "store" | "storeFailed">) {
   const verified = store?.filter((s) => s.status === "verified").length ?? 0;
   const flagged = store?.filter((s) => s.status === "flagged").length ?? 0;
@@ -176,15 +198,15 @@ function SkillTab({ store, storeFailed }: Pick<PublishProps, "store" | "storeFai
     { title: "Start from the template", who: "you", body: <>A sealed skill is a worker with no network: it reads its inputs in <code>/in</code> and writes its outputs in <code>/out</code>. Copy our template under your own skill id.</>, code: { text: CLONE, label: "the template" } },
     { title: "Write it and test it", who: "you", body: <>Change the logic, the manifest's one-line summary and your price (at most 1 USDC a call). The package test runs the same checks as our verifier and must print <code>verified</code>.</>, code: { text: TEST, label: "the tests" } },
     { title: "Send it to us", who: "you", body: <>A pull request that adds only <code>skills/&lt;id&gt;/</code>, with your Hedera account and its EVM address in the manifest: the address of the wallet you connect above. <Out href={PULLS_URL}>Pull requests</Out></> },
-    { title: "We validate it", who: "we", body: <>Our verifier builds your worker from your source, never from an image you send, runs it with no network on our own test inputs, and checks the rules and the fingerprints. We write <code>verified</code> or <code>flagged</code> on <code>SkillRegistry</code> and send you the report.</> },
-    { title: "You publish it on Hedera", who: "you", body: <>With your own account: only the account that publishes is paid. Your key never leaves your machine; we never ask for it.</>, code: { text: PUBLISH, label: "the publication" } },
-    { title: "We run its sealed machine", who: "we", body: <>An operator starts your skill's machine; it is admitted on Hedera before anyone pays it. Your skill then shows in the store, in the Market and in OpenCode's <code>/sealy-skills</code>.</> },
+    { title: "We build and check it", who: "we", body: <>Our verifier builds your worker from your source, never from an image you send, pins its image by digest, runs it with no network on our own test inputs, and checks the rules and the fingerprints. We send you the report and your final <code>manifest.json</code>, with the image we pinned. Nothing is on Hedera yet.</> },
+    { title: "You publish it on Hedera", who: "you", body: <>Put our final <code>manifest.json</code> in <code>skills/&lt;id&gt;/</code> exactly as sent: Hedera records its exact bytes. Publish with your own account (only the account that publishes is paid): the dry run first, which sends nothing. Then send us the HashScan link and the line the script prints. Your key never leaves your machine; we never ask for it.</>, code: { text: PUBLISH, label: "the publication" } },
+    { title: "We set its status and run its machine", who: "we", body: <>We write <code>verified</code> or <code>flagged</code> on <code>SkillRegistry</code> with the report's hash and allow your image; an operator starts your skill's sealed machine, admitted on Hedera before anyone pays it. Your skill then shows in the store, in the Chat and in OpenCode's <code>/sealy-skills</code>.</> },
   ];
   return (
     <div className="pb-panel">
       <section className="tk-block pb-flow" aria-labelledby="pb-skill-h">
         <h3 id="pb-skill-h" className="tk-h2 pb-h">Publish a skill</h3>
-        <p className="ch-para pb-lead">Live on Hedera testnet. Six steps, about fifteen minutes on your side; you need Node 22.18 or later, pnpm 10 and a Hedera testnet account.</p>
+        <p className="ch-para pb-lead">Live on Hedera testnet: a skill's creator is paid on every call. Six steps, about fifteen minutes on your side; you need Node 22.18 or later, pnpm 10 and a Hedera testnet ECDSA account with an EVM alias (the publication records the address that signs it).</p>
         <Steps steps={steps} label="Publish a skill, step by step" />
         <p className="tk-links"><Out href={CREATORS_URL}>The creator's guide, in full</Out><a href="/skills">The skill store</a></p>
       </section>
@@ -197,7 +219,7 @@ function SkillTab({ store, storeFailed }: Pick<PublishProps, "store" | "storeFai
           <li>Epoch 1 is on Hedera ({EPOCH_1.at}): its only eligible skill was ours, so it paid nothing and the pool waits for outside creators.</li>
         </ul>
         <p className="note pb-store" aria-live="polite">
-          {store ? <>In the store now: {store.length} {store.length === 1 ? "skill" : "skills"}, {verified} verified and {flagged} flagged. No outside creator has published yet.</> : storeFailed ? "The store cannot be read right now." : "Reading the store…"}
+          {store ? <>In the store now: {store.length} {store.length === 1 ? "skill" : "skills"}, {verified} verified and {flagged} flagged.{outside(store)}</> : storeFailed ? "The store cannot be read right now." : "Reading the store…"}
         </p>
         <p className="tk-links"><Out href={EPOCH_1.href}>Epoch 1 on HashScan</Out><Out href={TOKENOMICS_URL}>The tokenomics, rule by rule</Out></p>
       </section>
@@ -255,7 +277,7 @@ export function PublishBody(p: PublishProps) {
     <>
       <header className="tk-hero">
         <h1 className="tk-title">Publish</h1>
-        <p className="lead tk-lead">Build a sealed skill or an online agent. Our admins validate it before anyone uses it, and when people use it, you get a share of what they pay.</p>
+        <p className="lead tk-lead">Build a sealed skill or an online agent. Our admins validate it before anyone uses it. Today a skill's creator gets 85 % of each paid call; agent creators come next.</p>
         <p className="note tk-hero-note">An open market on Hedera testnet: test USDC, no real money.</p>
       </header>
       <WalletPanel wallet={p.wallet} onConnect={p.onConnect} onSwitch={p.onSwitch} onDisconnect={p.onDisconnect} />

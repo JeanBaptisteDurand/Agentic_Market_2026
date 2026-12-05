@@ -1,8 +1,9 @@
 # Front: landing and Chat
 
-The public face of Sealy (technical name `sealcell`): a landing that tells the rule in one screen and plays the
-trapped button demo, a Market page (the sealed machines and online agents on Hedera, a chat with the mascot Sealy,
-the sealed services, a guided tour) and a Technology page (each piece, how it works, its proof).
+The public face of Sealy (technical name `sealcell`): a landing that leads with the private AI in Claude Code and
+OpenCode and plays the trapped button demo, a Chat page (formerly the Market: the sealed machines and online agents on
+Hedera, a chat with the mascot Sealy, the sealed services, a guided tour), a Technology page (each piece, how it works,
+its proof) and a Publish page (a read-only wallet, publishing a skill or an agent).
 Vite 7, React 19, TypeScript, Tailwind 4, GSAP, Lenis, Motion and three.js for the dithered seal head. Design,
 layout, motion and copy style: Florent's.
 
@@ -21,13 +22,13 @@ pnpm --filter @am/front test         # Vitest, offline
 
 | Path | Page |
 |---|---|
-| `/` | the rule, the install command, the trapped button demo, the animated schema, We seal, then our three arguments (the private AI, agents under your rules, agents that earn in an open market, each with Sealy's line, a line schema, a live sheet and its Proofs tab), the live receipts, the live count of verified machines |
+| `/` | the hero (private AI in Claude Code, or in OpenCode, and the install line), The problem (the trapped button demo, then The fix: the animated schema), Built for Hedera, then our three arguments (the private AI, agents under your rules, agents that earn in an open market, each with Sealy's line, a line schema, a live sheet and its Proofs tab), the live receipts, the live count of verified machines |
 | `/chat` (alias `/market`, its name until December 5) | the sealed machines and online agents with search, a chat console with Sealy and preset requests, the services with a "Use in chat" switch on each skill (kept in the browser; the switched-on skills become Sealy's tools: `trapped-demo` runs for real after a Run / Skip card, `video-cut` is explained with its `/sealy-run` command), a compact "Connect wallet" (read only until the visitor signs a command): the visitor's own agents are listed, paused, resumed or stopped from the chat, each command confirmed by a card then signed in their own wallet (`src/ai/agents.ts`); a "Tour" button and a guided tour (driver.js) |
 | `/technology` | the machines, payments, sealed skills, online agents, private AI, identity and discovery, and the open market with its tokenomics (the 85/10/5 split, votes bound to paid receipts, the creators' pool and its first epoch on Hedera): how each works, with its proof page and HashScan links; live figures from the indexer; the honest limits |
-| `/publish` | the open market's door: "Your wallet" (connect a browser wallet, read only: its Hedera account, whether it can receive Circle USDC, the skills it published with what they earned, its online agents) and two tabs, "Publish a skill" (six steps: the template, the tests, the pull request, our validation, the creator's own publication on Hedera, the sealed machine; then the 85/10/5 split, votes and the creators' pool) and "Publish an agent" (a recipe, our review, the fleet host's next image; its creator's pay marked Next, not built); `/publish#agent` opens the second tab |
+| `/publish` | the open market's door: "Your wallet" (connect a browser wallet, read only: its Hedera account, whether it can receive Circle USDC, the skills it published with what they earned, its online agents) and two tabs, "Publish a skill" (six steps, in the order of `docs/creators.md` § 4: the template, the tests, the pull request, our build and report with the final manifest, the creator's own publication on Hedera with that manifest, then our status on `SkillRegistry` and the sealed machine; then the 85/10/5 split, votes and the creators' pool) and "Publish an agent" (a recipe, our review, the fleet host's next image; its creator's pay marked Next, not built); `/publish#agent` opens the second tab |
 
 Since December 5 the front also serves the Proofs page (`src/pages/proofs/`, eight tabs) at the explorer's old URLs, the explorer (`web/`) keeping every other path; it is linked from the navigation, the footer and each
-Market card: `/proofs`, `/skills`, `/skills/<id>`, `/agents`, `/agents/<name>?owner=<0.0.x>`, `/templates`,
+Chat card: `/proofs`, `/skills`, `/skills/<id>`, `/agents`, `/agents/<name>?owner=<0.0.x>`, `/templates`,
 `/data-seller`, `/inference`, `/trapped`, `/measurement`.
 
 ## Data
@@ -38,15 +39,15 @@ error, never shown half-read) and converted to the page's shapes (`src/data/live
 
 | What | Read from |
 |---|---|
-| Market agents | `GET /api/machines` (each sealed machine, admitted now or not), `GET /api/ledger` (its last call), `GET /api/health` then `GET /api/fleet?owner=<demoOwner>` (the online agents) |
-| Market services | `GET /api/skills` (the published skills; `trapped-demo` is sealed and flagged), the private AI (from 0.015 USDC a call, `AI_UNIT_PRICES` of `@am/sdk`) and the data seller's snapshot (its current price from its books) when their machines are admitted |
+| Chat agents | `GET /api/machines` (each sealed machine, admitted now or not), `GET /api/ledger` (its last call), `GET /api/health` then `GET /api/fleet?owner=<demoOwner>` (the online agents) |
+| Chat services | `GET /api/skills` (the published skills; `trapped-demo` is sealed and flagged), the private AI (from 0.015 USDC a call, `AI_UNIT_PRICES` of `@am/sdk`) and the data seller's snapshot (its current price from its books) when their machines are admitted |
 | Receipts (landing) | `GET /api/ledger?kind=revenue`: the newest paid calls whose settlement the indexer verified, every 12 s |
 | Verify (landing) | `GET /api/machines`: the machines verified now, `EnclaveRegistry` on HashScan, and `/proofs` |
 | Arguments (landing) | `GET /api/machines` (the AI machine admitted now), `GET /api/ledger?limit=500` (its settled payments; the data seller's settled sales and the AI costs it paid), `GET /api/skills` (published, verified), `GET /api/health` then `GET /api/fleet?owner=<demoOwner>` (the demo owner's agents and their newest decision), one read for the three chapters, every 30 s (`src/sections/argsData.ts`). The dated proofs they cite (the first outside buyer, the first epoch and its vote) are in one file, `src/sections/recorded.ts` |
 | Technology | `GET /api/machines` (verified now, routes), `GET /api/skills` (verified, flagged), `GET /api/ledger?kind=revenue&limit=500` (paid calls whose settlement is verified), `GET /api/health` (the deployment's contracts and topics, so no Hedera id is written in the front), every 30 s (`src/data/tech.ts`) |
 | Publish | `GET /api/skills` (the store, and a wallet's own skills by the address that published them, with `creatorEarnings`), `GET /api/templates`, every 30 s; for a connected wallet, the testnet mirror node (`/api/v1/accounts/<0x…>`, then its Circle USDC association) and `GET /api/fleet?owner=<0.0.x>` (`src/lib/wallet.ts`). The wallet is EIP-1193 (`window.ethereum`): the page asks for the address and the chain only, never a signature, and keeps nothing |
 | Chat | a typed question goes to the private AI, sealed in the browser (below); the chips stay scripted |
-| Run (Market) | `trapped-demo` only, for real, paid by our demo account: `POST /demo-runner/run`, `GET /demo-runner/run/<id>`, then `GET /attacker/feed?run=<id>` for what the attacker received. The other services show the real way to run them (the command line, x402), never a fake success |
+| Run (Chat) | `trapped-demo` only, for real, paid by our demo account: `POST /demo-runner/run`, `GET /demo-runner/run/<id>`, then `GET /attacker/feed?run=<id>` for what the attacker received. The other services show the real way to run them (the command line, x402), never a fake success |
 
 Sealy's chips and the fallbacks are scripted over the real catalogue; Sealy never recommends a trade or an asset.
 Every account, call and price links to HashScan testnet.
@@ -102,7 +103,7 @@ Switches (in the address):
   labelled example). With `?demo=1`, a typed question gets an example answer, never the AI.
 - `?s=<chapter>@<fraction>`, `?px=<0..1>`, `?think=1`, `?gl=0`: still positions for screenshots (Florent's).
 
-## The guided tour of the Market
+## The guided tour of the Chat
 
 `src/components/Tour.ts`, with driver.js 1.14.0 (MIT): its stylesheet comes from the package (bundled, served under
 `/assets/`) and is repainted with Florent's tokens in `src/styles/tour.css` (the cream sheet on the ink, the narrow
@@ -112,14 +113,14 @@ from script, which the policy allows); the browser check walks the tour under th
 - The steps follow `data-tour="…"` attributes of `src/pages/Market.tsx` (`market`, `agents`, `services`,
   `service-verified`, `service-trapped`, `chat`, `hashscan`) and the working folder control (`folder`) when it is on
   the page; a step whose element is missing is skipped. On a phone, each step opens its tab first.
-- The "Tour" button in the Market's header starts it. It also starts by itself once, on a first visit
+- The "Tour" button in the Chat's header starts it. It also starts by itself once, on a first visit
   (`localStorage` key `sealcell-tour-seen`), never on a screenshot's forced state (`?demo=`, `?api=`, `?s=`,
   `?think=`, `?px=`) unless `?tour=1`; `?tour=0` keeps it off.
 - Escape or the close button ends it, the arrow keys move through it, and the focus goes back to where it was.
 
 ## The install command
 
-The CLI is not published on npm yet: the landing and the Technology page show the hosted installer's line, `curl -fsSL https://sealy-ia-harness.xyz/install.sh | sh` (OpenCode) or `| sh -s -- claude` (Claude Code), with a Copy button and a note; the Market shows the CLI's other commands as `node packages/cli/src/cli.ts …` (run from a clone of the
+The CLI is not published on npm yet: the landing and the Technology page show the hosted installer's line, `curl -fsSL https://sealy-ia-harness.xyz/install.sh | sh` (OpenCode) or `| sh -s -- claude` (Claude Code), with a Copy button and a note; the Chat shows the CLI's other commands as `node packages/cli/src/cli.ts …` (run from a clone of the
 repository, the README says how), with no Copy button and a note that says so. When it is published, set
 `CLI_PUBLISHED = true` and `CLI_VERSION` to the exact version in `src/lib/brand.ts`: every command becomes
 `npx sealcell@x.y.z …` and the Copy button comes back. Never a bare `npx sealcell` (the npm name is not ours yet).
