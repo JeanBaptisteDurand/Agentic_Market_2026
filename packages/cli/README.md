@@ -144,7 +144,7 @@ Environment overrides: `SEALCELL_CONFIG_DIR`, `SEALCELL_GATEWAY_URL`, `SEALCELL_
 `SEALCELL_API_URL`, `SEALCELL_FAUCET_URL`, `SEALCELL_RPC_URLS` (comma separated),
 `SEALCELL_MIRROR_URL`, `SEALCELL_BRIDGE_PORT`, `SEALCELL_MODEL`, `SEALCELL_CAP_PER_CALL`,
 `SEALCELL_CAP_DAILY`, `SEALCELL_DEPLOYMENTS`, `SEALCELL_SKILLS_DIR`. The prefix follows `BRAND`.
-The default `apiBaseUrl` is our live site, `https://sealcell.62-171-153-35.sslip.io` (the indexer and
+The default `apiBaseUrl` is our live site, `https://sealy-ia-harness.xyz` (the indexer and
 `/api/demo-credit`); no machine URL is hard-coded (discovery fills them).
 The default relays are Hashio, then `https://296.rpc.thirdweb.com`: the package never carries a
 keyed URL.
