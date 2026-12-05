@@ -13,7 +13,10 @@
  * leaves this machine), and the answer must come back with its receipt checked. In `market-write`, the browser's
  * folder picker is replaced by an in-memory folder (`showDirectoryPicker`, the Chrome and Edge API): the folder opens
  * to edit, the fake gateway proposes an `edit_file`, its change card is shown (a screenshot), Apply writes the change
- * into that in-memory folder, and the answer comes back with its receipts checked.
+ * into that in-memory folder, and the answer comes back with its receipts checked. In `market-code`, the chat works like
+ * a coding assistant in a terminal: "/" opens the command menu (a screenshot), /help and /model answer in the thread,
+ * then a question gets a plan, glob and grep rows (one compact row each, one expanded), a proposed edit applied, the
+ * status line counting the sealed answers; Escape on a question waiting for the gateway stops it.
  *
  *   pnpm --filter @am/front build
  *   CHECK_TOOLS=<folder with playwright-core and axe-core> node front/check/check-front.ts <screenshots folder>
@@ -64,6 +67,8 @@ const PAGES: Array<[string, string]> = [
   ["market-ai-error", "/chat?ai=error&demo=0"],
   // the folder Sealy may edit: a proposed change, applied by a click (an in-memory folder stands for the disk)
   ["market-write", "/chat?demo=0"],
+  // the chat as a coding assistant in a terminal: the slash menu, commands, tool rows, the plan, the status line, Esc
+  ["market-code", "/chat?demo=0"],
   // still positions of the landing (`?s=`, src/lib/clock.ts), for the screenshots of each chapter
   ["at-demo", "/?s=demo@0.02"],
   ["at-private-ai", "/?s=private-ai@0.45"],
@@ -104,6 +109,7 @@ function startFakes(gw: FakeGateway): Server[] {
     if (url.startsWith("/api/ledger")) return json(res, 200, ledger);
     if (url === "/api/health") return json(res, 200, health);
     if (url.startsWith("/api/fleet")) return json(res, 200, fleet);
+    if (url === "/api/templates") return json(res, 200, { updatedAt: new Date().toISOString(), templates: [{ id: "smart-dca", name: "Smart DCA+", sentence: "Buy 1 USDC of HBAR every day, within my caps", paysFor: "its AI decisions, 0.015 USDC each, via x402", protections: ["vault caps per token"], pricePerAction: "0.015", aiModel: "DeepSeek V4.1 Flash", liveAgentUrl: null }] });
     return json(res, 404, { error: "not-found", message: "No such route." });
   }).listen(PORTS.api, "127.0.0.1");
   let polls = 0;
@@ -144,7 +150,7 @@ function startFakes(gw: FakeGateway): Server[] {
  */
 function installFakeFolder() {
   type T = { [k: string]: string | T };
-  const root: T = { "README.md": "# check\nA small project.\n", src: { "main.ts": "export const main = () => 42;\n" } };
+  const root: T = { "README.md": "# check\nA small project.\n", src: { "main.ts": "// TODO: return the answer\nexport const main = () => 42;\n" } };
   (window as unknown as { __fakeFolder: T }).__fakeFolder = root;
   const err = (name: string) => Object.assign(new Error(name), { name });
   const file = (t: T, n: string) => ({
@@ -185,6 +191,16 @@ async function main() {
 
   const gw = await createFakeGateway({ answer: (body) => {
     const edits = Array.isArray(body.tools) && body.tools.some((t) => (t as { function?: { name?: string } }).function?.name === "edit_file");
+    // market-code: a plan, glob and grep, then an edit, then the answer (the question names it)
+    const question = String([...body.messages].reverse().find((m) => m.role === "user")?.content ?? "");
+    if (edits && question.startsWith("Find the TODO")) {
+      const fn = (id: string, name: string, args: unknown) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } });
+      const tools = body.messages.filter((m) => m.role === "tool").length;
+      if (tools === 0) return { object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content: "I look for the TODO first.", tool_calls: [fn("p1", "update_plan", { steps: [{ text: "Find the TODO", status: "in_progress" }, { text: "Fix it", status: "pending" }] }), fn("g1", "glob", { pattern: "**/*.ts" }), fn("g2", "grep", { pattern: "TODO" })] }, finish_reason: "tool_calls" }] };
+      if (tools === 3) return { object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content: null, tool_calls: [fn("p2", "update_plan", { steps: [{ text: "Find the TODO", status: "done" }, { text: "Fix it", status: "in_progress" }] }), fn("e2", "edit_file", { path: "src/main.ts", old_string: "// TODO: return the answer\n", new_string: "" })] }, finish_reason: "tool_calls" }] };
+      return { object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content: "I removed the TODO from src/main.ts. Sealed answer from the fake gateway of the browser check." }, finish_reason: "stop" }] };
+    }
+    if (question.startsWith("Wait for me")) return new Promise<never>(() => {});
     // a writable folder: first an edit of main.ts proposed to the visitor, then the answer once they chose
     if (edits && body.messages.at(-1)?.role === "user") {
       return { object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content: null, tool_calls: [{ id: "edit-1", type: "function", function: { name: "edit_file", arguments: JSON.stringify({ path: "src/main.ts", old_string: "() => 42", new_string: "() => 43" }) } }] }, finish_reason: "tool_calls" }] };
@@ -226,9 +242,9 @@ async function main() {
         });
         page.on("pageerror", (e) => issues.push(`page error: ${e.message}`));
         // the public relays are answered here, on this machine, for the AI views only (the page reads the gateway's admission)
-        const relayed = pname.startsWith("market-ai") || pname === "market-folder" || pname === "market-write";
+        const relayed = pname.startsWith("market-ai") || pname === "market-folder" || pname === "market-write" || pname === "market-code";
         // the folder picker of Chrome and Edge, answered by an in-memory folder (window.__fakeFolder) the page can write
-        if (pname === "market-write") await page.addInitScript(installFakeFolder);
+        if (pname === "market-write" || pname === "market-code") await page.addInitScript(installFakeFolder);
         if (relayed) {
           await page.route(RELAYS, (route) => route.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify(fakeRelayAnswer(JSON.parse(route.request().postData() ?? "{}"), { registry: REGISTRY, address: gw.address, hpkeHex: gw.hpkeHex, admitted: true, expiresAt: Math.floor(Date.now() / 1000) + 86_400 })) }));
         }
@@ -387,6 +403,58 @@ async function main() {
           } catch (e) {
             const log = await page.evaluate(() => document.querySelector(".mk-log")?.textContent?.slice(-400) ?? "");
             issues.push(`the proposed change did not go through (${e instanceof Error ? e.message.split("\n")[0] : "?"}; the chat ends with: ${log})`);
+          }
+          await page.waitForTimeout(1500);
+        }
+        // the chat as a coding assistant: the slash menu and commands, then a question with tool rows, a plan and an edit
+        if (pname === "market-code") {
+          try {
+            await page.click('[data-tour="folder"]');
+            await page.click("[data-folder-write]");
+            await page.waitForSelector(".mk-files li", { timeout: 10_000 });
+            await page.click(".mk-drawer-head button");
+            await page.fill("#mk-q", "/");
+            await page.waitForSelector(".tr-menu [role=option]", { timeout: 5_000 });
+            const options = await page.$$eval(".tr-menu [role=option]", (els) => els.length);
+            if (options < 10) issues.push(`the slash menu shows ${options} commands`);
+            await page.screenshot({ path: join(out, `market-code-menu-${vname}.png`) });
+            await page.keyboard.press("Escape");
+            if (await page.$(".tr-menu")) issues.push("Escape did not close the slash menu");
+            await page.fill("#mk-q", "/he");
+            await page.keyboard.press("Enter");
+            await page.waitForSelector(".tr-cmd >> text=Commands", { timeout: 10_000 });
+            await page.fill("#mk-q", "/model");
+            await page.keyboard.press("Enter");
+            await page.waitForSelector(".tr-cmd >> text=answers in this chat", { timeout: 10_000 });
+            await page.fill("#mk-q", "/agents");
+            await page.keyboard.press("Enter");
+            await page.waitForSelector(".tr-cmd >> text=Templates you can launch", { timeout: 10_000 });
+            await page.fill("#mk-q", "Find the TODO and fix it");
+            await page.keyboard.press("Enter");
+            await page.waitForSelector('[data-change="pending"]', { timeout: 90_000 });
+            const rows = await page.$$eval(".tr-row", (els) => els.map((e) => e.getAttribute("data-tool")));
+            for (const t of ["update_plan", "glob", "grep"]) if (!rows.includes(t)) issues.push(`no ${t} row in the thread (rows: ${rows.join(", ")})`);
+            if (!(await page.$(".tr-plan"))) issues.push("the plan is not shown");
+            await page.click('.tr-row[data-tool="grep"] summary');
+            await page.waitForSelector('.tr-row[data-tool="grep"][open] pre', { timeout: 5_000 });
+            await page.click('[data-change="pending"] button:has-text("Apply")');
+            await page.waitForSelector("text=I removed the TODO", { timeout: 90_000 });
+            const after = await page.evaluate(() => (window as unknown as { __fakeFolder: { src: Record<string, string> } }).__fakeFolder.src["main.ts"]);
+            if (after.includes("TODO")) issues.push("Apply did not write the edit");
+            const status = (await page.textContent("[data-chat-status]")) ?? "";
+            if (!/3 sealed answers/.test(status)) issues.push(`the status line does not count the sealed answers (${status})`);
+            await page.waitForTimeout(1200);
+            await page.screenshot({ path: join(out, `market-code-answer-${vname}.png`) });
+            // Escape on a question the gateway never answers: the Stop button, then the stop
+            await page.fill("#mk-q", "Wait for me");
+            await page.keyboard.press("Enter");
+            await page.waitForSelector('.mk-input button:has-text("Stop")', { timeout: 30_000 });
+            await page.waitForTimeout(800);
+            await page.keyboard.press("Escape");
+            await page.waitForSelector("text=Stopped by you", { timeout: 30_000 });
+          } catch (e) {
+            const log = await page.evaluate(() => document.querySelector(".mk-log")?.textContent?.slice(-400) ?? "");
+            issues.push(`the coding chat did not go through (${e instanceof Error ? e.message.split("\n")[0] : "?"}; the chat ends with: ${log})`);
           }
           await page.waitForTimeout(1500);
         }

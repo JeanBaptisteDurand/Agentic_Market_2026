@@ -68,10 +68,50 @@ A typed question is answered by the real private AI, sealed **in the browser** (
    `POST /demo-runner/ai/credit` gives a credit for that hash, the inner request is sealed with `sealRequest` of
    `@am/sdk` and posted to `/demo-runner/ai/sealed`; the answer is opened and its signed receipt checked (signer = the
    admitted gateway, role `inference`, payer = our demo account, request hash = what we sent);
-4. the model may call 5 tools, run in the browser with the page's own APIs (`src/ai/tools.ts`), and, with a folder
-   open to edit, the 4 file tools below; 8 sealed answers (8 paid rounds) at most per question, the count shown;
+4. the model may call the page's tools, run in the browser with the page's own APIs (`src/ai/tools.ts`: the catalogue,
+   the admissions, the paid calls, the switched-on skills, the visitor's own agents), and, with a folder, the coding
+   tools below; 8 sealed answers (8 paid rounds) at most per question, the count shown;
 5. any failure says why in one line and Sealy answers from its script. The chats are kept in this browser only
    (`localStorage`, keys `sealcell-chat-…`, `src/ai/history.ts`); a folder keeps its name and paths, never its text.
+
+### Like a coding assistant in a terminal (`src/ai/slash.ts`, `codeTools.ts`, `plan.ts`, `transcript.ts`, `Terminal.tsx`)
+
+The chat reads and behaves like Claude Code or OpenCode, online and sealed:
+
+- **Slash commands.** Typing `/` opens a menu above the input (↑ ↓ move, Enter or Tab picks, Esc closes). A command
+  answers in the thread and is never sent to the model; only `/run trapped-demo` pays anything (our demo account, as
+  the Run button). The OpenCode names are aliases.
+
+  | Command | Aliases | What it does |
+  | --- | --- | --- |
+  | `/help` | `/sealy`, `/?` | the commands and the keys |
+  | `/clear` | `/new` | a new conversation (the old one stays in `/chats`) |
+  | `/folder` | | opens the working folder panel |
+  | `/skills [on\|off <skill>]` | `/sealy-skills` | the store with the Use in chat switches; switches one |
+  | `/run <skill>` | `/sealy-run` | trapped-demo for real here; any other skill, the exact OpenCode or Claude Code line |
+  | `/agents` | `/sealy-agents` | the connected wallet's agents (state, caps, last decision) and the templates (`/api/templates`); a launch stays in the terminal |
+  | `/proofs` | `/sealy-proofs` | the machines admitted on Hedera now, with their HashScan links |
+  | `/model` | `/models` | the model that answers and the gateway's prices; this free chat cannot switch (the relay buys credits for one model; in OpenCode or Claude Code you choose) |
+  | `/cost` | | this conversation's sealed answers, USDC and signed receipts, paid by the shared test wallet |
+  | `/plan` | `/todos` | the plan Sealy keeps |
+  | `/chats` | `/sessions`, `/resume` | the past conversations kept in this browser |
+
+- **Coding tools**, run in the browser on the folder (the writable handle in Chrome and Edge, the folder read in memory
+  elsewhere), with the folder's filters: `list_files`; `glob {pattern, path?}` (`**`, `*`, `?`, `{a,b}`, `[ab]`; a
+  pattern without `/` matches the name at any depth; 200 paths at most); `grep {pattern, glob?, path?, ignore_case?,
+  literal?}` (a JavaScript regular expression or an exact text, `path:line: text`, 100 lines at most, 20 per file);
+  `read_file {path, offset?, limit?}` (400 lines by default, the total and how to read on); with a writable folder,
+  `write_file` and `edit_file` (below). A read-only folder gets the reads, never the writes.
+- **A plan list**: `update_plan {steps: [{text, status: pending | in_progress | done}]}`, offered with a folder; the
+  page shows it in the thread at each change and gives it back to the model with the next question (`/plan` shows it).
+- **The transcript**: each tool call is one compact row (the tool, its argument, a short result such as `3 files`,
+  `2 matches in 1 file`, `+2 −1, applied`), a `<details>` that expands to the full output; the model's text between its
+  tool rounds is shown as it comes; every write is a change card (below).
+- **The status line** under the input: the model, the sealed gateway's address, the sealed answers and the USDC the
+  shared wallet paid in this conversation, the folder (edit or read), and the keys.
+- **Keys**: Enter sends, Shift+Enter is a new line, ↑ and ↓ recall the earlier prompts, Esc (or the Stop button that
+  replaces Send) interrupts the running answer: no more sealed answer or tool round is asked, open cards count as
+  Skip, and what was already paid is said. Sending a prompt also finishes at once whatever Sealy was still typing.
 
 ### The folder Sealy can edit (`src/ai/workspace.ts`, `fileTools.ts`, `changes.ts`, `ChangeCard.tsx`)
 
@@ -82,14 +122,29 @@ says "Writing in the folder needs Chrome or Edge; here Sealy reads it only."
 
 - Each question carries the folder's tree and its text files up to 16 KB (same filters and caps as the read-only
   folder: 300 files, 256 KB in all); the model reads the rest with `read_file`.
-- File tools (OpenAI `tools` format, run in the browser on the handle): `list_files`, `read_file {path}`,
-  `write_file {path, content}`, `edit_file {path, old_string, new_string}` (old string found exactly once). Refused:
+- File tools (OpenAI `tools` format, run in the browser on the handle): the reads above (`list_files`, `glob`, `grep`,
+  `read_file`), `write_file {path, content}`, `edit_file {path, old_string, new_string}` (old string found exactly once). Refused:
   `..`, absolute paths, ignored folders (`.git`, `node_modules`, dot-folders, build output), secrets (`.env`, keys),
   lockfiles, binaries, a write over 256 KB.
 - A proposed write or edit never touches the disk: it is a change card in the chat (the file, a compact line diff,
   "Apply" and "Skip", "Apply all in this answer" when there are several). The model's tool result says what the visitor
   chose. An applied change can be undone for the page's life ("Undo"), unless the file changed since.
 - Change cards carry file text: they are never saved in the chat history.
+
+### The visitor's agents from the chat (`src/ai/agents.ts`, `useChatWallet.ts`)
+
+- Pause, resume and stop are signed by the visitor's own wallet after a confirm card. The calls go to the vault's own
+  EVM address, read on the mirror node (`/api/v1/contracts/<0.0.x>`, its `evm_address`): a vault is born from the
+  factory's CREATE, so its long-zero form is refused by the token service as an allowance spender. Stop is `kill()`,
+  then `approve(vault, 0)` on each token at that address; a refused approval does not stop the next one.
+- The cards never say the money is in the vault: AgentVault holds nothing, the owner's USDC stays on the owner's account
+  under HIP-336 allowances.
+- An agent its host stopped (an order filled once) whose vault is still live can be paused and stopped; a killed vault
+  only gets its open allowances zeroed. A command whose receipt was not read in time is "sent, not confirmed yet",
+  never "done".
+- The wallet chip: a failed mirror-node read says so with Retry (never "no account"), another network shows Switch and
+  Disconnect, and Disconnect holds (a `sessionStorage` flag) until Connect, through account or network changes and
+  reloads.
 
 The encryption part (`src/ai/sealed.ts`: the sdk, viem, zod in jitless mode) is a separate chunk loaded at the first
 question; the page's own bundle does not carry it.

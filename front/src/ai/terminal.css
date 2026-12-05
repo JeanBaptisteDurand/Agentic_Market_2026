@@ -1,0 +1,92 @@
+/* Les pièces « terminal » du chat (src/ai/Terminal.tsx), dans le verre de Florent : la fonte mono, les filets à gauche
+   dans la couleur de l'état (crème, vert vérifié, rouge menace, ocre argent), pas d'aplat sauf la seule action pleine. */
+
+/* une ligne d'outil, dépliable */
+.tr-row { margin: 0; font-family: var(--f-mono); font-size: 13.5px; line-height: 1.45; color: var(--c-paper-soft); min-width: 0; }
+.tr-row > summary { list-style: none; display: flex; align-items: baseline; gap: 8px; min-width: 0; cursor: pointer; padding: 2px 0; }
+.tr-row > summary::-webkit-details-marker { display: none; }
+.tr-row > summary:focus-visible { outline: 2px solid var(--c-cream); outline-offset: 2px; }
+.tr-mark { flex: none; width: 7px; height: 7px; background: var(--c-proof); translate: 0 -1px; }
+.tr-row.is-failed .tr-mark { background: var(--c-threat-text); }
+.tr-row[open] .tr-mark { background: var(--c-cream); }
+.tr-tool { flex: none; color: var(--c-cream); font-weight: 700; }
+.tr-arg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--c-cream); font-family: inherit; }
+.tr-sum { flex: none; max-width: 48%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-row.is-failed .tr-sum { color: var(--c-threat-text); }
+.tr-row > summary:hover .tr-tool { text-decoration: underline; text-underline-offset: 3px; }
+.tr-detail { display: grid; gap: 6px; margin: 4px 0 2px 15px; }
+.tr-detail pre {
+  margin: 0; max-height: 260px; overflow: auto; scrollbar-width: thin; padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere;
+  background: color-mix(in oklab, black 24%, transparent); box-shadow: inset 2px 0 0 color-mix(in oklab, var(--c-cream) 30%, transparent);
+  font: 12.5px/1.5 var(--f-mono); color: var(--c-paper-soft);
+}
+.tr-detail pre:focus-visible { outline: 2px solid var(--c-cream); outline-offset: 2px; }
+.tr-link { color: var(--c-cream); font-size: 13px; }
+
+/* le plan */
+.tr-plan { padding: 8px 12px; box-shadow: inset 2px 0 0 var(--c-cream), inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 11%, transparent); font-family: var(--f-mono); font-size: 14px; color: var(--c-cream); }
+.mk .tr-plan .tr-plan-h { margin: 0 0 4px; font-family: var(--f-mono); font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--c-paper-soft); }
+.tr-plan-h span { margin-left: 8px; letter-spacing: 0; text-transform: none; }
+.tr-plan ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 3px; }
+.tr-plan li { display: flex; align-items: baseline; gap: 10px; line-height: 1.45; }
+.tr-box { flex: none; width: 10px; height: 10px; box-shadow: inset 0 0 0 1.5px currentColor; translate: 0 1px; }
+.tr-plan li.is-in_progress { color: var(--c-money); }
+.tr-plan li.is-in_progress .tr-box { background: linear-gradient(90deg, currentColor 50%, transparent 50%); /* front-allow gradient: une case à moitié pleine, pas une couleur */ }
+.tr-plan li.is-done { color: var(--c-proof); }
+.tr-plan li.is-done .tr-box { background: currentColor; }
+.tr-plan li.is-done > :last-child { text-decoration: line-through; text-decoration-color: color-mix(in oklab, currentColor 60%, transparent); }
+.mk .tr-plan-empty { margin: 0; font-family: var(--f-mono); font-size: 13.5px; color: var(--c-paper-soft); }
+
+/* la réponse d'une commande « / » */
+.tr-cmd { padding: 8px 12px; box-shadow: inset 2px 0 0 var(--c-paper-soft), inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 11%, transparent); font-family: var(--f-mono); font-size: 13.5px; line-height: 1.5; color: var(--c-paper-soft); min-width: 0; }
+.mk .tr-cmd .tr-cmd-h { margin: 0 0 4px; font-family: var(--f-mono); font-size: 13.5px; font-weight: 700; color: var(--c-cream); }
+.tr-cmd ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.tr-cmd li { overflow-wrap: anywhere; }
+.tr-cmd a { color: inherit; text-underline-offset: 3px; }
+.tr-cmd .tone-proof { color: var(--c-proof); }
+.tr-cmd .tone-threat { color: var(--c-threat-text); }
+.tr-cmd .tone-money { color: var(--c-money); }
+.tr-cmd .tone-code { color: var(--c-cream); }
+.tr-code { display: flex; align-items: center; gap: 8px; margin-top: 4px; min-width: 0; }
+.tr-code code { min-width: 0; overflow-x: auto; white-space: nowrap; padding: 4px 8px; background: color-mix(in oklab, black 24%, transparent); color: var(--c-cream); scrollbar-width: thin; }
+.tr-code .btn-md { flex: none; height: 30px; padding-inline: 10px; font-size: 13px; }
+
+/* la saisie : plusieurs lignes, le menu des commandes au-dessus */
+.mk-input.tr-input { position: relative; align-items: flex-end; }
+.mk-input textarea.mk-prompt {
+  flex: 1 1 auto; min-width: 0; min-height: 44px; max-height: 196px; box-sizing: border-box; padding: 10px 12px; resize: none; overflow-y: auto;
+  background: color-mix(in oklab, black 22%, transparent); border: 1.5px solid color-mix(in oklab, var(--c-cream) 30%, transparent);
+  color: var(--c-cream); font: inherit; font-size: 16px; line-height: 1.4;
+}
+.mk-input textarea.mk-prompt::placeholder { color: var(--c-paper-soft); }
+.mk-input textarea.mk-prompt:focus-visible { outline: 2px solid var(--c-cream); outline-offset: 2px; border-color: var(--c-cream); }
+.tr-input > .btn-md { flex: none; height: 44px; }
+.tr-menu {
+  position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 30; margin: 0; padding: 4px 0; list-style: none;
+  max-height: 260px; overflow-y: auto; scrollbar-width: thin;
+  background: color-mix(in oklab, var(--c-glass) 94%, var(--c-cream)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 22%, transparent), 0 10px 30px color-mix(in oklab, black 45%, transparent);
+  font-family: var(--f-mono); font-size: 14px;
+}
+.tr-menu li { display: flex; align-items: baseline; gap: 14px; padding: 6px 12px; cursor: pointer; color: var(--c-paper-soft); }
+.tr-menu li.is-active { color: var(--c-cream); box-shadow: inset 2px 0 0 var(--c-cream); background: color-mix(in oklab, var(--c-cream) 8%, transparent); }
+.tr-menu-name { flex: none; color: var(--c-cream); font-weight: 700; }
+.tr-menu-args { font-weight: 400; color: var(--c-paper-soft); }
+.tr-menu-desc { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* la ligne d'état */
+.tr-status { margin: -2px 0 0; display: flex; flex-wrap: wrap; gap: 4px 0; font-family: var(--f-mono); font-size: 12.5px; line-height: 1.5; color: var(--c-paper-soft); }
+.tr-status > span:not(:last-child)::after { content: "·"; margin: 0 8px; color: color-mix(in oklab, var(--c-paper-soft) 60%, transparent); }
+.tr-status > span:first-child { color: var(--c-cream); }
+.tr-status .tr-keys { margin-left: auto; color: color-mix(in oklab, var(--c-paper-soft) 85%, transparent); }
+.tr-status .tr-keys::after { content: none; }
+
+/* les lignes d'outils et les réponses des commandes prennent la place des lignes du système (.mk-sys : même retrait) */
+.mk-sys.tr-line { display: block; min-width: 0; font-size: 13.5px; }
+@media (max-width: 760px) {
+  .tr-sum { max-width: 40%; }
+  .tr-menu-desc { display: none; }
+  .tr-status .tr-keys { display: none; }
+}
+
+/* le fil se fait défiler au clavier (il reçoit le focus) : le même anneau que les autres régions */
+.mk-log:focus-visible { outline: 2px solid var(--c-cream); outline-offset: 2px; }

@@ -30,17 +30,22 @@ export function ConfirmCard({ c, decided, onDecide }: { c: Confirm; decided: "ok
 }
 
 /** Le wallet, en compact dans la tête de la page : la même connexion en lecture que la page Publish. */
-export function WalletChip({ view: v, onConnect, onSwitch, onDisconnect }: { view: ChatWalletView; onConnect: () => void; onSwitch: () => void; onDisconnect: () => void }) {
+export function WalletChip({ view: v, onConnect, onSwitch, onDisconnect, onRetry }: { view: ChatWalletView; onConnect: () => void; onSwitch: () => void; onDisconnect: () => void; onRetry?: () => void }) {
+  if (v.state === "connected" || v.state === "wrong-chain") {
+    const who = v.account ?? shortAddress(v.address);
+    const note = v.reading ? ", reading…" : v.accountFailed ? " (could not read its Hedera account)" : v.account ? "" : " (no Hedera account yet)";
+    return (
+      <div className="mk-wallet" data-front-free aria-live="polite">
+        <span className="mk-sim calm">Wallet <a href={`${HASHSCAN}/account/${v.account ?? v.address}`} target="_blank" rel="noreferrer">{who}</a>{note}{v.state === "wrong-chain" ? ", on another network" : ""} </span>
+        {v.accountFailed && onRetry && <button type="button" className="btn btn-ghost btn-md" onClick={onRetry}>Retry</button>}
+        {v.state === "wrong-chain" && <button type="button" className="btn btn-line btn-md" onClick={onSwitch}>Switch to Hedera testnet</button>}
+        <button type="button" className="btn btn-ghost btn-md" onClick={onDisconnect}>Disconnect</button>
+      </div>
+    );
+  }
   return (
     <div className="mk-wallet" data-front-free aria-live="polite">
-      {v.state === "connected" ? (
-        <>
-          <span className="mk-sim calm">Wallet <a href={`${HASHSCAN}/account/${v.account ?? v.address}`} target="_blank" rel="noreferrer">{v.account ?? shortAddress(v.address)}</a>{v.reading ? ", reading…" : v.account ? "" : " (no Hedera account yet)"} </span>
-          <button type="button" className="btn btn-ghost btn-md" onClick={onDisconnect}>Disconnect</button>
-        </>
-      ) : v.state === "wrong-chain" ? (
-        <button type="button" className="btn btn-line btn-md" onClick={onSwitch}>Switch to Hedera testnet</button>
-      ) : v.state === "none" ? (
+      {v.state === "none" ? (
         <span className="mk-sim calm">No browser wallet: agents are read only here</span>
       ) : (
         <>

@@ -12,8 +12,8 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 
 describe("the file tools", () => {
   it("are in the OpenAI tools format, with their arguments", () => {
-    expect(FILE_TOOLS.map((t) => t.function.name)).toEqual(["list_files", "read_file", "write_file", "edit_file"]);
-    expect(FILE_TOOLS[3].function.parameters.required).toEqual(["path", "old_string", "new_string"]);
+    expect(FILE_TOOLS.map((t) => t.function.name)).toEqual(["list_files", "glob", "grep", "read_file", "write_file", "edit_file"]);
+    expect(FILE_TOOLS[5].function.parameters.required).toEqual(["path", "old_string", "new_string"]);
   });
   it("list and read at once", async () => {
     const d = project();
