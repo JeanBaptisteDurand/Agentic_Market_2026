@@ -684,3 +684,71 @@ html[data-seal-mode="thinking"] .bubble { padding-right: 46px; }
 .mk-cmd code { overflow-wrap: anywhere; }
 .mk-cmd-note { margin: 0; flex-basis: 100%; font-family: var(--f-mono); font-size: 13px; line-height: 1.5; color: var(--c-paper-soft); max-width: 52ch; }
 .mk-cmd-note a, .mk-sim a { color: var(--c-cream); }
+
+/* ---------- 5/12 : la vraie IA privée dans le chat (lane aichat). Rien de neuf dans le dessin : le verre des panneaux,
+   les contours et fantômes, les petites lignes mono du fil. Une barre au bord bas de la console (le dossier de travail,
+   les conversations, « New chat »), deux tiroirs posés sur le fil (jamais sous Sealy), la preuve sous chaque réponse
+   de l'IA, la ligne « gratuit ici » sous la saisie. */
+.mk-log, .mk-drawer { grid-row: 1; grid-column: 1; }
+.mk-ctx { display: flex; flex-wrap: wrap; gap: 8px; }
+.mk-ctx-btn {
+  display: inline-flex; align-items: center; gap: 7px; min-height: 34px; max-width: 100%; padding: 5px 11px; box-sizing: border-box;
+  border: 1.5px solid color-mix(in oklab, var(--c-cream) 40%, transparent); background: transparent; color: var(--c-cream);
+  font: inherit; font-size: 14px; font-weight: 560; cursor: pointer; transition: background-color 0.18s var(--e-out), border-color 0.18s var(--e-out);
+}
+.mk-ctx-btn:hover, .mk-ctx-btn:focus-visible, .mk-ctx-btn[aria-expanded="true"] { background: color-mix(in oklab, var(--c-cream) 8%, transparent); border-color: var(--c-cream); }
+.mk-ctx-btn:disabled { opacity: 0.5; cursor: default; }
+.mk-ctx-btn.has-folder { border-style: solid; border-color: color-mix(in oklab, var(--c-cream) 75%, transparent); }
+.mk-ctx-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 26ch; }
+.mk-drawer {
+  position: relative; z-index: 2; justify-self: end; align-self: stretch; min-height: 0; box-sizing: border-box;
+  width: min(440px, calc(100% - 212px)); overflow-y: auto; scrollbar-width: thin;
+  display: flex; flex-direction: column; gap: 10px; padding: 14px;
+  background: color-mix(in oklab, var(--c-glass) 93%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 20%, transparent), inset 0 1px 0 color-mix(in oklab, var(--c-cream) 34%, transparent), 0 18px 40px -16px rgb(6 10 22 / 0.7);
+}
+.mk-drawer > * { flex-shrink: 0; }
+.mk-drawer-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.mk-drawer-head .btn-md { height: 34px; padding-inline: 10px; }
+.mk-h3 { margin: 0; font-size: 18px; font-weight: 800; font-variation-settings: "wdth" 70; text-transform: uppercase; letter-spacing: 0.01em; line-height: 1; color: var(--c-cream); }
+.mk-drawer-note { margin: 0; font-family: var(--f-mono); font-size: 13px; line-height: 1.5; color: var(--c-paper-soft); }
+.mk-drawer-memo { color: var(--c-cream); }
+.mk-drawer-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.mk-drawer-actions .btn-md { height: 38px; padding-inline: 14px; font-size: 15px; }
+.mk-drawer label.btn { cursor: pointer; }
+.mk-drawer label.btn:focus-within { outline: 2px solid var(--c-cream); outline-offset: 2px; }
+.mk-meter p { margin: 0 0 6px; font-size: 15px; overflow-wrap: anywhere; }
+.mk-meter-bar { height: 4px; background: color-mix(in oklab, var(--c-cream) 16%, transparent); }
+.mk-meter-bar i { display: block; height: 100%; background: var(--c-cream); }
+.mk-files, .mk-chats { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.mk-files li { display: flex; justify-content: space-between; gap: 12px; font-family: var(--f-mono); font-size: 13px; line-height: 1.45; }
+.mk-file-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mk-file-size { flex: none; color: var(--c-paper-soft); }
+.mk-file-size em { font-style: normal; color: var(--c-money); margin-left: 6px; }
+.mk-chats li { display: flex; align-items: center; gap: 6px; }
+.mk-chat-open {
+  flex: 1; min-width: 0; display: grid; gap: 2px; text-align: left; padding: 8px 10px; border: 0; cursor: pointer;
+  background: color-mix(in oklab, var(--c-glass) 35%, transparent); color: var(--c-cream); font: inherit; font-size: 15px;
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 11%, transparent);
+}
+.mk-chat-open:hover, .mk-chat-open:focus-visible { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 55%, transparent); }
+.mk-chats li.is-current .mk-chat-open { box-shadow: inset 2px 0 0 var(--c-cream), inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 30%, transparent); }
+.mk-chat-open span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mk-chat-open small { font-family: var(--f-mono); font-size: 12px; color: var(--c-paper-soft); }
+.mk-chat-del.btn-md { height: 34px; padding-inline: 8px; font-size: 14px; }
+.mk-ai .mk-sealy-body > p:first-child { white-space: pre-wrap; overflow-wrap: anywhere; }
+.mk-sealy .mk-proof, .mk-proof { margin: 8px 0 0; display: flex; align-items: baseline; gap: 10px; font-family: var(--f-mono); font-size: 13px; line-height: 1.5; color: var(--c-proof); }
+.mk-proof .mk-sys-mark { flex: none; translate: 0 -1px; }
+.mk-proof a { color: inherit; }
+.mk-proof code { font: inherit; }
+.mk-free { margin: -2px 0 0; font-family: var(--f-mono); font-size: 12.5px; line-height: 1.45; color: var(--c-paper-soft); }
+.mk-free a { color: var(--c-cream); }
+@media (max-width: 1100px) and (min-width: 761px) {
+  .mk-drawer { width: min(440px, calc(100% - 162px)); }
+}
+@media (max-width: 760px) {
+  /* au téléphone, le tiroir prend la place du fil (Sealy reste dans sa bande, dessous) */
+  .mk-drawer { width: 100%; max-height: none; }
+  .mk-console[data-panel] .mk-log { display: none; }
+  .mk-ctx-btn { min-height: 40px; }
+}
