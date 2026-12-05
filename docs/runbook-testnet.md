@@ -601,6 +601,8 @@ Fill `services/api/config/accounts.hedera-testnet.json` (format and roles:
 verifier, the faucet, the demo runner, our test agents. Public `0.0.x` ids only. Commit it on
 `main`. Until it is complete, `/api/revenue` says so and shows no external figure.
 
+**9 bis. The creators' pool, once the skills are live and our accounts are listed** (`docs/tokenomics.md`): `node ops/scripts/rewards-epoch.ts --dotenv .env` prints the epoch's plan (no key, nothing sent; read it: pool, each skill's votes, paid calls, share, exclusions), then `node ops/scripts/rewards-epoch.ts --dotenv .env --send` pays it in one transfer from the platform account and writes one `rewards-epoch` message on the `skills` topic (with nothing to pay, the message only); run it again for the next epoch, never twice for one window (the script refuses).
+
 ## 10. The site and the services on the VPS
 
 Our own Caddy ("edge") serves the site and proxies the services; the VPS's front Caddy (another
