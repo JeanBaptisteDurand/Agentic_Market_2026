@@ -1,5 +1,6 @@
 // Le phoque, contrôleur : place, voyage entre planches, regard, prise, sommeil, expressions, bulle.
-// Rendu : SealGL.ts (vrai modèle 3D tramé en deux encres, points vivants). Repli sans WebGL : les rendus
+// Rendu : SealGL.ts (vrai modèle 3D tramé en deux encres, points vivants). Repli sans WebGL (build-1 : masques tirés du
+// vrai rendu tramé, 125 × 106 cellules, design/backups/build-1-seal-masks-before pour les anciens) : les rendus
 // 08-trame-deux-encres-gentil.png et -mechant.png convertis en masques d'une cellule par pixel (premier passage).
 // Ressorts : chiffres de It looks back (n° 1, analyse § 4 : yeux ω 22 ζ 0,68, tête ω 7,5 ζ 0,82, regard qui dérive
 // seul après 1,1 s, clignement toutes les 2,4 à 5,2 s en 180 ms). Prise et sommeil : sebg (n° 6, analyse § 3 : seuil
@@ -19,7 +20,7 @@ const CH = 106;
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => (v + 0.5) / 16);
 const bayer = (x: number, y: number) => BAYER[(y & 3) * 4 + (x & 3)];
 
-type Masks = { kindSil: Uint8Array; kindInk: Uint8Array; evilSil: Uint8Array; evilLight: Uint8Array };
+type Masks = { kindSil: Uint8Array; kindLight: Uint8Array; evilSil: Uint8Array; evilLight: Uint8Array };
 
 async function loadMask(src: string) {
   const img = new Image();
@@ -209,8 +210,8 @@ export function Seal() {
       cv = cv2;
       cvg.style.display = "none";
       cv2.style.display = "block";
-      Promise.all(["kind-sil", "kind-ink", "evil-sil", "evil-light"].map((n) => loadMask(`/seal/seal-${n}.png`))).then(([a, b, c, d]) => {
-        masks = { kindSil: a, kindInk: b, evilSil: c, evilLight: d };
+      Promise.all(["kind-sil", "kind-light", "evil-sil", "evil-light"].map((n) => loadMask(`/seal/seal-${n}.png`))).then(([a, b, c, d]) => {
+        masks = { kindSil: a, kindLight: b, evilSil: c, evilLight: d };
         arrive();
       });
     };
@@ -547,7 +548,7 @@ export function Seal() {
               const i = cy * CW + cx, o = i * 4;
               const b = bayer(cx, cy);
               if (!sil[i] || cy / CH > v.print + (b - 0.5) * 0.12) { data[o + 3] = 0; continue; }
-              let isDark = evil ? !masks.evilLight[i] : !!masks.kindInk[i];
+              let isDark = evil ? !masks.evilLight[i] : !masks.kindLight[i];
               if (!isDark && b < d) isDark = true;
               const c = isDark ? dark : light;
               data[o] = c[0]; data[o + 1] = c[1]; data[o + 2] = c[2]; data[o + 3] = 255;
@@ -623,6 +624,8 @@ export function Seal() {
       if (leftOf) { bx = x + w * 0.12 - bw - 16; by = y + h * 0.2; } // à gauche de la tête, loin des yeux
       bx = Math.min(Math.max(bx, m), window.innerWidth - m - bw);
       by = Math.min(by, window.innerHeight - bh - 12);
+      // jamais sous la navigation : la bulle reste lisible entière (build-1)
+      by = Math.max(by, (parseFloat(rootStyle.getPropertyValue("--nav-h")) || 60) + 6);
       bb.style.translate = `${Math.round(bx)}px ${Math.round(by)}px`;
       bb.dataset.side = leftOf ? "right" : up || (above && narrow) ? "left" : above ? "below" : "top";
       bb.style.setProperty("--tail-x", `${Math.max(16, Math.min(bw - 28, x + w * 0.55 - bx))}px`);
