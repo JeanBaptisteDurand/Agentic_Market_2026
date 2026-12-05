@@ -264,3 +264,25 @@ html[data-phase="evil"] .receipt { background: var(--c-evil-frame); color: var(-
 .menu-sheet .soon { font-size: 0.5em; vertical-align: middle; }
 /* USDC en une encre : le disque bleu d'origine devient un simple anneau, le symbole reste plein */
 .logo-usdc.logo-mono > path:first-child { fill: none; stroke: currentColor; stroke-width: 6; }
+
+/* dix-huitième retour : un titre en pixels reste caché jusqu'au début de sa construction (px-on), pour que la
+   révélation se voie ; filet après 4 s si le script n'a pas démarré */
+html.px-wait:not(.px-timeout) :is(h1, .lock-title, .gotcha, .sf-num, .vs-big, .c-proof .figure, .end-title, [data-pixel]):not(.px-on) { visibility: hidden; }
+
+/* dix-huitième retour, point 6 : l'en-tête n'est jamais opaque, sur aucune page ni à aucun moment. Pour garder ses
+   liens lisibles quand du contenu passe dessous, un voile très léger qui s'efface vers le bas, de la couleur du fond
+   qu'il couvre (encre sur l'eau, crème sur une feuille, rouge sombre en mode méchant) ; aucun aplat. */
+.nav::before {
+  content: ""; position: absolute; inset: 0 0 -18px 0; z-index: -1; pointer-events: none;
+  /* front-allow gradient: voile de lisibilité qui s'efface, demandé à la place d'un en-tête opaque */
+  background: linear-gradient(to bottom, color-mix(in oklab, var(--c-ink) 46%, transparent), transparent);
+}
+.nav[data-on="paper"]::before {
+  /* front-allow gradient: même voile, crème, au-dessus d'une feuille crème */
+  background: linear-gradient(to bottom, color-mix(in oklab, var(--c-cream) 46%, transparent), transparent);
+}
+html[data-phase="evil"] .nav::before {
+  /* front-allow gradient: même voile, en rouge sombre pendant le piège */
+  background: linear-gradient(to bottom, color-mix(in oklab, var(--c-evil-ground) 46%, transparent), transparent);
+}
+.nav[data-menu="1"]::before { background: none; }
