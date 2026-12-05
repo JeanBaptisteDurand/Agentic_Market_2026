@@ -1,12 +1,23 @@
-// La phrase sous une commande du CLI tant qu'il n'est pas publié sur npm (mêmes mots que l'explorateur,
-// web/src/pages/Home.tsx), avec le lien du dépôt. Rien quand il est publié.
-import { CLI_PUBLISHED, REPO_URL } from "@/lib/brand";
+// Les phrases sous les commandes du CLI tant qu'il n'est pas publié sur npm, avec le lien du dépôt. Rien quand il est
+// publié. `UnpublishedNote` : sous une commande seule (le Market, une compétence). `OneShotNote` : sous les deux lignes
+// d'installation (la bande de commande), avec le lien vers la section du README qui les détaille.
+import { CLI_PUBLISHED, NODE_MIN, ONE_SHOT_DOCS_URL, REPO_URL } from "@/lib/brand";
 
 export function UnpublishedNote({ className = "" }: { className?: string }) {
   if (CLI_PUBLISHED) return null;
   return (
     <p className={className}>
-      Not published on npm yet: until it is, run it from a clone of <a href={REPO_URL} target="_blank" rel="noreferrer">the repository</a> (its README says how).
+      Not published on npm yet: until it is, run it from a clone of <a href={REPO_URL} target="_blank" rel="noreferrer">the repository</a> (Node {NODE_MIN}+). The one-line install is in its README.
+    </p>
+  );
+}
+
+export function OneShotNote({ className = "" }: { className?: string }) {
+  if (CLI_PUBLISHED) return null;
+  return (
+    <p className={className}>
+      From a fresh clone: the npm package is not published yet. Node {NODE_MIN}+; the Claude Code line also installs the panel module when the <code>claude</code> command is there. Step by step:{" "}
+      <a href={ONE_SHOT_DOCS_URL} target="_blank" rel="noreferrer">How to try it</a>.
     </p>
   );
 }

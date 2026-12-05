@@ -28,5 +28,39 @@ export function cliCommand(args: string, version: string | null = cliRelease()):
   return version === null ? `node ${CLI_FROM_CLONE} ${args}` : `npx ${BRAND.name}@${version} ${args}`;
 }
 
-/** La phrase qui accompagne la commande tant que le CLI n'est pas publié (mêmes mots que le site d'exploration). */
-export const UNPUBLISHED_NOTE = "Not published on npm yet: until it is, run it from a clone of the repository (its README says how).";
+/** La phrase qui accompagne une commande du CLI tant qu'il n'est pas publié (le Market, les compétences). */
+export const UNPUBLISHED_NOTE = "Not published on npm yet: until it is, run it from a clone of the repository (Node 22.18+). The one-line install is in its README.";
+
+/**
+ * L'installation en une ligne (5/12, JB : « depuis le site, la commande d'installation en one shot, OpenCode et Claude
+ * Code »). Les deux lignes ont été vérifiées depuis un clone neuf (docs/ai/journal/2026-12-05-oneshot.md) :
+ * `--filter @am/cli...` installe le CLI et ce qu'il importe, au lockfile près ; pnpm est épinglé à la version du
+ * `packageManager` du dépôt (un test le vérifie) ; Node 22.18 au moins (`engines`, il lance le TypeScript tel quel).
+ */
+export const PNPM = { version: "10.26.2" } as const;
+
+/** The hosted installer (front/public/install.sh): it clones the repository, installs the CLI, runs init and starts the assistant. */
+export const INSTALLER_URL = "https://sealy-ia-harness.xyz/install.sh";
+export const NODE_MIN = "22.18";
+
+/** Les deux assistants : l'identifiant est la sous-commande du CLI. */
+export const ASSISTANTS = [
+  { id: "opencode", label: "OpenCode" },
+  { id: "claude", label: "Claude Code" },
+] as const;
+export type AssistantId = (typeof ASSISTANTS)[number]["id"];
+
+/** La section du README qui détaille la ligne, pas à pas. */
+export const ONE_SHOT_DOCS_URL = `${REPO_URL}#how-to-try-it`;
+
+/**
+ * La ligne qui installe tout et lance l'assistant : depuis un clone neuf tant que le CLI n'est pas publié ; ensuite
+ * `npx sealcell@x.y.z init && npx sealcell@x.y.z opencode` (version exacte, jamais un nom nu).
+ */
+export function oneShotCommand(assistant: AssistantId, version: string | null = cliRelease()): string {
+  if (version !== null) return `${cliCommand("init", version)} && ${cliCommand(assistant, version)}`;
+  return assistant === "opencode" ? `curl -fsSL ${INSTALLER_URL} | sh` : `curl -fsSL ${INSTALLER_URL} | sh -s -- ${assistant}`;
+}
+
+/** La note sous les deux lignes tant que le CLI n'est pas publié (mêmes mots que le site d'exploration). */
+export const ONE_SHOT_NOTE = `One line installs everything: the CLI in ~/.sealy/app, two wallets with test money from our faucet, the AI gateway checked on Hedera, then the assistant through the sealed bridge. Git and Node ${NODE_MIN}+ needed; the Claude Code line also installs the panel module. Read the script at /install.sh first; step by step: How to try it.`;

@@ -1,13 +1,63 @@
 # `sealcell` command line (spec S3)
 
 The workstation side: `init`, the local bridge (`up`), the MCP server (`mcp`), the coding
-assistant launcher (`claude`), sealed skills (`skill`), the wallets (`wallet`) and the leak
-counter (`leaks`). Hedera testnet only (chain 296). Not investment advice.
+assistant launchers (`opencode`, `claude`), sealed skills (`skill`), the wallets (`wallet`) and the
+leak counter (`leaks`). Hedera testnet only (chain 296). Not investment advice.
+
+## One line, from a fresh clone
+
+The npm package is not published yet: the CLI runs from a clone of the repository. You need git and
+Node 22.18 or later (`npx` comes with Node; it fetches pnpm 10.26.2, the repository's pinned version).
+
+OpenCode (it must be installed: `npm install -g opencode-ai`):
+
+```
+curl -fsSL https://sealy-ia-harness.xyz/install.sh | sh
+```
+
+Claude Code (it must be installed; `init` also installs the panel module when the `claude` command is there):
+
+```
+curl -fsSL https://sealy-ia-harness.xyz/install.sh | sh -s -- claude
+```
+
+The installer ([`front/public/install.sh`](../../front/public/install.sh), served at `/install.sh`; read it first) clones the repository into `~/.sealy/app` (or updates it), adds a `sealy` command in `~/.local/bin`, then runs the steps below. By hand, from a clone, the same:
+
+```
+git clone --depth 1 https://github.com/JeanBaptisteDurand/Agentic_Market_2026 sealcell && cd sealcell && npx -y pnpm@10.26.2 install --frozen-lockfile --filter @am/cli... && node packages/cli/src/cli.ts init && node packages/cli/src/cli.ts opencode
+```
+
+What each step does:
+
+1. `git clone --depth 1 …`: the repository, without its history (a few seconds).
+2. `npx -y pnpm@10.26.2 install --frozen-lockfile --filter @am/cli...`: only the CLI and what it imports
+   (`@am/sdk` and the pinned libraries of `package.json`), exactly as the lockfile says; about 280 packages,
+   about 25 s on a cold cache (measured 5/12, see `docs/ai/journal/2026-12-05-oneshot.md`).
+3. `init`: two wallets (0600, never printed), the **demo credit** from our faucet (about 1 HBAR and
+   0.50 USDC of **test money**, counted as funded by us), the account completed on Hedera by its first
+   transaction, the machines' addresses **discovered** from our indexer (`/api/machines`, see below),
+   OpenCode's config in the format of its version (with a backup), the panel module when Claude Code is
+   there, and the two proofs: the gateway verified on Hedera, its GPU link verified.
+4. `opencode` (or `claude`): starts the bridge in the same process when none runs, waits for its proof,
+   starts the assistant on the sealed model, checks the proof every second while it runs, and stops the
+   bridge when the assistant exits (the exit code is the assistant's).
+
+What it costs you: nothing. The demo credit pays the first calls (a pack of 10 requests to DeepSeek
+V4.1 Flash is 0.15 USDC); it is test money on Hedera testnet. More USDC: the Circle faucet steps `init`
+prints (20 USDC every 2 hours).
+
+The manual path, for those who prefer it: `node packages/cli/src/cli.ts init`, then
+`node packages/cli/src/cli.ts up` in one terminal (the bridge stays up), then `opencode -m
+sealcell/deepseek/deepseek-v4.1-flash-1017` (its config is already written) or
+`node packages/cli/src/cli.ts claude` in another.
+
+## Commands
 
 ```
 sealcell init [--dry-run] [--no-demo-credit] [--skip-opencode] [--skip-plugin]
 sealcell up [--port <n>]
 sealcell mcp
+sealcell opencode [-- <its own arguments>]
 sealcell claude [--disable-betas] [-- <its own arguments>]
 sealcell skill search [text] | add <id> | run <id> --file <path>… [--instruction <text>] [--out <dir>] | rate <id> <1-5>
 sealcell wallet [import-owner [--account 0.0.x] [--key-type ecdsa|ed25519] < key-file] [caps --per-call <usdc> --daily <usdc>]
@@ -24,7 +74,20 @@ sealcell leaks
 | I16 | `src/payments.ts` | Before signing, the 402's `payTo` must be a key admitted now for the expected role and the `agentWallet` of the machine's ERC-8004 identity. A skill's price must equal the one in `SkillRegistry`. |
 | I5 | `skill_add` | The manifest's keccak256 must equal `SkillRegistry`'s `manifestHash`; one byte off and nothing installs. |
 | I4 | `src/mcp/skillMd.ts` | `SKILL.md` is our fixed template; the only creator text is the filtered `summary`. A manifest with any extra field (a free `description`) is refused. A skill's outputs are written to files, never returned to the model as text. |
+| I1, I16 after discovery | `src/discovery.ts` | `init` reads `<apiBaseUrl>/api/machines` and writes each **verified** machine's `publicUrl` by role (`inference` → `gatewayUrl`, `fleet-host` → `fleetHostUrl`, `skill:<id>` → `skillMachines.<id>`) to `config.json`; only public https URLs (sdk `publicMachineUrl`), never over a value you set (the environment, or a setting not listed in `discovered`). `up`, `opencode` and `claude` discover again before starting a bridge when a URL is missing or the discovered gateway is no longer admitted. A URL is only an address: the checks above still run before any byte or payment. |
 | I15 | `src/mcp/confirm.ts` | The fleet's spends go through an MCP form elicitation with one mandatory field (type the value, or tick "I confirm", unticked). Declined, cancelled, empty, wrong or no dialog: not confirmed. `skill_run` and the bridge never open it (I11 caps instead); a `flagged` skill asks before installing and before running. |
+
+## The launchers (`opencode`, `claude`)
+
+`src/commands/launch.ts`. The proof first, without the token. Your bridge answers: it is used and left
+running. Nothing answers: the bridge starts **in this process** (as `up` serves it, with discovery
+first, its log on stderr until the assistant starts and silent after, no status line), and the
+assistant starts only once the bridge has proved itself on its port. Something else answers: nothing
+starts ("it is not your bridge"). The assistant is looked up on `PATH` before any bridge starts (for
+OpenCode: `opencode --version`, which also picks its config format); missing, one line says how to
+install it. `opencode` writes our entries to OpenCode's config the same way `init` does (idempotent,
+backed up when changed) and adds `-m sealcell/<model>` unless your arguments choose a model. An
+interrupt typed in the terminal is the assistant's; when it exits, the bridge stops.
 
 ## The bridge (`up`)
 
@@ -73,7 +136,7 @@ No silent fallback: a refusal or a failure of the gateway is a clear error to th
 | `owner.json` | 0600 | the owner wallet (same format; the fleet tools read `version, accountId, keyType, privateKey`) |
 | `bridge-token` | 0600 | the local token every route of the bridge requires: `sealcell claude` gives it to the coding assistant, OpenCode reads it through `{file:…}`; also the key of the bridge's proof |
 | `leaks.html` | 0600 | the leak page, written by `sealcell leaks` from the running bridge |
-| `config.json` | 0600 | settings: `bridgePort`, `caps`, `gatewayUrl`, `gatewayKey`, `apiBaseUrl`, `faucetUrl`, `jsonRpcUrls`, `skillMachines`… |
+| `config.json` | 0600 | settings: `bridgePort`, `caps`, `gatewayUrl`, `gatewayKey`, `apiBaseUrl`, `faucetUrl`, `jsonRpcUrls`, `skillMachines`…; `discovered` lists the ones discovery wrote (the others are yours and never overwritten) |
 | `spend.json`, `leaks.json`, `credits.json`, `receipts.jsonl` | 0600 | the day's spending, the leak counter, credit packs, signed receipts |
 | `skills/<id>/` | 0700 | the exact manifest bytes and the install record |
 
@@ -81,6 +144,8 @@ Environment overrides: `SEALCELL_CONFIG_DIR`, `SEALCELL_GATEWAY_URL`, `SEALCELL_
 `SEALCELL_API_URL`, `SEALCELL_FAUCET_URL`, `SEALCELL_RPC_URLS` (comma separated),
 `SEALCELL_MIRROR_URL`, `SEALCELL_BRIDGE_PORT`, `SEALCELL_MODEL`, `SEALCELL_CAP_PER_CALL`,
 `SEALCELL_CAP_DAILY`, `SEALCELL_DEPLOYMENTS`, `SEALCELL_SKILLS_DIR`. The prefix follows `BRAND`.
+The default `apiBaseUrl` is our live site, `https://sealcell.62-171-153-35.sslip.io` (the indexer and
+`/api/demo-credit`); no machine URL is hard-coded (discovery fills them).
 The default relays are Hashio, then `https://296.rpc.thirdweb.com`: the package never carries a
 keyed URL.
 

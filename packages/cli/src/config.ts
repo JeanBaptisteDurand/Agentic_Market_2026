@@ -38,8 +38,16 @@ export function envName(suffix: string): string {
   return `${ENV_PREFIX}_${suffix}`;
 }
 
-/** The domain is not chosen yet: like the panel, the defaults point to a name that never resolves (RFC 2606). */
-export const PLACEHOLDER_API_BASE_URL = "https://domain-not-chosen.invalid";
+/**
+ * Our live deployment on Hedera testnet: the public site, which serves the indexer (`/api/...`) and the
+ * demo credit (`/api/demo-credit`). The one address the CLI knows by default; every machine's URL is
+ * discovered from its `/api/machines` (`discovery.ts`) and checked on Hedera before use (I1, I16).
+ * `SEALCELL_API_URL` and `apiBaseUrl` in `config.json` override it.
+ */
+export const DEFAULT_API_BASE_URL = "https://sealy-ia-harness.xyz";
+/** Kept for readers of the old name: the default is now our live site. */
+export const PLACEHOLDER_API_BASE_URL = DEFAULT_API_BASE_URL;
+/** No machine URL is hard-coded: until discovery fills it, a machine's URL is a name that never resolves (RFC 2606). */
 export const PLACEHOLDER_GATEWAY_URL = "https://gateway.domain-not-chosen.invalid";
 export const PLACEHOLDER_FLEET_HOST_URL = "https://fleet-host.domain-not-chosen.invalid";
 
@@ -89,6 +97,11 @@ export const SettingsSchema = z.object({
     .optional(),
   /** Skill id → its sealed machine's URL, when the store API does not give it. */
   skillMachines: z.record(z.string(), UrlSchema).optional(),
+  /**
+   * The settings written by discovery (`gatewayUrl`, `fleetHostUrl`, `skillMachines.<id>`): a later
+   * discovery may update them; a setting not listed here is the person's and is never overwritten.
+   */
+  discovered: z.array(z.string().min(1).max(120)).max(256).optional(),
 });
 export type Settings = z.infer<typeof SettingsSchema>;
 
@@ -186,7 +199,7 @@ export async function resolveConfig(options: { env?: Env; home?: string } = {}):
   const deploymentsPath = env[envName("DEPLOYMENTS")] ?? settings?.deploymentsPath ?? REPO_DEPLOYMENTS_PATH;
   const deployments = await readDeployments(deploymentsPath);
 
-  const apiBaseUrl = trimSlash(env[envName("API_URL")] ?? settings?.apiBaseUrl ?? PLACEHOLDER_API_BASE_URL);
+  const apiBaseUrl = trimSlash(env[envName("API_URL")] ?? settings?.apiBaseUrl ?? DEFAULT_API_BASE_URL);
   const rpcEnv = env[envName("RPC_URLS")];
   const jsonRpcUrls = rpcEnv !== undefined && rpcEnv !== "" ? splitList(rpcEnv) : (settings?.jsonRpcUrls ?? PUBLIC_RELAYS.map((r) => (typeof r === "string" ? r : r.url)));
   for (const url of jsonRpcUrls) UrlSchema.parse(url);

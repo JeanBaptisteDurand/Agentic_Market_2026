@@ -42,10 +42,10 @@ describe("S8-2: the site never offers an npm name we do not own", () => {
     expect(text).toContain("node packages/cli/src/cli.ts skill add video-cut");
   });
 
-  it("the home page shows the clone command, with no copy button", async () => {
-    const text = await shown("/", /Not published on npm yet/);
+  it("the home page shows the hosted installer's lines, never an npm name we do not own", async () => {
+    const text = await shown("/", /install\.sh/);
     expect(text).not.toMatch(UNPINNED);
-    expect(text).toContain("node packages/cli/src/cli.ts init");
+    expect(text).toContain("curl -fsSL https://sealy-ia-harness.xyz/install.sh | sh");
   });
 
   it("once published, commands carry the exact version; a range, a tag or a missing version keeps the clone form", () => {

@@ -9,6 +9,8 @@
  * 4. The Circle faucet instructions, with the `0.0.x` (external USDC).
  * 5. The caps; OpenCode in the format of its version (backup, idempotent); the panel module.
  * 6. The proofs: the gateway verified on Hedera, the GPU link, the balance and its provenance.
+ * Between 2 and 3, discovery: the machines' URLs from our indexer's `/api/machines` (verified machines,
+ * public https URLs only, never over a setting of the person); each is still checked on Hedera before use.
  * `--dry-run` prints the plan, with both OpenCode formats, and writes or sends nothing; it does not
  * run `opencode --version` nor the coding assistant's (those tools create their own folders in the
  * home when they start), and says so.
@@ -54,8 +56,13 @@ export type InitDeps = {
   /** Mirror node REST (`/api/v1/...`), null on 404. */
   mirrorGetJson: (path: string) => Promise<unknown | null>;
   completeAccount: CompleteAccount;
-  /** Read-only: is the gateway admitted, is its GPU link verified. */
-  checkGateway: () => Promise<GatewayProof>;
+  /** Read-only: is the gateway admitted, is its GPU link verified (with the configuration after discovery). */
+  checkGateway: (config: ResolvedConfig) => Promise<GatewayProof>;
+  /**
+   * Discovery (`discovery.ts`): the machines' URLs from our indexer, written to `config.json` where
+   * nothing is set (never when `write` is false). Absent: the URLs stay as configured.
+   */
+  discover?: (config: ResolvedConfig, write: boolean) => Promise<{ config: ResolvedConfig; lines: string[] }>;
   log: (line: string) => void;
   now?: () => Date;
   sleep?: (ms: number) => Promise<void>;
@@ -73,7 +80,7 @@ export type InitReport = {
 
 const USDC = HEDERA_TESTNET_EXTERNAL.usdc.tokenId;
 
-function openCodeEntries(config: ResolvedConfig, env: Record<string, string | undefined>): OpenCodeEntries {
+export function openCodeEntries(config: ResolvedConfig, env: Record<string, string | undefined>): OpenCodeEntries {
   const dirOverride = env[envName("CONFIG_DIR")];
   return {
     bridgeBaseUrl: `http://127.0.0.1:${config.bridgePort}/v1`,
@@ -100,6 +107,10 @@ async function dryRun(deps: InitDeps, options: InitOptions, tools: { opencode: V
   const owner = await readWalletInfo(config.configDir, "owner").catch(() => null);
   log(init ? `  Keep the init wallet ${init.address}` : `  Create the init wallet ${walletPath(config.configDir, "init")} (0600)`);
   log(owner ? `  Keep the owner wallet ${owner.address}` : `  Create the owner wallet ${walletPath(config.configDir, "owner")} (0600), separate from the init wallet`);
+  if (deps.discover) {
+    const found = await deps.discover(config, false);
+    for (const line of found.lines) log(`  ${line}`);
+  }
   if (options.demoCredit !== false) log(`  Ask the demo credit service (${config.faucetUrl}) for about 1 HBAR and 0.50 USDC (counted as funded by us)`);
   else log(`  Ask you to get HBAR at ${HEDERA_FAUCET_URL}`);
   log("  Wait for the account on the mirror node, then complete it with a first transaction of 1 tinybar paid by the wallet");
@@ -131,7 +142,8 @@ async function dryRun(deps: InitDeps, options: InitOptions, tools: { opencode: V
 }
 
 export async function runInit(deps: InitDeps, options: InitOptions = {}): Promise<InitReport> {
-  const { config, log } = deps;
+  const { log } = deps;
+  let config = deps.config;
   const now = deps.now ?? (() => new Date());
   log(`${BRAND.name} init · Hedera testnet only`);
   log("");
@@ -161,6 +173,14 @@ export async function runInit(deps: InitDeps, options: InitOptions = {}): Promis
   await writeMcpCommand(config.configDir, entries.mcpCommand);
   log(`  Init wallet  ${init.wallet.address}${init.created ? " (new)" : ""}: pays the AI and the skills, under its caps`);
   log(`  Owner wallet ${owner.wallet.address}${owner.created ? " (new)" : ""}: signs your online agents' orders; never the init wallet`);
+
+  // The machines' URLs, from our indexer (only what the person has not set).
+  if (deps.discover) {
+    log("");
+    const found = await deps.discover(config, true);
+    for (const line of found.lines) log(line);
+    config = found.config;
+  }
 
   // The account: demo credit (fast path), then wait, then complete the hollow account.
   log("");
@@ -250,16 +270,17 @@ export async function runInit(deps: InitDeps, options: InitOptions = {}): Promis
   // The proofs.
   log("");
   log("Proofs");
-  const proof = await deps.checkGateway().catch((): GatewayProof => ({ verified: false, line: "Gateway machine not verified ✗ (check failed)", gpuLine: "GPU link ✗" }));
+  const proof = await deps.checkGateway(config).catch((): GatewayProof => ({ verified: false, line: "Gateway machine not verified ✗ (check failed)", gpuLine: "GPU link ✗" }));
   log(`  ${proof.line}`);
   log(`  ${proof.gpuLine}`);
   if (state !== null) log(`  Balance: ${describeBalance((await read().catch(() => null)) ?? state, demoCredit === "received")}`);
 
   log("");
   log("Next");
-  log(`  ${BRAND.name} up        start the local bridge, then use OpenCode as usual`);
+  log(`  ${BRAND.name} opencode  OpenCode through the bridge (private AI); starts the bridge when it is not running`);
+  log(`  ${BRAND.name} claude    Claude Code through the bridge; the same`);
+  log(`  ${BRAND.name} up        only the bridge, to keep it running for OpenCode or other tools`);
   log(`  /${BRAND.name}          in Claude Code: the Online agents panel`);
-  log(`  ${BRAND.name} claude    Claude Code through the bridge (private AI)`);
   return {
     dryRun: false,
     opencode: { version: tools.opencode?.text ?? null, action: opencodeAction },

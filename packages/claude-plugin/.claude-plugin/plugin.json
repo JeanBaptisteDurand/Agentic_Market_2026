@@ -8,7 +8,7 @@
   "types": "./types/index.d.ts",
   "network": {
     "hosts": [
-      "domain-not-chosen.invalid",
+      "sealy-ia-harness.xyz",
       "testnet.mirrornode.hedera.com",
       "testnet.hashio.io",
       "296.rpc.thirdweb.com"
@@ -24,8 +24,8 @@
     "apiBaseUrl": {
       "type": "string",
       "title": "Indexer URL",
-      "description": "Base URL of our site and indexer (GET /api/fleet, /api/agents/:id, /api/templates). The domain is not chosen yet: the default is a placeholder that never resolves, so the pane reads the public mirror node until it is set.",
-      "default": "https://domain-not-chosen.invalid"
+      "description": "Base URL of our site and indexer (GET /api/fleet, /api/agents/:id, /api/templates). The default is our live site.",
+      "default": "https://sealy-ia-harness.xyz"
     },
     "owner": {
       "type": "string",

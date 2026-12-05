@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { CopyButton, HashscanLink, Id, When } from "../components/ui.tsx";
 import { Seal } from "../components/Seal.tsx";
-import { SITE, cliCommand } from "../config.ts";
+import { ASSISTANTS, NODE_MIN, ONE_SHOT_DOCS_URL, SITE, oneShotCommand } from "../config.ts";
 import { useApi, usePolled } from "../hooks.ts";
 import { plural } from "../lib/format.ts";
 import { Link } from "../router.tsx";
@@ -42,13 +42,23 @@ export function HomePage() {
             Hedera contract, or by our published verifier whose signature Hedera checks). You pay it in USDC, and every receipt (as a hash), every agent decision and every refused vault spend
             is on Hedera.
           </p>
-          <div className="mt-7 flex flex-wrap items-center gap-3">
-            <code className="rounded border border-rule bg-surface px-3 py-2 font-mono text-[1.02rem]">{cliCommand("init")}</code>
-            {SITE.cliPublished ? <CopyButton text={cliCommand("init")} label="Copy the command" /> : null}
+          <div className="mt-7 grid max-w-[64ch] gap-3">
+            {ASSISTANTS.map((a) => (
+              <div key={a.id}>
+                <p className="m-0 text-sm font-semibold">{a.label}</p>
+                <div className="mt-1 flex flex-col items-start gap-2 sm:flex-row sm:gap-3">
+                  <code className="w-full min-w-0 rounded sm:flex-1 border border-rule bg-surface px-3 py-2 font-mono text-[0.92rem] whitespace-pre-wrap [overflow-wrap:anywhere]">
+                    {oneShotCommand(a.id)}
+                  </code>
+                  <CopyButton text={oneShotCommand(a.id)} label={`Copy the ${a.label} line`} />
+                </div>
+              </div>
+            ))}
           </div>
           {SITE.cliPublished ? null : (
-            <p className="mt-2 text-sm text-muted">
-              Not published on npm yet: until it is, run it from a clone of <a href={SITE.repoUrl}>the repository</a> (its README says how).
+            <p className="mt-2 max-w-[64ch] text-sm text-muted">
+              Not published on npm yet: these lines run from a fresh clone of <a href={SITE.repoUrl}>the repository</a>. Node {NODE_MIN}+; the Claude Code line also
+              installs the panel module when the <code>claude</code> command is there. Step by step: <a href={ONE_SHOT_DOCS_URL}>How to try it</a>.
             </p>
           )}
           <div className="mt-6 flex flex-wrap gap-x-6 gap-y-2 font-semibold">
