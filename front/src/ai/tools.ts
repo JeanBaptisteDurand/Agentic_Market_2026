@@ -6,7 +6,7 @@ import type { Agent, Service } from "@/data/market";
 import type { Receipt } from "@/data/feed";
 import type { ApiMachines } from "@/data/indexer";
 
-export type ToolSpec = { type: "function"; function: { name: string; description: string; parameters: { type: "object"; properties: Record<string, never>; additionalProperties: false } } };
+export type ToolSpec = { type: "function"; function: { name: string; description: string; parameters: { type: "object"; properties: Record<string, { type: string; description: string }>; required?: string[]; additionalProperties: false } } };
 
 const tool = (name: string, description: string): ToolSpec => ({ type: "function", function: { name, description, parameters: { type: "object", properties: {}, additionalProperties: false } } });
 

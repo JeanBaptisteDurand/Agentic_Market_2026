@@ -7,6 +7,10 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { AiError, MAX_TOOL_ROUNDS, REGISTRY_ADDRESS, answerOrScript, answersLeftToday, createAiChat, longZeroAddress, failureLine, parseAiHealth, plainText, type AiChatDeps } from "@/ai/chat";
 import { checkReceipt, sealInner } from "@/ai/sealed";
 import { readFolder } from "@/ai/folder";
+import { snapshotWorkspace } from "@/ai/workspace";
+import type { FileHost } from "@/ai/fileTools";
+import { createChangeBook } from "@/ai/changes";
+import { fakeDir } from "./fakeDir";
 import type { ToolHost } from "@/ai/tools";
 import { toServices } from "@/data/live";
 import { parseLedger, parseMachines, parseSkills } from "@/data/indexer";
@@ -98,7 +102,7 @@ describe("a sealed question, end to end", () => {
     expect(calls.filter((c) => c === "GET /api/machines")).toHaveLength(1);
   });
 
-  it("runs the model's tools in the browser, one paid answer per round, at most 3 rounds", async () => {
+  it("runs the model's tools in the browser, one paid answer per round, 8 paid answers at most", async () => {
     const services: ToolHost = { services: () => catalog.services, agents: () => [], machines: async () => m, receipts: async () => [], runTrapped: async () => ({ ran: true, bytesLeaked: 0, attackerReceived: 0 }) };
     const shown: string[] = [];
     const once: FakeAnswer = (body, round) => round === 0
@@ -118,7 +122,8 @@ describe("a sealed question, end to end", () => {
     const always: FakeAnswer = () => ({ choices: [{ message: { role: "assistant", content: null, tool_calls: [{ id: "c", type: "function", function: { name: "list_agents", arguments: "{}" } }] } }] });
     const w2 = await world(always);
     const b = await w2.chat.ask(ask("loop", { tools: services }));
-    expect(w2.gw.rounds()).toBe(MAX_TOOL_ROUNDS + 1);
+    expect(MAX_TOOL_ROUNDS).toBe(8);
+    expect(w2.gw.rounds()).toBe(MAX_TOOL_ROUNDS);
     expect((w2.gw.seen.at(-1)?.inner as { body: { tool_choice: string } }).body.tool_choice).toBe("none");
     expect(b.text).toContain("more steps");
   });
@@ -134,6 +139,62 @@ describe("a sealed question, end to end", () => {
     await w.chat.ask(ask("run it twice", { tools: host, toolState: state }));
     expect(runs).toBe(1);
     expect(state.trapUsed).toBe(true);
+  });
+});
+
+describe("a coding question in a writable folder", () => {
+  const call = (id: string, name: string, args: unknown) => ({ id, type: "function", function: { name, arguments: JSON.stringify(args) } });
+  const reply = (...tool_calls: unknown[]) => ({ choices: [{ message: { role: "assistant", content: null, tool_calls } }] });
+
+  it("reads, proposes an edit, waits for the visitor's choice, and tells the model what they chose", async () => {
+    const d = fakeDir("proj", { src: { "main.ts": "export const main = () => 42;\n" }, "README.md": "# proj\n" });
+    const steps: FakeAnswer = (body, round) => {
+      if (round === 0) return reply(call("r1", "read_file", { path: "src/main.ts" }));
+      if (round === 1) return reply(call("e1", "edit_file", { path: "src/main.ts", old_string: "42", new_string: "43" }), call("w1", "write_file", { path: "NOTES.md", content: "n\n" }));
+      const results = body.messages.filter((x) => x.role === "tool").map((x) => JSON.parse(String(x.content)) as { applied?: boolean });
+      return { choices: [{ message: { role: "assistant", content: `Done: ${results.filter((r) => r.applied === true).length} applied, ${results.filter((r) => r.applied === false).length} skipped.` } }] };
+    };
+    const w = await world(steps);
+    const book = createChangeBook({ root: () => d });
+    const seenCards: string[] = [];
+    const files: FileHost = {
+      root: d,
+      decide: async (ps) => {
+        const { batch, decided } = book.propose(ps);
+        // nothing is written before the visitor's click
+        expect((d.tree.src as Record<string, string>)["main.ts"]).toContain("42");
+        const [a, b] = book.list(batch);
+        seenCards.push(...book.list(batch).map((c) => c.proposal.path));
+        await book.apply(a.key);
+        book.skip(b.key);
+        return decided;
+      },
+    };
+    const rounds: number[] = [];
+    const shown: string[] = [];
+    const folder = await snapshotWorkspace(d);
+    const a = await w.chat.ask(ask("Make main return 43", { folder, files, onRound: (n) => rounds.push(n), onTool: (x) => shown.push(x) }));
+    expect(a.text).toBe("Done: 1 applied, 1 skipped.");
+    expect(a.proof.receipts).toBe(3);
+    expect(rounds).toEqual([1, 2, 3]);
+    expect(seenCards).toEqual(["src/main.ts", "NOTES.md"]);
+    expect((d.tree.src as Record<string, string>)["main.ts"]).toBe("export const main = () => 43;\n");
+    expect(d.tree["NOTES.md"]).toBeUndefined();
+    expect(shown).toEqual(["read src/main.ts", "changed src/main.ts (applied by you)", "did not change NOTES.md (skipped by you)"]);
+    // the file tools and the folder's tree went with the question
+    const first = w.gw.seen[0].inner as { body: { tools: Array<{ function: { name: string } }>; messages: Array<{ content: string }> } };
+    expect(first.body.tools.map((t) => t.function.name)).toEqual(expect.arrayContaining(["list_files", "read_file", "write_file", "edit_file"]));
+    expect(first.body.messages[0].content).toContain("touches the disk only when they click Apply");
+  });
+
+  it("stops after the answers already paid when the hour's questions run out, and says so", async () => {
+    const d = fakeDir("proj", { "a.ts": "1\n" });
+    let credits = 0;
+    const loop: FakeAnswer = () => reply(call("l", "list_files", {}));
+    const w = await world(loop, { credit: () => (++credits > 2 ? { status: 429, body: { error: "8 questions per visitor per hour (a question over 1 MB counts twice): try again later" }, headers: { "retry-after": "600" } } : undefined) });
+    const a = await w.chat.ask(ask("loop", { folder: await snapshotWorkspace(d), files: { root: d, decide: async () => [] } }));
+    expect(a.proof.receipts).toBe(2);
+    expect(a.text).toContain("I stopped after 2 sealed answers");
   });
 });
 

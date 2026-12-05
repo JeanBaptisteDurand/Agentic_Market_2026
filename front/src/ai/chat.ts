@@ -12,6 +12,7 @@ import { parseMachines, type ApiMachines } from "@/data/indexer";
 import { bodySha256, chatBody, type Catalog, type ChatBody, type ChatMessage, type ToolCall, type Turn } from "@/ai/context";
 import type { Folder } from "@/ai/folder";
 import { runTool, type ToolHost } from "@/ai/tools";
+import { decisionResult, isFileTool, prepareProposal, runReadTool, type FileHost, type Proposal } from "@/ai/fileTools";
 import type * as Sealed from "@/ai/sealed";
 
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
@@ -25,8 +26,8 @@ export const CHAT_PATH = "/v1/chat/completions";
 export const SEALED_MAX = 1_000_000 + 64 * 1024;
 /** La place gardée pour le jeton de crédit et la preuve dans la demande intérieure (≈ 800 octets mesurés). */
 export const CREDIT_HEADROOM = 2048;
-/** Des tours d'outils par question : chacun est une réponse payée de plus. */
-export const MAX_TOOL_ROUNDS = 3;
+/** Des tours d'outils par question : chacun est une réponse payée de plus (8 : une question de code lit, puis modifie). */
+export const MAX_TOOL_ROUNDS = 8;
 /** L'attente d'une réponse (le lanceur coupe à 100 s, la passerelle à 90 s). */
 export const ANSWER_TIMEOUT_MS = 110_000;
 /** L'admission lue sur Hedera reste bonne 5 minutes (et jamais au-delà de sa date de fin). */
@@ -204,6 +205,10 @@ export type AskInput = {
   toolState?: { trapUsed: boolean };
   /** Une ligne à montrer pour chaque outil exécuté. */
   onTool?: (shown: string, href?: string) => void;
+  /** Le dossier en écriture (src/ai/fileTools.ts) ; absent : pas d'outils de fichiers. */
+  files?: FileHost | null;
+  /** Chaque réponse scellée demandée pour cette question : 1, 2, 3… */
+  onRound?: (n: number) => void;
 };
 
 export type AiChatDeps = {
@@ -374,42 +379,77 @@ export function createAiChat(deps: AiChatDeps = {}) {
       return gateway(await health());
     },
     /**
-     * Une question : la passerelle vérifiée, puis jusqu'à `MAX_TOOL_ROUNDS` tours d'outils (chacun une réponse payée),
+     * Une question : la passerelle vérifiée, puis `MAX_TOOL_ROUNDS` réponses payées au plus (des tours d'outils, la
+     * dernière sans outil ; les propositions d'écriture attendent le choix du visiteur),
      * puis la réponse en texte simple et sa preuve. Lance `AiError` à la première chose qui ne va pas.
      */
     async ask(input: AskInput): Promise<AiAnswer> {
       const h = await health();
       const gw = await gateway(h);
-      const body = chatBody({ model: gw.model, catalog: input.catalog, folder: input.folder, history: input.history, question: input.question, tools: input.tools !== null });
+      const files = input.files ?? null;
+      const body = chatBody({ model: gw.model, catalog: input.catalog, folder: input.folder, history: input.history, question: input.question, tools: input.tools !== null, files: files !== null });
       const state = input.toolState ?? { trapUsed: false };
       let receipts = 0;
       let units = 0;
       let paid = 0n;
       let last = "";
+      const proof = () => ({ gateway: gw.address, receiptHash: last, receipts, units, amountUsdc: formatUsdc(paid), model: gw.model, ledgerTopic: gw.ledgerTopic });
       for (let round = 0; ; round++) {
-        const r = await paidCall(body, gw, h);
+        input.onRound?.(round + 1);
+        let r: Awaited<ReturnType<typeof paidCall>>;
+        try {
+          r = await paidCall(body, gw, h);
+        } catch (e) {
+          // après au moins une réponse payée (des changements ont pu être appliqués) : on s'arrête là et on le dit
+          if (receipts > 0 && e instanceof AiError && (e.kind === "rate" || e.kind === "budget" || e.kind === "too-large")) {
+            return { text: `I stopped after ${receipts} sealed answer${receipts === 1 ? "" : "s"}: ${e.message}. What you applied stays in your folder; ask me again to go on.`, proof: proof() };
+          }
+          throw e;
+        }
         receipts += 1;
         units += r.units;
         paid += BigInt(r.receipt.amount);
         last = r.receipt.receiptHash;
         const m = messageOf(r.body);
-        if (m.tool_calls.length > 0 && input.tools && round < MAX_TOOL_ROUNDS) {
+        if (m.tool_calls.length > 0 && (input.tools || files) && round + 1 < MAX_TOOL_ROUNDS) {
           // la réflexion du modèle reste dans le tour d'outils de cette question seulement (jamais dans l'historique)
           const said: ChatMessage = { role: "assistant", content: m.content, tool_calls: m.tool_calls, ...(m.reasoning ? { reasoning_content: m.reasoning } : {}) };
           body.messages.push(said);
+          type Done = { shown: string; content: string; href?: string };
+          const results: Array<Done | null> = [];
+          // les propositions d'écriture de cette réponse : montrées ensemble au visiteur, qui choisit pour chacune
+          const proposals: Array<{ at: number; p: Proposal }> = [];
+          const overlay = new Map<string, string | null>();
+          const failed = (name: string): Done => ({ shown: `could not run ${name.slice(0, 40)}`, content: JSON.stringify({ error: "the page could not run this tool now" }) });
           for (const call of m.tool_calls) {
-            const t = await runTool(call.function.name, input.tools, state).catch(() => ({ shown: `could not read ${call.function.name}`, content: JSON.stringify({ error: "the page could not run this tool now" }) } as { shown: string; content: string; href?: string }));
+            const name = call.function.name;
+            if (isFileTool(name)) {
+              if (!files) { results.push({ shown: `asked for ${name} without a writable folder`, content: JSON.stringify({ error: "no writable folder is attached" }) }); continue; }
+              if (name === "list_files" || name === "read_file") { results.push(await runReadTool(name, call.function.arguments, files.root).catch(() => failed(name))); continue; }
+              const prep = await prepareProposal(name, call.id, call.function.arguments, files.root, overlay).catch(() => ({ ok: false as const, result: failed(name) }));
+              if (prep.ok) { proposals.push({ at: results.length, p: prep.proposal }); results.push(null); } else results.push(prep.result);
+              continue;
+            }
+            if (!input.tools) { results.push({ shown: `asked for an unknown tool (${name.slice(0, 40)})`, content: JSON.stringify({ error: `unknown tool ${name.slice(0, 40)}` }) }); continue; }
+            results.push(await runTool(name, input.tools, state).catch(() => ({ shown: `could not read ${name}`, content: JSON.stringify({ error: "the page could not run this tool now" }) } as Done)));
+          }
+          if (proposals.length > 0 && files) {
+            const decided = await files.decide(proposals.map((x) => x.p)).catch(() => proposals.map(() => ({ choice: "failed" as const, error: "the page could not show the change" })));
+            proposals.forEach((x, k) => { results[x.at] = decisionResult(x.p, decided[k] ?? { choice: "skipped" }); });
+          }
+          m.tool_calls.forEach((call, k) => {
+            const t = results[k] ?? failed(call.function.name);
             input.onTool?.(t.shown, t.href);
             body.messages.push({ role: "tool", tool_call_id: call.id, content: t.content });
-          }
+          });
           // le dernier tour permis : le modèle doit répondre, sans outil
-          if (round + 1 >= MAX_TOOL_ROUNDS) body.tool_choice = "none";
+          if (round + 2 >= MAX_TOOL_ROUNDS) body.tool_choice = "none";
           continue;
         }
         const text = plainText(m.content ?? "");
         return {
           text: text.length > 0 ? text : m.tool_calls.length > 0 ? "I needed more steps than I may take for one question. Ask me again, more precisely." : "The model gave an empty answer. Ask me again?",
-          proof: { gateway: gw.address, receiptHash: last, receipts, units, amountUsdc: formatUsdc(paid), model: gw.model, ledgerTopic: gw.ledgerTopic },
+          proof: proof(),
         };
       }
     },

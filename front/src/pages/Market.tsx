@@ -30,13 +30,19 @@ import { answerOrScript, answersLeftToday, createAiChat, exampleAnswer, failureL
 import { browserStore, createHistory, newChatId, titleOf, type ChatSummary, type SavedLine } from "@/ai/history";
 import type { Turn } from "@/ai/context";
 import type { ToolHost, TrapSummary } from "@/ai/tools";
+import type { FileHost } from "@/ai/fileTools";
+import { createChangeBook } from "@/ai/changes";
+import { ChangeBatch } from "@/ai/ChangeCard";
+import { canWriteFolder, pickWritableFolder, snapshotWorkspace, type WsDir } from "@/ai/workspace";
 import { HASHSCAN, accountUrl } from "@/data/live";
 
 declare global { interface Window { __frontReady?: boolean } }
 
 type Role = "code" | "proof" | "money" | "threat";
 type Line = {
-  id: number; who: "you" | "sealy" | "sys"; text: string; role?: Role; href?: string; card?: string; shown: number;
+  id: number; who: "you" | "sealy" | "sys" | "changes"; text: string; role?: Role; href?: string; card?: string; shown: number;
+  /** les cartes des modifications proposées dans une réponse (who: "changes"), jamais gardées dans l'historique */
+  batch?: string;
   open?: "agents" | "services"; command?: string; next?: string[]; retry?: string;
   /** une réponse de la vraie IA privée, et sa preuve (passerelle admise, reçu signé vérifié) */
   proof?: Proof; ai?: boolean;
@@ -130,7 +136,7 @@ function ProofLine({ p }: { p: Proof }) {
     <p className="mk-proof">
       <span className="mk-sys-mark" aria-hidden="true" />
       <span>
-        Sealed to the gateway <a href="/inference">{shortHex(p.gateway)}</a> admitted on Hedera · signed receipt{p.receipts > 1 ? `s checked (${p.receipts})` : " checked"} <code title={p.receiptHash}>{shortHex(p.receiptHash)}</code> · paid by our demo account: {p.units} unit{p.units === 1 ? "" : "s"}, {p.amountUsdc} USDC
+        Sealed to the gateway <a href="/inference">{shortHex(p.gateway)}</a> admitted on Hedera · {p.receipts > 1 ? `${p.receipts} sealed answers, each signed receipt checked` : "signed receipt checked"} <code title={p.receiptHash}>{shortHex(p.receiptHash)}</code> · paid by our demo account: {p.units} unit{p.units === 1 ? "" : "s"}, {p.amountUsdc} USDC
         {p.ledgerTopic && <> · <a href={`${HASHSCAN}/topic/${p.ledgerTopic}`} target="_blank" rel="noreferrer">its books on HashScan</a></>}
         {p.example && <span className="mk-simtag">example</span>}
       </span>
@@ -218,6 +224,13 @@ export default function Market() {
   const toolState = useRef({ trapUsed: false });
   const [ai, setAi] = useState<AiState>({ health: null, payer: null, state: "reading" });
   const [aiWaiting, setAiWaiting] = useState(AI_MODE === "thinking");
+  // ----- le dossier en écriture (Chrome, Edge) : la poignée en mémoire, les modifications proposées, le tour en cours -----
+  const rootRef = useRef<WsDir | null>(null);
+  const [canWrite] = useState(() => canWriteFolder());
+  const [, setBookVersion] = useState(0);
+  const book = useRef(createChangeBook({ root: () => rootRef.current, onChange: () => setBookVersion((v) => v + 1) })).current;
+  const [aiRound, setAiRound] = useState(0);
+  const [awaitingChoice, setAwaitingChoice] = useState(false);
   const linesRef = useRef<Line[]>([]);
   linesRef.current = lines;
   /** relit l'état de l'IA (combien de réponses restent aujourd'hui, qui paie) ; rien n'est vérifié ni payé ici */
@@ -259,7 +272,7 @@ export default function Market() {
     if (typing.current !== null) return;
     const next = queue.current.shift();
     if (!next) return;
-    if (next.who === "you") { setLines((ls) => [...ls, { ...next, shown: next.text.length }]); window.setTimeout(pump, 120); return; }
+    if (next.who === "you" || next.who === "changes") { setLines((ls) => [...ls, { ...next, shown: next.text.length }]); window.setTimeout(pump, 120); return; }
     setLines((ls) => [...ls, next]);
     const reduced = prefersReduced();
     const step = next.ai ? Math.max(1, Math.ceil(next.text.length / 110)) : 1;
@@ -456,17 +469,44 @@ export default function Market() {
     setAiWaiting(true);
     if (s) { s.dataset.face = "thinking"; s.dataset.say = ""; }
     const catalog = Promise.race([loaded.current, new Promise<void>((r) => window.setTimeout(r, 3000))]);
+    setAiRound(0);
+    // un dossier en écriture : relu à chaque question (l'arbre et les petits fichiers, avec les changements appliqués)
+    const fresh = async () => {
+      const root = rootRef.current;
+      if (!root) return folderRef.current;
+      try {
+        const f = await snapshotWorkspace(root);
+        if (rootRef.current === root) { folderRef.current = f; setFolder(f); }
+        return f;
+      } catch {
+        return folderRef.current;
+      }
+    };
     const outcome: Promise<Outcome<Reply>> = api.demo
       ? new Promise((r) => window.setTimeout(() => r({ kind: "ai", answer: exampleAnswer(t, folderRef.current) }), 1400))
-      : catalog.then(() => answerOrScript(() => aiChat.ask({
-        question: t,
-        history,
-        folder: folderRef.current,
-        catalog: { services: data.current.services, agents: data.current.agents, ok: data.current.ok },
-        tools: toolHost,
-        toolState: toolState.current,
-        onTool: (shown, href) => push({ who: "sys", text: `Sealy ${shown}`, role: "code", ...(href ? { href } : {}) }),
-      }), () => replyTo(t, data.current), aiChat.lastHealth));
+      : catalog.then(fresh).then((f) => {
+        const root = rootRef.current;
+        const files: FileHost | null = root && f?.writable ? {
+          root,
+          decide: (ps) => {
+            const { batch, decided } = book.propose(ps);
+            push({ who: "changes", text: "", batch });
+            setAwaitingChoice(true);
+            return decided.finally(() => setAwaitingChoice(false));
+          },
+        } : null;
+        return answerOrScript(() => aiChat.ask({
+          question: t,
+          history,
+          folder: f,
+          catalog: { services: data.current.services, agents: data.current.agents, ok: data.current.ok },
+          tools: toolHost,
+          toolState: toolState.current,
+          files,
+          onRound: setAiRound,
+          onTool: (shown, href) => push({ who: "sys", text: `Sealy ${shown}`, role: "code", ...(href ? { href } : {}) }),
+        }), () => replyTo(t, data.current), aiChat.lastHealth);
+      });
     sealThink(outcome).then(() => outcome).then((o) => {
       setThinking(false);
       setAiWaiting(false);
@@ -602,7 +642,7 @@ export default function Market() {
   });
 
   // ----- l'historique : chaque conversation est gardée dans ce navigateur, une fois l'écriture de Sealy finie -----
-  const toSaved = (l: Line): SavedLine => ({ who: l.who, text: l.text, ...(l.role ? { role: l.role } : {}), ...(l.href ? { href: l.href } : {}), ...(l.proof ? { proof: l.proof } : {}) });
+  const toSaved = (l: Line): SavedLine => ({ who: l.who as SavedLine["who"], text: l.text, ...(l.role ? { role: l.role } : {}), ...(l.href ? { href: l.href } : {}), ...(l.proof ? { proof: l.proof } : {}) });
   useEffect(() => {
     if (api.demo || AI_MODE || FREEZE_THINK || isBusy || !chatHistory.available) return;
     if (!lines.some((l) => l.who === "you")) return;
@@ -611,7 +651,8 @@ export default function Market() {
       if (!chatId.current) { chatId.current = newChatId(); chatCreated.current = new Date().toISOString(); }
       const first = ls.find((l) => l.who === "you");
       // du dossier, seulement son nom et ses chemins (history.ts le garantit aussi)
-      chatHistory.save({ id: chatId.current, title: titleOf(first?.text ?? ""), createdAt: chatCreated.current, lines: ls.filter((l) => l.text !== HELLO).map(toSaved), folder: folderRef.current ? folderMemo(folderRef.current) : memo });
+      // les cartes des modifications portent le texte des fichiers : jamais gardées
+      chatHistory.save({ id: chatId.current, title: titleOf(first?.text ?? ""), createdAt: chatCreated.current, lines: ls.filter((l) => l.text !== HELLO && l.who !== "changes").map(toSaved), folder: folderRef.current ? folderMemo(folderRef.current) : memo });
       setChats(chatHistory.list());
     }, 900);
     return () => window.clearTimeout(t);
@@ -667,14 +708,37 @@ export default function Market() {
   const pickFolder = (fl: FileList) => {
     setReading(true);
     readFolder(Array.from(fl)).then((f) => {
+      book.cancelPending();
+      rootRef.current = null;
       folderRef.current = f;
       setFolder(f);
       setMemo(null);
       push({ who: "sys", role: "proof", text: `${f.loose ? "files" : `folder “${f.name}”`} added: ${f.files.length} text file${f.files.length === 1 ? "" : "s"}, read in your browser only` });
     }).finally(() => setReading(false));
   };
+  /** un dossier en écriture (Chrome, Edge) : la poignée reste en mémoire le temps de la page, jamais gardée ni envoyée */
+  const pickWritable = () => {
+    pickWritableFolder().then(async (root) => {
+      if (!root) return;
+      setReading(true);
+      try {
+        const f = await snapshotWorkspace(root);
+        book.cancelPending();
+        rootRef.current = root;
+        folderRef.current = f;
+        setFolder(f);
+        setMemo(null);
+        const n = f.tree?.length ?? f.files.length;
+        push({ who: "sys", role: "proof", text: `folder “${f.name}” opened to edit: ${n} text file${n === 1 ? "" : "s"}; every change waits for your Apply` });
+      } finally {
+        setReading(false);
+      }
+    }).catch(() => push({ who: "sys", role: "threat", text: "the browser did not open the folder for writing" }));
+  };
   const removeFolder = () => {
     if (folderRef.current) push({ who: "sys", role: "code", text: `folder “${folderRef.current.name}” removed` });
+    book.cancelPending();
+    rootRef.current = null;
     folderRef.current = null;
     setFolder(null);
   };
@@ -766,6 +830,14 @@ export default function Market() {
               const t = l.text.slice(0, l.shown);
               const done = l.shown >= l.text.length;
               if (l.who === "you") return <p key={l.id} className="mk-you">{l.text}</p>;
+              if (l.who === "changes") return (
+                <div key={l.id} className="mk-sealy mk-change-row">
+                  <span className="mk-who" aria-hidden="true">Sealy</span>
+                  <div className="mk-sealy-body">
+                    <ChangeBatch changes={book.list(l.batch ?? "")} onApply={(k) => void book.apply(k)} onSkip={book.skip} onUndo={(k) => void book.undo(k)} onApplyAll={() => void book.applyAll(l.batch ?? "")} />
+                  </div>
+                </div>
+              );
               if (l.who === "sys") return (
                 <p key={l.id} className={`mk-sys mk-sys-${l.role}`}>
                   <span className="mk-sys-mark" aria-hidden="true" />
@@ -806,12 +878,12 @@ export default function Market() {
               <div className="mk-sealy mk-thinking is-active" role="status">
                 <span className="mk-who" aria-hidden="true">Sealy</span>
                 <p className="mk-sealy-body">
-                  <span className={`mk-think-txt${aiWaiting ? "" : " sr-only"}`}>{aiWaiting ? "sealed, waiting for the gateway" : "Sealy is thinking"}</span>
+                  <span className={`mk-think-txt${aiWaiting ? "" : " sr-only"}`}>{!aiWaiting ? "Sealy is thinking" : awaitingChoice ? "waiting for your choice on the proposed change" : aiRound > 1 ? `sealed answer ${aiRound}, waiting for the gateway` : "sealed, waiting for the gateway"}</span>
                 </p>
               </div>
             )}
           </div>
-          {panel === "folder" && <FolderDrawer folder={folder} reading={reading} memo={memo} onPick={pickFolder} onRemove={removeFolder} onClose={() => setPanel(null)} />}
+          {panel === "folder" && <FolderDrawer folder={folder} reading={reading} memo={memo} onPick={pickFolder} canWrite={canWrite} onPickWritable={pickWritable} onRemove={removeFolder} onClose={() => setPanel(null)} />}
           {panel === "chats" && <ChatsDrawer chats={chats} current={chatId.current} available={chatHistory.available} busy={isBusy} onOpen={openChat} onDelete={deleteChat} onDeleteAll={deleteAll} onNew={newChat} onClose={() => setPanel(null)} />}
           <div className="mk-strip" aria-hidden="true" />
           <div className="mk-chips" aria-label="Suggested requests" data-front-free>
