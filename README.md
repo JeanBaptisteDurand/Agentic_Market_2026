@@ -175,7 +175,7 @@ Deployed and run on December 4 and 5, 2026, with [`docs/runbook-testnet.md`](doc
 | The vault refuses (`dca-1`, a 200 USDC spend over its daily cap) | [CONTRACT_REVERT_EXECUTED, AgentVault: over daily cap](https://hashscan.io/testnet/transaction/0.0.7314364-1796429792-321955828) |
 | Stop from the owner's wallet (`dca-1`) | [kill](https://hashscan.io/testnet/transaction/0.0.11735548-1796429825-606266468) · [allowances set to 0](https://hashscan.io/testnet/transaction/0.0.11735548-1796429831-027033930) |
 | A paid private inference call through the bridge (x402) and its ledger line on HCS | to be added (`init` already checks the gateway and its GPU link on Hedera) |
-| `dca-5`'s first swap on SaucerSwap, with its AI decision | to be added |
+| `dca-5`'s first buy, decided by the AI (December 5, 04:24 UTC) | [top-up of 0.36 USDC for its AI decisions](https://hashscan.io/testnet/transaction/0.0.7314364-1796444682-597967173) · the decision on its [journal](https://hashscan.io/testnet/topic/0.0.11738304) (message 6): DeepSeek V4.1 Flash, receipt `0x76d174ca…`, "HBAR is 12.2% below its 7-day average, oracles differ by 1.36%, and V2 quotes 25.4% more HBAR than V1" · [the swap through its vault: 0.23 test USDC → 0.11563043 WHBAR on SaucerSwap V2, paid to the owner](https://hashscan.io/testnet/transaction/0.0.7314364-1796444696-038586850) |
 | `video-cut` and an online agent listed in Hashgraph Online's directory (HCS-10) | to be added |
 
 ## How we tested it
