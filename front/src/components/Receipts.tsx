@@ -7,6 +7,7 @@
 // USDC avec le vrai symbole, identifiant de transaction au format du mirror node, un code-barres tiré de cet
 // identifiant, le lien HashScan. Depuis le 5/12 ce sont les vrais : les derniers appels payés et réglés sur Hedera
 // testnet, relus toutes les 12 s (src/data/api.ts, receipts) ; avec ?demo=1, des reçus d'exemple tamponnés « Example ».
+import { prefersReduced } from "@/lib/utils";
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { dayOf, timeOf, type Receipt } from "@/data/feed";
@@ -48,7 +49,13 @@ export function Receipts() {
   useEffect(() => {
     let alive = true;
     const load = () => api.receipts().then(
-      (xs) => { if (!alive) return; setItems(xs.slice(0, 9)); setStatus(xs.length ? "ready" : "empty"); },
+      (xs) => {
+        if (!alive) return;
+        // une même transaction peut porter deux lignes de livre (2026-12-05) : un reçu par transaction
+        const seen = new Set<string>();
+        const one = xs.filter((r) => (seen.has(r.transaction_id) ? false : (seen.add(r.transaction_id), true)));
+        setItems(one.slice(0, 9)); setStatus(one.length ? "ready" : "empty");
+      },
       // une lecture manquée garde les reçus déjà montrés ; sans rien encore, l'état le dit
       () => { if (alive) setStatus((s) => (s === "ready" ? s : "error")); },
     );
@@ -71,7 +78,18 @@ export function Receipts() {
         {status === "loading" ? "Reading the newest paid calls from Hedera…" : status === "empty" ? "No paid call is settled on Hedera yet. They appear here as they happen." : "Our indexer cannot be reached right now. Every call stays on HashScan."}
       </p>
     )}
-    <ol ref={box} className="receipts" aria-label={api.demo ? "Recent calls, example data" : "Recent paid calls on Hedera testnet"}>
+    {/* 2026-12-05 : la rangée défile d'elle-même, à la souris (boutons, barre fine) et au clavier ; la page ne s'y arrête plus */}
+    {status === "ready" && (
+      <div className="receipts-nav" data-front-free>
+        <button type="button" className="rc-nav" aria-controls="receipts-row" onClick={() => box.current?.scrollBy({ left: -box.current.clientWidth * 0.8, behavior: prefersReduced() ? "auto" : "smooth" })}>
+          <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" strokeWidth="2" /></svg>Newer
+        </button>
+        <button type="button" className="rc-nav" aria-controls="receipts-row" onClick={() => box.current?.scrollBy({ left: box.current.clientWidth * 0.8, behavior: prefersReduced() ? "auto" : "smooth" })}>
+          Older<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16"><path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" strokeWidth="2" /></svg>
+        </button>
+      </div>
+    )}
+    <ol ref={box} id="receipts-row" className="receipts" aria-label={api.demo ? "Recent calls, example data" : "Recent paid calls on Hedera testnet"}>
       <AnimatePresence initial={false}>
         {items.slice(0, 9).map((r, i) => (
           <motion.li

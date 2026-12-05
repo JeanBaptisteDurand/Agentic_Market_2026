@@ -67,7 +67,7 @@ const FACES: Record<string, Face> = {
   end: { lid: 0.08, low: 0.12, tilt: 0, roll: 0.08, pitch: 0, wide: 0 }, // clin d'œil (voir wink)
   grabbed: { lid: 0.56, low: 0.58, tilt: 0.28, roll: 0, pitch: 0.02, wide: 0 }, // il fronce et plisse
   waking: { lid: 0, low: 0, tilt: -0.1, roll: 0, pitch: -0.05, wide: 1 }, // réveil
-  sleeping: { lid: 1, low: 0.3, tilt: -0.05, roll: 0.3, pitch: 0.24, wide: 0 },
+  sleeping: { lid: 1, low: 0.3, tilt: -0.05, roll: 0.12, pitch: 0.12, wide: 0 }, // 2026-12-05 : roulis et tangage réduits, l'œil gauche fermé restait sur la truffe
 };
 
 let override: { text: string; until: number } | null = null;

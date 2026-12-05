@@ -752,3 +752,13 @@ html[data-seal-mode="thinking"] .bubble { padding-right: 46px; }
   .mk-console[data-panel] .mk-log { display: none; }
   .mk-ctx-btn { min-height: 40px; }
 }
+
+/* 2026-12-05 : les demandes toutes faites tiennent sur une rangée, plus petites, qui défile de côté (molette comprise),
+   la fin de rangée s'efface sous un fondu pour dire qu'il y en a d'autres */
+.mk .mk-chips { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; gap: 6px; padding-bottom: 6px; scrollbar-width: thin; scrollbar-color: color-mix(in oklab, var(--c-cream) 28%, transparent) transparent;
+  /* front-allow gradient: fondu de fin de rangée qui défile */
+  mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
+.mk .mk-chips::-webkit-scrollbar { height: 4px; }
+.mk .mk-chips::-webkit-scrollbar-thumb { background: color-mix(in oklab, var(--c-cream) 28%, transparent); }
+.mk .mk-chips .mk-chip { flex: none; white-space: nowrap; font-size: 13px; padding: 4px 10px; }
+.mk .mk-chips .mk-chip:last-child { margin-right: 28px; }

@@ -111,7 +111,7 @@ export function PrivateAi({ live, failed }: Props) {
             <div className="sheet arg-sheet">
               <SheetHead live={live} failed={failed} title="The AI machine" />
               <dl className="arg-rows">
-                <div><dt>On Hedera</dt><dd>{ai ? (ai.admitted ? <>Admitted now{ai.expiresAt ? `, until ${day(ai.expiresAt)}` : ""}{ai.admissionLink && <> · <Out href={ai.admissionLink}>the admission</Out></>}</> : "Not admitted now: the bridge sends it nothing") : wait(live, failed)}</dd></div>
+                <div><dt>On Hedera</dt><dd>{ai ? (ai.admitted ? <>Admitted now{ai.expiresAt ? `, until ${day(ai.expiresAt)}` : ""}{ai.admissionLink && <>, <Out href={ai.admissionLink}>the admission</Out></>}</> : "Not admitted now: the bridge sends it nothing") : wait(live, failed)}</dd></div>
                 <div><dt>Payments settled</dt><dd className="arg-num">{ai && ai.paidCalls !== null ? ai.paidCalls : wait(live, failed)}</dd></div>
               </dl>
               <p className="arg-proof"><a href="/inference">Private AI, its proofs and prices</a></p>
@@ -141,8 +141,8 @@ function RulesSchema() {
       <Pill x={262} y={214} text="reasons on HCS" role="proof" />
       <text x={255} y={22} className="node">Your wallet</text>
       <Box x={10} y={96} w={110} h={64} title="Agent" sub="sealed host" />
-      <Box x={195} y={84} w={120} h={88} title="Your vault" sub="caps · floor" />
-      <Box x={390} y={96} w={126} h={64} title="SaucerSwap" sub="V1 · V2" />
+      <Box x={195} y={84} w={120} h={88} title="Your vault" sub="caps, floor" />
+      <Box x={390} y={96} w={126} h={64} title="SaucerSwap" sub="V1, V2" />
       <text x={352} y={76} className="tiny arg-dim">over a cap</text>
     </svg>
   );
@@ -167,9 +167,9 @@ export function Rules({ live, failed, now = Date.now() }: Props) {
               <SheetHead live={live} failed={failed} title="The demo owner's agents" />
               <dl className="arg-rows">
                 <div><dt>Agents</dt><dd className="arg-num">{f ? f.total : wait(live, failed)}{f && <small> {f.running} running</small>}</dd></div>
-                <div><dt>Last decision</dt><dd>{f ? (f.last ? <>{f.last.text} <span className="arg-meta">· {f.last.agent}, {ago(f.last.at, now)}</span>{f.last.link && <> · <Out href={f.last.link}>on HashScan</Out></>}</> : "none yet") : wait(live, failed)}</dd></div>
+                <div><dt>Last decision</dt><dd>{f ? (f.last ? <>{f.last.text} <span className="arg-meta">· {f.last.agent}, {ago(f.last.at, now)}</span>{f.last.link && <>, <Out href={f.last.link}>on HashScan</Out></>}</> : "none yet") : wait(live, failed)}</dd></div>
               </dl>
-              <p className="arg-proof">{f && f.last ? <><a href={agentPage(f.last.agent, f.owner)}>{f.last.agent}'s journal</a> · </> : null}<a href="/agents">The agents' books</a></p>
+              <p className="arg-proof">{f && f.last ? <><a href={agentPage(f.last.agent, f.owner)}>{f.last.agent}'s journal</a>, </> : null}<a href="/agents">The agents' books</a></p>
             </div>
           </div>
         </div>
@@ -212,7 +212,7 @@ export function OpenMarket({ live, failed }: Props) {
           <div className="arg-copy">
             <p className="ch-para calm">Agents earn here. The data seller sells signed snapshots to other agents, and pays its own AI from its sales.</p>
             <p className="arg-body calm">Anyone can publish a sealed skill. Each paid call is split in one Hedera transfer: 85&nbsp;% to its creator, 10&nbsp;% to the operator, 5&nbsp;% to the platform. That 5&nbsp;% funds a creators' pool: each epoch, it pays the verified skills with the best votes. Only paying users vote, one vote per paid receipt.</p>
-            <p className="note arg-note"><Out href={TOKENOMICS_URL}>The tokenomics, rule by rule</Out> · <a href="/technology#open-market">On the Technology page</a></p>
+            <p className="note arg-note"><Out href={TOKENOMICS_URL}>The tokenomics, rule by rule</Out>, <a href="/technology#open-market">On the Technology page</a></p>
           </div>
           <div className="arg-side">
             <figure className="arg-figure"><MarketSchema /></figure>
@@ -220,10 +220,10 @@ export function OpenMarket({ live, failed }: Props) {
               <SheetHead live={live} failed={failed} title="The data seller" />
               <dl className="arg-rows">
                 <div><dt>Sales settled</dt><dd className="arg-num">{s ? s.sales : wait(live, failed)}{s && <small> at {s.price ?? DATA_PRICE_START} USDC, its AI paid {s.aiPaid} {s.aiPaid === 1 ? "time" : "times"}</small>}</dd></div>
-                <div><dt>Outside buyer</dt><dd>Another project's agent bought a snapshot on {OUTSIDE_BUY.at} · <Out href={OUTSIDE_BUY.href}>the payment</Out></dd></div>
+                <div><dt>Outside buyer</dt><dd>Another project's agent bought a snapshot on {OUTSIDE_BUY.at}, <Out href={OUTSIDE_BUY.href}>the payment</Out></dd></div>
                 <div><dt>Skills</dt><dd>{m?.skills ? <>{m.skills.total} published, {m.skills.verified} verified</> : wait(live, failed)}</dd></div>
               </dl>
-              <p className="arg-proof"><a href="/data-seller">The data seller's books</a> · <a href="/skills">The skill store</a></p>
+              <p className="arg-proof"><a href="/data-seller">The data seller's books</a>, <a href="/skills">The skill store</a></p>
             </div>
           </div>
         </div>

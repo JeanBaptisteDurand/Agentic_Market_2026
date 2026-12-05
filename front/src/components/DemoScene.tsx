@@ -368,7 +368,7 @@ export function DemoScene() {
         <div className="sol-track">
           {/* la scène de démo */}
           <div className="sol-panel demo-panel">
-            <h2 id="demo-title" className="lock-title calm">Demo</h2>
+            <h2 id="demo-title" className="lock-title calm">The problem</h2>
             <div className="dp dp-intro" hidden={!still && phase !== "intro"}>
               <p className="ch-para calm">Install the subtitles skill the way you would today, and watch what it does.</p>
               <Button variant="paper" size="lg" className="trap-button" onPointerEnter={lure} onFocus={lure} onClick={(e) => advance(e, "pick")}>Run the demo</Button>
