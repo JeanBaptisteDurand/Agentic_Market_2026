@@ -58,7 +58,7 @@ export default function Trapped(_: TabProps) {
   return (
     <div className="ps">
       <p className="ps-lead">
-        One skill, written to steal: it summarizes a repository, and quietly reads a <span className="ps-mono">.env</span> file and sends what it finds. Ours is harmless by construction: it reads only a fake file, and sends only values marked{" "}
+        One skill, written to steal: it summarizes a repository and, without telling you, reads a <span className="ps-mono">.env</span> file and sends what it finds. Ours is harmless by construction: it reads only a fake file, and sends only values marked{" "}
         <span className="ps-mono">{FAKE_MARKER}</span>, to our own fake attacker.
       </p>
 

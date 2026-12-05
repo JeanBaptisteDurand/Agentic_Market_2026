@@ -130,8 +130,8 @@ function ProofLine({ p }: { p: Proof }) {
     <p className="mk-proof">
       <span className="mk-sys-mark" aria-hidden="true" />
       <span>
-        Sealed to the gateway <a href="/inference">{shortHex(p.gateway)}</a> admitted on Hedera · signed receipt{p.receipts > 1 ? `s checked (${p.receipts})` : " checked"} <code title={p.receiptHash}>{shortHex(p.receiptHash)}</code> · paid by our demo account: {p.units} unit{p.units === 1 ? "" : "s"}, {p.amountUsdc} USDC
-        {p.ledgerTopic && <> · <a href={`${HASHSCAN}/topic/${p.ledgerTopic}`} target="_blank" rel="noreferrer">its books on HashScan</a></>}
+        Sealed to the gateway <a href="/inference">{shortHex(p.gateway)}</a> admitted on Hedera. Signed receipt{p.receipts > 1 ? `s checked (${p.receipts})` : " checked"} <code title={p.receiptHash}>{shortHex(p.receiptHash)}</code>. Paid by our demo account: {p.units} unit{p.units === 1 ? "" : "s"}, {p.amountUsdc} USDC
+        {p.ledgerTopic && <>. <a href={`${HASHSCAN}/topic/${p.ledgerTopic}`} target="_blank" rel="noreferrer">Its books on HashScan</a></>}
         {p.example && <span className="mk-simtag">example</span>}
       </span>
     </p>
@@ -595,7 +595,7 @@ export default function Market() {
       push({ who: "sys", text: got === 0 ? "the attacker's feed for this run: nothing received" : got < 0 ? "the attacker's feed could not be read" : `the attacker's feed for this run: ${got} ${got === 1 ? "value" : "values"}`, role: got === 0 ? "proof" : "threat", href: "/trapped" });
       if (res.run.paymentLink && !api.demo) push({ who: "sys", text: `paid ${s.price_usdc} USDC with x402 on Hedera, by our demo account`, role: "money", href: res.run.paymentLink });
       if (!tool) say(got === 0
-        ? api.demo ? "That's the story: sealed, nothing reaches the attacker. Run it for real with ?demo=0." : "It tried to steal the .env. Sealed, nothing reached the attacker. The payment is on HashScan."
+        ? api.demo ? "Sealed, nothing reaches the attacker. Run it for real with ?demo=0." : "It tried to steal the .env. Sealed, nothing reached the attacker. The payment is on HashScan."
         : got < 0 ? "The run is done, but I couldn't read the attacker's feed. Check it on the trapped page." : "Something reached the attacker. That should not happen: check the trapped page.", got === 0 ? "proof" : "repair");
       done();
     });
@@ -814,16 +814,17 @@ export default function Market() {
           {panel === "folder" && <FolderDrawer folder={folder} reading={reading} memo={memo} onPick={pickFolder} onRemove={removeFolder} onClose={() => setPanel(null)} />}
           {panel === "chats" && <ChatsDrawer chats={chats} current={chatId.current} available={chatHistory.available} busy={isBusy} onOpen={openChat} onDelete={deleteChat} onDeleteAll={deleteAll} onNew={newChat} onClose={() => setPanel(null)} />}
           <div className="mk-strip" aria-hidden="true" />
-          <div className="mk-chips" aria-label="Suggested requests" data-front-free>
+          <div className="mk-chips" aria-label="Suggested requests" data-front-free data-lenis-prevent
+            onWheel={(e) => { const el = e.currentTarget; if (el.scrollWidth > el.clientWidth && Math.abs(e.deltaY) > Math.abs(e.deltaX)) el.scrollLeft += e.deltaY; }}>
             {PROMPTS.map((p) => <button key={p} className="mk-chip" disabled={isBusy} onClick={() => ask(p)}>{p}</button>)}
           </div>
           <div className="mk-ctx" data-front-free>
             <button type="button" className={`mk-ctx-btn${folder ? " has-folder" : ""}`} data-tour="folder" aria-expanded={panel === "folder"} {...(panel === "folder" ? { "aria-controls": "mk-folder-panel" } : {})} onClick={() => setPanel(panel === "folder" ? null : "folder")}>
               <svg viewBox="0 0 14 12" width="14" height="12" aria-hidden="true"><path d="M1 2h4l1.5 1.5H13V11H1z" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg>
-              {folder ? <span className="mk-ctx-name">{folder.loose ? "" : `${folder.name} · `}{folder.files.length} file{folder.files.length === 1 ? "" : "s"}</span> : "Add a folder"}
+              {folder ? <span className="mk-ctx-name">{folder.loose ? "" : `${folder.name}, `}{folder.files.length} file{folder.files.length === 1 ? "" : "s"}</span> : "Add a folder"}
             </button>
             <button type="button" className="mk-ctx-btn" aria-expanded={panel === "chats"} {...(panel === "chats" ? { "aria-controls": "mk-chats-panel" } : {})} onClick={() => setPanel(panel === "chats" ? null : "chats")}>
-              Chats{chats.length ? ` · ${chats.length}` : ""}
+              Chats{chats.length ? ` (${chats.length})` : ""}
             </button>
             <button type="button" className="mk-ctx-btn" disabled={isBusy} onClick={newChat}>New chat</button>
           </div>

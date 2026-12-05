@@ -40,7 +40,7 @@ export default function Proofs() {
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
-  useEffect(() => { document.title = `${tab.label} · ${BRAND.displayName} Proofs`; }, [tab]);
+  useEffect(() => { document.title = `${tab.label}, ${BRAND.displayName} Proofs`; }, [tab]);
 
   // le fond, l'horloge, les titres en pixels (comme le marché, sans Sealy)
   useEffect(() => {

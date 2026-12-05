@@ -53,7 +53,7 @@ export function CommandBand({ className = "" }: { className?: string }) {
             aria-controls={`${id}-panel`}
             tabIndex={a.id === assistant ? 0 : -1}
             onClick={() => { setAssistant(a.id); setCopied(false); }}
-            className="h-11 cursor-pointer border-0 border-b-2 border-solid border-transparent bg-transparent p-0 font-mono text-[15px] text-[var(--c-paper-soft)] aria-selected:border-[var(--c-cream)] aria-selected:text-[var(--c-cream)]"
+            className="cmd-tab h-11 cursor-pointer border-0 border-b-2 border-solid border-transparent bg-transparent p-0 font-mono text-[15px] text-[var(--c-paper-soft)] aria-selected:border-[var(--c-cream)] aria-selected:text-[var(--c-cream)]"
           >
             {a.label}
           </button>

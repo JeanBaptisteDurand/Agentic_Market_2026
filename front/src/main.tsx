@@ -30,7 +30,7 @@ window.setTimeout(() => document.documentElement.classList.add("px-timeout"), 40
 // retour). La même table que le serveur local et le Caddy du serveur (web/scripts/serve-site.ts).
 const page = pageOf(location.pathname);
 const proofTab = page === "landing" ? routeOf(location.pathname) : null;
-document.title = page === "market" ? `${BRAND.displayName} Market` : page === "technology" ? `${BRAND.displayName} Technology` : proofTab ? `${proofTab.label} · ${BRAND.displayName} Proofs` : document.title;
+document.title = page === "market" ? `${BRAND.displayName} Market` : page === "technology" ? `${BRAND.displayName} Technology` : proofTab ? `${proofTab.label}, ${BRAND.displayName} Proofs` : document.title;
 createRoot(document.getElementById("root")!).render(
   page === "market" ? <Market /> : page === "technology" ? <Technology /> : proofTab ? <Suspense fallback={null}><Proofs /></Suspense> : <App />,
 );

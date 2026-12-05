@@ -32,7 +32,7 @@ export const TOUR_STEPS: readonly TourStep[] = [
   { id: "trapped", selector: '[data-tour="service-trapped"]', tab: "services", title: "Same trapped skill, two fates", side: "left",
     text: "This skill tries to steal a .env. Run it for real, sealed, paid 0.01 USDC by our demo account. Watch what reaches the attacker." },
   { id: "chat", selector: '[data-tour="chat"]', tab: "chat", title: `Ask ${BRAND.displayName}`, side: "top",
-    text: "Ask for a skill, an agent or a price, or pick a chip. Answers come from the live catalogue. No trade advice, ever." },
+    text: "Ask for a skill, an agent or a price, or pick a chip. Answers come from the live catalogue. It gives no trade advice." },
   { id: "folder", selector: '[data-tour="folder"]', tab: "chat", title: "Your working folder", side: "top",
     text: "Pick the folder a skill works on. Sealed, it sees only what you give it." },
   { id: "proof", selector: '[data-tour="hashscan"]', tab: "agents", title: "Check it on HashScan", side: "right",

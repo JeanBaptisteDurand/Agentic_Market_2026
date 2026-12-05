@@ -112,7 +112,12 @@ void main() {
       float rx = max(length(M[0]), ry * 0.92);
       vec2 qs = (cell + 0.5 - uEyeS[k].xy) / vec2(rx, ry);
       float rs = dot(qs, qs);
-      if (rs > 1.7) continue;
+      if (rs > 1.3) continue;
+      // 2026-12-05 : l'œil fermé ne peint jamais sur la truffe (encre pleine, noire dans la scène) ; dans la pose du
+      // sommeil (roulis + tangage), l'orbite visible de l'œil gauche, vu de trois quarts, glissait sur le nez et sa zone
+      // de papier l'effaçait
+      vec4 under = texture2D(tScene, (cell + 0.5) / uGrid);
+      if (under.a > 0.5 && max(under.r, max(under.g, under.b)) < 0.05) continue;
       float arcS = qs.y - (-0.05 - 0.4 * qs.x * qs.x);
       // retouche 17 ter : l'arc garde au moins ~1,6 cellule d'épaisseur, même sur une petite tête (téléphone)
       if (abs(qs.x) < 0.95 && abs(arcS) < max(0.2, 0.8 / ry)) { gl_FragColor = vec4(uDark, 1.0); return; }
@@ -422,6 +427,9 @@ export async function createSealGL(canvas: HTMLCanvasElement): Promise<SealGL> {
       // plus l'œil est de profil, plus son orbite visible se rapproche du nez (de face : aucun décalage)
       const prof = THREE.MathUtils.clamp(1 - ax.length() / Math.max(ay.length(), 0.001), 0, 1);
       const sk = toCell(tmpC.clone().addScaledVector(tmpN, EYE_SOCKET * prof), f.cols, f.rows);
+      // 2026-12-05 : le décalage vers le nez reste dans l'œil (aucun : l’arc reste sur l’œil, la truffe reste visible)
+      const shift = sk.clone().sub(c), maxShift = 0;
+      if (shift.length() > maxShift) sk.copy(c).addScaledVector(shift.normalize(), maxShift);
       uniforms.uEyeS.value[i].set(sk.x, sk.y, 0, 0);
       uniforms.uEyeA.value[i].set(ax.x, ax.y, ay.x, ay.y);
       uniforms.uLid.value[i].set(k === "L" ? p.lidL : p.lidR, k === "L" ? p.lowL : p.lowR, p.tilt * 1.6, p.happy ?? 0);

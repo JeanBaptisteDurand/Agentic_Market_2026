@@ -58,57 +58,57 @@ html[data-phase="evil"] .lock-title { color: var(--c-evil-ink); }
 .schema-phone { display: none; }
 .schema text { font-family: var(--f-sans); text-anchor: middle; }
 .schema text.start { text-anchor: start; }
-.schema .node { fill: var(--c-cream); font-size: 14px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
-.schema .node-s { fill: var(--c-cream); font-size: 13px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
-.schema .tiny { fill: var(--c-cream); font-family: var(--f-mono); font-size: 15px; }
-.schema .tdx { fill: var(--c-cream); font-size: 14px; font-weight: 700; letter-spacing: 0.08em; text-anchor: start; }
-.schema .tdx-s { fill: var(--c-cream); font-size: 13px; font-weight: 700; text-anchor: start; }
-.schema .host-q { fill: var(--c-paper-soft); font-size: 36px; font-weight: 700; }
-.schema .plate { fill: var(--c-ink); stroke: color-mix(in oklab, var(--c-paper-soft) 30%, var(--c-ink)); stroke-width: 1; }
-.schema .ground { fill: var(--c-paper-soft); opacity: 0.5; }
-.schema .obj { fill: color-mix(in oklab, var(--c-ink) 80%, black); stroke: var(--c-cream); stroke-width: 2; stroke-linejoin: round; }
-.schema .obj-in { fill: var(--c-ink); stroke: var(--c-paper-soft); stroke-width: 1; }
-.schema .obj-dash { fill: none; stroke: var(--c-paper-soft); stroke-width: 2; stroke-dasharray: 6 4; }
-.schema .detail { stroke: var(--c-paper-soft); stroke-width: 1; }
-.schema .rack { fill: color-mix(in oklab, var(--c-ink) 80%, black); stroke: var(--c-cream); stroke-width: 2; }
-.schema .unit { fill: var(--c-ink); stroke: var(--c-paper-soft); stroke-width: 1; }
-.schema .unit-on { fill: none; stroke: var(--c-cream); stroke-width: 3; }
-.schema .vent { fill: var(--c-paper-soft); }
-.schema .led { fill: var(--c-cream); }
-.schema .slot { fill: color-mix(in oklab, var(--c-ink) 60%, black); stroke: var(--c-paper-soft); stroke-width: 1; }
-.schema .chip-body { fill: var(--c-cream); }
-.schema .pin { stroke: var(--c-cream); stroke-width: 2; }
-.schema .ink-logo, .schema .ink-logo.logo-mono { color: var(--c-ink); }
-.schema .logo-mono { color: var(--c-cream); }
-.schema .money-logo.logo-mono { color: var(--c-money); }
-.schema .door { fill: color-mix(in oklab, var(--c-ink) 55%, transparent); stroke: var(--c-cream); stroke-width: 3; }
-.schema .lock-body { fill: var(--c-cream); }
-.schema .shackle { fill: none; stroke: var(--c-cream); stroke-width: 4; }
+:is(.schema, .schema-kit) .node { fill: var(--c-cream); font-size: 14px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+:is(.schema, .schema-kit) .node-s { fill: var(--c-cream); font-size: 13px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+:is(.schema, .schema-kit) .tiny { fill: var(--c-cream); font-family: var(--f-mono); font-size: 15px; }
+:is(.schema, .schema-kit) .tdx { fill: var(--c-cream); font-size: 14px; font-weight: 700; letter-spacing: 0.08em; text-anchor: start; }
+:is(.schema, .schema-kit) .tdx-s { fill: var(--c-cream); font-size: 13px; font-weight: 700; text-anchor: start; }
+:is(.schema, .schema-kit) .host-q { fill: var(--c-paper-soft); font-size: 36px; font-weight: 700; }
+:is(.schema, .schema-kit) .plate { fill: var(--c-ink); stroke: color-mix(in oklab, var(--c-paper-soft) 30%, var(--c-ink)); stroke-width: 1; }
+:is(.schema, .schema-kit) .ground { fill: var(--c-paper-soft); opacity: 0.5; }
+:is(.schema, .schema-kit) .obj { fill: color-mix(in oklab, var(--c-ink) 80%, black); stroke: var(--c-cream); stroke-width: 2; stroke-linejoin: round; }
+:is(.schema, .schema-kit) .obj-in { fill: var(--c-ink); stroke: var(--c-paper-soft); stroke-width: 1; }
+:is(.schema, .schema-kit) .obj-dash { fill: none; stroke: var(--c-paper-soft); stroke-width: 2; stroke-dasharray: 6 4; }
+:is(.schema, .schema-kit) .detail { stroke: var(--c-paper-soft); stroke-width: 1; }
+:is(.schema, .schema-kit) .rack { fill: color-mix(in oklab, var(--c-ink) 80%, black); stroke: var(--c-cream); stroke-width: 2; }
+:is(.schema, .schema-kit) .unit { fill: var(--c-ink); stroke: var(--c-paper-soft); stroke-width: 1; }
+:is(.schema, .schema-kit) .unit-on { fill: none; stroke: var(--c-cream); stroke-width: 3; }
+:is(.schema, .schema-kit) .vent { fill: var(--c-paper-soft); }
+:is(.schema, .schema-kit) .led { fill: var(--c-cream); }
+:is(.schema, .schema-kit) .slot { fill: color-mix(in oklab, var(--c-ink) 60%, black); stroke: var(--c-paper-soft); stroke-width: 1; }
+:is(.schema, .schema-kit) .chip-body { fill: var(--c-cream); }
+:is(.schema, .schema-kit) .pin { stroke: var(--c-cream); stroke-width: 2; }
+:is(.schema, .schema-kit) .ink-logo, :is(.schema, .schema-kit) .ink-logo.logo-mono { color: var(--c-ink); }
+:is(.schema, .schema-kit) .logo-mono { color: var(--c-cream); }
+:is(.schema, .schema-kit) .money-logo.logo-mono { color: var(--c-money); }
+:is(.schema, .schema-kit) .door { fill: color-mix(in oklab, var(--c-ink) 55%, transparent); stroke: var(--c-cream); stroke-width: 3; }
+:is(.schema, .schema-kit) .lock-body { fill: var(--c-cream); }
+:is(.schema, .schema-kit) .shackle { fill: none; stroke: var(--c-cream); stroke-width: 4; }
 /* un style de trait par rôle, doublé d'une couleur */
-.schema .ln-code { stroke: var(--c-cream); stroke-width: 2; stroke-dasharray: 2 4; fill: none; }
-.schema .ln-proof { stroke: var(--c-proof); stroke-width: 2; stroke-dasharray: 6 4; fill: none; }
-.schema .ln-money { stroke: var(--c-money); stroke-width: 2; fill: none; }
-.schema .ln-threat { stroke: var(--c-evil-ink); stroke-width: 2; stroke-dasharray: 2 4; fill: none; }
-.schema .ln-threat.dead { opacity: 0.45; }
-.schema .pill rect { fill: var(--c-ink); stroke-width: 1.5; }
-.schema .pill text { font-family: var(--f-mono); font-size: 15px; }
+:is(.schema, .schema-kit) .ln-code { stroke: var(--c-cream); stroke-width: 2; stroke-dasharray: 2 4; fill: none; }
+:is(.schema, .schema-kit) .ln-proof { stroke: var(--c-proof); stroke-width: 2; stroke-dasharray: 6 4; fill: none; }
+:is(.schema, .schema-kit) .ln-money { stroke: var(--c-money); stroke-width: 2; fill: none; }
+:is(.schema, .schema-kit) .ln-threat { stroke: var(--c-evil-ink); stroke-width: 2; stroke-dasharray: 2 4; fill: none; }
+:is(.schema, .schema-kit) .ln-threat.dead { opacity: 0.45; }
+:is(.schema, .schema-kit) .pill rect { fill: var(--c-ink); stroke-width: 1.5; }
+:is(.schema, .schema-kit) .pill text { font-family: var(--f-mono); font-size: 15px; }
 .schema-phone .pill text { font-size: 14px; }
-.schema .pill-code rect { stroke: var(--c-cream); } .schema .pill-code text { fill: var(--c-cream); }
-.schema .pill-proof rect { stroke: var(--c-proof); } .schema .pill-proof text { fill: var(--c-proof); }
-.schema .pill-money rect { stroke: var(--c-money); } .schema .pill-money text { fill: var(--c-money); }
-.schema .pill-threat rect { stroke: var(--c-evil-ink); } .schema .pill-threat text { fill: var(--c-threat-text); }
-.schema .seal-proof { fill: var(--c-proof); }
-.schema .check-ink { fill: none; stroke: var(--c-ink); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
-.schema .ok-ring { fill: none; stroke: var(--c-proof); stroke-width: 2; stroke-dasharray: 6 4; }
-.schema .breach { fill: var(--c-evil-ink); }
-.schema .env-red { fill: var(--c-evil-ink); }
-.schema .env-red-fold { fill: none; stroke: var(--c-ink); stroke-width: 2; }
-.schema .coin { fill: var(--c-ink); stroke: var(--c-money); stroke-width: 2; }
-.schema .code-block { fill: var(--c-cream); }
-.schema .code-line { fill: var(--c-ink); }
-.schema .ticket { fill: var(--c-cream); }
-.schema .pk-code { fill: var(--c-cream); } .schema .pk-proof { fill: var(--c-proof); } .schema .pk-money { fill: var(--c-money); } .schema .pk-threat { fill: var(--c-evil-ink); }
-.schema .legend text { fill: var(--c-cream); font-family: var(--f-mono); font-size: 15px; text-anchor: start; }
+:is(.schema, .schema-kit) .pill-code rect { stroke: var(--c-cream); } :is(.schema, .schema-kit) .pill-code text { fill: var(--c-cream); }
+:is(.schema, .schema-kit) .pill-proof rect { stroke: var(--c-proof); } :is(.schema, .schema-kit) .pill-proof text { fill: var(--c-proof); }
+:is(.schema, .schema-kit) .pill-money rect { stroke: var(--c-money); } :is(.schema, .schema-kit) .pill-money text { fill: var(--c-money); }
+:is(.schema, .schema-kit) .pill-threat rect { stroke: var(--c-evil-ink); } :is(.schema, .schema-kit) .pill-threat text { fill: var(--c-threat-text); }
+:is(.schema, .schema-kit) .seal-proof { fill: var(--c-proof); }
+:is(.schema, .schema-kit) .check-ink { fill: none; stroke: var(--c-ink); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+:is(.schema, .schema-kit) .ok-ring { fill: none; stroke: var(--c-proof); stroke-width: 2; stroke-dasharray: 6 4; }
+:is(.schema, .schema-kit) .breach { fill: var(--c-evil-ink); }
+:is(.schema, .schema-kit) .env-red { fill: var(--c-evil-ink); }
+:is(.schema, .schema-kit) .env-red-fold { fill: none; stroke: var(--c-ink); stroke-width: 2; }
+:is(.schema, .schema-kit) .coin { fill: var(--c-ink); stroke: var(--c-money); stroke-width: 2; }
+:is(.schema, .schema-kit) .code-block { fill: var(--c-cream); }
+:is(.schema, .schema-kit) .code-line { fill: var(--c-ink); }
+:is(.schema, .schema-kit) .ticket { fill: var(--c-cream); }
+:is(.schema, .schema-kit) .pk-code { fill: var(--c-cream); } :is(.schema, .schema-kit) .pk-proof { fill: var(--c-proof); } :is(.schema, .schema-kit) .pk-money { fill: var(--c-money); } :is(.schema, .schema-kit) .pk-threat { fill: var(--c-evil-ink); }
+:is(.schema, .schema-kit) .legend text { fill: var(--c-cream); font-family: var(--f-mono); font-size: 15px; text-anchor: start; }
 .logo-mono, .logo-mono :is(path, circle, rect, polygon) { fill: currentColor; }
 
 .sol-caption { position: absolute; right: var(--margin); top: calc(30vh + 28vh + 24px); width: min(21vw, 380px); margin: 0; display: flex; flex-direction: column; gap: var(--s-3); }
@@ -357,7 +357,7 @@ html[data-phase="evil"] .nav::before {
 .gotcha { font-size: clamp(4rem, min(calc(220 * var(--u)), 17vh), 13rem); }
 @media (max-width: 760px) { .sf-num { font-size: 60px; } .gotcha { font-size: 64px; } }
 /* bloc 2 : les étiquettes de nœud du schéma rejoignent la taille des légendes */
-.schema .node, .schema .node-s, .schema .tdx, .schema .tdx-s { font-size: 15px; }
+:is(.schema, .schema-kit) .node, :is(.schema, .schema-kit) .node-s, :is(.schema, .schema-kit) .tdx, :is(.schema, .schema-kit) .tdx-s { font-size: 15px; }
 @media (min-width: 761px) { .ch-para, .sol-label { font-size: var(--fs-lead); } }
 
 /* ---------- 2026-12-05 : la console dans son enclave, après le schéma ----------
@@ -367,11 +367,11 @@ html[data-phase="evil"] .nav::before {
 .c-demo { min-height: 1100svh; }
 .sol-console { position: absolute; top: 0; left: 100vw; width: 100vw; height: 100%; pointer-events: none; }
 .schema-console-phone { display: none; }
-.schema .window { fill: color-mix(in oklab, var(--c-ink) 70%, black); stroke: var(--c-paper-soft); stroke-width: 1; }
-.schema .code-line-s { fill: var(--c-paper-soft); }
-.schema .env-seal { fill: var(--c-cream); }
-.schema .env-seal-fold { fill: none; stroke: var(--c-ink); stroke-width: 2; }
-.schema .env-seal-lock { fill: var(--c-ink); }
+:is(.schema, .schema-kit) .window { fill: color-mix(in oklab, var(--c-ink) 70%, black); stroke: var(--c-paper-soft); stroke-width: 1; }
+:is(.schema, .schema-kit) .code-line-s { fill: var(--c-paper-soft); }
+:is(.schema, .schema-kit) .env-seal { fill: var(--c-cream); }
+:is(.schema, .schema-kit) .env-seal-fold { fill: none; stroke: var(--c-ink); stroke-width: 2; }
+:is(.schema, .schema-kit) .env-seal-lock { fill: var(--c-ink); }
 .c-demo .seal-spot[data-side="console"] {
   left: calc(var(--margin) + var(--sw) * 464 / 1152); top: calc(var(--below-lock) + var(--sw) * 284 / 1152);
   width: calc(var(--sw) * 224 / 1152); height: calc(var(--sw) * 174 / 1152); translate: none;
@@ -399,4 +399,66 @@ html[data-phase="evil"] .nav::before {
   .c-demo.is-still .sol-console { height: auto; min-height: 100svh; }
   .c-demo.is-still .console-says { position: relative; left: auto; right: auto; top: auto; width: auto; margin: calc(var(--nav-h) + 72px + var(--swp) * 1.5) var(--margin) 0; padding-bottom: 180px; font-size: 16px; gap: 12px; }
   .c-demo.is-still .seal-spot[data-side="console"] { top: calc(var(--nav-h) + 48px + var(--swp) * 250 / 400) !important; margin: 0 0 calc(var(--swp) * -150 / 400) calc(50vw - var(--swp) / 2 + var(--swp) * 112 / 400) !important; width: calc(var(--swp) * 176 / 400) !important; height: calc(var(--swp) * 150 / 400) !important; }
+}
+
+/* ---------- 2026-12-05 : Receipts ne capture plus le défilement ----------
+   Un écran, un arrêt. La rangée défile d'elle-même : barre fine crème, boutons Newer / Older, Tab de reçu en reçu. */
+.c-live { min-height: 100svh; }
+.receipts { overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scroll-snap-type: x proximity; padding-block: 24px 12px; will-change: auto; scrollbar-width: thin; scrollbar-color: color-mix(in oklab, var(--c-cream) 28%, transparent) transparent; }
+.receipts::-webkit-scrollbar { height: 5px; }
+.receipts::-webkit-scrollbar-thumb { background: color-mix(in oklab, var(--c-cream) 28%, transparent); }
+.receipts::-webkit-scrollbar-track { background: transparent; }
+.receipt { scroll-snap-align: start; }
+.receipts-nav { position: absolute; left: var(--margin); top: calc(var(--below-lock) + 168px); display: flex; gap: 8px; z-index: 3; }
+.rc-nav { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; border: 0; background: transparent; color: var(--c-cream); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--c-cream) 55%, transparent); }
+.rc-nav:hover { box-shadow: inset 0 0 0 1.5px var(--c-cream); background: color-mix(in oklab, var(--c-cream) 8%, transparent); }
+@media (max-width: 760px) { .receipts-nav { display: none; } }
+/* 2026-12-05 : les schémas hors de la démo (Technologie, Built for Hedera) partagent ces styles (:is(.schema, .schema-kit)) */
+.schema-kit text { font-family: var(--f-sans); text-anchor: middle; }
+.schema-kit text.start { text-anchor: start; }
+
+/* ---------- 2026-12-05 : Built for Hedera, sous la démo ----------
+   Les mêmes verrous que la démo : scène collante, deux panneaux de schéma sur une piste horizontale, Sealy à droite,
+   le compteur et les points ; à la norme de schéma (scene.css, :is(.schema, .schema-kit)). */
+:is(.schema, .schema-kit) .tdx-c { fill: var(--c-cream); font-size: 15px; font-weight: 700; letter-spacing: 0.06em; text-anchor: middle; }
+:is(.schema, .schema-kit) .check-cream { fill: none; stroke: var(--c-cream); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+:is(.schema, .schema-kit) .key { fill: none; stroke: var(--c-cream); stroke-width: 3; }
+.c-hedera { min-height: 1000svh; }
+.c-hedera .stage { overflow: clip; }
+.c-hedera .seal-spot[data-side="schema"] { left: 77vw; translate: none; top: 30vh; width: 19vw; height: 28vh; }
+.hb-panel { margin: 0; font-size: var(--fs-small); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--c-cream); }
+.hb-caption .sol-dots { flex-wrap: wrap; }
+.hb-caption .sol-dots span { width: 16px; }
+.hb-proofs { position: absolute; left: var(--margin); bottom: 1.5vh; margin: 0; max-width: min(68vw, 1100px); font-size: 14px; }
+.hb-proofs a { color: var(--c-cream); }
+.hb-sub, .hb-says { display: none; }
+
+@media (max-width: 760px) {
+  .c-hedera { min-height: 900svh !important; display: block; padding-bottom: 0; }
+  .c-hedera .stage { position: sticky !important; top: 0; height: 100svh; display: block; padding: 0; }
+  .c-hedera .lock-title { position: absolute; top: var(--lock-top); left: var(--margin); margin: 0; padding: 0; background: none; }
+  .c-hedera .seal-spot[data-side] { position: absolute !important; left: 4vw !important; right: auto !important; translate: none !important; top: calc(100svh - 180px) !important; width: 30vw !important; height: 150px !important; margin: 0; }
+  .hb-caption .hb-panel { font-size: 11px; }
+  .hb-proofs { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* immobile : les deux schémas complets, empilés ; Sealy collé à droite ; les phrases de Sealy sous le second */
+  .c-hedera { min-height: 0 !important; }
+  .c-hedera .stage { position: relative !important; height: auto !important; overflow: visible; }
+  .c-hedera.is-still .seal-spot[data-side] { position: sticky; top: 30vh; margin: 0 0 -28vh 77vw; width: 19vw; height: 28vh; }
+  .c-hedera.is-still .hb-sub { display: block; position: absolute; left: var(--margin); top: calc(var(--lock-top) + 8px); margin: 0; font-size: var(--lock-fs); font-weight: 800; font-variation-settings: "wdth" 62; text-transform: uppercase; line-height: 0.9; color: var(--c-cream); }
+  .c-hedera.is-still .hb-says { display: flex; flex-direction: column; gap: var(--s-3); margin: 0; padding: var(--s-6) var(--margin) var(--s-8); list-style: none; font-size: var(--fs-body); line-height: 1.4; color: var(--c-cream); max-width: 72ch; }
+  .c-hedera.is-still .hb-caption { display: none; }
+}
+@media (prefers-reduced-motion: reduce) and (max-width: 760px) {
+  .c-hedera.is-still .seal-spot[data-side] { position: sticky !important; top: calc(100svh - 180px) !important; margin: 0 0 -150px 4vw !important; }
+  .c-hedera.is-still .hb-proofs { display: block; position: relative; left: auto; bottom: auto; padding: 0 var(--margin); }
+}
+
+/* 2026-12-05 : « 1.7 million » ne se mêle plus au titre de la section : à toutes les tailles du bureau, les moments
+   Gotcha et Sorry partent sous le titre verrouillé, au lieu d'être centrés (ils débordaient vers le haut) */
+@media (min-width: 761px) {
+  .dp-evil, .dp-sorry { top: calc(var(--below-lock) + 4vh); translate: none; }
+  .dp-sorry { gap: var(--s-4); }
 }
