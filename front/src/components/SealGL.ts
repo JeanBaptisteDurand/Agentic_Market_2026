@@ -51,6 +51,7 @@ uniform float uEvil;
 uniform vec4 uEyeC[2];   // centre x, y, visibilité 0..1, côté (+1 / -1)
 uniform vec4 uEyeA[2];   // axe X (x, y), axe Y (x, y)
 uniform vec4 uLid[2];    // haut 0..1, bas 0..1, biais, content 0..1
+uniform vec4 uEyeS[2];   // l'orbite visible (devant de l'œil), en cellules : sert aux yeux fermés
 uniform vec2 uGaze;      // regard -1..1
 varying vec2 vUv;
 
@@ -101,22 +102,30 @@ void main() {
     mat2 M = mat2(A.x, A.y, A.z, A.w);           // colonnes : axe X, axe Y
     float det = M[0][0] * M[1][1] - M[1][0] * M[0][1];
     if (abs(det) < 0.5) continue;
+    vec4 L = uLid[k];
+    float side = C.w;
+    // fermé (sommeil, réflexion, clignement, clin) : retouche 17 bis. On se place sur l'orbite visible (uEyeS, le
+    // devant de l'œil), avec la même taille de face pour les deux yeux : toute la zone passe en papier (plus de
+    // disque sombre d'un côté, qui faisait un clin d'œil), puis un seul arc « ‿ » d'encre, le même des deux côtés
+    if (L.x > 0.88 && L.w < 0.5) {
+      float ry = length(M[1]);
+      float rx = max(length(M[0]), ry * 0.92);
+      vec2 qs = (cell + 0.5 - uEyeS[k].xy) / vec2(rx, ry);
+      float rs = dot(qs, qs);
+      if (rs > 1.7) continue;
+      float arcS = qs.y - (-0.05 - 0.4 * qs.x * qs.x);
+      // retouche 17 ter : l'arc garde au moins ~1,6 cellule d'épaisseur, même sur une petite tête (téléphone)
+      if (abs(qs.x) < 0.95 && abs(arcS) < max(0.2, 0.8 / ry)) { gl_FragColor = vec4(uDark, 1.0); return; }
+      gl_FragColor = vec4(uLight, 1.0); return;
+    }
     vec2 dcell = cell + 0.5 - C.xy;
     vec2 q = vec2(M[1][1] * dcell.x - M[1][0] * dcell.y, -M[0][1] * dcell.x + M[0][0] * dcell.y) / det; // repère de l'œil
     float rr = dot(q, q);
     if (rr > 1.6) continue;
-    vec4 L = uLid[k];
-    float side = C.w;
     // content : un arc « ^ » épais au lieu du disque
     if (L.w > 0.5) {
       float arc = q.y - (0.25 - 0.55 * q.x * q.x);
       if (abs(q.x) < 0.95 && abs(arc) < 0.26) { gl_FragColor = vec4(uDark, 1.0); return; }
-      continue;
-    }
-    // fermé (sommeil, clignement, clin) : un arc « ‿ »
-    if (L.x > 0.88) {
-      float arc = q.y - (-0.05 - 0.4 * q.x * q.x);
-      if (abs(q.x) < 0.95 && abs(arc) < 0.2) { gl_FragColor = vec4(uDark, 1.0); return; }
       continue;
     }
     if (rr > 1.0) continue;
@@ -290,10 +299,23 @@ export async function createSealGL(canvas: HTMLCanvasElement): Promise<SealGL> {
     lids[k] = { tiltG, top, low, side: Math.sign(eye.position.x) || 1 };
   });
 
+  // retouche 17 bis : le centre de chaque œil est celui de sa géométrie (l'origine du nœud de l'œil droit est
+  // décalée : l'œil dessiné à plat tombait à côté de l'orbite, qui restait un disque sombre, yeux fermés compris)
+  scene.updateMatrixWorld(true);
+  const eyeCtr: Record<"L" | "R", THREE.Vector3 | null> = { L: null, R: null };
+  (["L", "R"] as const).forEach((k) => {
+    const e = eyes[k];
+    if (!e || !e.parent) return;
+    const box = new THREE.Box3().setFromObject(e);
+    if (box.isEmpty()) return;
+    eyeCtr[k] = e.parent.worldToLocal(box.getCenter(new THREE.Vector3()));
+  });
+  (window as unknown as { __eyeCtr: unknown }).__eyeCtr = (["L", "R"] as const).map((k) => [eyes[k]?.position.toArray().map((n) => +n.toFixed(3)), eyeCtr[k]?.toArray().map((n) => +n.toFixed(3))]);
   // les globes, leurs reflets et les paupières 3D sortent du rendu tramé : les yeux sont dessinés à plat
   (["L", "R"] as const).forEach((k) => { if (eyes[k]) eyes[k]!.visible = false; if (lids[k]) lids[k].tiltG.visible = false; });
   const tmpC = new THREE.Vector3(), tmpX = new THREE.Vector3(), tmpY = new THREE.Vector3(), tmpN = new THREE.Vector3(), headC = new THREE.Vector3(), camDir = new THREE.Vector3();
   const toCell = (v: THREE.Vector3, cols: number, rows: number) => { v.project(camera); return new THREE.Vector2((v.x + 1) / 2 * cols, (v.y + 1) / 2 * rows); };
+  const EYE_SOCKET = -0.3; // l'orbite visible, mesurée sur les captures (de trois quarts, elle est plus près du nez)
   const EYE_R = 0.092; // environ 65 % du cerne crème peint autour de l'œil
 
   // cible : une cellule de trame par texel, filtrage au plus proche
@@ -320,6 +342,7 @@ export async function createSealGL(canvas: HTMLCanvasElement): Promise<SealGL> {
     uEvil: { value: 0 },
     uEyeC: { value: [new THREE.Vector4(), new THREE.Vector4()] },
     uEyeA: { value: [new THREE.Vector4(), new THREE.Vector4()] },
+    uEyeS: { value: [new THREE.Vector4(), new THREE.Vector4()] },
     uLid: { value: [new THREE.Vector4(), new THREE.Vector4()] },
     uGaze: { value: new THREE.Vector2() },
   };
@@ -383,7 +406,8 @@ export async function createSealGL(canvas: HTMLCanvasElement): Promise<SealGL> {
     (["L", "R"] as const).forEach((k, i) => {
       const e = eyes[k];
       if (!e) { uniforms.uEyeC.value[i].set(0, 0, 0, 1); return; }
-      e.getWorldPosition(tmpC);
+      const ec = eyeCtr[k];
+      if (ec && e.parent) tmpC.copy(ec).applyMatrix4(e.parent.matrixWorld); else e.getWorldPosition(tmpC);
       tmpN.copy(tmpC).sub(headC).normalize();                       // normale de la tête à l'œil
       const toCam = camDir.clone().sub(tmpC).normalize();
       const facing = tmpN.dot(toCam);
@@ -395,6 +419,10 @@ export async function createSealGL(canvas: HTMLCanvasElement): Promise<SealGL> {
       tmpX.copy(tmpC).addScaledVector(rx, EYE_R); tmpY.copy(tmpC).addScaledVector(up, EYE_R * 1.08);
       const c = toCell(tmpC.clone(), f.cols, f.rows), ax = toCell(tmpX, f.cols, f.rows).sub(c), ay = toCell(tmpY, f.cols, f.rows).sub(c);
       uniforms.uEyeC.value[i].set(c.x, c.y, vis, Math.sign(e.position.x) || 1);
+      // plus l'œil est de profil, plus son orbite visible se rapproche du nez (de face : aucun décalage)
+      const prof = THREE.MathUtils.clamp(1 - ax.length() / Math.max(ay.length(), 0.001), 0, 1);
+      const sk = toCell(tmpC.clone().addScaledVector(tmpN, EYE_SOCKET * prof), f.cols, f.rows);
+      uniforms.uEyeS.value[i].set(sk.x, sk.y, 0, 0);
       uniforms.uEyeA.value[i].set(ax.x, ax.y, ay.x, ay.y);
       uniforms.uLid.value[i].set(k === "L" ? p.lidL : p.lidR, k === "L" ? p.lowL : p.lowR, p.tilt * 1.6, p.happy ?? 0);
     });

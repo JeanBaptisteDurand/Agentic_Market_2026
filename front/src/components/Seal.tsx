@@ -52,7 +52,7 @@ const BUBBLES: Record<string, string> = {
 // une expression par fonction (owner, tour de retouche) : paupières haute et basse, biais, roulis, tangage
 type Face = { lid: number; low: number; tilt: number; roll: number; pitch: number; wide: number };
 const FACES: Record<string, Face> = {
-  thinking: { lid: 0.26, low: 0.02, tilt: 0.1, roll: 0.16, pitch: -0.1, wide: 0 }, // quinzième retour : il réfléchit, tête penchée
+  thinking: { lid: 0.2, low: 0.04, tilt: 0.04, roll: 0.02, pitch: 0.04, wide: 0 }, // dix-septième retour : calme, concentré (les yeux se ferment dans sealThink)
   welcome: { lid: 0.06, low: 0.12, tilt: 0, roll: 0.05, pitch: 0, wide: 0 }, // content, sourire des yeux
   trap: { lid: 0.2, low: 0.08, tilt: -0.1, roll: -0.1, pitch: 0.04, wide: 0 }, // malicieux
   evil: { lid: 0.36, low: 0.12, tilt: 0.42, roll: 0, pitch: 0.1, wide: 0 }, // paupières en biais
@@ -77,72 +77,62 @@ export function sealFace(face: string, ms = 2000) {
   faceOverride = { face, until: performance.now() + ms };
 }
 // ----- la réflexion de Sealy (seizième retour : « une vraie animation de réflexion ») -----
-// Une boucle GSAP d'environ 1,5 s, avec anticipation, chevauchement et temps morts : les yeux plongent un instant,
-// montent sur un côté (le regard « je réfléchis »), filent de l'autre côté, un lent demi-clignement (« hmm ») ; la
-// tête penche d'une dizaine de degrés et dérive ; les yeux se plissent ; les moustaches frémissent ; le museau
-// marmonne ; les anneaux du cou ralentissent et s'élargissent en ondes cuivrées ; des pixels montent de sa tête et
-// forment un « ? » puis se défont. À la fin, l'eurêka : les yeux s'ouvrent grand, un rebond, un carillon.
+// Dix-septième retour : en réflexion, Sealy FERME LES YEUX. Visage calme et concentré, un petit effort (il se
+// ramasse et remonte, lentement), trois points de trame qui apparaissent un à un près de sa tête, en boucle ; puis
+// les yeux se rouvrent sur la réponse (un court eurêka). Plus de regard de côté ni de « ? ».
 const tk = { on: 0, eyeX: 0, eyeY: 0, tilt: 0, lid: 0, squash: 0, whisk: 0, wide: 0 };
 const head = { x: 0, top: 0, h: 0 };
-const Q = [".###.", "#...#", "....#", "...#.", "..#..", ".....", "..#.."];
-function thoughtMark() {
-  if (!head.h) return;
-  const s = Math.max(6, Math.round(head.h / 17)); // un « ? » deux fois plus grand, en gros pixels
+let dotsEl: HTMLDivElement | null = null;
+function showDots(reduced: boolean) {
+  dotsEl?.remove();
   const box = document.createElement("div");
-  box.className = "seal-thought";
+  box.className = `seal-dots${reduced ? " is-still" : ""}`;
   box.setAttribute("aria-hidden", "true");
-  const ox = head.x - s * 2.5, oy = head.top - s * 8.5; // au-dessus de sa tête, centré, loin du message voisin
-  box.style.cssText = `left:${Math.round(ox)}px;top:${Math.round(oy)}px`;
+  box.innerHTML = "<i></i><i></i><i></i>";
   document.body.appendChild(box);
-  const cells: HTMLElement[] = [];
-  Q.forEach((row, r) => [...row].forEach((c, i) => {
-    if (c !== "#") return;
-    const d = document.createElement("i");
-    d.style.cssText = `width:${s}px;height:${s}px;left:${i * s}px;top:${r * s}px`;
-    box.appendChild(d); cells.push(d);
-  }));
-  gsap.timeline({ onComplete: () => box.remove() })
-    .from(cells, { x: () => Math.round((Math.random() - 0.7) * s * 6), y: () => s * (8 + Math.random() * 6), opacity: 0, duration: 0.5, ease: "steps(6)", stagger: { each: 0.025, from: "random" } })
-    .to(cells, { scale: 0, duration: 0.3, ease: "steps(3)", stagger: { each: 0.02, from: "random" } }, "+=0.35");
+  dotsEl = box;
+  placeDots();
 }
+function placeDots() {
+  if (!dotsEl || !head.h) return;
+  const s = Math.max(6, Math.round(head.h / 20)); // trois carrés de trame, proportionnés à la tête
+  dotsEl.style.setProperty("--d", `${s}px`);
+  // retouche 17 bis : une seule place à toutes les tailles, juste à droite de la tête, à hauteur des yeux fermés
+  const px = head.x + head.h * 0.46;
+  const py = head.top + head.h * 0.2;
+  dotsEl.style.transform = `translate3d(${Math.round(px)}px, ${Math.round(py)}px, 0)`;
+}
+function hideDots() { dotsEl?.remove(); dotsEl = null; }
 let thinkLoop: gsap.core.Timeline | null = null;
 /** Sealy réfléchit pendant `ms`, puis l'eurêka ; la promesse se résout quand il est prêt à répondre. */
 export function sealThink(ms: number): Promise<void> {
   const reduced = prefersReduced();
   thinkLoop?.kill();
   sfx.hmm(ms / 1000);
+  showDots(reduced);
   if (reduced) {
-    // une seule pose immobile
-    Object.assign(tk, { on: 1, eyeX: 0.38, eyeY: -0.32, tilt: 0.16, lid: 0.3, squash: 0.4, whisk: 0, wide: 0 });
-    return new Promise((res) => window.setTimeout(() => { tk.on = 0; res(); }, ms));
+    // une seule pose immobile : yeux fermés, trois points fixes
+    Object.assign(tk, { on: 1, eyeX: 0, eyeY: 0.04, tilt: 0, lid: 1, squash: 0.2, whisk: 0, wide: 0 });
+    return new Promise((res) => window.setTimeout(() => { tk.on = 0; tk.lid = 0; hideDots(); res(); }, ms));
   }
-  gsap.to(tk, { on: 1, whisk: 1, duration: 0.25, ease: "power2.out" });
+  gsap.to(tk, { on: 1, lid: 1, eyeX: 0, eyeY: 0.04, tilt: 0, whisk: 0.4, duration: 0.22, ease: "power2.out" });
   gsap.to(water, { think: 1, duration: 0.6, ease: "power2.out" });
-  thinkLoop = gsap.timeline({ repeat: -1, onRepeat: thoughtMark })
-    .call(thoughtMark, [], 0.05)
-    // anticipation : un petit plongeon du regard
-    .to(tk, { eyeX: 0.05, eyeY: 0.14, squash: 0.1, duration: 0.16, ease: "power2.in" }, 0)
-    // le regard monte sur le côté ; la tête penche en même temps, plus lentement (chevauchement)
-    .to(tk, { eyeX: 0.34, eyeY: -0.24, duration: 0.3, ease: "back.out(1.6)" }, 0.16)
-    .to(tk, { tilt: 0.1, duration: 0.7, ease: "sine.inOut" }, 0.1)
-    .to(tk, { squash: 0.18, duration: 0.3, ease: "sine.out" }, 0.3)
-    // temps mort, puis le regard file de l'autre côté
-    .to(tk, { eyeX: -0.3, eyeY: -0.22, duration: 0.13, ease: "power3.out" }, 0.72)
-    .to(tk, { tilt: 0.06, duration: 0.6, ease: "sine.inOut" }, 0.72)
-    // « hmm » : un lent demi-clignement (les yeux restent lisibles : on n'en ferme que le haut)
-    .to(tk, { lid: 0.36, duration: 0.2, ease: "sine.in" }, 0.98)
-    .to(tk, { lid: 0, duration: 0.22, ease: "sine.out" }, 1.32)
-    .to({}, { duration: 0.12 }, 1.54);
+  // l'effort : il se ramasse (paupières basses serrées, tête un rien baissée), puis relâche, en boucle lente
+  thinkLoop = gsap.timeline({ repeat: -1, delay: 0.22 })
+    .to(tk, { squash: 0.5, tilt: 0.03, duration: 0.45, ease: "sine.inOut" }, 0)
+    .to(tk, { squash: 0.15, tilt: 0, duration: 0.55, ease: "sine.inOut" }, 0.55)
+    .to({}, { duration: 0.1 }, 1.1);
   return new Promise((res) => window.setTimeout(() => {
     thinkLoop?.kill(); thinkLoop = null;
-    // l'eurêka : les yeux reviennent au centre et s'ouvrent grand, un rebond, un carillon
+    hideDots();
+    // l'eurêka, court et petit : les yeux se rouvrent, un léger rebond, un carillon
     sfx.chime();
     gsap.timeline({ onComplete: res })
-      .to(tk, { eyeX: 0, eyeY: -0.05, tilt: 0, lid: 0, squash: 0, wide: 1, duration: 0.16, ease: "power3.out" }, 0)
+      .to(tk, { eyeY: 0, lid: 0, squash: 0, tilt: 0, wide: 0.5, duration: 0.14, ease: "power3.out" }, 0)
       .add(() => motion.hop(), 0)
       .to(water, { think: 0, duration: 0.5, ease: "power2.in" }, 0.1)
-      .to(tk, { wide: 0, duration: 0.4, ease: "power2.inOut" }, 0.35)
-      .to(tk, { on: 0, whisk: 0, duration: 0.3, ease: "power2.inOut" }, 0.45);
+      .to(tk, { wide: 0, duration: 0.3, ease: "power2.inOut" }, 0.25)
+      .to(tk, { on: 0, whisk: 0, duration: 0.3, ease: "power2.inOut" }, 0.35);
   }, ms));
 }
 
@@ -413,7 +403,9 @@ export function Seal() {
       v.sx += (swimX - v.sx) * kk; v.sy += (swimY - v.sy) * kk; v.sh += (swimH - v.sh) * kk;
       v.scatter = Math.max(v.scatter * 0.92, v.dive * 0.22);
       // au téléphone, la place garde le bas pour la bulle : la tête occupe les 70 % du haut
-      const hh = isNarrow() ? v.sh * 0.76 : v.sh;
+      // retouche 17 ter : une place peut demander toute sa hauteur (Market au téléphone : pas de bulle sous la tête)
+      const fullH = (anchorEl as HTMLElement | undefined)?.dataset?.sealFull === "1";
+      const hh = isNarrow() && !fullH ? v.sh * 0.76 : v.sh;
       const top_ = v.sy - v.sh / 2;
       const ar = { left: v.sx - hh * 0.6, width: hh * 1.2, top: top_, bottom: top_ + hh, height: hh };
       const anchor = anchorEl;
@@ -481,7 +473,8 @@ export function Seal() {
       const glMode = !!gl;
       let cell: number, cols: number, rows: number;
       if (glMode) {
-        const base = ar.height > 430 ? 4 : 3; // une cellule plus grosse que le grain de l'eau : Sealy s'en détache
+        // retouche 17 ter : une petite tête (Market au téléphone) passe en cellules de 2 px, sinon le visage fond dans la trame
+        const base = ar.height > 430 ? 4 : ar.height < 170 && (anchorEl as HTMLElement | undefined)?.dataset?.sealFine === "1" ? 2 : 3; // une cellule plus grosse que le grain de l'eau : Sealy s'en détache
         cell = base; // même grain au piège : les yeux restent lisibles
         rows = Math.max(40, Math.round(ar.height / cell));
         cols = Math.round(rows * (CW / CH));
@@ -505,6 +498,7 @@ export function Seal() {
       state.sealX = x + w / 2;
       state.sealY = y + h * 0.42;
       head.x = x + w / 2; head.top = y + h * 0.08; head.h = h;
+      if (dotsEl) placeDots();
       state.sealR = h * 0.5;
       v.lastX = x; v.lastY = y;
 
@@ -564,13 +558,15 @@ export function Seal() {
       }
 
       // les « z » du sommeil, en points de trame, qui montent et se dissolvent
-      const zCell = Math.max(4, cell * 2);
+      const zCell = Math.max(2, cell); // dix-septième retour : des « z » deux fois plus petits
       if (v.sleeping) {
         v.zt += dt / 1000;
-        const zw = 9 * zCell * 2, zh = 30 * zCell;
-        if (zc.width !== zw / zCell) { zc.width = zw / zCell; zc.height = zh / zCell; }
+        // retouche 17 ter : au téléphone, la colonne de « z » reste à côté de la tête (elle montait dans le texte du fil)
+        const zNarrow = isNarrow();
+        const zw = 9 * zCell * 2, zh = (zNarrow ? 16 : 30) * zCell;
+        if (zc.width !== zw / zCell || zc.height !== zh / zCell) { zc.width = zw / zCell; zc.height = zh / zCell; }
         zc.style.width = `${zw}px`; zc.style.height = `${zh}px`;
-        zc.style.transform = `translate3d(${Math.round(x + w * 0.66)}px, ${Math.round(y + h * 0.18 - zh)}px, 0)`;
+        zc.style.transform = `translate3d(${Math.round(x + w * (zNarrow ? 0.7 : 0.66))}px, ${Math.round(y + h * (zNarrow ? 0.34 : 0.18) - zh)}px, 0)`;
         zc.style.display = "block";
         zg.clearRect(0, 0, zc.width, zc.height);
         zg.fillStyle = `rgb(${light.join(",")})`; // sur l'eau, les « z » sont en papier
@@ -578,12 +574,14 @@ export function Seal() {
           const p = ((v.zt / 2.4 + n / 3) % 1);
           const ox = Math.round(1 + n * 4 + Math.sin(p * 6.28) * 1.5);
           const oy = Math.round(zc.height - 6 - p * (zc.height - 8));
+          // retouche 17 bis : des pixels pleins (la trame cassait le « z » en damier), qui s'effacent en montant
+          zg.globalAlpha = Math.max(0, Math.min(1, (1 - p) * 1.6));
           for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++) {
             if (ZED[r][c] !== "1") continue;
-            if (bayer(c + ox, r + oy) < p * 1.1 - 0.15) continue; // dissous par la trame en montant
             zg.fillRect(ox + c, oy + r, 1, 1);
           }
         }
+        zg.globalAlpha = 1;
       } else if (zc.style.display !== "none") { zc.style.display = "none"; v.zt = 0; }
 
       // bouton clavier posé sur la tête
