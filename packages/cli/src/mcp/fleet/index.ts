@@ -49,7 +49,7 @@ export const FLEET_TOOL_DESCRIPTIONS: Record<FleetToolName, string> = {
   fleet_topup:
     "Raise an agent's allowances and/or send it HBAR. Opens a confirmation dialog with a mandatory field before signing; without amounts, the dialog proposes one more day of its caps.",
   fleet_test_vault:
-    "Demo of the vault's refusal: writes a test-vault order; the host signs a spend over the rules with the agent key, skipping its own check, and the vault refuses it on chain. Opens a confirmation dialog first. Returns the HashScan link of the refused transaction.",
+    "Demo of the vault's refusal, as if the agent were hacked: writes a test-vault order; the host signs a spend over the rules with the agent key, and the vault refuses it on chain. Opens a confirmation dialog first. Returns the HashScan link of the refused transaction.",
   fleet_test_sentinel: "Give a Sentinel a fake oracle reading marked TEST; the pause it triggers is real on Hedera. Not a spend.",
   fleet_approve: "Approve a large spend an agent asked for (the green light). Opens a confirmation dialog with the amount to type before signing approve(id).",
 };

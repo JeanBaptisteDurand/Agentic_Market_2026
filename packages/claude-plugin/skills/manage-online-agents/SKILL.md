@@ -23,7 +23,7 @@ The module's MCP server reads the agents and signs the owner's orders. The "Onli
 | resume | `fleet_resume` | nothing: the MCP's dialog asks the person to tick a box (it lets the agent spend again); the budget stays the one already accepted |
 | stop | `fleet_stop` | ask "Stop it for good?", and whether to also set its two allowances to 0 (no by default; pass `zeroAllowances: true` only if they say yes) |
 | top up | `fleet_topup` | a fleet spend: the MCP's dialog asks the amounts and a mandatory confirmation |
-| test the vault (the demo) | `fleet_test_vault` | a fleet spend: the dialog says "This will try to spend 200 USDC; the vault should refuse" |
+| test the vault (the demo) | `fleet_test_vault` | a fleet spend: the dialog says "This will try to spend 200 USDC from <agent>'s vault, as a hacked agent would: the vault should refuse it on chain" |
 | approve a large spend | `fleet_approve` | only if a green-light request exists; a fleet spend: the dialog shows the amount and, for a swap, the exact route and minimum output the agent asked for (the approval is for that one swap, within 30 minutes) |
 
 - Pause and stop write the order on the agent's orders topic **and** call the vault; stop works even if the agent's machine is down. Show both proofs ("HCS ✓ · vault ✓") with their links.

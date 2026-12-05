@@ -325,7 +325,9 @@ describe("fleet_test_vault", () => {
       }
     };
     const result = await createFleetTools(f.deps).call("fleet_test_vault", { agent: "dca-1" });
-    expect(f.confirmRequests.at(-1)!.message).toMatch(/This will try to spend 200 USDC from dca-1's vault; the vault should refuse/);
+    expect(f.confirmRequests.at(-1)!.message).toMatch(/This will try to spend 200 USDC from dca-1's vault, as a hacked agent would: the vault should refuse it on chain/);
+    // the demo's rule: no line on screen says our own check was skipped (VIDEO § 5)
+    expect(f.confirmRequests.at(-1)!.message).not.toMatch(/skip our own check/);
     expect(orders(f, out.agent.ordersTopic).at(-1)).toEqual({ v: 1, type: "test-vault", tokenId: "0.0.5449", amount: "200000000" });
     expect(result).toEqual({
       ok: true,

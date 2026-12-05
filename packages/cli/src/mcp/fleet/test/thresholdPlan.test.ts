@@ -94,6 +94,27 @@ describe("fleet_plan: the green light on Smart DCA+, and no AI", () => {
     expect(SMART_DCA_VENUE_GAP_BPS).toBe(5000);
   });
 
+  it("reads the demo's own sentence: \"an agent that buys HBAR\" is a buy (the planner wanted the bare word \"buy\", 5/12)", async () => {
+    for (const sentence of [
+      "Launch an agent that buys HBAR every hour when it's cheap, max 2 USDC a day, for a week",
+      "Start buying HBAR every hour when it's cheap, max 2 USDC a day, for a week",
+    ]) {
+      const { out } = await plan(sentence);
+      expect(out).toMatchObject({ ok: true, draft: { template: "Smart DCA+", dailyCap: "2.00", days: 7 } });
+    }
+    expect((await plan("Launch an agent that buys 1 USDC of HBAR if it drops 1 % below now, until Sunday")).out).toMatchObject({ ok: true, draft: { template: "Threshold order" } });
+  });
+
+  it("still refuses what is not a new buy: a question, a sale that buys back, an order for an agent that exists (review of 5/12)", async () => {
+    for (const q of ["Should I be buying HBAR?", "Is HBAR worth buying?", "What do you think about buying HBAR?"]) {
+      expect((await plan(q)).out).toMatchObject({ ok: false });
+    }
+    expect((await plan("Launch an agent that sells HBAR when it's high and buys it back when it's cheap, max 2 USDC a day")).out).toMatchObject({ ok: false, error: { code: "not-supported" } });
+    for (const order of ["stop buying HBAR", "pause the agent that buys HBAR", "I'm done buying HBAR"]) {
+      expect((await plan(order)).out).toMatchObject({ ok: false, error: { code: "invalid-input" } });
+    }
+  });
+
   it("without AI: aiModel null, no Circle USDC in the rules, no AI budget", async () => {
     const { out } = await plan("buy HBAR every hour when it's cheap, max 2 USDC a day, for a week, without AI");
     expect(out).toMatchObject({ ok: true, draft: { aiModel: null, budgetAiUsdc: "0.00" } });

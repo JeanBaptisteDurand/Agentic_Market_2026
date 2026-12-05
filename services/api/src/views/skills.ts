@@ -140,8 +140,13 @@ export function buildSkills(input: SkillsInput): SkillsBuild {
     // the receipts counted: a line the settlement audit refused, or has not read yet, is listed, never counted
     const counted = receiptRows.filter((r) => (r.settlement?.status ?? "verified") === "verified");
     const creatorAccount = input.creatorAccounts.get(latest.creator) ?? null;
+    // A split's line carries the split's whole amount, with the creator as its counterparty
+    // (enclave/skill-base/src/split.ts): the creator's part is its share of it, rounded down as the
+    // machine rounds it (5/12: 0.035 shown where HashScan shows 0.02975 to the creator).
     const earnings = creatorAccount
-      ? rows.filter((r) => r.kind === "usdc-cost" && r.counterparty === creatorAccount).reduce((n, r) => n + units(r.amount), 0n)
+      ? rows
+          .filter((r) => r.kind === "usdc-cost" && r.counterparty === creatorAccount)
+          .reduce((n, r) => n + (units(r.amount) * BigInt(latest.split.creator)) / 10_000n, 0n)
       : 0n;
     const bytes = input.manifests.get(latest.manifestHash);
     const manifest = bytes ? parseManifest(bytes) : null;

@@ -36,6 +36,8 @@ describe("registerFleetTools", () => {
     const stop = tools.find((t) => t.name === "fleet_stop")!;
     expect(Object.keys(stop.inputSchema.properties ?? {}).sort()).toEqual(["agent", "zeroAllowances"]);
     expect(tools.find((t) => t.name === "fleet_plan")!.description).toMatch(/recommends nothing/);
+    // the vault test is filmed in the chat: its description never says a check was skipped (VIDEO § 5)
+    expect(FLEET_TOOL_DESCRIPTIONS.fleet_test_vault).not.toMatch(/skip/i);
   });
 
   it("answers with structuredContent and a JSON text, and isError when ok is false", async () => {

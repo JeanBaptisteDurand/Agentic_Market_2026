@@ -21,7 +21,7 @@ describe("GET /api/skills", () => {
       split: { creator: 8500, operator: 1000, platform: 500 },
       creator: { account: ID.creator, external: true },
       receipts: { count: 4, revenue: "0.20" },
-      creatorEarnings: "0.0425",
+      creatorEarnings: "0.02975",
       votes: { count: 2, distinctPayers: 2, totalWeight: "0.10", averageRating: "4.50", costOfFakeReview: "0.0075" },
       manifestAvailable: true,
       listedOnHcs2: true,

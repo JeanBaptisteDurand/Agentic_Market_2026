@@ -1039,7 +1039,7 @@ export function createFleetTools(deps: FleetDeps) {
       );
     }
     const refusal = await confirmSpend(deps, {
-      message: `This will try to spend ${amountText} USDC from ${agent.id}'s vault; the vault should refuse. We skip our own check to show the vault's. Hedera testnet.`,
+      message: `This will try to spend ${amountText} USDC from ${agent.id}'s vault, as a hacked agent would: the vault should refuse it on chain. Hedera testnet.`,
       requiredField: { kind: "checkbox", name: "confirm", title: "I confirm the vault test" },
     });
     if (refusal !== null) return refusal;
