@@ -1,7 +1,7 @@
 // La page Publish (src/pages/Publish.tsx, src/components/publish/PublishBody.tsx, src/lib/wallet.ts) : sa route, le
 // wallet (un faux wallet EIP-1193 et un faux mirror node : la page ne lit que l'adresse et ne demande aucune
 // signature), le magasin lu dans l'indexeur, et la page rendue côté serveur dans chaque état. Ce qui tourne est dit
-// tel quel ; la paie des créateurs de modèles d'agents est marquée « Next ».
+// tel quel, dont la paie des créateurs de modèles d'agents (règle v2 du pool) : en service, personne de payé aujourd'hui.
 import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -235,8 +235,9 @@ describe("the Publish page", () => {
     expect(t).toContain("in the store, in the Chat and in OpenCode's /sealy-skills");
     expect(t).not.toMatch(/in the Market\b/);
     expect(t).toContain("a Hedera testnet ECDSA account with an EVM alias");
-    // what pays today, and what comes next: never a share for an agent template's creator
-    expect(t).toContain("Today a skill's creator gets 85 % of each paid call; agent creators come next.");
+    // what pays today: a skill's creator per call, the agent templates through the creators' pool (rule v2)
+    expect(t).toContain("Today a skill's creator gets 85 % of each paid call, and validated agent templates share 30 % of the creators' pool.");
+    expect(t).not.toContain("agent creators come next");
     expect(t).not.toContain("you get a share of what they pay");
   });
 
@@ -270,15 +271,20 @@ describe("the Publish page", () => {
     expect(text(render({ store: null, storeFailed: true }))).toContain("The store cannot be read right now.");
   });
 
-  it("publishes an agent: the live launch, our review, and its creator's pay marked Next, never as live", () => {
+  it("publishes an agent: the live launch, our review, and its creator's pay under rule v2, with nobody paid today", () => {
     const html = render({ tab: "agent" });
     const t = text(html);
     expect(t).toContain("Publish an agent");
     expect((html.match(/class="pb-step"/g) ?? []).length).toBe(4);
     expect(t).toContain('allowedVaultFunctions: ["swap", "topUp"]');
     expect(t).toContain("built from source and admitted on Hedera before any agent runs it");
-    expect(t).toContain("Next");
-    expect(t).toContain("Not built yet: today every template is ours, and a template's creator is not paid.");
+    expect(t).toContain("30 % of the pool goes to the agent templates that are validated and used, weighted by the AI decisions their agents paid for");
+    expect(t).toContain("Today every template is ours (Smart DCA+, the Sentinel, the threshold order), so nothing is paid to a template creator.");
+    expect(t).toContain("An outside template comes in through a pull request our admins review, and ships in a fleet host image admitted on Hedera");
+    expect(html).toContain(`${REPO_URL}/blob/main/deployments/template-creators.hedera-testnet.json`);
+    // rule v2 is live: the agent's pay is no longer marked Next nor "not built yet"
+    expect(html).not.toContain('class="pb-tag"');
+    expect(t).not.toContain("Not built yet: today every template is ours");
     expect(t).toContain("Templates you can launch today, with the sentence to type: Smart DCA+, “Launch an agent that buys HBAR every hour when it's cheap, max 2 USDC a day”.");
     expect(t).toContain("curl -fsSL https://sealy-ia-harness.xyz/install.sh | sh");
     expect(text(render({ tab: "agent", templates: null }))).toContain("Templates you can launch today: not read.");

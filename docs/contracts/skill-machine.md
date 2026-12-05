@@ -288,9 +288,11 @@ the platform, atomic:
   paid twice; a payment is split once;
 - a transfer Hedera refuses (for example `TOKEN_NOT_ASSOCIATED_TO_ACCOUNT`) is tried 3 times (each
   try pays its HBAR fee); then the split is **kept** in `failedSplits` of `GET /skill` and logged
-  (`split.kept.failed`), never dropped, until it is queued again (`Splitter.retryFailed()`). The
-  queue is in memory: a restart loses the pending splits (the revenue lines on the ledger find
-  them again).
+  (`split.kept.failed`), never dropped silently. **Nothing retries it automatically**:
+  `Splitter.retryFailed()` would queue it again, but no route, timer or operator command calls it
+  today (only the tests do), so a refused split stays in `failedSplits` (the last 20 are shown).
+  The queue and `failedSplits` are in memory: a restart loses the pending and the refused splits
+  (the revenue lines on the ledger find them again).
 
 `ledger-<agent>` (the kit's writer, the machine's key, ARCHITECTURE § 5.5): one line per revenue
 and per cost:

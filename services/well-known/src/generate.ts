@@ -233,7 +233,7 @@ export function buildWellKnown(input: WellKnownInput): BuildResult {
   const registration = Erc8004RegistrationSchema.parse({
     type: ERC8004_REGISTRATION_TYPE,
     name: BRAND.displayName,
-    description: `${BRAND.displayName}: sealed agent skills and online agents on Hedera testnet, run in machines whose code Hedera verified. Testnet only.`,
+    description: `${BRAND.displayName}: sealed agent skills and online agents on Hedera testnet, run in machines admitted on Hedera. Testnet only.`,
     image: `${site}/favicon.svg`,
     services: [
       { name: "web", endpoint: site },

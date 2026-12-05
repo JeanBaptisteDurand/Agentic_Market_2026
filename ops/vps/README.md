@@ -11,7 +11,7 @@ visitor ──https──> front Caddy (the other project's container, certifica
                      ▼
                    edge (ours, plain HTTP, Caddyfile.sealcell) ──> api, attacker, faucet, demo-runner
                      │                                              (our compose network only)
-                     └─ static: front/dist (/, /market, /technology, /assets/, …), web/dist (the explorer),
+                     └─ static: front/dist (/, /chat, /technology, /publish, /proofs, /assets/, …), web/dist (the explorer),
                                /.well-known/, /verify-reports/
 ```
 
@@ -19,7 +19,7 @@ visitor ──https──> front Caddy (the other project's container, certifica
 |---|---|
 | `compose.yaml` | the five services, hardened (below); the edge mounts `web/dist` and `front/dist` read-only |
 | `services.Dockerfile` | one image for the four Node services (same image, another command) |
-| `Caddyfile.sealcell` | the edge's routes: the front's `/`, `/market`, `/technology`, `/publish`, the Proofs page (`/proofs` and its tabs) and its files (`/install.sh` too), `/api/`, `/attacker/`, `/collect/`, `/demo-runner/`, `/faucet`, `/verify-reports/`, `/.well-known/` (`ucp` as `application/json`), the explorer with its SPA fallback `try_files {path} /index.html` |
+| `Caddyfile.sealcell` | the edge's routes: the front's `/`, `/chat` (and its old address `/market`), `/technology`, `/publish`, the Proofs page (`/proofs` and its tabs) and its files (`/install.sh` too), `/api/`, `/attacker/`, `/collect/`, `/demo-runner/`, `/faucet`, `/verify-reports/`, `/.well-known/` (`ucp` as `application/json`), the explorer with its SPA fallback `try_files {path} /index.html` |
 | `Caddyfile.front` | the block the team adds to the front Caddy (the only change there) |
 | `compose.env.example` | the compose variables (no secret) |
 | `env/`, `compose.env`, `data/` | written on the server, git-ignored |
@@ -36,9 +36,9 @@ visitor ──https──> front Caddy (the other project's container, certifica
 | `/faucet` (POST), `/faucet/*` | faucet `faucet:8790` | stripped (`/faucet` → `/`) |
 | `/verify-reports/*` | the verifier's reports (`SEALCELL_VERIFY_REPORTS_DIR`) | static |
 | `/.well-known/*` | the discovery files, copied into `web/dist/.well-known/` by `web/scripts/well-known.ts`; `ucp` as `application/json`, `SKILL.md` as `text/markdown`; a missing file is a 404 (no SPA fallback) | static |
-| `/`, `/market`, `/market/`, `/technology`, `/technology/` | Florent's front: `front/dist/index.html` (mounted at `/srv/front`) | static, site CSP |
-| `/assets/*`, `/seal/*`, `/phoque.glb`, `/water-still.png` | the front's files, `front/dist`; a missing one is a 404 | static, site CSP |
-| anything else | the explorer, `web/dist` (its files under `/app-assets/`, `/favicon.svg`): `/proofs`, `/skills/<id>`, `/agents/<name>?owner=…`, … and unknown paths answered with its `index.html` | static, site CSP |
+| `/`, `/chat`, `/market` (the Chat's old address), `/technology`, `/publish`, and the Proofs page at the explorer's old URLs (`/proofs`, `/skills`, `/skills/<id>`, `/agents`, `/agents/<name>`, `/templates`, `/data-seller`, `/inference`, `/trapped`, `/measurement`), each with or without a final `/` | Florent's front: `front/dist/index.html` (mounted at `/srv/front`; it picks the page and the tab from the path) | static, site CSP |
+| `/assets/*`, `/seal/*`, `/phoque.glb`, `/water-still.png`, `/install.sh` | the front's files, `front/dist`; a missing one is a 404 | static, site CSP |
+| anything else | the explorer, `web/dist`: its files (`/app-assets/*`, `/favicon.svg`, `/measurement/results.json`) and every other path answered with its `index.html` (SPA fallback) | static, site CSP |
 
 The site's Content-Security-Policy (`web/csp.ts`, word for word) is written once, in the
 `(site_csp)` snippet, and imported by the three static blocks of the two apps only: never by the
@@ -47,7 +47,7 @@ services' blocks (the attacker's page sends its own policy), the discovery files
 answer, Caddy's own error answers included (a missing front file, a `POST` to a static page, a
 service that is down): the top-level `header` block is applied late and Caddy's error answers skip
 it, so `handle_errors` sets the same three and answers the status (`404 Not Found`). Caddy matches
-and serves the canonical path (decoded, `//` merged, `..` resolved): `/market//` is the front,
+and serves the canonical path (decoded, `//` merged, `..` resolved): `/chat//` is the front,
 `/%61ssets/x.js` the front's file, `/.well-known/..%2findex.html` the explorer under the site's CSP.
 
 The same routes, locally, for the filming and the browser check: `pnpm --filter @am/web site`
@@ -87,7 +87,7 @@ docker run --rm -v "$PWD/ops/vps/Caddyfile.sealcell:/etc/caddy/Caddyfile:ro" \
   attacker, which anyone can post to, never holds a key. The fixed settings (listen address, ports,
   `*_TRUST_PROXY=1`, state folders, the deployments file) are in `compose.yaml` and override the
   env files.
-- **The demo runner's AI chat** (`/demo-runner/ai/*`, the Market's chat) reads, in
+- **The demo runner's AI chat** (`/demo-runner/ai/*`, the chat of the front's Chat page) reads, in
   `env/demo-runner.env`: `DEMO_RUNNER_GATEWAY_URL` (the gateway machine's public URL; without it
   `/ai/credit` answers 503) and, optional, `DEMO_RUNNER_AI_MODEL`, `DEMO_RUNNER_AI_DAILY_USDC`
   (0.75), `DEMO_RUNNER_AI_PER_CLIENT` (8), `DEMO_RUNNER_AI_PER_HOUR` (40). Its day's spending is in
@@ -109,7 +109,7 @@ docker run --rm -v "$PWD/ops/vps/Caddyfile.sealcell:/etc/caddy/Caddyfile:ro" \
 
 ```sh
 git pull && pnpm install --frozen-lockfile
-pnpm --filter @am/front build                                     # front/dist: the landing and the Market
+pnpm --filter @am/front build                                     # front/dist: the landing, the Chat, Publish, Technology, Proofs
 pnpm --filter @am/web build                                       # web/dist: the explorer
 node services/well-known/src/cli.ts --out /tmp/well-known …        # runbook step 13
 node web/scripts/well-known.ts /tmp/well-known                     # → web/dist/.well-known/
@@ -133,7 +133,8 @@ Then the front Caddy (`Caddyfile.front`, by hand, after review), and from outsid
 
 ```sh
 curl -sI https://<site domain>/ | head -1                          # 200, the front's landing
-curl -sI https://<site domain>/market | grep -i content-security-policy   # the site's CSP
+curl -sI https://<site domain>/chat | grep -i content-security-policy     # the site's CSP, the front's Chat page
+curl -sI https://<site domain>/publish | head -1                   # 200, the front's Publish page
 curl -sI https://<site domain>/technology | head -1                # 200, the front's Technology page
 curl -s https://<site domain>/proofs | grep -o '/assets/index-[^"]*\.js'   # the front's Proofs page
 curl -s https://<site domain>/api/health

@@ -3,7 +3,8 @@
 // utilisés, reçoivent une partie de la paye ; explique la tokenomics » ; « il faut se connecter avec le wallet pour
 // profiter de tout »). Le style est celui de la page Technologie (tech.css : le verre sur l'eau, les capitales
 // étroites) et les onglets ceux de la page Proofs. Le texte suit docs/creators.md et docs/tokenomics.md : ce qui
-// tourne est dit tel quel ; ce qui n'est pas construit (la paie des créateurs de modèles d'agents) est marqué « Next ».
+// tourne est dit tel quel, dont la paie des créateurs de modèles d'agents (règle v2 du pool, docs/tokenomics.md § 2) :
+// en service, mais tous les modèles sont à nous aujourd'hui, donc aucun créateur de modèle n'est payé.
 // Les étapes d'une compétence suivent docs/creators.md § 4 : notre build et notre rapport, puis la publication par le
 // créateur avec notre manifest final, puis notre statut sur Hedera et la machine (SkillRegistry refuse un statut avant).
 // Rendu pur (aucun accès au navigateur) : la page (src/pages/Publish.tsx) lui passe l'état, le test le rend côté serveur.
@@ -60,6 +61,8 @@ export function templatesOf(json: unknown): Template[] {
 export const CREATORS_URL = `${REPO_URL}/blob/main/docs/creators.md`;
 export const RECIPES_URL = `${REPO_URL}/tree/main/enclave/fleet-host/recipes`;
 export const PULLS_URL = `${REPO_URL}/pulls`;
+/** The public list of agent template creators the pool pays under rule v2 (docs/tokenomics.md § 2). */
+export const TEMPLATE_CREATORS_URL = `${REPO_URL}/blob/main/deployments/template-creators.hedera-testnet.json`;
 
 function Out({ href, children }: { href: string; children: ReactNode }) {
   return <a className="tk-proof" href={href} target="_blank" rel="noreferrer">{children}<span className="sr-only"> (opens HashScan or GitHub)</span></a>;
@@ -245,14 +248,15 @@ function AgentTab({ templates }: Pick<PublishProps, "templates">) {
         </p>
         <p className="tk-links"><a href="/templates">The templates</a><a href="/agents">Online agents, live</a></p>
       </section>
-      <section className="tk-block pb-pay pb-next" aria-labelledby="pb-agent-pay-h">
-        <h3 id="pb-agent-pay-h" className="tk-h2 pb-h">How you get paid <span className="pb-tag">Next</span></h3>
-        <ul className="tk-lines tk-lines-soon">
-          <li>Not built yet: today every template is ours, and a template's creator is not paid.</li>
-          <li>Next, as for a skill: a validated template that people use pays its creator a share of what its agents pay for their decisions, and joins the creators' pool, with the same review by our admins.</li>
-          <li>Live today: a sealed agent that sells a service, like our data seller, is paid per call in x402 and keeps its books on Hedera. The way to sell one is a sealed skill.</li>
+      <section className="tk-block pb-pay" aria-labelledby="pb-agent-pay-h">
+        <h3 id="pb-agent-pay-h" className="tk-h2 pb-h">How you get paid</h3>
+        <ul className="tk-lines">
+          <li>The creators' pool, rule v2: each epoch, <strong>30 % of the pool goes to the agent templates</strong> that are validated and used, weighted by the AI decisions their agents paid for. Validated means an agent of it was registered by a fleet host admitted on Hedera.</li>
+          <li>Today every template is ours (Smart DCA+, the Sentinel, the threshold order), so nothing is paid to a template creator.</li>
+          <li>An outside template comes in through a pull request our admins review, and ships in a fleet host image admitted on Hedera; its creator is then written in our public list and paid from the pool.</li>
+          <li>Also live: a sealed agent that sells a service, like our data seller, is paid per call in x402 and keeps its books on Hedera. The way to sell one is a sealed skill.</li>
         </ul>
-        <p className="tk-links"><a href="/data-seller">The data seller's books</a><Out href={TOKENOMICS_URL}>The tokenomics</Out></p>
+        <p className="tk-links"><Out href={TEMPLATE_CREATORS_URL}>The template creators' list</Out><a href="/data-seller">The data seller's books</a><Out href={TOKENOMICS_URL}>The tokenomics</Out></p>
       </section>
     </div>
   );
@@ -277,7 +281,7 @@ export function PublishBody(p: PublishProps) {
     <>
       <header className="tk-hero">
         <h1 className="tk-title">Publish</h1>
-        <p className="lead tk-lead">Build a sealed skill or an online agent. Our admins validate it before anyone uses it. Today a skill's creator gets 85 % of each paid call; agent creators come next.</p>
+        <p className="lead tk-lead">Build a sealed skill or an online agent. Our admins validate it before anyone uses it. Today a skill's creator gets 85 % of each paid call, and validated agent templates share 30 % of the creators' pool.</p>
         <p className="note tk-hero-note">An open market on Hedera testnet: test USDC, no real money.</p>
       </header>
       <WalletPanel wallet={p.wallet} onConnect={p.onConnect} onSwitch={p.onSwitch} onDisconnect={p.onDisconnect} />
