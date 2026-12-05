@@ -52,7 +52,7 @@
     ]
   },
   "runtime": "sealed",
-  "image": "ghcr.io/jeanbaptistedurand/sealcell-workers@sha256:f1ae3d07c4c145543eaaf3c3b494d13a4d15ea1cd69567b64574ac676888d44b",
+  "image": "ghcr.io/jeanbaptistedurand/sealcell-workers@sha256:7126330ba1c472cb54c9067c69a49926547b6feaf773023ec5278c715d298d6e",
   "permissions": {
     "network": "none",
     "files": "in/out",
