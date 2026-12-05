@@ -52,3 +52,94 @@ html[data-phase="evil"] .lock-title { color: var(--c-evil-ink); }
 .sf-unit { font-size: var(--fs-lead); font-weight: 500; color: var(--c-paper-soft); }
 .sorry-para { margin: 0; font-size: var(--fs-lead); line-height: 1.3; max-width: 38ch; color: var(--c-cream); text-wrap: pretty; }
 .sol-next { gap: 10px; text-decoration: none; }
+
+/* le schéma : grand, à gauche ; Sealy et la légende du pas à droite */
+.schema { position: absolute; left: var(--margin); top: var(--below-lock); width: min(68vw, calc((100svh - var(--below-lock) - 4vh) * 1152 / 616)); height: auto; overflow: visible; }
+.schema-phone { display: none; }
+.schema text { font-family: var(--f-sans); text-anchor: middle; }
+.schema text.start { text-anchor: start; }
+.schema .node { fill: var(--c-cream); font-size: 14px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+.schema .node-s { fill: var(--c-cream); font-size: 13px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+.schema .tiny { fill: var(--c-cream); font-family: var(--f-mono); font-size: 15px; }
+.schema .tdx { fill: var(--c-cream); font-size: 14px; font-weight: 700; letter-spacing: 0.08em; text-anchor: start; }
+.schema .tdx-s { fill: var(--c-cream); font-size: 13px; font-weight: 700; text-anchor: start; }
+.schema .host-q { fill: var(--c-paper-soft); font-size: 36px; font-weight: 700; }
+.schema .plate { fill: var(--c-ink); stroke: color-mix(in oklab, var(--c-paper-soft) 30%, var(--c-ink)); stroke-width: 1; }
+.schema .ground { fill: var(--c-paper-soft); opacity: 0.5; }
+.schema .obj { fill: color-mix(in oklab, var(--c-ink) 80%, black); stroke: var(--c-cream); stroke-width: 2; stroke-linejoin: round; }
+.schema .obj-in { fill: var(--c-ink); stroke: var(--c-paper-soft); stroke-width: 1; }
+.schema .obj-dash { fill: none; stroke: var(--c-paper-soft); stroke-width: 2; stroke-dasharray: 6 4; }
+.schema .detail { stroke: var(--c-paper-soft); stroke-width: 1; }
+.schema .rack { fill: color-mix(in oklab, var(--c-ink) 80%, black); stroke: var(--c-cream); stroke-width: 2; }
+.schema .unit { fill: var(--c-ink); stroke: var(--c-paper-soft); stroke-width: 1; }
+.schema .unit-on { fill: none; stroke: var(--c-cream); stroke-width: 3; }
+.schema .vent { fill: var(--c-paper-soft); }
+.schema .led { fill: var(--c-cream); }
+.schema .slot { fill: color-mix(in oklab, var(--c-ink) 60%, black); stroke: var(--c-paper-soft); stroke-width: 1; }
+.schema .chip-body { fill: var(--c-cream); }
+.schema .pin { stroke: var(--c-cream); stroke-width: 2; }
+.schema .ink-logo, .schema .ink-logo.logo-mono { color: var(--c-ink); }
+.schema .logo-mono { color: var(--c-cream); }
+.schema .money-logo.logo-mono { color: var(--c-money); }
+.schema .door { fill: color-mix(in oklab, var(--c-ink) 55%, transparent); stroke: var(--c-cream); stroke-width: 3; }
+.schema .lock-body { fill: var(--c-cream); }
+.schema .shackle { fill: none; stroke: var(--c-cream); stroke-width: 4; }
+/* un style de trait par rôle, doublé d'une couleur */
+.schema .ln-code { stroke: var(--c-cream); stroke-width: 2; stroke-dasharray: 2 4; fill: none; }
+.schema .ln-proof { stroke: var(--c-proof); stroke-width: 2; stroke-dasharray: 6 4; fill: none; }
+.schema .ln-money { stroke: var(--c-money); stroke-width: 2; fill: none; }
+.schema .ln-threat { stroke: var(--c-evil-ink); stroke-width: 2; stroke-dasharray: 2 4; fill: none; }
+.schema .ln-threat.dead { opacity: 0.45; }
+.schema .pill rect { fill: var(--c-ink); stroke-width: 1.5; }
+.schema .pill text { font-family: var(--f-mono); font-size: 15px; }
+.schema-phone .pill text { font-size: 14px; }
+.schema .pill-code rect { stroke: var(--c-cream); } .schema .pill-code text { fill: var(--c-cream); }
+.schema .pill-proof rect { stroke: var(--c-proof); } .schema .pill-proof text { fill: var(--c-proof); }
+.schema .pill-money rect { stroke: var(--c-money); } .schema .pill-money text { fill: var(--c-money); }
+.schema .pill-threat rect { stroke: var(--c-evil-ink); } .schema .pill-threat text { fill: var(--c-threat-text); }
+.schema .seal-proof { fill: var(--c-proof); }
+.schema .check-ink { fill: none; stroke: var(--c-ink); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.schema .ok-ring { fill: none; stroke: var(--c-proof); stroke-width: 2; stroke-dasharray: 6 4; }
+.schema .breach { fill: var(--c-evil-ink); }
+.schema .env-red { fill: var(--c-evil-ink); }
+.schema .env-red-fold { fill: none; stroke: var(--c-ink); stroke-width: 2; }
+.schema .coin { fill: var(--c-ink); stroke: var(--c-money); stroke-width: 2; }
+.schema .code-block { fill: var(--c-cream); }
+.schema .code-line { fill: var(--c-ink); }
+.schema .ticket { fill: var(--c-cream); }
+.schema .pk-code { fill: var(--c-cream); } .schema .pk-proof { fill: var(--c-proof); } .schema .pk-money { fill: var(--c-money); } .schema .pk-threat { fill: var(--c-evil-ink); }
+.schema .legend text { fill: var(--c-cream); font-family: var(--f-mono); font-size: 15px; text-anchor: start; }
+.logo-mono, .logo-mono :is(path, circle, rect, polygon) { fill: currentColor; }
+
+.sol-caption { position: absolute; right: var(--margin); top: calc(30vh + 28vh + 24px); width: min(21vw, 380px); margin: 0; display: flex; flex-direction: column; gap: var(--s-3); }
+.sol-count { margin: 0; font-family: var(--f-mono); font-size: var(--fs-small); color: var(--c-paper-soft); border-top: 2px dotted currentColor; padding-top: 10px; }
+.sol-label { margin: 0; font-size: clamp(1.25rem, calc(34 * var(--u)), 2.125rem); font-weight: 600; line-height: 1.15; color: var(--c-cream); text-wrap: balance; }
+.sol-dots { margin: 0; display: flex; gap: 8px; }
+.sol-dots span { width: 22px; height: 4px; background: color-mix(in oklab, var(--c-cream) 25%, transparent); }
+.sol-dots span[data-on="1"] { background: var(--c-cream); }
+
+/* ---------- We seal : deux lignes face à face, le scanner devine, le sceau tombe ---------- */
+.c-seal { min-height: 230svh; }
+.c-seal .seal-spot { left: 64vw; translate: none; top: 28vh; width: 26vw; height: 48vh; }
+.versus { position: absolute; left: var(--margin); top: var(--below-lock); width: 62vw; display: flex; flex-direction: column; gap: 5vh; }
+.vs-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2.5vw; align-items: center; }
+.vs-art { width: min(27vh, 14vw); height: auto; overflow: visible; }
+.vs-text > * { width: fit-content; }
+.vs-big { margin: 0; font-size: clamp(2.75rem, min(calc(124 * var(--u)), 11vh), 8rem); font-weight: 800; font-variation-settings: "wdth" 62; text-transform: uppercase; line-height: 0.86; letter-spacing: -0.02em; }
+.vs-detect .vs-big { color: var(--c-paper-soft); }
+.vs-big-seal { color: var(--c-cream); }
+.vs-strike-wrap { position: relative; display: inline-block; }
+.vs-strike { position: absolute; left: -2%; right: -2%; top: 46%; height: max(5px, 0.08em); background: var(--c-cream); transform-origin: 0 50%; }
+.vs-sub { margin: 12px 0 0; font-size: var(--fs-lead); font-weight: 500; line-height: 1.3; color: var(--c-paper-soft); max-width: 34ch; }
+.vs-seal .vs-sub { color: var(--c-cream); }
+.vs-sheet { fill: none; stroke: var(--c-cream); stroke-width: 4; stroke-linejoin: round; }
+.vs-inside { stroke: var(--c-paper-soft); }
+.vs-code { stroke: var(--c-paper-soft); stroke-width: 6; stroke-linecap: round; }
+.vs-q text { fill: var(--c-cream); font-family: var(--f-sans); font-size: 40px; font-weight: 800; }
+.vs-beam { fill: var(--c-cream); animation: vs-scan 2.6s var(--e-out) infinite alternate; }
+@keyframes vs-scan { from { translate: 0 0; } to { translate: 0 104px; } }
+.vs-box { fill: none; stroke: var(--c-cream); stroke-width: 4; }
+.vs-door { fill: color-mix(in oklab, var(--c-ink) 40%, transparent); stroke: var(--c-cream); stroke-width: 8; transform-box: fill-box; transform-origin: 50% 0; }
+.vs-wax { fill: var(--c-cream); stroke: var(--c-ink); stroke-width: 2; }
+.vs-check { fill: none; stroke: var(--c-ink); stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; }
+.vs-stamp { transform-box: fill-box; transform-origin: 50% 50%; }
