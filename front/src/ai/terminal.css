@@ -37,6 +37,16 @@
 .tr-plan li.is-done > :last-child { text-decoration: line-through; text-decoration-color: color-mix(in oklab, currentColor 60%, transparent); }
 .mk .tr-plan-empty { margin: 0; font-family: var(--f-mono); font-size: 13.5px; color: var(--c-paper-soft); }
 
+/* les étapes d'un lancement d'agent (src/ai/launchChat.ts) : la liste du plan, une étape tombée en rouge */
+.tr-plan li.is-failed { color: var(--c-threat-text); }
+.tr-plan li.is-failed .tr-box { box-shadow: inset 0 0 0 1.5px currentColor; }
+.tr-launch-link { margin-left: 8px; }
+.mk .tr-launch-end { margin: 6px 0 0; font-family: var(--f-mono); font-size: 13.5px; color: var(--c-proof); overflow-wrap: anywhere; }
+.mk .tr-launch-end.is-failed { color: var(--c-threat-text); }
+.tr-launch-end a { color: inherit; text-underline-offset: 3px; }
+.mk-typename { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mk-typename .mk-search { flex: 1 1 10rem; max-width: 16rem; font-family: var(--f-mono); }
+
 /* la réponse d'une commande « / » */
 .tr-cmd { padding: 8px 12px; box-shadow: inset 2px 0 0 var(--c-paper-soft), inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 11%, transparent); font-family: var(--f-mono); font-size: 13.5px; line-height: 1.5; color: var(--c-paper-soft); min-width: 0; }
 .mk .tr-cmd .tr-cmd-h { margin: 0 0 4px; font-family: var(--f-mono); font-size: 13.5px; font-weight: 700; color: var(--c-cream); }

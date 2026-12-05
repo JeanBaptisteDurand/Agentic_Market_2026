@@ -14,6 +14,7 @@ import { chatSkills, isOn, isSkill, skillHowTo, type Switches } from "@/ai/skill
 import { conversationCost } from "@/ai/transcript";
 import { modelLabel } from "@/ai/context";
 import { BRAND, oneShotCommand } from "@/lib/brand";
+import { LAUNCH_TEMPLATES } from "@/ai/launchChat";
 
 export type SlashCommand = { name: string; aliases: string[]; args?: string; description: string };
 
@@ -25,6 +26,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { name: "skills", aliases: [`${D}-skills`], args: "[on|off <skill>]", description: "The sealed skills and their Use in chat switches" },
   { name: "run", aliases: [`${D}-run`], args: "<skill>", description: "Run a skill: trapped-demo for real here, the others the way to run them" },
   { name: "agents", aliases: [`${D}-agents`], description: "Your own agents (with your wallet) and the templates" },
+  { name: "launch", aliases: [], args: "[resume | dca <name> <usdc> … | threshold <name> <usdc> <%> …]", description: "Launch an agent with your own wallet: a plan card, its name typed to confirm, then your wallet signs" },
   { name: "proofs", aliases: [`${D}-proofs`], description: "The machines admitted on Hedera now, with their links" },
   { name: "model", aliases: ["models"], description: "The model that answers and the gateway's prices" },
   { name: "cost", aliases: [], description: "What this conversation cost our shared test wallet" },
@@ -58,7 +60,9 @@ export type SlashAction =
   | { kind: "chats" }
   | { kind: "open"; col: "agents" | "services" }
   | { kind: "switch"; id: string; on: boolean }
-  | { kind: "run"; id: string };
+  | { kind: "run"; id: string }
+  /** un lancement d'agent : les arguments de l'outil `launch_agent` (src/ai/launchChat.ts) */
+  | { kind: "launch"; args: Record<string, string> };
 export type SlashOut = { title: string; rows: SlashRow[]; action?: SlashAction };
 
 export type Template = { name: string; sentence: string; pricePerAction: string | null; aiModel: string | null; liveAgentUrl: string | null };
@@ -139,6 +143,8 @@ export async function runSlash(parsed: { name: string; command: SlashCommand | n
       return run(parsed.arg, host);
     case "agents":
       return agents(host);
+    case "launch":
+      return launch(parsed.arg, host);
     case "proofs":
       return proofs(host);
     case "model":
@@ -198,7 +204,7 @@ function run(arg: string, host: SlashHost): SlashOut {
 async function agents(host: SlashHost): Promise<SlashOut> {
   const rows: SlashRow[] = [];
   const w = host.wallet();
-  if (!w) rows.push({ text: "No wallet connected: connect one with the Connect wallet button above the chat to see your own agents and pause, resume or stop them from here." });
+  if (!w) rows.push({ text: "No wallet connected: connect one with the Connect wallet button above the chat to see your own agents, launch one, and pause, resume or stop them from here." });
   else if (w.reading) rows.push({ text: `Wallet ${short(w.address)}: its Hedera account is still being read.` });
   else if (w.accountFailed) rows.push({ text: `Wallet ${short(w.address)}: its Hedera account could not be read now (Retry above the chat).`, tone: "threat" });
   else if (!w.account) rows.push({ text: `Wallet ${short(w.address)} has no Hedera account yet, so it owns no agent.` });
@@ -223,8 +229,46 @@ async function agents(host: SlashHost): Promise<SlashOut> {
   } catch {
     rows.push({ text: "The templates could not be read now." });
   }
-  rows.push({ text: `A launch is signed in OpenCode or Claude Code, not in the browser: type /${D}-agents there, the assistant plans it and launches it with its own confirmation.`, code: oneShotCommand("opencode") });
+  rows.push({ text: "Launch one here with /launch: a plan card, the agent's name typed to confirm, then your own wallet signs each step.", tone: "code" });
+  rows.push({ text: `Or in OpenCode or Claude Code: type /${D}-agents there, the assistant plans it and launches it with its own confirmation.`, code: oneShotCommand("opencode") });
   return { title: "Agents", rows };
+}
+
+const DECIMAL = /^\d+(?:\.\d+)?$/;
+/** `/launch dca <name> <usdc par achat> [usdc par jour] [jours]`, `/launch threshold <name> <usdc> [% de baisse] [jours]`. */
+export function parseLaunchCommand(arg: string): { args: Record<string, string> } | { error: string } | null {
+  const w = arg.split(/\s+/).filter(Boolean);
+  if (w.length === 0) return null;
+  const head = w[0].toLowerCase();
+  if (head === "resume") return { args: { resume: "true", ...(w[1] ? { name: w[1].toLowerCase() } : {}) } };
+  const dca = /^(dca|smart-dca|smart-dca-plus)$/.test(head);
+  const thr = /^(threshold|threshold-order|order)$/.test(head);
+  if (!dca && !thr) return { error: `No template ${w[0]}: use dca or threshold.` };
+  const [, name, amount, a, b] = w;
+  if (!name || !amount) return { error: dca ? "Use /launch dca <name> <USDC per buy> [USDC per day] [days]." : "Use /launch threshold <name> <USDC> [drop in %] [days]." };
+  for (const x of [amount, a, b]) if (x !== undefined && !DECIMAL.test(x)) return { error: `${x} is not a plain number.` };
+  if (dca) return { args: { template: "smart-dca-plus", name: name.toLowerCase(), maxPerOperation: amount, ...(a ? { dailyCap: a } : {}), ...(b ? { days: b } : {}) } };
+  return { args: { template: "threshold-order", name: name.toLowerCase(), maxPerOperation: amount, ...(a ? { thresholdPercent: a } : {}), ...(b ? { days: b } : {}) } };
+}
+
+function launch(arg: string, host: SlashHost): SlashOut {
+  if (host.demo) return { title: "Launch", rows: [{ text: "Example data: nothing is launched here. Run it with ?demo=0." }] };
+  const p = parseLaunchCommand(arg);
+  if (p && "error" in p) return { title: "Launch", rows: [{ text: p.error, tone: "threat" }] };
+  if (p) return { title: p.args.resume ? "Resume a launch" : `Launch ${p.args.name}`, rows: [{ text: p.args.resume ? "Reading the stopped launch kept in this browser…" : "Checking our launch relay, then the plan card: nothing is signed before you type the name and click.", tone: "code" }], action: { kind: "launch", args: p.args } };
+  const w = host.wallet();
+  return {
+    title: "Launch an agent",
+    rows: [
+      ...LAUNCH_TEMPLATES.map((t) => ({ text: `${t.name} (${t.id}): ${t.does}. It asks ${t.asks}.` })),
+      { text: "Ask Sealy, for example “launch a Smart DCA+ named dca-1, 0.5 USDC a buy, 2 a day, for 7 days”, or type it:", tone: "code" as const },
+      { text: "/launch dca <name> <USDC per buy> [USDC per day] [days]", code: "/launch dca dca-1 0.5 2 7" },
+      { text: "/launch threshold <name> <USDC> [drop in %] [days]", code: "/launch threshold order-1 3 1 7" },
+      { text: "/launch resume [name]: continue a launch that stopped (a refused wallet window, a closed tab)." },
+      { text: w ? "Your wallet signs each step, after the plan card and your typed confirmation. Hedera testnet only; the agent executes your rule, it recommends nothing." : "Connect a wallet first (Connect wallet above the chat): it signs each step, after the plan card and your typed confirmation." },
+      { text: `Or in OpenCode or Claude Code: /${D}-agents, then fleet_plan and fleet_launch.`, code: oneShotCommand("opencode") },
+    ],
+  };
 }
 
 async function proofs(host: SlashHost): Promise<SlashOut> {

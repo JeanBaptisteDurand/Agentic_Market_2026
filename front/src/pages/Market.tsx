@@ -17,6 +17,9 @@
 // cartes, le plan), chaque appel d'outil en une ligne dépliable, le texte du modèle entre ses tours d'outils, la ligne
 // d'état sous la saisie, Échap ou Stop qui interrompt la réponse et ses tours d'outils, ↑ qui rappelle les invites
 // (src/ai/Terminal.tsx).
+// Le 5/12 à 23 h 10 (JB) : un agent se lance aussi d'ici, avec le wallet du visiteur (`launch_agent` et `/launch`,
+// src/ai/launchChat.ts) : la santé du relais, la carte du plan, le nom de l'agent tapé, puis chaque étape signée dans son
+// wallet, une ligne par étape avec ses liens HashScan ; l'état est gardé dans ce navigateur, `/launch resume` reprend.
 import { useEffect, useMemo, useRef, useState } from "react";
 import gsap from "gsap";
 import { startClock } from "@/lib/clock";
@@ -51,14 +54,15 @@ import { canWriteFolder, pickWritableFolder, snapshotWorkspace, type WsDir } fro
 import { HASHSCAN, accountUrl } from "@/data/live";
 import { browserSwitchStore, chatSkills, isOn, isSkill, readSwitches, writeSwitches, type Switches } from "@/ai/skills";
 import { readChatFleet, type AgentHost } from "@/ai/agents";
+import { browserLaunchStore, runLaunchTool, type LaunchHost, type LaunchView } from "@/ai/launchChat";
 import { useChatWallet } from "@/ai/useChatWallet";
-import { ConfirmCard, SkillSwitch, SkillsLine, WalletChip, type Confirm } from "@/ai/ChatParts";
+import { ConfirmCard, LaunchSteps, SkillSwitch, SkillsLine, WalletChip, type Confirm } from "@/ai/ChatParts";
 
 declare global { interface Window { __frontReady?: boolean } }
 
 type Role = "code" | "proof" | "money" | "threat";
 type Line = {
-  id: number; who: "you" | "sealy" | "sys" | "changes" | "confirm" | "tool" | "plan" | "cmd"; text: string; role?: Role; href?: string; card?: string; shown: number;
+  id: number; who: "you" | "sealy" | "sys" | "changes" | "confirm" | "tool" | "plan" | "cmd" | "launch"; text: string; role?: Role; href?: string; card?: string; shown: number;
   /** une ligne d'outil (who: "tool"), le plan tel que le modèle l'a écrit (who: "plan"), la réponse d'une commande (who: "cmd") */
   row?: ToolRow; plan?: PlanItem[]; cmd?: SlashOut;
   /** une commande « / » tapée : jamais envoyée au modèle comme une question */
@@ -70,9 +74,13 @@ type Line = {
   proof?: Proof; ai?: boolean;
   /** une carte à confirmer (who: "confirm") : lancer la compétence piégée, signer une commande d'agent */
   confirm?: Confirm;
+  /** les étapes d'un lancement d'agent (who: "launch"), lues dans `launchViews` sous cette clé */
+  launchKey?: number;
 };
 /** Les interrupteurs « Use in chat », gardés dans ce navigateur. */
 const switchStore = browserSwitchStore();
+/** Les lancements d'agents en cours ou arrêtés, gardés dans ce navigateur (`/launch resume`). */
+const launchStore = browserLaunchStore();
 type Tab = "agents" | "chat" | "services";
 
 const ago = (ts: string) => {
@@ -87,7 +95,7 @@ const fromClone = (cmd: string) => cmd.startsWith(`node ${CLI_FROM_CLONE}`);
 // l'ordre des explications, partout dans le chat : l'IA privée, puis les compétences scellées, puis les agents en ligne
 const HELLO = api.demo
   ? "Hi! I'm Sealy. This page shows example data: a typed question gets an example answer here, not the private AI. Ask for a skill, or pick a chip."
-  : "Hi! I'm Sealy. Ask me anything: a private AI answers, sealed in your browser to a machine Hedera admitted. Open a folder and I search, read and edit it like a coding assistant; I use the skills you switch on, and with your wallet connected I pause, resume or stop your own agents. Type / for commands.";
+  : "Hi! I'm Sealy. Ask me anything: a private AI answers, sealed in your browser to a machine Hedera admitted. Open a folder and I search, read and edit it like a coding assistant; I use the skills you switch on, and with your wallet connected I launch, pause, resume or stop your own agents. Type / for commands.";
 // ?think=1 fige Sealy en réflexion (captures)
 const FREEZE_THINK = new URLSearchParams(location.search).get("think") === "1";
 // ?ai=thinking|answer|error : les états de la vraie IA, sans aucun appel (captures)
@@ -267,6 +275,10 @@ export default function Chat() {
   const [decided, setDecided] = useState<Record<number, "ok" | "skip">>({});
   const waiters = useRef(new Map<number, (ok: boolean) => void>());
   const nextConfirm = useRef(1);
+  // ----- les lancements d'agents : leurs blocs d'étapes dans le fil -----
+  const [launchViews, setLaunchViews] = useState<Record<number, LaunchView>>({});
+  const launchBlocks = useRef(new Map<string, number>());
+  const nextLaunch = useRef(1);
   /** Montre une carte dans le fil et attend le choix du visiteur. */
   const askConfirm = (c: Omit<Confirm, "key">) => new Promise<boolean>((resolve) => {
     const key = nextConfirm.current++;
@@ -357,7 +369,7 @@ export default function Chat() {
     if (typing.current !== null) return;
     const next = queue.current.shift();
     if (!next) return;
-    if (next.who === "you" || next.who === "changes" || next.who === "confirm" || next.who === "tool" || next.who === "plan" || next.who === "cmd") { setLines((ls) => [...ls, { ...next, shown: next.text.length }]); window.setTimeout(pump, next.who === "tool" ? 60 : 120); return; }
+    if (next.who === "you" || next.who === "changes" || next.who === "confirm" || next.who === "tool" || next.who === "plan" || next.who === "cmd" || next.who === "launch") { setLines((ls) => [...ls, { ...next, shown: next.text.length }]); window.setTimeout(pump, next.who === "tool" ? 60 : 120); return; }
     setLines((ls) => [...ls, next]);
     const reduced = prefersReduced();
     const step = next.ai ? Math.max(1, Math.ceil(next.text.length / 110)) : 1;
@@ -538,6 +550,45 @@ export default function Chat() {
     confirm: (card) => askConfirm({ title: card.title, lines: card.lines, ok: card.sign, skip: "Skip" }),
     onSent: (sent, what) => push({ who: "sys", role: sent.status === "reverted" ? "threat" : "money", href: sent.link, text: `${what}: ${sent.status === "success" ? "done on Hedera, signed in your wallet" : sent.status === "reverted" ? "refused by Hedera" : "sent from your wallet, no receipt yet"}` }),
   };
+  /**
+   * Le lancement d'un agent avec le wallet du visiteur (src/ai/launchChat.ts) : la carte du plan avec le nom à taper, puis
+   * un bloc d'étapes dans le fil, mis à jour à chaque étape ; un lancement fini ou arrêté laisse son bloc, le suivant en
+   * ouvre un autre.
+   */
+  const launchHost: LaunchHost = {
+    wallet: wallet.current,
+    provider: wallet.provider,
+    fetch: (u, i) => fetch(u, i),
+    lib: () => import("@/lib/launch"),
+    readAdmission: (r, a, role) => import("@/ai/sealed").then((k) => k.readAdmission(r, a, role)),
+    store: launchStore,
+    confirm: (card) => askConfirm({ title: card.title, lines: card.lines, ok: card.ok, skip: card.skip, typeName: card.name }),
+    progress: (v) => {
+      const k = `${v.owner}/${v.name}`;
+      let key = launchBlocks.current.get(k);
+      if (key === undefined) {
+        key = nextLaunch.current++;
+        launchBlocks.current.set(k, key);
+        push({ who: "launch", text: "", launchKey: key });
+      }
+      const at = key;
+      setLaunchViews((m) => ({ ...m, [at]: v }));
+      if (v.error || v.end) launchBlocks.current.delete(k);
+    },
+  };
+  agentControl.launch = launchHost;
+  /** `/launch …` : le même chemin que l'outil du modèle, sa ligne de résultat dans le fil. */
+  const launchFromSlash = (args: Record<string, string>) => {
+    setBusyBoth(true);
+    runLaunchTool(JSON.stringify(args), launchHost)
+      .then((r) => {
+        let c: { ok?: unknown; message?: unknown } = {};
+        try { c = JSON.parse(r.content) as typeof c; } catch { c = {}; }
+        const ok = c.ok === true;
+        push({ who: "sys", role: ok ? "proof" : "threat", ...(r.href ? { href: r.href } : {}), text: ok || typeof c.message !== "string" ? r.shown : `${r.shown}. ${c.message}` });
+      }, () => push({ who: "sys", role: "threat", text: "the launch could not go on: nothing more was signed; type /launch resume to continue" }))
+      .finally(() => setBusyBoth(false));
+  };
   /** Ce que les outils de Sealy peuvent lire et faire : les API de même origine de la page, et le wallet du visiteur. */
   const toolHost: ToolHost = {
     services: () => data.current.services,
@@ -659,6 +710,7 @@ export default function Chat() {
     else if (a.kind === "open") { setFlash(a.col); window.setTimeout(() => setFlash(null), 1400); }
     else if (a.kind === "switch") { const v = data.current.services.find((x) => x.id === a.id); if (v) toggleSkill(v, a.on, true); }
     else if (a.kind === "run") { const v = data.current.services.find((x) => x.id === a.id); if (v) run(v, "Run", false); }
+    else if (a.kind === "launch") launchFromSlash(a.args);
   };
   /** Une commande « / » tapée : sa réponse dans le fil, puis son action ; rien n'est envoyé au modèle. */
   const slash = (t: string) => {
@@ -821,7 +873,7 @@ export default function Chat() {
       const first = ls.find((l) => l.who === "you");
       // du dossier, seulement son nom et ses chemins (history.ts le garantit aussi)
       // les cartes des modifications portent le texte des fichiers : jamais gardées
-      chatHistory.save({ id: chatId.current, title: titleOf(first?.text ?? ""), createdAt: chatCreated.current, lines: ls.filter((l) => l.text !== HELLO && l.who !== "changes" && l.who !== "confirm").map(toSaved), folder: folderRef.current ? folderMemo(folderRef.current) : memo });
+      chatHistory.save({ id: chatId.current, title: titleOf(first?.text ?? ""), createdAt: chatCreated.current, lines: ls.filter((l) => l.text !== HELLO && l.who !== "changes" && l.who !== "confirm" && l.who !== "launch").map(toSaved), folder: folderRef.current ? folderMemo(folderRef.current) : memo });
       setChats(chatHistory.list());
     }, 900);
     return () => window.clearTimeout(t);
@@ -1011,6 +1063,15 @@ export default function Chat() {
                   <div className="mk-sealy-body"><ConfirmCard c={l.confirm} decided={decided[l.confirm.key]} onDecide={decide} /></div>
                 </div>
               );
+              if (l.who === "launch" && l.launchKey !== undefined) {
+                const v = launchViews[l.launchKey];
+                return v ? (
+                  <div key={l.id} className="mk-sealy mk-change-row">
+                    <span className="mk-who" aria-hidden="true">Sealy</span>
+                    <div className="mk-sealy-body"><LaunchSteps v={v} /></div>
+                  </div>
+                ) : null;
+              }
               if (l.who === "changes") return (
                 <div key={l.id} className="mk-sealy mk-change-row">
                   <span className="mk-who" aria-hidden="true">Sealy</span>

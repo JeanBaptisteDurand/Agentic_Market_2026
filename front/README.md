@@ -89,7 +89,8 @@ The chat reads and behaves like Claude Code or OpenCode, online and sealed:
   | `/folder` | | opens the working folder panel |
   | `/skills [on\|off <skill>]` | `/sealy-skills` | the store with the Use in chat switches; switches one |
   | `/run <skill>` | `/sealy-run` | trapped-demo for real here; any other skill, the exact OpenCode or Claude Code line |
-  | `/agents` | `/sealy-agents` | the connected wallet's agents (state, caps, last decision) and the templates (`/api/templates`); a launch stays in the terminal |
+  | `/agents` | `/sealy-agents` | the connected wallet's agents (state, caps, last decision) and the templates (`/api/templates`); a launch here with `/launch`, or in the terminal |
+  | `/launch [resume [name] \| dca <name> <usdc> [per day] [days] \| threshold <name> <usdc> [%] [days]]` | | alone: the two templates and their questions; with arguments: the same launch as the `launch_agent` tool (below); `resume` continues a stopped launch |
   | `/proofs` | `/sealy-proofs` | the machines admitted on Hedera now, with their HashScan links |
   | `/model` | `/models` | the model that answers and the gateway's prices; this free chat cannot switch (the relay buys credits for one model; in OpenCode or Claude Code you choose) |
   | `/cost` | | this conversation's sealed answers, USDC and signed receipts, paid by the shared test wallet |
@@ -229,3 +230,32 @@ console error or warning, policy violation, request to another origin, horizonta
 - Under reduced motion, every scene is shown without movement.
 - Third-party logos and their sources: `src/assets/logos/SOURCES.md`.
 - Sound is off by default and only plays after the visitor turns it on (`localStorage` key `sealcell-sound`).
+
+## Launching an agent from the Chat (December 5, 23:10)
+
+A visitor launches an online agent from the Chat with their own wallet, as they already pause, resume and stop one:
+the model's tool `launch_agent` or `/launch` (`src/ai/launchChat.ts`), on the eleven steps of `src/lib/launch.ts`
+(loaded on demand: it brings the sdk and viem).
+
+1. **The launch relay first** (`GET /demo-runner/launch/health`): not configured, or no fleet host → "Browser launches
+   are closed right now", with the OpenCode / Claude Code way (`/sealy-agents`, then `fleet_plan` and `fleet_launch`).
+   Never a fake launch.
+2. **The chat's wallet**: none → "Connect wallet", nothing else; on another network → "Switch to Hedera testnet".
+3. **The plan card** (`planLaunch`; the AI model is the host's, its decision priced as `AI_DECISION_PRICES` of the
+   CLI): the template, what it does, the budget the vault may spend (per operation, per day, the days, the allowances
+   in SaucerSwap test USDC and Circle test USDC, the agent's HBAR, the AI decisions per day and their daily cap), the
+   wallet windows (vault, association, allowances, HBAR, registration) and the 3 signatures (topic, rules, birth),
+   "Hedera testnet only; the agent executes your rule, it recommends nothing", and the owner's balances read on the
+   mirror node: what is missing is said with its faucet (the Hedera portal for HBAR, Circle's faucet, SaucerSwap's
+   testnet app), and does not block.
+4. **The confirmation (I15)**: the visitor types the agent's name before "Launch, sign in your wallet" is enabled;
+   "Cancel" stops everything.
+5. **The run**: `runLaunch` on the chat's wallet, our origin and the public mirror node only; `EnclaveRegistry` and
+   `AgentVaultFactory` from `deployments/hedera-testnet.json`; one row per step with its HashScan links. The state is
+   kept in `localStorage` after each step (`sealcell-launch-<0.0.x>-<name>`, and the last name per account): a refused
+   wallet window stops with "nothing more is sent; type /launch resume to continue", and `/launch resume` (or the tool
+   with `resume`) goes on from the first step not done. At the end: the agent's page `/agents/<name>?owner=<0.0.x>`,
+   its journal topic, its birth certificate checked in the browser.
+
+Tests: `test/chatlaunch.test.tsx`, on the fake wallet, relay and fleet host of `test/fakeLaunch.ts` (shared with
+`test/launch.test.ts`).

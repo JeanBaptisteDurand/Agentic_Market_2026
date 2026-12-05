@@ -14,9 +14,12 @@
 //   poster : le coffre tué suffit à tout arrêter (I8), l'hôte le lit à son tour suivant.
 // Chaque commande montre d'abord une carte dans le chat (l'agent, l'action, ce qu'elle change, « Sign in your wallet »),
 // puis la fenêtre du wallet lui-même. Un agent qu'un autre compte possède (la flotte de démo de 0.0.11735548) reste en
-// lecture seule. Lancer un agent depuis le navigateur n'est pas prévu : OpenCode ou Claude Code le font, avec leur propre
-// confirmation. Tests : test/chatpage.test.ts (un faux wallet EIP-1193, un faux indexeur).
+// lecture seule. Depuis le 5/12 (23 h 10), un agent se lance aussi d'ici, avec le wallet du visiteur : l'outil
+// `launch_agent` (src/ai/launchChat.ts : la carte du plan, le nom tapé, puis les étapes de src/lib/launch.ts) ; OpenCode
+// et Claude Code le font toujours (`/sealy-agents`). Tests : test/chatpage.test.ts (un faux wallet EIP-1193, un faux
+// indexeur) et test/chatlaunch.test.tsx.
 import type { ToolResult, ToolSpec } from "@/ai/tools";
+import { LAUNCH_TOOL, runLaunchTool, type LaunchHost } from "@/ai/launchChat";
 import { MIRROR_NODE, isUserRejection, sendCall, walletRead, type Eip1193, type SentCall, type WalletCall } from "@/lib/wallet";
 
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
@@ -188,7 +191,7 @@ const agentTool = (name: string, description: string, withOwner = false): ToolSp
   },
 });
 
-export const AGENT_TOOL_NAMES = ["list_my_agents", "agent_status", "pause_agent", "resume_agent", "stop_agent"] as const;
+export const AGENT_TOOL_NAMES = ["list_my_agents", "agent_status", "pause_agent", "resume_agent", "stop_agent", "launch_agent"] as const;
 export type AgentToolName = (typeof AGENT_TOOL_NAMES)[number];
 export const isAgentTool = (n: string): n is AgentToolName => (AGENT_TOOL_NAMES as readonly string[]).includes(n);
 
@@ -198,6 +201,7 @@ export const AGENT_TOOLS: ToolSpec[] = [
   agentTool("pause_agent", "Pause one of the visitor's own agents: its vault's pause(). The page shows a confirm card, then the visitor signs in their own wallet. Never call it unless the visitor asked to pause this agent."),
   agentTool("resume_agent", "Resume one of the visitor's own paused agents: its vault's unpause(). The page shows a confirm card, then the visitor signs in their own wallet. Never call it unless the visitor asked."),
   agentTool("stop_agent", "Stop one of the visitor's own agents for good: its vault's kill(), then the owner's allowances to the vault set to 0. Confirm card, then the visitor signs each transaction in their own wallet. Never call it unless the visitor asked."),
+  LAUNCH_TOOL,
 ];
 
 /**
@@ -217,6 +221,8 @@ export type AgentHost = {
   /** Chaque transaction envoyée, pour sa ligne dans le chat. */
   onSent?(sent: SentCall, what: string): void;
   sendOptions?: Parameters<typeof sendCall>[3];
+  /** Le lancement d'un agent avec ce wallet (src/ai/launchChat.ts) ; absent : `launch_agent` donne la voie du terminal. */
+  launch?: LaunchHost;
 };
 
 const MAX = 12_000;
@@ -239,7 +245,7 @@ const accountProblem = (w: ChatWallet): { shown: string; message: string } | nul
     : w.accountFailed ? { shown: "your Hedera account could not be read now", message: UNREAD }
       : !w.account ? { shown: "the connected address has no Hedera account", message: `The wallet ${w.address} has no Hedera account yet, so it owns no agent.` }
         : null;
-const LAUNCH = "Launching a new agent is not done from the browser: in OpenCode or Claude Code, type /sealy-agents, then the assistant plans it (fleet_plan) and launches it (fleet_launch) with its own confirmation.";
+const LAUNCH = "A new agent can be launched here with the visitor's own wallet (/launch, or ask Sealy): a plan card, the agent's name typed to confirm, then the wallet signs each step. Or in OpenCode or Claude Code: type /sealy-agents, then the assistant plans it (fleet_plan) and launches it (fleet_launch) with its own confirmation.";
 const argsOf = (raw: string): Record<string, unknown> => {
   try {
     const j = JSON.parse(raw || "{}") as unknown;
@@ -252,6 +258,9 @@ const fail = (shown: string, message: string, extra: Record<string, unknown> = {
 
 /** Exécute un outil des agents. */
 export async function runAgentTool(name: AgentToolName, rawArgs: string, host: AgentHost): Promise<ToolResult> {
+  if (name === "launch_agent") {
+    return host.launch ? runLaunchTool(rawArgs, host.launch) : fail("did not launch: browser launches are not available on this page", `Launching from this page is not available here. In OpenCode or Claude Code, type /sealy-agents: the assistant plans the agent (fleet_plan) and launches it (fleet_launch) with its own confirmation. Nothing was signed.`);
+  }
   const args = argsOf(rawArgs);
   const w = host.wallet();
   if (name === "list_my_agents") {
