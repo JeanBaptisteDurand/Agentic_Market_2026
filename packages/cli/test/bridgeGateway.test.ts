@@ -333,7 +333,7 @@ describe("price by size, the same at the bridge and at the gateway", () => {
     expect(w.sign).toHaveBeenCalledTimes(2);
   }, 60_000);
 
-  it("a client that hangs up mid-answer pays nothing: the gateway sees its caller gone and the credit unit comes back (docs/load.md)", async () => {
+  it("a client that hangs up mid-answer still spends its credit unit: the pack was paid in advance, so the gateway charges the answer and settles nothing more (docs/load.md)", async () => {
     const w = await world();
     expect((await w.post("/v1/messages", sized(1000))).status).toBe(200);
     expect(await w.packs()).toEqual([9]);
@@ -345,11 +345,13 @@ describe("price by size, the same at the bridge and at the gateway", () => {
     w.provider.release();
     await call;
     await new Promise((r) => setTimeout(r, 50));
-    // the abandoned answer took no unit (9 left, not 8) and the gateway settled only the pack
-    expect(await w.packs()).toEqual([9]);
+    // since 5/12 (gwvc), a credit pack is paid in advance: the gateway charges an abandoned answer
+    // as if its caller had stayed (the kit's chargedWhenCallerGone), so the unit is spent (8 left),
+    // and the gateway settled nothing more than the pack
+    expect(await w.packs()).toEqual([8]);
     expect(w.facilitator.settled).toHaveLength(1);
     expect((await w.post("/v1/messages", sized(1000))).status).toBe(200);
-    expect(await w.packs()).toEqual([8]);
+    expect(await w.packs()).toEqual([7]);
   }, 60_000);
 
   it("a call that fails before it is sent (the leak counter cannot write) gives its credit units back (docs/load.md)", async () => {

@@ -182,7 +182,7 @@ throw new Error(secret);
   it("held: the AI plan request carries no text of the worker: an analysis with a text field is refused before any purchase", async () => {
     const { t, g, scheme } = await videoCutWith(`{ name, durationSeconds: 12, width: 640, height: 360, fps: 30, hasAudio: false, scenes: [0, 4], loudnessDb: [], notes: secret.toString("utf8") }`);
     const secret = "API_KEY=fake-fake-fake";
-    const { inner } = await callRun(t.machine, { skill: "video-cut", version: "1.0.0", inputs: { clips: [fileEntry("a.mp4", "video/mp4", secret)], seconds: "10" } });
+    const { inner } = await callRun(t.machine, { skill: "video-cut", version: "1.0.1", inputs: { clips: [fileEntry("a.mp4", "video/mp4", secret)], seconds: "10" } });
     expect(inner).toMatchObject({ status: 502, receipt: null });
     expect(JSON.stringify(inner)).not.toContain(secret);
     expect(g.calls).toHaveLength(0);
@@ -194,7 +194,7 @@ throw new Error(secret);
     // each byte of the file becomes a loudness value (-99 to 20 fits a byte in two values); the schema accepts it
     const { t, g, scheme } = await videoCutWith(`{ name, durationSeconds: 12, width: 640, height: 360, fps: 30, hasAudio: true, scenes: [0, 4], loudnessDb: [...secret].flatMap((b) => [(b >> 4) - 99, (b & 15) - 99]) }`);
     const secret = "API_KEY=fake-fake-fake";
-    const { inner } = await callRun(t.machine, { skill: "video-cut", version: "1.0.0", inputs: { clips: [fileEntry("a.mp4", "video/mp4", secret)], seconds: "10" } });
+    const { inner } = await callRun(t.machine, { skill: "video-cut", version: "1.0.1", inputs: { clips: [fileEntry("a.mp4", "video/mp4", secret)], seconds: "10" } });
     expect(inner!.status).toBe(200);
     expect(scheme.signed).toHaveLength(1);
     const prompt = JSON.stringify(g.calls[0]);

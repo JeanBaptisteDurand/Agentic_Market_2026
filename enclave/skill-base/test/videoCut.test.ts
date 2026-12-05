@@ -56,7 +56,7 @@ describe("video-cut on the skill base", () => {
       analyze: [node, script, "analyze", inDir, outDir],
       render: [node, script, "render", inDir, outDir],
     }));
-    const { inner } = await callRun(t.machine, { skill: "video-cut", version: "1.0.0", inputs: { clips: [fileEntry("rushes.mp4", "video/mp4", "not really a video")], instruction: "fast cuts", seconds: "10" } });
+    const { inner } = await callRun(t.machine, { skill: "video-cut", version: "1.0.1", inputs: { clips: [fileEntry("rushes.mp4", "video/mp4", "not really a video")], instruction: "fast cuts", seconds: "10" } });
     expect(inner!.status).toBe(200);
     const outputs = (inner!.body as { outputs: Record<string, { mediaType: string; data: string }> }).outputs;
     expect(outputs["promo"]!.mediaType).toBe("video/mp4");
@@ -94,7 +94,7 @@ describe("video-cut on the skill base", () => {
   it("refuses the call (nothing paid, nothing bought) when the worker refuses the clips", async () => {
     const script = await workerScript(`process.exit(2)`);
     const { t, scheme } = await videoCutMachine(PLAN, ({ inDir, outDir }) => ({ analyze: [node, script, inDir, outDir], render: [node, script, inDir, outDir] }));
-    const { inner } = await callRun(t.machine, { skill: "video-cut", version: "1.0.0", inputs: { clips: [fileEntry("a.mp4", "video/mp4", "x")] } });
+    const { inner } = await callRun(t.machine, { skill: "video-cut", version: "1.0.1", inputs: { clips: [fileEntry("a.mp4", "video/mp4", "x")] } });
     expect(inner).toMatchObject({ status: 422, receipt: null });
     expect(scheme.signed).toHaveLength(0);
     expect(t.facilitator.settled).toHaveLength(0);
@@ -106,7 +106,7 @@ describe("video-cut on the skill base", () => {
       analyze: [node, script, "analyze", inDir, outDir],
       render: [node, script, "render", inDir, outDir],
     }));
-    const { inner } = await callRun(t.machine, { skill: "video-cut", version: "1.0.0", inputs: { clips: [fileEntry("a.mp4", "video/mp4", "x")], seconds: "10" } });
+    const { inner } = await callRun(t.machine, { skill: "video-cut", version: "1.0.1", inputs: { clips: [fileEntry("a.mp4", "video/mp4", "x")], seconds: "10" } });
     expect(inner!.status).toBe(200);
     expect(scheme.signed).toHaveLength(1);
     await t.machine.ledger.flush();
@@ -120,7 +120,7 @@ describe("video-cut on the skill base", () => {
     gateJson.plan = { ...gateJson.plan, unpaidPerPayerDaily: 2 };
     const capped = loadSkill(gateJson, new Uint8Array(readFileSync(path.join(repo, "skills/video-cut/manifest.json"))));
     const { t, scheme } = await videoCutMachine(PLAN, ({ inDir, outDir }) => ({ analyze: [node, script, "analyze", inDir, outDir], render: [node, script, "render", inDir, outDir] }), undefined, { skill: capped });
-    const failing = { skill: "video-cut", version: "1.0.0", inputs: { clips: [fileEntry("a.mp4", "video/mp4", "x")], seconds: "7" } };
+    const failing = { skill: "video-cut", version: "1.0.1", inputs: { clips: [fileEntry("a.mp4", "video/mp4", "x")], seconds: "7" } };
     for (let i = 0; i < 3; i++) {
       const { inner } = await callRun(t.machine, failing, { payer: "0.0.8001" });
       expect(inner!.status).toBe(500);
@@ -142,7 +142,7 @@ describe("video-cut on the skill base", () => {
         return g.fetch(url, init);
       }) as typeof globalThis.fetch,
     });
-    const { inner } = await callRun(t.machine, { skill: "video-cut", version: "1.0.0", inputs: { clips: [fileEntry("a.mp4", "video/mp4", "x")], seconds: "10" } });
+    const { inner } = await callRun(t.machine, { skill: "video-cut", version: "1.0.1", inputs: { clips: [fileEntry("a.mp4", "video/mp4", "x")], seconds: "10" } });
     expect(inner!.status).toBe(200);
     expect(scheme.signed).toHaveLength(1);
     await t.splitter.flush();
@@ -153,7 +153,7 @@ describe("video-cut on the skill base", () => {
 
   describe("B15: a machine with less USDC than one plan", () => {
     const commandsOf = (script: string) => ({ inDir, outDir }: { inDir: string; outDir: string }) => ({ analyze: [node, script, "analyze", inDir, outDir], render: [node, script, "render", inDir, outDir] });
-    const run = (seconds = "10", payer = "0.0.8001") => ({ body: { skill: "video-cut", version: "1.0.0", inputs: { clips: [fileEntry("a.mp4", "video/mp4", "x")], seconds } }, payer });
+    const run = (seconds = "10", payer = "0.0.8001") => ({ body: { skill: "video-cut", version: "1.0.1", inputs: { clips: [fileEntry("a.mp4", "video/mp4", "x")], seconds } }, payer });
     const legsOf = (sent: { legs: Array<{ account: string; amount: bigint }> }) => sent.legs.map((l) => [l.account, l.amount]);
     const NET_LEGS = [
       [CREATOR.account, 29_750n],
@@ -297,7 +297,7 @@ describe("video-cut on the skill base", () => {
       analyze: [node, main, "analyze", "--in", inDir, "--out", outDir],
       render: [node, main, "render", "--in", inDir, "--out", outDir],
     }), { PATH: process.env.PATH ?? "" });
-    const { inner } = await callRun(t.machine, { skill: "video-cut", version: "1.0.0", inputs: { clips: [fileEntry("clip.mp4", "video/mp4", readFileSync(clip))], seconds: "5" } });
+    const { inner } = await callRun(t.machine, { skill: "video-cut", version: "1.0.1", inputs: { clips: [fileEntry("clip.mp4", "video/mp4", readFileSync(clip))], seconds: "5" } });
     expect(inner!.status).toBe(200);
     const outputs = (inner!.body as { outputs: Record<string, { data: string }> }).outputs;
     const promo = Buffer.from(outputs["promo"]!.data, "base64");

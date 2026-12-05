@@ -17,6 +17,7 @@ export type {
 } from "./types.ts";
 export {
   type ChatMessage,
+  PLAN_MAX_TOKENS,
   PLAN_MODEL,
   PLAN_SYSTEM_PROMPT,
   type PlanModelRequest,

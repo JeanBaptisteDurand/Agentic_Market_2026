@@ -79,6 +79,15 @@ export type PrepaidUse = {
   commit(): void;
   /** Gives the call back (the answer failed). */
   release(): void;
+  /**
+   * True: a caller who hangs up after the work answered under 400 is charged from this prepaid
+   * payment as if it had stayed (the unit is committed, the receipt signed, the revenue line and
+   * the `settled` hook run; the answer is kept for a retry of the same bytes), and nothing counts
+   * as unpaid: the work was paid for in advance. The gateway's credit packs (5/12, gwvc: hang-ups
+   * on a shared demo payer's pack stopped that payer for the UTC day). Absent: the unit is given
+   * back and the call counts as unpaid work, as for an x402 payment (`MachineConfig.unpaidPerPayerDaily`).
+   */
+  chargedWhenCallerGone?: boolean;
 };
 
 /** What the kit gives a sealed route's work. */
@@ -1026,7 +1035,12 @@ export class Machine {
     // the same sealed bytes came back meanwhile (the client's retry after a network error): that
     // retry is the caller, so the call settles and the retry gets the answer, with no hang-up
     // counted (review of 4/12, finding 2).
-    if (c.req.raw.signal.aborted && !waited()) {
+    // A prepaid payment that says so (`PrepaidUse.chargedWhenCallerGone`, the gateway's packs) is
+    // charged all the same: it was paid in advance, so nothing goes unpaid and the payer's unpaid
+    // count does not move (5/12, gwvc).
+    const gone = c.req.raw.signal.aborted && !waited();
+    if (gone && prepaid?.chargedWhenCallerGone === true) log.info("sealed.caller.gone", { path: request.path, charged: "credit" });
+    else if (gone) {
       prepaid?.release();
       if (verified) this.#deps.payments.release(verified);
       log.info("sealed.unsettled", { path: request.path, reason: "the caller has gone" });

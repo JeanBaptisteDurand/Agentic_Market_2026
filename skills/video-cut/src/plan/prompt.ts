@@ -9,6 +9,17 @@ import type { ClipMetadata } from "../types.ts";
 /** The gateway's default model (spec S2 § 2: DeepSeek V4.1 Flash, 0.015 USDC per single call). */
 export const PLAN_MODEL = "deepseek/deepseek-v4.1-flash-1017";
 
+/**
+ * The output bound of one plan, the model's reasoning included (video-cut 1.0.1). DeepSeek V4.1
+ * Flash reasons before it answers (440 to more than 1,500 reasoning tokens for a short task,
+ * measured on testnet 5/12), and that reasoning counts against `max_tokens`: at the old 1,200,
+ * about one plan in four could come back empty (`finish_reason: length`), paid all the same, and
+ * the gate rendered the fallback plan. 6,000 as the data seller and the fleet host (PR #90); the
+ * gateway caps any request at 8,192 and prices a call by its size, never by this bound, so the
+ * plan's price (0.015 USDC) is unchanged.
+ */
+export const PLAN_MAX_TOKENS = 6000;
+
 export type ChatMessage = { role: "system" | "user"; content: string };
 
 /** What the gate sends to the gateway; field names follow the chat completions API. */
@@ -97,6 +108,6 @@ export function buildPlanPrompt(input: PlanPromptInput): PlanModelRequest {
       { role: "user", content: user },
     ],
     temperature: 0,
-    max_tokens: 1200,
+    max_tokens: PLAN_MAX_TOKENS,
   };
 }

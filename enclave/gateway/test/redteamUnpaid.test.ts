@@ -4,9 +4,12 @@
  * can make the charge fail after the work gets the provider's work for free, and empties the day's
  * provider budget (`PROVIDER_DAILY_BUDGET_USD`) for everyone.
  *
- * - U1: a caller with a credit pack hangs up while the provider answers. The kit gives the units
- *   back (the caller never pays for an answer it cannot get), so the same pack pays nothing for
- *   any number of forwarded calls.
+ * - U1: a caller with a credit pack hangs up while the provider answers. The kit gave the units
+ *   back (the caller never pays for an answer it cannot get), so the same pack paid nothing for
+ *   any number of forwarded calls. First fix: the hang-up counted as unpaid work (5 a day per
+ *   payer). Since 5/12 (lane gwvc): a pack is paid in advance, so the hang-up spends its units as
+ *   if the caller had stayed, and never counts as unpaid; 5 hang-ups on a shared payer's pack (the
+ *   site's free chat) no longer stop that payer for the day.
  * - U2: a payer whose balance holds ONE call signs 20 payments at once. The facilitator's
  *   `/verify` checks the balance of each one alone (as `@x402/hedera`'s preflight does), so all
  *   20 are forwarded; only the first settles.
@@ -116,50 +119,83 @@ function balancesOn(g: TestGateway, balances: Map<string, bigint>) {
 }
 
 describe("red team goal 5: the provider's work, unpaid", () => {
-  it("U1: a credit holder who hangs up during each answer gets the provider's work for free, call after call", async () => {
+  it("U1: a credit holder who hangs up during each answer pays for each one from its pack, and is never stopped for unpaid work", async () => {
     const g = await bootedGateway();
     const pack = await buyPack(g);
     const id = pack.token.split(".")[0]!;
+    const packId = JSON.parse(Buffer.from(id, "base64url").toString("utf8")).id as string;
     let hangUp: () => void = () => undefined;
     g.provider.respond = answerAfter(() => hangUp());
     const attempts = 30;
+    const outer: number[] = [];
     for (let i = 0; i < attempts; i++) {
       const caller = new AbortController();
       hangUp = () => caller.abort();
-      await sealedCall(g, `question ${i}`, { headers: { "x-credit-token": pack.token }, signal: caller.signal }).catch(() => null);
+      const call = await sealedCall(g, `question ${i}`, { headers: { "x-credit-token": pack.token }, signal: caller.signal }).catch(() => null);
+      outer.push(call?.outer.status ?? 0);
     }
-    const forwarded = g.provider.calls.length;
-    const unitsLeft = g.credits.remaining(JSON.parse(Buffer.from(id, "base64url").toString("utf8")).id as string);
-    // Before the fix: 30 forwarded, 10 units left (nothing ever taken), one pack of 0.15 USDC paid in all.
-    // After: past the payer's daily allowance of unpaid work, nothing more is forwarded.
-    expect(forwarded).toBe(g.machine.unpaidAllowance);
-    expect(unitsLeft).toBe(10);
-    // the honest payer whose line dropped is told why, and nothing is charged
+    const payer = { accountId: "0.0.8001", evmAddress: "0x5b38da6a701c568545dcfcb03fcb875f56beddc4" as const };
+    // Before any fix: 30 forwarded, 10 units left (nothing ever taken), one pack of 0.15 USDC paid in all.
+    // First fix: 5 forwarded, 10 units left, then the payer refused until 00:00 UTC (429 "unpaid today").
+    // Now: the pack's 10 units pay for 10 forwarded calls; the 11th has no unit left and is asked to pay (402).
+    expect(g.provider.calls.length).toBe(10);
+    expect(g.credits.remaining(packId)).toBe(0);
+    expect(outer.slice(10).every((status) => status === 402)).toBe(true);
+    expect(g.machine.unpaidCount(payer)).toBe(0);
+    // the same payer, with a new pack, is served at once: nothing stops it for the day
     g.provider.respond = null;
-    const refused = await sealedCall(g, "and now?", { headers: { "x-credit-token": pack.token } });
-    expect(refused.inner).toMatchObject({ status: 429, receipt: null });
-    expect(JSON.stringify(refused.inner!.body)).toMatch(/unpaid today/);
-    expect(g.provider.calls.length).toBe(forwarded);
-    // another payer is served as before
-    const directory = g.payers;
-    const known = directory.evmAddressOf.bind(directory);
-    directory.evmAddressOf = async (id) => (id === "0.0.8002" ? "0x00000000000000000000000000000000000c0ffe" : known(id));
-    const other = await buyPackAs(g, "0.0.8002");
-    const served = await sealedCall(g, "hello", { headers: { "x-credit-token": other.token } });
-    expect(served.inner?.status).toBe(200);
+    const fresh = await buyPack(g);
+    const served = await sealedCall(g, "and now?", { headers: { "x-credit-token": fresh.token } });
+    expect(served.inner).toMatchObject({ status: 200 });
+    expect(served.inner!.receipt).not.toBeNull();
+    expect(g.provider.calls.length).toBe(11);
   }, MANY_CALLS_TIMEOUT_MS);
 
-  it("U1 on the wire: a client that closes its socket while the provider answers is not charged, and counts as unpaid work", async () => {
+  it("airelay point 7: hang-ups by anyone holding a shared payer's credits never stop that payer for the day", async () => {
     const g = await bootedGateway();
     const pack = await buyPack(g);
+    let hangUp: () => void = () => undefined;
+    g.provider.respond = answerAfter(() => hangUp());
+    // more hang-ups than the payer's daily allowance of unpaid work
+    const hangUps = g.machine.unpaidAllowance + 1;
+    for (let i = 0; i < hangUps; i++) {
+      const caller = new AbortController();
+      hangUp = () => caller.abort();
+      await sealedCall(g, `visitor ${i}`, { headers: { "x-credit-token": pack.token }, signal: caller.signal }).catch(() => null);
+    }
+    expect(g.machine.unpaidCount({ accountId: "0.0.8001", evmAddress: "0x5b38da6a701c568545dcfcb03fcb875f56beddc4" })).toBe(0);
+    // Before the fix: inner 429 "unpaid today" until 00:00 UTC for every visitor of the chat.
+    g.provider.respond = null;
+    const visitor = await sealedCall(g, "hello", { headers: { "x-credit-token": pack.token } });
+    expect(visitor.inner).toMatchObject({ status: 200 });
+    expect(visitor.inner!.receipt).not.toBeNull();
+    const fields = JSON.parse(Buffer.from(pack.token.split(".")[0]!, "base64url").toString("utf8")) as { id: string };
+    expect(g.credits.remaining(fields.id)).toBe(10 - hangUps - 1);
+  }, MANY_CALLS_TIMEOUT_MS);
+
+  it("U1 on the wire: a client that closes its socket while the provider answers spends its unit, and does not count as unpaid work", async () => {
+    const g = await bootedGateway();
+    const pack = await buyPack(g);
+    const fields = JSON.parse(Buffer.from(pack.token.split(".")[0]!, "base64url").toString("utf8")) as { id: string };
     // the requests as the server hands them to the gateway: their signal is the server's view of the socket
     const received: Request[] = [];
-    const server = serve({ fetch: (request: Request, env: unknown) => (received.push(request), g.front.fetch(request, env)), hostname: "127.0.0.1", port: 0 });
+    // and the gateway's answers, to wait for the end of the call (its unit is reserved, not spent, while it runs)
+    const answered: Promise<unknown>[] = [];
+    const server = serve({
+      fetch: (request: Request, env: unknown) => {
+        received.push(request);
+        const answer = Promise.resolve(g.front.fetch(request, env));
+        answered.push(answer.catch(() => null));
+        return answer;
+      },
+      hostname: "127.0.0.1",
+      port: 0,
+    });
     await new Promise<void>((resolve) => server.once("listening", () => resolve()));
     const { port } = server.address() as AddressInfo;
     try {
       let socket: Socket | null = null;
-      // the attacker hangs up as soon as its request reached the provider
+      // the caller hangs up as soon as its request reached the provider
       g.provider.hold = true;
       const sealed = await sealInnerRequest(g.machine.keys.hpke.publicKey, { path: "/v1/chat/completions", body: chat("hi"), headers: { "x-credit-token": pack.token } });
       const closed = new Promise<void>((resolve) => {
@@ -176,11 +212,11 @@ describe("red team goal 5: the provider's work, unpaid", () => {
       // the provider answers only once the server has seen the hang-up (not after a delay a slow runner may not keep)
       while (!received[0]?.signal.aborted) await new Promise((r) => setTimeout(r, 2));
       g.provider.release();
-      while (g.machine.unpaidCount({ accountId: "0.0.8001", evmAddress: "0x5b38da6a701c568545dcfcb03fcb875f56beddc4" }) === 0) await new Promise((r) => setTimeout(r, 2));
+      await answered[0];
       expect(g.provider.calls).toHaveLength(1);
-      expect(g.machine.unpaidCount({ accountId: "0.0.8001", evmAddress: "0x5b38da6a701c568545dcfcb03fcb875f56beddc4" })).toBe(1);
-      const fields = JSON.parse(Buffer.from(pack.token.split(".")[0]!, "base64url").toString("utf8")) as { id: string };
-      expect(g.credits.remaining(fields.id)).toBe(10);
+      // Before the fix: 10 units left (given back) and 1 unpaid call counted against the payer.
+      expect(g.credits.remaining(fields.id)).toBe(9);
+      expect(g.machine.unpaidCount({ accountId: "0.0.8001", evmAddress: "0x5b38da6a701c568545dcfcb03fcb875f56beddc4" })).toBe(0);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

@@ -255,8 +255,9 @@ export type GatewayClient = {
   status(): GatewayStatus;
   /**
    * `signal`: the local client's request. When it hangs up, the sealed request to the gateway is
-   * cut too, so the gateway sees its caller gone and charges nothing (no x402 settlement, the
-   * credit unit given back); the pack purchase and the verification, shared by every call, go on.
+   * cut too, so the gateway sees its caller gone: an x402 call is not settled; a credit pack's
+   * unit is charged all the same since 5/12 (the pack was paid in advance, the kit's
+   * `chargedWhenCallerGone`). The pack purchase and the verification, shared by every call, go on.
    */
   complete(path: "/v1/chat/completions" | "/v1/messages", body: Record<string, unknown>, headers?: Record<string, string>, signal?: AbortSignal): Promise<Completion>;
 };
@@ -509,8 +510,10 @@ export function createGatewayClient(deps: GatewayDeps): GatewayClient {
           response = await postSealed(message.sealed.message, signal);
         } catch {
           if (signal?.aborted) {
-            // the client hung up: the gateway serves nothing it cannot deliver and keeps the unit
-            // (the kit's caller-gone rule), so nothing is sent again and the unit comes back
+            // the client hung up: nothing is sent again. Since 5/12 the gateway charges a pack's unit
+            // when its caller has gone (the kit's chargedWhenCallerGone), unless the bytes never
+            // reached it; we cannot tell which, so the unit is counted as left here, and the
+            // gateway's next refusal of this pack says how many it has (`correct`): nothing is lost
             await credits.giveBack(credit.token, units);
             throw new BridgeError(502, "gateway-unreachable", "the gateway did not answer; no other provider is tried");
           }

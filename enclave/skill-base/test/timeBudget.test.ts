@@ -153,7 +153,7 @@ describe("the plan purchase is bounded", () => {
       planBuyer: (_machine, r, log) =>
         new PlanBuyer({ gatewayUrl: "https://gateway.example", reads: r, scheme: () => scheme, machineAddress: PLAN_PAYER.address, price: 15_000n, daily: new DailySpend(1_000_000n), log, fetch: silent }),
     });
-    const { inner } = await callRun(t.machine, { skill: "video-cut", version: "1.0.0", inputs: { clips: [fileEntry("a.mp4", "video/mp4", "x")], seconds: "10" } });
+    const { inner } = await callRun(t.machine, { skill: "video-cut", version: "1.0.1", inputs: { clips: [fileEntry("a.mp4", "video/mp4", "x")], seconds: "10" } });
     expect(inner!.status).toBe(200);
     expect(asked).toBe(1);
     expect(aborted).toBe(1);
@@ -186,7 +186,7 @@ describe("the plan budget bounds the whole purchase, the chain reads included", 
       planBuyer: (_machine, r, log) =>
         new PlanBuyer({ gatewayUrl: "https://gateway.example", reads: r, scheme: () => scheme, machineAddress: PLAN_PAYER.address, price: 15_000n, daily: new DailySpend(1_000_000n), log, fetch: fetchFn }),
     });
-    const { inner } = await callRun(t.machine, { skill: "video-cut", version: "1.0.0", inputs: { clips: [fileEntry("a.mp4", "video/mp4", "x")], seconds: "10" } });
+    const { inner } = await callRun(t.machine, { skill: "video-cut", version: "1.0.1", inputs: { clips: [fileEntry("a.mp4", "video/mp4", "x")], seconds: "10" } });
     expect(inner!.status).toBe(200);
     expect(hung).toBe(1);
     expect(posts).toHaveLength(0);
