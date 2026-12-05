@@ -86,14 +86,14 @@ describe("the gate config and the manifest", () => {
 
 describe("video-cut's job, before the payment", () => {
   const skill = loadSkill(JSON.parse(read("skills/video-cut/machine/gate.json").toString()), new Uint8Array(read("skills/video-cut/manifest.json")));
-  const inputs = (extra: Record<string, unknown>) => parseRunInputs({ skill: "video-cut", version: "1.0.0", inputs: { clips: [fileEntry("My Clip (1).mp4", "video/mp4", "fake")], ...extra } }, skill.manifest);
+  const inputs = (extra: Record<string, unknown>) => parseRunInputs({ skill: "video-cut", version: "1.0.1", inputs: { clips: [fileEntry("My Clip (1).mp4", "video/mp4", "fake")], ...extra } }, skill.manifest);
 
   it("builds the job from the inputs, with the gate's clip names", () => {
     expect(videoCutJob(inputs({ instruction: "fast", seconds: "20" }))).toEqual({ job: { clips: ["clips-1.mp4"], targetSeconds: 20 }, instruction: "fast" });
   });
 
   it("refuses no clip, a bad length and non-UTF-8 subtitles before anything is paid", () => {
-    expect(() => videoCutJob(parseRunInputs({ skill: "video-cut", version: "1.0.0", inputs: {} }, skill.manifest))).toThrow(/at least one clip/);
+    expect(() => videoCutJob(parseRunInputs({ skill: "video-cut", version: "1.0.1", inputs: {} }, skill.manifest))).toThrow(/at least one clip/);
     expect(() => videoCutJob(inputs({ seconds: "99" }))).toThrow(InputError);
     expect(() => videoCutJob(inputs({ subtitles: [fileEntry("s.srt", "application/x-subrip", new Uint8Array([0xff, 0xfe]))] }))).toThrow(/UTF-8/);
   });

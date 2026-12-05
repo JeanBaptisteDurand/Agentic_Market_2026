@@ -41,7 +41,12 @@ describe("manifest.json", () => {
       "split",
       "creator",
     ]);
-    expect(sealed()).toMatchObject({ name: SKILL_NAME, version: "1.0.0", runtime: "sealed" });
+    expect(sealed()).toMatchObject({ name: SKILL_NAME, version: "1.0.1", runtime: "sealed" });
+  });
+
+  it("names the same skill and version as the gate's config (machine/gate.json): the gate refuses to start otherwise", () => {
+    const gate = JSON.parse(readFileSync(new URL("../machine/gate.json", import.meta.url), "utf8")) as { skill: string; version: string };
+    expect({ skill: gate.skill, version: gate.version }).toEqual({ skill: sealed().name, version: sealed().version });
   });
 
   it("has a summary that passes the store's filter (I4)", () => {

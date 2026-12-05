@@ -1,6 +1,6 @@
 {
   "skill": "video-cut",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "driver": "video-cut",
   "outputs": {
     "promo": { "file": "promo.mp4", "maxBytes": 37748736 },

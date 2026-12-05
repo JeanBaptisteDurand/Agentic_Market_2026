@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   type ClipMetadata,
   LIMITS,
+  PLAN_MAX_TOKENS,
   PLAN_MODEL,
   PLAN_SYSTEM_PROMPT,
   PlanParseError,
@@ -71,12 +72,22 @@ const good = {
 };
 
 describe("buildPlanPrompt", () => {
+  it("1.0.1: leaves the model room to reason before it answers (6,000 output tokens, under the gateway's cap of 8,192)", () => {
+    // 1.0.0 asked for 1,200: the model's reasoning (440 to more than 1,500 tokens on testnet, 5/12)
+    // could use the whole bound, and the paid plan came back empty
+    expect(PLAN_MAX_TOKENS).toBe(6000);
+    expect(PLAN_MAX_TOKENS).toBeLessThanOrEqual(8192);
+    expect(buildPlanPrompt({ clips, instruction: "" }).max_tokens).toBe(6000);
+  });
+
+
   it("builds a fixed, deterministic chat request for the gateway's default model", () => {
     const input = { clips, instruction: "Upbeat, show the beach first", targetSeconds: 30 };
     const request = buildPlanPrompt(input);
     expect(buildPlanPrompt(input)).toEqual(request);
     expect(request.model).toBe(PLAN_MODEL);
     expect(request.temperature).toBe(0);
+    expect(request.max_tokens).toBe(PLAN_MAX_TOKENS);
     expect(request.messages[0]).toEqual({ role: "system", content: PLAN_SYSTEM_PROMPT });
     const user = request.messages[1]?.content ?? "";
     expect(user).toContain("TARGET_SECONDS: 30");

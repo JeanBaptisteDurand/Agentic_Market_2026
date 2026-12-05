@@ -267,7 +267,7 @@ if (mode === "analyze") {
       planBuyer: (_machine, r, log) => new PlanBuyer({ gatewayUrl: "https://gateway.example", reads: r, scheme: () => scheme, machineAddress: PLAN_PAYER.address, price: 15_000n, daily: new DailySpend(1_000_000n), log, fetch: g.fetch }),
     });
     const { token } = (await (await buyCredit(t.machine)).json()) as SkillCreditPurchase;
-    const { inner } = await runWithCredit(t.machine, { skill: "video-cut", version: "1.0.0", inputs: { clips: [fileEntry("a.mp4", "video/mp4", "x")], seconds: "10" } }, token);
+    const { inner } = await runWithCredit(t.machine, { skill: "video-cut", version: "1.0.1", inputs: { clips: [fileEntry("a.mp4", "video/mp4", "x")], seconds: "10" } }, token);
     expect(inner!.status).toBe(200);
     expect(scheme.signed).toHaveLength(1);
     // the gateway answers after the run: the purchase settles, its cost line is written

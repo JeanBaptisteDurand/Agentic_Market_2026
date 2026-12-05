@@ -162,6 +162,10 @@ export class CreditBook {
         amount: BigInt(fields.perRequest) * BigInt(units),
         payment: creditPayment(fields.id, units),
         txId: fields.purchaseTx,
+        // the pack is paid: a caller who hangs up after the answer spends its units, and never
+        // counts as unpaid work (a shared demo payer would otherwise be stopped for the day by 5
+        // hang-ups of anyone holding one of its credits; 5/12, gwvc)
+        chargedWhenCallerGone: true,
         commit() {
           if (settled) return;
           settled = true;
