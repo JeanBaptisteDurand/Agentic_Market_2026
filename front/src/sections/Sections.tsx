@@ -21,7 +21,7 @@ function Note({ children, className = "" }: { children: React.ReactNode; classNa
 /** « SCROLL TO CONTINUE » avec un chevron dans un cercle pointillé (Oryzo, bas de chaque écran). */
 function Continue() {
   return (
-    <p className="continue" aria-hidden="true">
+    <p className="continue" aria-hidden="true" data-front-free>
       <span className="continue-ring"><svg viewBox="0 0 12 12" width="12" height="12"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" strokeWidth="1.6" /></svg></span>
       Scroll to continue
     </p>
@@ -154,9 +154,9 @@ export function Proof() {
 export function End() {
   return (
     <section id="end" className="planche chapter c-end" data-chapter="end" data-face="end" data-phase="end" data-swell="1" aria-labelledby="end-title"
-      data-say="That's me, Sealy. Keep your keys.">
+      data-say="That's the tour. Copy the line, or try a skill in the Market.">
       <div className="stage" aria-hidden="true">
-        <div className="seal-spot" data-bubble="up" data-bubble-narrow="top" />
+        <div className="seal-spot" data-bubble="up" />
       </div>
       <div className="annex">
         <div className="end-water">
@@ -166,22 +166,21 @@ export function End() {
         <div className="sheet end-sheet">
           <p className="wordmark" aria-hidden="true">Claudus</p>
           <footer className="footer">
-            <nav className="footer-big" aria-label="Pages to come">
-              <a href="#shop">Shop</a>
-              <a href="#proofs">Proofs</a>
-              <a href="#night-agent">Night agent</a>
-              <a href="#docs">Docs</a>
+            <nav className="footer-big" aria-label="Claudus">
+              <a href="#demo" onClick={go("demo")}>Demo</a>
+              <a href="#live" onClick={go("live")}>Receipts</a>
+              <a href="#proof" onClick={go("proof")}>Verify</a>
+              <a href="/market">Market</a>
             </nav>
             <div className="footer-cols">
               <ul>
-                <li><a href="#demo" onClick={go("demo")}>The demo</a></li>
-                <li><a href="#live" onClick={go("live")}>Live calls</a></li>
-                <li><a href="#proof" onClick={go("proof")}>Proof</a></li>
+                <li><a href="https://hashscan.io/testnet" target="_blank" rel="noreferrer">HashScan, Hedera testnet</a></li>
+                <li><a href="#welcome" onClick={go("welcome")}>Install: npx claudus init</a></li>
               </ul>
-              <ul>
-                <li><a href="https://hashscan.io/testnet" target="_blank" rel="noreferrer">HashScan</a></li>
-                <li><a href="#registries">Agent registries</a></li>
-                <li><a href="#measure">Leak counter protocol</a></li>
+              <ul aria-label="Pages to come">
+                <li>Docs <span className="soon">soon</span></li>
+                <li>Proofs, machine by machine <span className="soon">soon</span></li>
+                <li>Night agent <span className="soon">soon</span></li>
               </ul>
               <ul>
                 <li>Type: Archivo, Commit Mono (OFL)</li>
