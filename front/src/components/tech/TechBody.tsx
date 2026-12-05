@@ -7,6 +7,8 @@
 import type { ReactNode } from "react";
 import { BRAND, REPO_URL } from "@/lib/brand";
 import type { Link, TechLive } from "@/data/tech";
+import { HederaAgents } from "@/components/tech/HederaAgents";
+import { Tokenomics } from "@/components/tech/Tokenomics";
 
 type Role = "code" | "proof" | "money" | "threat";
 
@@ -232,6 +234,8 @@ export function TechBody({ live, failed }: { live: TechLive | null; failed: bool
             <p className="tk-links">{b.links}</p>
           </section>
         ))}
+        <HederaAgents />
+        <Tokenomics />
       </div>
       <section className="sheet tk-limits" aria-labelledby="tk-limits-h">
         <h2 id="tk-limits-h" className="tk-h2 tk-h2-ink" data-pixel>What we do not claim</h2>

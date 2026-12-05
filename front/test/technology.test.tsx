@@ -68,7 +68,7 @@ describe("the Technology page", () => {
 
   it("covers each piece with its proof page", () => {
     const html = render(null);
-    for (const h of ["Verified machines", "Paid in USDC, with a receipt", "Sealed skills", "Online agents under your rules", "Private AI for your coding agent", "Identity and discovery", "What we do not claim"]) expect(html).toContain(h);
+    for (const h of ["Verified machines", "Paid in USDC, with a receipt", "Sealed skills", "Online agents under your rules", "Private AI for your coding agent", "Identity and discovery", "Open market and tokenomics", "What we do not claim"]) expect(html).toContain(h);
     for (const href of ["/proofs", "/skills", "/trapped", "/agents", "/templates", "/inference", "/data-seller", "/.well-known/ucp"]) expect(html).toContain(`href="${href}"`);
     for (const fact of ["dstack 0.6.6", "route C", "8 days", "Blocky402", "85/10/5", "HIP-336", "Chainlink and Supra", "SaucerSwap V1 and V2", "HPKE", "pinned TLS", "ERC-8004", "tdx-dcap-verifier", "Bazaar"]) expect(html, fact).toContain(fact);
     expect(html).toContain(`href="${LIMITS_URL}"`);
@@ -92,7 +92,7 @@ describe("the Technology page", () => {
   });
 
   it("never writes a host of the site, nor a Hedera id, in its sources", () => {
-    for (const f of ["src/components/tech/TechBody.tsx", "src/pages/Technology.tsx", "src/data/tech.ts", "src/components/Tour.ts"]) {
+    for (const f of ["src/components/tech/TechBody.tsx", "src/components/tech/Tokenomics.tsx", "src/pages/Technology.tsx", "src/data/tech.ts", "src/components/Tour.ts"]) {
       const src = readFileSync(join(FRONT, f), "utf8");
       expect(src, f).not.toMatch(/sealy-ia-harness|sslip\.io|localhost/);
       expect(src, f).not.toMatch(/0\.0\.\d{3,}/);

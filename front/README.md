@@ -21,9 +21,9 @@ pnpm --filter @am/front test         # Vitest, offline
 
 | Path | Page |
 |---|---|
-| `/` | the rule, the install command, the trapped button demo, the animated schema, the live receipts, the live count of verified machines |
+| `/` | the rule, the install command, the trapped button demo, the animated schema, We seal, then our three arguments (the private AI, agents under your rules, agents that earn in an open market, each with Sealy's line, a line schema, a live sheet and its Proofs tab), the live receipts, the live count of verified machines |
 | `/market` | the sealed machines and online agents with search, a chat console with Sealy and preset requests, the services; a "Tour" button and a guided tour (driver.js) |
-| `/technology` | the machines, payments, sealed skills, online agents, private AI, identity and discovery: how each works, with its proof page and HashScan links; live figures from the indexer; the honest limits |
+| `/technology` | the machines, payments, sealed skills, online agents, private AI, identity and discovery, and the open market with its tokenomics (the 85/10/5 split, votes bound to paid receipts, the creators' pool and its first epoch on Hedera): how each works, with its proof page and HashScan links; live figures from the indexer; the honest limits |
 
 The same domain serves the explorer pages (`web/`, the "site" lane), linked from the navigation, the footer and each
 Market card: `/proofs`, `/skills`, `/skills/<id>`, `/agents`, `/agents/<name>?owner=<0.0.x>`, `/templates`,
@@ -41,6 +41,7 @@ error, never shown half-read) and converted to the page's shapes (`src/data/live
 | Market services | `GET /api/skills` (the published skills; `trapped-demo` is sealed and flagged), the private AI (from 0.015 USDC a call, `AI_UNIT_PRICES` of `@am/sdk`) and the data seller's snapshot (its current price from its books) when their machines are admitted |
 | Receipts (landing) | `GET /api/ledger?kind=revenue`: the newest paid calls whose settlement the indexer verified, every 12 s |
 | Verify (landing) | `GET /api/machines`: the machines verified now, `EnclaveRegistry` on HashScan, and `/proofs` |
+| Arguments (landing) | `GET /api/machines` (the AI machine admitted now), `GET /api/ledger?limit=500` (its settled payments; the data seller's settled sales and the AI costs it paid), `GET /api/skills` (published, verified), `GET /api/health` then `GET /api/fleet?owner=<demoOwner>` (the demo owner's agents and their newest decision), one read for the three chapters, every 30 s (`src/sections/argsData.ts`). The dated proofs they cite (the first outside buyer, the first epoch and its vote) are in one file, `src/sections/recorded.ts` |
 | Technology | `GET /api/machines` (verified now, routes), `GET /api/skills` (verified, flagged), `GET /api/ledger?kind=revenue&limit=500` (paid calls whose settlement is verified), `GET /api/health` (the deployment's contracts and topics, so no Hedera id is written in the front), every 30 s (`src/data/tech.ts`) |
 | Chat (Market) | a typed question goes to the private AI, sealed in the browser (below); the chips stay scripted |
 | Run (Market) | `trapped-demo` only, for real, paid by our demo account: `POST /demo-runner/run`, `GET /demo-runner/run/<id>`, then `GET /attacker/feed?run=<id>` for what the attacker received. The other services show the real way to run them (the command line, x402), never a fake success |
@@ -156,7 +157,7 @@ pnpm --filter @am/front build
 CHECK_TOOLS=/tmp/front-check node front/check/check-front.ts /tmp/front-shots
 ```
 
-`CHECK_PAGES=market,market-tour,technology` checks only those views; `CHECK_PORT_OFFSET=100` moves its ports (4321,
+`landing-steps` walks the whole landing one wheel notch at a time with the pointer over the argument chapters' text and sheet: every chapter must hold the middle of the screen, the wheel over the new elements must move the page, and the walk must reach the bottom. `CHECK_PAGES=market,market-tour,technology` checks only those views; `CHECK_PORT_OFFSET=100` moves its ports (4321,
 18787 to 18789) so two checks can run on one machine at once.
 
 It starts a fake indexer, demo runner (with its AI relay) and attacker in the API's real shapes (`test/fixtures.ts`),

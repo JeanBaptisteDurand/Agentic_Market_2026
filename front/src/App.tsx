@@ -9,6 +9,7 @@ import { Seal, sealReady } from "@/components/Seal";
 import { startWater, water } from "@/components/Water";
 import { Welcome, Live, Seal as SealPlanche, Proof, End } from "@/sections/Sections";
 import { DemoScene } from "@/components/DemoScene";
+import { Args } from "@/sections/Args";
 import { SiteNav } from "@/components/SiteNav";
 import { startSteps, steps } from "@/lib/steps";
 import { sfx } from "@/lib/sound";
@@ -81,7 +82,7 @@ export default function App() {
       // passages de chapitre (Oryzo) : le titre et le paragraphe entrent en glissant, restent pendant que Sealy pose,
       // puis sortent en glissant quand le chapitre suivant arrive
       if (window.innerWidth > 760) gsap.utils.toArray<HTMLElement>(".chapter").forEach((ch) => {
-        const parts = ch.querySelectorAll<HTMLElement>(".stage > .ch-left, .stage > .ch-right, .stage > .ch-note, .stage > .hero, .stage > .continue, .stage > .versus, .stage > .live-intro, .stage > .verify");
+        const parts = ch.querySelectorAll<HTMLElement>(".stage > .ch-left, .stage > .ch-right, .stage > .ch-note, .stage > .hero, .stage > .continue, .stage > .versus, .stage > .live-intro, .stage > .verify, .stage > .arg");
         if (!parts.length) return;
         if (!ch.classList.contains("c-welcome")) {
           gsap.fromTo(parts, { y: 60, opacity: 0 }, { y: 0, opacity: 1, ease: "power2.out", stagger: 0.04, scrollTrigger: { trigger: ch, start: "top 75%", end: "top 15%", scrub: 0.4 } });
@@ -133,8 +134,16 @@ export default function App() {
 
       // feuilles crème : elles entrent par un masque qui monte, et la réparation passe par nuances (Phantom)
       const tok = (n: string) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-      gsap.utils.toArray<HTMLElement>(".sheet").forEach((sh) => {
+      gsap.utils.toArray<HTMLElement>(".sheet:not(.arg-sheet)").forEach((sh) => {
         gsap.fromTo(sh, { clipPath: "inset(18% 0% 0% 0%)" }, { clipPath: "inset(0% 0% 0% 0%)", ease: "power2.out", scrollTrigger: { trigger: sh, start: "top 95%", end: "top 45%", scrub: 0.4 } });
+      });
+      // les feuilles des arguments sont dans une scène collante : leur masque suit l'arrivée du chapitre, pas la feuille
+      if (window.innerWidth > 760) gsap.utils.toArray<HTMLElement>(".c-arg").forEach((ch) => {
+        const sh = ch.querySelector<HTMLElement>(".arg-sheet");
+        const fig = ch.querySelectorAll<SVGPathElement>(".arg-schema path");
+        if (sh) gsap.fromTo(sh, { clipPath: "inset(30% 0% 0% 0%)" }, { clipPath: "inset(0% 0% 0% 0%)", ease: "power2.out", scrollTrigger: { trigger: ch, start: "top 60%", end: "top 0%", scrub: 0.4 } });
+        // le schéma se trace : chaque trait apparaît de gauche à droite (un masque, ses tirets restent les siens)
+        if (fig.length) gsap.fromTo(ch.querySelector(".arg-schema"), { clipPath: "inset(0% 100% 0% 0%)" }, { clipPath: "inset(0% 0% 0% 0%)", ease: "power1.inOut", scrollTrigger: { trigger: ch, start: "top 55%", end: "top 5%", scrub: 0.5 } });
       });
       const rep = document.querySelector<HTMLElement>(".repair-sheet");
       if (rep) {
@@ -238,6 +247,8 @@ export default function App() {
         <Welcome />
         <DemoScene />
         <SealPlanche />
+        {/* 5/12 : les trois arguments (l'IA privée, vos règles, le marché ouvert), avant les reçus */}
+        <Args />
         <Live />
         <Proof />
         <End />

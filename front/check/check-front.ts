@@ -53,6 +53,9 @@ const PAGES: Array<[string, string]> = [
   ["technology-demo", "/technology?demo=1"],
   ["technology-error", "/technology?api=error&demo=0"],
   ["landing-empty", "/?api=empty&demo=0"],
+  // the three argument chapters (src/sections/Args.tsx): a failed read, and the step scroller walked by the wheel
+  ["landing-error", "/?api=error&demo=0"],
+  ["landing-steps", "/"],
   // the private AI of the chat: the folder panel, a real sealed answer (fake gateway), and its forced states
   ["market-folder", "/market?demo=0"],
   ["market-ai", "/market?demo=0"],
@@ -63,6 +66,9 @@ const PAGES: Array<[string, string]> = [
   ["market-write", "/market?demo=0"],
   // still positions of the landing (`?s=`, src/lib/clock.ts), for the screenshots of each chapter
   ["at-demo", "/?s=demo@0.02"],
+  ["at-private-ai", "/?s=private-ai@0.45"],
+  ["at-rules", "/?s=rules@0.45"],
+  ["at-open-market", "/?s=open-market@0.45"],
   ["at-receipts", "/?s=live@0.5"],
   ["at-verify", "/?s=proof@0.45"],
   ["at-end", "/?s=end@0.9"],
@@ -233,10 +239,46 @@ async function main() {
         await page.waitForTimeout(2500);
         if (pname === "landing") await page.screenshot({ path: join(out, `landing-top-${vname}.png`) });
         // the landing: walk down every chapter, so that every title builds and every section reads its data
-        if (pname.startsWith("landing") || pname.startsWith("technology")) {
+        if ((pname.startsWith("landing") && pname !== "landing-steps") || pname.startsWith("technology")) {
           const h = await page.evaluate(() => document.documentElement.scrollHeight);
           for (let y = 0; y < h; y += Math.round(viewport.height * 0.7)) { await page.mouse.wheel(0, viewport.height * 0.7); await page.waitForTimeout(220); }
           await page.waitForTimeout(1200);
+        }
+        // the step scroller (src/lib/steps.ts): one wheel notch, one stop, all the way down; the pointer rests where the
+        // argument chapters put their text and sheet, so the wheel over them must move the page too. Every chapter
+        // must hold the middle of the screen at least once, and the walk must reach the bottom.
+        if (pname === "landing-steps") {
+          const all: string[] = await page.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>("[data-chapter]")).map((c) => c.id));
+          const seen = new Set<string>();
+          const overArg = new Set<string>();
+          let stuck = 0;
+          for (let i = 0; i < 120 && stuck < 3; i++) {
+            const before = await page.evaluate(() => window.scrollY);
+            const at = await page.evaluate(() => {
+              const mid = window.innerHeight / 2;
+              const ch = Array.from(document.querySelectorAll<HTMLElement>("[data-chapter]")).find((c) => { const r = c.getBoundingClientRect(); return r.top <= mid && r.bottom > mid; });
+              // the pointer over the argument's sheet when one is on screen, else over the left of the page
+              const parts = ch ? Array.from(ch.querySelectorAll<HTMLElement>(".arg-sheet, .arg-schema, .arg-body, .arg-copy .ch-para")) : [];
+              const r = parts.map((p) => p.getBoundingClientRect()).find((b) => b.width > 0 && b.height > 0 && b.top >= 0 && b.bottom <= window.innerHeight);
+              // else a point of the page outside a row that scrolls by itself (the receipts at 390 px keep their gesture)
+              const x = window.innerWidth * 0.25;
+              const free = [0.6, 0.3, 0.8, 0.45, 0.2].map((k) => window.innerHeight * k).find((y) => !document.elementFromPoint(x, y)?.closest(".receipts")) ?? window.innerHeight * 0.6;
+              return { id: ch?.id ?? "", x: r ? r.left + r.width / 2 : x, y: r ? r.top + Math.min(r.height / 2, 40) : free, on: !!r };
+            });
+            if (at.id) seen.add(at.id);
+            await page.mouse.move(at.x, at.y);
+            await page.mouse.wheel(0, 120);
+            await page.waitForTimeout(1500);
+            const after = await page.evaluate(() => window.scrollY);
+            if (at.on) { if (after > before) overArg.add(at.id); else issues.push(`the wheel over the ${at.id} chapter's text did not move the page`); }
+            stuck = after > before ? 0 : stuck + 1;
+          }
+          const bottom = await page.evaluate(() => window.scrollY >= document.documentElement.scrollHeight - window.innerHeight - 4);
+          const missed = all.filter((c) => !seen.has(c) && c !== "end");
+          if (missed.length) issues.push(`the step scroller never held these chapters: ${missed.join(", ")}`);
+          if (!bottom) issues.push("the step scroller did not reach the bottom of the landing");
+          for (const c of ["private-ai", "rules", "open-market"]) if (!overArg.has(c)) issues.push(`the wheel was never tried over the ${c} chapter's text`);
+          console.log(`     steps (${vname}): ${[...seen].join(" > ")}`);
         }
         // the Market: run the trapped skill for real (through the fake runner) and wait for its result
         if (pname === "market" || pname === "market-demo") {
@@ -286,6 +328,7 @@ async function main() {
           } catch (e) {
             issues.push(`the tour failed: ${(e as Error).message.split("\n")[0]}`);
           }
+        }
         // the working folder: the panel opens from the side of the chat and lists what it kept
         if (pname === "market-folder" || pname === "market-ai") {
           await page.click('[data-tour="folder"]');
