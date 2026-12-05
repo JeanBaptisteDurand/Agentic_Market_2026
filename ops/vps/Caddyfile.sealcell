@@ -139,7 +139,7 @@
 		rewrite * /index.html
 		file_server
 	}
-	@front_files path /assets/* /seal/* /phoque.glb /water-still.png
+	@front_files path /assets/* /seal/* /phoque.glb /water-still.png /install.sh
 	handle @front_files {
 		import site_csp
 		encode gzip

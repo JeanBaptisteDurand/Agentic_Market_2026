@@ -99,8 +99,9 @@ export function startSteps() {
   lenis?.stop();
   const obs = Observer.create({
     target: window, type: "wheel,touch", wheelSpeed: -1, tolerance: 12, preventDefault: true,
-    // un geste à l'intérieur d'une zone qui défile d'elle-même (la rangée de reçus au téléphone) reste à elle
-    ignore: ".receipts",
+    // un geste à l'intérieur d'une zone qui défile d'elle-même (la rangée de reçus au téléphone) reste à elle ;
+    // sur un écran large, la rangée glisse avec la page : la molette au-dessus d'elle continue le défilement
+    ignore: window.innerWidth <= 760 ? ".receipts" : undefined,
     onUp: () => !busy && goTo(index + 1),
     onDown: () => !busy && goTo(index - 1),
   });

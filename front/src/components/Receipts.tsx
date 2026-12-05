@@ -84,6 +84,7 @@ export function Receipts() {
             exit={{ x: "40%", y: "30%" }}
             transition={{ type: "spring", stiffness: 380, damping: 32 }}
           >
+            <a className="rc-card" href={r.hashscan_url} target="_blank" rel="noreferrer" aria-label={`${r.skill}: ${r.amount_usdc} USDC, ${timeOf(r)} UTC. View the payment on HashScan`}>
             <div className="rc-head">
               <span className="rc-brand">{BRAND.displayName}<span className="rc-kind">call receipt</span></span>
               {api.demo && <span className="rc-sim">Example</span>}
@@ -104,7 +105,8 @@ export function Receipts() {
             </div>
             <p className="rc-tx">{r.transaction_id}</p>
             <Bars seed={r.transaction_id} />
-            <a className="rc-link" href={r.hashscan_url} target="_blank" rel="noreferrer">View on HashScan</a>
+            <span className="rc-link">View on HashScan</span>
+            </a>
           </motion.li>
         ))}
       </AnimatePresence>
