@@ -1,7 +1,8 @@
 #!/bin/sh
 # Sealy installer (Hedera testnet, test money only). One line:
-#   curl -fsSL https://sealy-ia-harness.xyz/install.sh | sh                 # then OpenCode, through the sealed bridge
-#   curl -fsSL https://sealy-ia-harness.xyz/install.sh | sh -s -- claude    # then Claude Code
+#   curl -fsSL https://sealy-ia-harness.xyz/install.sh | sh                 # asks: OpenCode (recommended for privacy) or Claude Code
+#   curl -fsSL https://sealy-ia-harness.xyz/install.sh | sh -s -- opencode  # then OpenCode, through the sealed bridge
+#   curl -fsSL https://sealy-ia-harness.xyz/install.sh | sh -s -- claude    # then Claude Code, through the sealed bridge
 #   curl -fsSL https://sealy-ia-harness.xyz/install.sh | sh -s -- none      # install only
 # It clones the public repository (or updates it) into ~/.sealy/app, installs the CLI's
 # dependencies, adds a `sealy` command in ~/.local/bin, runs `init` against our live deployment
@@ -10,7 +11,7 @@
 #   https://github.com/JeanBaptisteDurand/Agentic_Market_2026/blob/main/front/public/install.sh
 set -eu
 
-CLIENT="${1:-opencode}"
+CLIENT="${1:-}"
 SITE="${SEALY_SITE:-https://sealy-ia-harness.xyz}"
 DIR="${SEALY_DIR:-$HOME/.sealy/app}"
 REPO="https://github.com/JeanBaptisteDurand/Agentic_Market_2026"
@@ -18,6 +19,22 @@ PNPM="pnpm@10.26.2"
 
 say() { printf 'sealy: %s\n' "$*"; }
 die() { printf 'sealy: %s\n' "$*" >&2; exit 1; }
+
+# The line names no assistant: ask on the terminal, OpenCode by default (and without a terminal).
+if [ -z "$CLIENT" ]; then
+  CLIENT=opencode
+  if (exec </dev/tty) 2>/dev/null; then
+    {
+      say "which coding assistant gets the private AI?"
+      printf '%s\n' "  1) OpenCode     recommended for privacy: open source, it talks only to the sealed bridge"
+      printf '%s\n' "  2) Claude Code  its model calls go through the sealed bridge too, but the app is not open source and may contact Anthropic for other things"
+      printf '%s' "sealy: 1 or 2 [1]: "
+    } >/dev/tty
+    answer=""
+    read -r answer </dev/tty || answer=""
+    case "$answer" in 2|c|C|claude|Claude) CLIENT=claude ;; esac
+  fi
+fi
 
 case "$CLIENT" in opencode|claude|none) ;; *) die "usage: sh install.sh [opencode|claude|none]" ;; esac
 command -v git >/dev/null 2>&1 || die "git is needed (https://git-scm.com)"
@@ -27,6 +44,9 @@ node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a
 command -v npx >/dev/null 2>&1 || die "npx is needed (it comes with Node.js)"
 if [ "$CLIENT" = opencode ] && ! command -v opencode >/dev/null 2>&1; then
   die "OpenCode is not installed: get it at https://opencode.ai and run this line again (or end it with: sh -s -- claude)"
+fi
+if [ "$CLIENT" = claude ] && ! command -v claude >/dev/null 2>&1; then
+  die "Claude Code is not installed: get it at https://code.claude.com/docs/en/setup and run this line again (or choose OpenCode)"
 fi
 
 if [ -d "$DIR/.git" ]; then
