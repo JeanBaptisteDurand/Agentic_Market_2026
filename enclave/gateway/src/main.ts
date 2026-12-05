@@ -20,16 +20,14 @@ import { CostMeter, createLogger, createMachineFromEnv, readMachineEnv, schedule
 import { serve } from "@hono/node-server";
 import { ProviderBudget } from "./budget.ts";
 import { CreditBook } from "./credits.ts";
-import { GatewayEnvSchema } from "./env.ts";
+import { readGatewayEnv } from "./env.ts";
 import { GATEWAY_MACHINE_LIMITS, GATEWAY_REQUEST_TIMEOUT_MS, installGateway } from "./gateway.ts";
 import { createAciVerifier, ProviderGuard } from "./provider.ts";
 
 async function main(): Promise<void> {
   const log = createLogger({ base: { role: "inference" } });
   const env = readMachineEnv();
-  const parsed = GatewayEnvSchema.safeParse(process.env);
-  if (!parsed.success) throw new Error(`bad environment: ${parsed.error.issues.map((i) => i.path.join(".")).join(", ")}`);
-  const gw = parsed.data;
+  const gw = readGatewayEnv();
   log.addSecret(gw.REDPILL_API_KEY);
   const publicUrl = env.PUBLIC_URL?.replace(/\/+$/, "");
   const machine = await createMachineFromEnv(

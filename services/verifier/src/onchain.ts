@@ -161,15 +161,23 @@ export async function publishVerification(options: {
 }
 
 /**
+ * The most one verifier transaction may cost, HBAR (a cap; Hedera charges the real fee): the SDK's
+ * 2 HBAR default for a contract call left little margin at testnet's exchange rate of December 5,
+ * 2026, where a plain allowance or association already cost 1 to 2 HBAR.
+ */
+export const VERIFIER_MAX_TRANSACTION_FEE_HBAR = 10;
+
+/**
  * The live writer: the verifier's Hedera account and key (from the environment, never printed),
  * `ContractExecuteTransaction` for `setStatus` (so the transaction id is known) and
  * `TopicMessageSubmitTransaction` for the report. The key's EVM address must be the verifier set
  * in `SkillRegistry` (`setVerifier`).
  */
 export async function hederaChainWriter(options: { accountId: string; privateKeyHex: string; skillRegistryContractId: string; gas?: number }): Promise<ChainWriter & { close(): void }> {
-  const { AccountId, Client, ContractExecuteTransaction, ContractId, PrivateKey, Status, TopicId, TopicMessageSubmitTransaction } = await import("@hiero-ledger/sdk");
+  const { AccountId, Client, ContractExecuteTransaction, ContractId, Hbar, PrivateKey, Status, TopicId, TopicMessageSubmitTransaction } = await import("@hiero-ledger/sdk");
   const client = Client.forTestnet();
   client.setOperator(AccountId.fromString(options.accountId), PrivateKey.fromStringECDSA(options.privateKeyHex.replace(/^0x/, "")));
+  client.setDefaultMaxTransactionFee(new Hbar(VERIFIER_MAX_TRANSACTION_FEE_HBAR));
   return {
     async setStatus(call) {
       const response = await new ContractExecuteTransaction()

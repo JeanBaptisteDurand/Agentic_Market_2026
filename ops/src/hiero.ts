@@ -2,7 +2,7 @@
  * The real Hedera adapters of the ops scripts: always `Client.forTestnet()` (no other network can
  * be chosen), the payer and its key from the environment, and errors that never carry a key.
  */
-import { AccountId, Client, ContractExecuteTransaction, ContractId, KeyList, PublicKey, Status, TopicCreateTransaction, TopicId, TopicMessageSubmitTransaction } from "@hiero-ledger/sdk";
+import { AccountId, Client, ContractExecuteTransaction, ContractId, Hbar, KeyList, PublicKey, Status, TopicCreateTransaction, TopicId, TopicMessageSubmitTransaction } from "@hiero-ledger/sdk";
 import { createMirrorNodeClient, toDashTransactionId } from "@am/sdk";
 import { z } from "zod";
 import type { Env } from "./env.ts";
@@ -14,11 +14,25 @@ export class HederaStepError extends Error {
   override name = "HederaStepError";
 }
 
-/** A Hedera testnet client paid by `accountId` with `key`. */
+/**
+ * The most one ops transaction may cost, HBAR: the client's default max fee (a cap; Hedera charges
+ * the real fee). Measured on testnet on December 5, 2026: an account creation ≈ 1 HBAR, a token
+ * association ≈ 1.06 HBAR (three at once ≈ 3.2 HBAR), an allowance about the same; the SDK's own
+ * defaults (1 HBAR for a transfer, 2 for an account creation, an allowance or a contract call) leave
+ * no margin. A transaction that names its own max fee (the HOL registry's) keeps it.
+ */
+export const OPS_MAX_TRANSACTION_FEE_HBAR = 10;
+
+function capped(client: Client): Client {
+  client.setDefaultMaxTransactionFee(new Hbar(OPS_MAX_TRANSACTION_FEE_HBAR));
+  return client;
+}
+
+/** A Hedera testnet client paid by `accountId` with `key`, each transaction capped at `OPS_MAX_TRANSACTION_FEE_HBAR`. */
 export function testnetClient(accountId: string, key: LoadedKey): Client {
   const client = Client.forTestnet();
   client.setOperator(AccountId.fromString(accountId), key.privateKey);
-  return client;
+  return capped(client);
 }
 
 /**
@@ -31,7 +45,7 @@ export function networkClient(env: Env, accountId: string, key: LoadedKey): Clie
   if (local === null) return testnetClient(accountId, key);
   const client = Client.forNetwork({ [local.consensusNode]: AccountId.fromString(local.nodeAccountId) }).setMirrorNetwork([local.mirrorGrpc]);
   client.setOperator(AccountId.fromString(accountId), key.privateKey);
-  return client;
+  return capped(client);
 }
 
 /**

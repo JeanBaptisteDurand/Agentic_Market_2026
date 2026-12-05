@@ -4,8 +4,10 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { PrivateKey } from "@hiero-ledger/sdk";
 import { describe, expect, it } from "vitest";
-import { ACCOUNT_ROLES, DEMO_OWNER_KEY_FILE, envTempPath, setDotEnvValues, writeEnvFileAtomic, type AccountCreator, type LedgerAccount } from "../src/accounts.ts";
-import { createAccountsCli } from "../src/cli/createAccounts.ts";
+import { ACCOUNT_ROLES, ASSOCIATION_FEE_TINYBARS, DEMO_OWNER_KEY_FILE, DEMO_OWNER_TOKENS, envTempPath, setDotEnvValues, writeEnvFileAtomic, type AccountCreator, type LedgerAccount } from "../src/accounts.ts";
+import { associationTransaction, createAccountsCli } from "../src/cli/createAccounts.ts";
+import { OPS_MAX_TRANSACTION_FEE_HBAR, testnetClient } from "../src/hiero.ts";
+import type { LoadedKey } from "../src/keys.ts";
 import { parseDotEnv } from "../src/env.ts";
 import { FAKE_PLATFORM_KEY, REPO_ROOT, capture, keyForms } from "./helpers.ts";
 
@@ -32,21 +34,32 @@ function tempEnv(extra: Record<string, string> = {}, mode = 0o600): { dir: strin
 type FakeLedger = {
   accounts: Map<string, LedgerAccount>;
   created: Array<{ evm: string; tinybars: bigint; slots: number }>;
+  /** Token associations per account id. */
+  tokens: Map<string, Set<string>>;
+  associations: Array<{ accountId: string; tokenIds: string[]; signer: string }>;
   lookup: (idOrEvm: string) => Promise<LedgerAccount | null>;
+  tokensOf: (accountId: string) => Promise<ReadonlySet<string>>;
   creator: () => AccountCreator;
   closed: number;
 };
 
-/** An offline ledger: the platform funded with `platformHbar`; `failAt` (1-based) makes that creation throw. */
-function fakeLedger(options: { platformHbar?: bigint; failAt?: number; failMessage?: string; createdAnyway?: boolean } = {}): FakeLedger {
+/**
+ * An offline ledger: the platform funded with `platformHbar`; `failAt` (1-based) makes that creation
+ * throw; `associateFails` makes every association throw (the account stays unassociated).
+ */
+function fakeLedger(options: { platformHbar?: bigint; failAt?: number; failMessage?: string; createdAnyway?: boolean; associateFails?: boolean } = {}): FakeLedger {
   const accounts = new Map<string, LedgerAccount>();
+  const tokens = new Map<string, Set<string>>();
   accounts.set(PLATFORM_ID, { accountId: PLATFORM_ID, deleted: false, ecdsaPublicKey: PLATFORM_PUBLIC, evmAddress: null, balanceTinybars: (options.platformHbar ?? 1000n) * HBAR });
   let next = 8100;
   const ledger: FakeLedger = {
     accounts,
     created: [],
+    tokens,
+    associations: [],
     closed: 0,
     lookup: async (idOrEvm) => accounts.get(idOrEvm.toLowerCase()) ?? null,
+    tokensOf: async (accountId) => new Set(tokens.get(accountId) ?? []),
     creator: () => ({
       async create({ key, initialTinybars, maxAutoAssociations }) {
         const evm = `0x${key.publicKey.toEvmAddress().toLowerCase()}`;
@@ -66,6 +79,20 @@ function fakeLedger(options: { platformHbar?: bigint; failAt?: number; failMessa
         const accountId = add();
         ledger.created.push({ evm, tinybars: initialTinybars, slots: maxAutoAssociations });
         return { accountId, txId: `${PLATFORM_ID}-1796380000-000000001` };
+      },
+      async associate({ accountId, key, tokenIds }) {
+        const account = accounts.get(accountId);
+        // Hedera: the account's own key must sign its association
+        if (!account || account.ecdsaPublicKey !== key.publicKey.toStringRaw().toLowerCase()) throw new Error("association failed: INVALID_SIGNATURE");
+        if (options.associateFails) throw new Error("association failed: INSUFFICIENT_TX_FEE");
+        const held = tokens.get(accountId) ?? new Set<string>();
+        for (const t of tokenIds) {
+          if (held.has(t)) throw new Error("association failed: TOKEN_ALREADY_ASSOCIATED_TO_ACCOUNT");
+          held.add(t);
+        }
+        tokens.set(accountId, held);
+        ledger.associations.push({ accountId, tokenIds: [...tokenIds], signer: account.evmAddress ?? "" });
+        return { txId: `${PLATFORM_ID}-1796380001-000000001` };
       },
       close: () => void ledger.closed++,
     }),
@@ -95,7 +122,7 @@ describe("create-accounts: the plan", () => {
     const ledger = fakeLedger();
     let built = 0;
     const io = capture();
-    const code = await createAccountsCli(["--dotenv", env.path, "--dry-run"], { env: {}, ...io }, { lookup: ledger.lookup, creator: () => (built++, ledger.creator()) });
+    const code = await createAccountsCli(["--dotenv", env.path, "--dry-run"], { env: {}, ...io }, { lookup: ledger.lookup, tokensOf: ledger.tokensOf, creator: () => (built++, ledger.creator()) });
     expect(code).toBe(0);
     expect(built).toBe(0);
     expect(env.bytes()).toBe(before);
@@ -107,7 +134,7 @@ describe("create-accounts: the plan", () => {
     expect(out).toContain("machine operator: new account, 171 HBAR, 0 automatic association slot(s) -> OPERATOR_ID, OPERATOR_KEY");
     expect(out).toContain("machine verifier: new key in VERIFIER_KEY (a key only, no account)");
     expect(out).toContain("demo owner: new account, 41 HBAR, 10 automatic association slot(s) -> API_DEMO_OWNER");
-    expect(out).toContain(`platform ${PLATFORM_ID}: 1000 HBAR, covers the 324 HBAR needed`);
+    expect(out).toContain(`platform ${PLATFORM_ID}: 1000 HBAR, covers the 330 HBAR needed`);
     expect(out).toContain("dry run: nothing sent, nothing written");
     expectNoKey(out, env.path);
   });
@@ -137,7 +164,7 @@ describe("create-accounts: a run", () => {
     const env = tempEnv();
     const ledger = fakeLedger();
     const io = capture();
-    const code = await createAccountsCli(["--dotenv", env.path], { env: {}, ...io }, { lookup: ledger.lookup, creator: ledger.creator });
+    const code = await createAccountsCli(["--dotenv", env.path], { env: {}, ...io }, { lookup: ledger.lookup, tokensOf: ledger.tokensOf, creator: ledger.creator });
     expect(code).toBe(0);
     expect(ledger.created).toHaveLength(7);
     expect(ledger.closed).toBe(1);
@@ -175,7 +202,7 @@ describe("create-accounts: a run", () => {
     expect(out).toContain("done: 7 account(s) created, 0 recorded, 1 key(s) written");
     // a second run has nothing to do
     const again = capture();
-    expect(await createAccountsCli(["--dotenv", env.path], { env: {}, ...again }, { lookup: ledger.lookup, creator: ledger.creator })).toBe(0);
+    expect(await createAccountsCli(["--dotenv", env.path], { env: {}, ...again }, { lookup: ledger.lookup, tokensOf: ledger.tokensOf, creator: ledger.creator })).toBe(0);
     expect(again.text()).toContain("nothing to create: every role is set");
     expect(ledger.created).toHaveLength(7);
   });
@@ -184,7 +211,7 @@ describe("create-accounts: a run", () => {
     const env = tempEnv({ OPERATOR_ID: "0.0.7777", OPERATOR_KEY: FAKE_OPERATOR_KEY, FAUCET_ACCOUNT_ID: "0.0.7778", API_DEMO_OWNER: "0.0.7779" });
     const ledger = fakeLedger();
     const io = capture();
-    const code = await createAccountsCli(["--dotenv", env.path], { env: {}, ...io }, { lookup: ledger.lookup, creator: ledger.creator });
+    const code = await createAccountsCli(["--dotenv", env.path], { env: {}, ...io }, { lookup: ledger.lookup, tokensOf: ledger.tokensOf, creator: ledger.creator });
     expect(code).toBe(1);
     const values = env.values();
     expect(values.get("OPERATOR_ID")).toBe("0.0.7777");
@@ -211,7 +238,7 @@ describe("create-accounts: a run", () => {
     const env = tempEnv();
     const ledger = fakeLedger({ failAt: 3 });
     const io = capture();
-    expect(await createAccountsCli(["--dotenv", env.path], { env: {}, ...io }, { lookup: ledger.lookup, creator: ledger.creator })).toBe(1);
+    expect(await createAccountsCli(["--dotenv", env.path], { env: {}, ...io }, { lookup: ledger.lookup, tokensOf: ledger.tokensOf, creator: ledger.creator })).toBe(1);
     let values = env.values();
     expect(values.get("VAULT_DEPLOYER_ACCOUNT_ID")).toMatch(/^0\.0\.\d+$/);
     expect(values.get("OPERATOR_ID")).toMatch(/^0\.0\.\d+$/);
@@ -231,7 +258,7 @@ describe("create-accounts: a run", () => {
     // the next run: the account was not created, so it is created with the key already written
     const io2 = capture();
     const ok = fakeLedger();
-    expect(await createAccountsCli(["--dotenv", env.path], { env: {}, ...io2 }, { lookup: ledger.lookup, creator: ok.creator })).toBe(0);
+    expect(await createAccountsCli(["--dotenv", env.path], { env: {}, ...io2 }, { lookup: ledger.lookup, tokensOf: ledger.tokensOf, creator: ok.creator })).toBe(0);
     values = env.values();
     expect(values.get("VERIFIER_PRIVATE_KEY")).toBe(keptKey);
     expect(values.get("VERIFIER_ACCOUNT_ID")).toMatch(/^0\.0\.\d+$/);
@@ -243,12 +270,12 @@ describe("create-accounts: a run", () => {
   it("a creation that failed but happened anyway: the next run finds it by its EVM address and records it, without creating it twice", async () => {
     const env = tempEnv();
     const ledger = fakeLedger({ failAt: 1, createdAnyway: true });
-    expect(await createAccountsCli(["--dotenv", env.path], { env: {}, ...capture() }, { lookup: ledger.lookup, creator: ledger.creator })).toBe(1);
+    expect(await createAccountsCli(["--dotenv", env.path], { env: {}, ...capture() }, { lookup: ledger.lookup, tokensOf: ledger.tokensOf, creator: ledger.creator })).toBe(1);
     const key = env.values().get("VAULT_DEPLOYER_PRIVATE_KEY") as string;
     expect(env.values().get("VAULT_DEPLOYER_ACCOUNT_ID")).toBe("");
     const io = capture();
     const sent = fakeLedger();
-    expect(await createAccountsCli(["--dotenv", env.path], { env: {}, ...io }, { lookup: ledger.lookup, creator: sent.creator })).toBe(0);
+    expect(await createAccountsCli(["--dotenv", env.path], { env: {}, ...io }, { lookup: ledger.lookup, tokensOf: ledger.tokensOf, creator: sent.creator })).toBe(0);
     const id = env.values().get("VAULT_DEPLOYER_ACCOUNT_ID") as string;
     expect(ledger.accounts.get(id)?.ecdsaPublicKey).toBe(PrivateKey.fromStringECDSA(key.slice(2)).publicKey.toStringRaw().toLowerCase());
     expect(io.text()).toContain(`vault deployer: ${id} found (created by an earlier run), recorded in VAULT_DEPLOYER_ACCOUNT_ID`);
@@ -259,12 +286,12 @@ describe("create-accounts: a run", () => {
   it("the demo owner after a failure: its key file is kept and reused, never replaced", async () => {
     const env = tempEnv({ VAULT_DEPLOYER_ACCOUNT_ID: "0.0.1", VAULT_DEPLOYER_PRIVATE_KEY: FAKE_OPERATOR_KEY, OPERATOR_ID: "0.0.2", OPERATOR_KEY: FAKE_OPERATOR_KEY, VERIFIER_KEY: FAKE_OPERATOR_KEY, VERIFIER_ACCOUNT_ID: "0.0.3", VERIFIER_PRIVATE_KEY: FAKE_OPERATOR_KEY, SKILL_CREATOR_ACCOUNT_ID: "0.0.4", SKILL_CREATOR_PRIVATE_KEY: FAKE_OPERATOR_KEY, FAUCET_ACCOUNT_ID: "0.0.5", FAUCET_PRIVATE_KEY: FAKE_OPERATOR_KEY, DEMO_RUNNER_ACCOUNT_ID: "0.0.6", DEMO_RUNNER_PRIVATE_KEY: FAKE_OPERATOR_KEY });
     const failing = fakeLedger({ failAt: 1 });
-    expect(await createAccountsCli(["--dotenv", env.path], { env: {}, ...capture() }, { lookup: failing.lookup, creator: failing.creator })).toBe(1);
+    expect(await createAccountsCli(["--dotenv", env.path], { env: {}, ...capture() }, { lookup: failing.lookup, tokensOf: failing.tokensOf, creator: failing.creator })).toBe(1);
     const ownerKeyPath = join(env.dir, DEMO_OWNER_KEY_FILE);
     const key = readFileSync(ownerKeyPath, "utf8");
     const ok = fakeLedger();
     const io = capture();
-    expect(await createAccountsCli(["--dotenv", env.path], { env: {}, ...io }, { lookup: ok.lookup, creator: ok.creator })).toBe(0);
+    expect(await createAccountsCli(["--dotenv", env.path], { env: {}, ...io }, { lookup: ok.lookup, tokensOf: ok.tokensOf, creator: ok.creator })).toBe(0);
     expect(readFileSync(ownerKeyPath, "utf8")).toBe(key);
     expect(ok.created[0]?.evm).toBe(`0x${PrivateKey.fromStringECDSA(key.trim().slice(2)).publicKey.toEvmAddress().toLowerCase()}`);
     expect(env.values().get("API_DEMO_OWNER")).toMatch(/^0\.0\.\d+$/);
@@ -277,7 +304,7 @@ describe("create-accounts: refusals (nothing sent, nothing written)", () => {
     const before = existsSync(env.path) ? env.bytes() : "";
     let built = 0;
     const io = capture();
-    expect(await createAccountsCli(["--dotenv", env.path, ...args], { env: shell, ...io }, { lookup: ledger.lookup, creator: () => (built++, ledger.creator()) })).toBe(1);
+    expect(await createAccountsCli(["--dotenv", env.path, ...args], { env: shell, ...io }, { lookup: ledger.lookup, tokensOf: ledger.tokensOf, creator: () => (built++, ledger.creator()) })).toBe(1);
     expect(built).toBe(0);
     expect(ledger.created).toHaveLength(0);
     if (before) expect(env.bytes()).toBe(before);
@@ -315,7 +342,7 @@ describe("create-accounts: refusals (nothing sent, nothing written)", () => {
 
   it("a platform balance below the total plus fees", async () => {
     const out = await refused(tempEnv(), [], {}, fakeLedger({ platformHbar: 300n }));
-    expect(out).toContain(`platform ${PLATFORM_ID}: 300 HBAR, below the 324 HBAR needed`);
+    expect(out).toContain(`platform ${PLATFORM_ID}: 300 HBAR, below the 330 HBAR needed`);
     expect(out).toContain("refused: nothing sent, nothing written");
   });
 
@@ -335,8 +362,110 @@ describe("create-accounts: refusals (nothing sent, nothing written)", () => {
     const env = tempEnv();
     const ledger = fakeLedger({ failAt: 1, failMessage: `bad key ${FAKE_PLATFORM_KEY.slice(2)} and ${"ab".repeat(32)}` });
     const io = capture();
-    expect(await createAccountsCli(["--dotenv", env.path], { env: {}, ...io }, { lookup: ledger.lookup, creator: ledger.creator })).toBe(1);
+    expect(await createAccountsCli(["--dotenv", env.path], { env: {}, ...io }, { lookup: ledger.lookup, tokensOf: ledger.tokensOf, creator: ledger.creator })).toBe(1);
     expectNoKey(io.text(), env.path);
+  });
+});
+
+describe("create-accounts: the demo owner's associations (testnet, December 5, 2026: a swap's token transfer did not use its automatic slots)", () => {
+  /** Every role but the demo owner already set: a run makes the demo owner only. */
+  const ALL_BUT_OWNER = { VAULT_DEPLOYER_ACCOUNT_ID: "0.0.1", VAULT_DEPLOYER_PRIVATE_KEY: FAKE_OPERATOR_KEY, OPERATOR_ID: "0.0.2", OPERATOR_KEY: FAKE_OPERATOR_KEY, VERIFIER_KEY: FAKE_OPERATOR_KEY, VERIFIER_ACCOUNT_ID: "0.0.3", VERIFIER_PRIVATE_KEY: FAKE_OPERATOR_KEY, SKILL_CREATOR_ACCOUNT_ID: "0.0.4", SKILL_CREATOR_PRIVATE_KEY: FAKE_OPERATOR_KEY, FAUCET_ACCOUNT_ID: "0.0.5", FAUCET_PRIVATE_KEY: FAKE_OPERATOR_KEY, DEMO_RUNNER_ACCOUNT_ID: "0.0.6", DEMO_RUNNER_PRIVATE_KEY: FAKE_OPERATOR_KEY };
+
+  it("associates the demo owner with Circle USDC, SaucerSwap's test USDC and WHBAR, signed by its new key, before its id is written; no other role", async () => {
+    expect(DEMO_OWNER_TOKENS).toEqual(["0.0.429274", "0.0.5449", "0.0.15058"]);
+    expect(ACCOUNT_ROLES.filter((r) => r.associateTokens.length > 0).map((r) => r.id)).toEqual(["demo-owner"]);
+    const env = tempEnv();
+    const ledger = fakeLedger();
+    const io = capture();
+    expect(await createAccountsCli(["--dotenv", env.path], { env: {}, ...io }, { lookup: ledger.lookup, tokensOf: ledger.tokensOf, creator: ledger.creator })).toBe(0);
+    const owner = env.values().get("API_DEMO_OWNER") as string;
+    const ownerKey = readFileSync(join(env.dir, DEMO_OWNER_KEY_FILE), "utf8").trim();
+    expect(ledger.associations).toEqual([{ accountId: owner, tokenIds: ["0.0.429274", "0.0.5449", "0.0.15058"], signer: `0x${PrivateKey.fromStringECDSA(ownerKey.slice(2)).publicKey.toEvmAddress().toLowerCase()}` }]);
+    const out = io.text();
+    // the association line comes before the id is recorded
+    expect(out.indexOf(`demo owner: ${owner} associated with 0.0.429274, 0.0.5449, 0.0.15058`)).toBeGreaterThan(-1);
+    expect(out.indexOf(`demo owner: ${owner} associated with`)).toBeLessThan(out.indexOf(`demo owner: ${owner} -> API_DEMO_OWNER`));
+    expectNoKey(out, env.path);
+  });
+
+  it("the dry run names the associations and counts their fees in the platform check", async () => {
+    const env = tempEnv(ALL_BUT_OWNER);
+    const io = capture();
+    expect(await createAccountsCli(["--dotenv", env.path, "--dry-run"], { env: {}, ...io }, { lookup: fakeLedger().lookup })).toBe(0);
+    expect(io.text()).toContain("demo owner: new account, 41 HBAR, 10 automatic association slot(s) -> API_DEMO_OWNER");
+    expect(io.text()).toContain("associated with 0.0.429274, 0.0.5449, 0.0.15058 before API_DEMO_OWNER is written");
+    // 41 + 1 (creation) + 3 × 2 (associations)
+    expect(ASSOCIATION_FEE_TINYBARS).toBe(2n * HBAR);
+    expect(io.text()).toContain(`platform ${PLATFORM_ID}: 1000 HBAR, covers the 48 HBAR needed`);
+  });
+
+  it("a failed association leaves the id empty and the key kept; the next run finds the account, associates it and records it, without a second account", async () => {
+    const env = tempEnv(ALL_BUT_OWNER);
+    const options = { associateFails: true };
+    const ledger = fakeLedger(options);
+    const deps = { lookup: ledger.lookup, tokensOf: ledger.tokensOf, creator: ledger.creator };
+    const io = capture();
+    expect(await createAccountsCli(["--dotenv", env.path], { env: {}, ...io }, deps)).toBe(1);
+    expect(env.values().get("API_DEMO_OWNER")).toBe("");
+    const ownerKeyPath = join(env.dir, DEMO_OWNER_KEY_FILE);
+    const key = readFileSync(ownerKeyPath, "utf8");
+    expect(ledger.created).toHaveLength(1);
+    expect(io.text()).toMatch(/demo owner: 0\.0\.\d+ exists but its association with 0\.0\.429274, 0\.0\.5449, 0\.0\.15058 failed \(association failed: INSUFFICIENT_TX_FEE\); API_DEMO_OWNER is left empty and its key kept in .*demo-owner\.key: run again/);
+    expectNoKey(io.text(), env.path);
+
+    // the fee fixed: the next run finds the account by its EVM address, associates it, records it
+    options.associateFails = false;
+    const io2 = capture();
+    expect(await createAccountsCli(["--dotenv", env.path], { env: {}, ...io2 }, deps)).toBe(0);
+    const owner = env.values().get("API_DEMO_OWNER") as string;
+    expect(owner).toMatch(/^0\.0\.\d+$/);
+    expect(readFileSync(ownerKeyPath, "utf8")).toBe(key);
+    expect(ledger.created).toHaveLength(1);
+    expect(ledger.associations.map((a) => [a.accountId, a.tokenIds])).toEqual([[owner, ["0.0.429274", "0.0.5449", "0.0.15058"]]]);
+    expect(io2.text()).toContain(`demo owner: ${owner} found (created by an earlier run), recorded in API_DEMO_OWNER`);
+    expectNoKey(io2.text(), env.path);
+  });
+
+  it("an account found already partly associated gets only the missing tokens; one fully associated gets none", async () => {
+    const env = tempEnv(ALL_BUT_OWNER);
+    const first = fakeLedger({ failAt: 1, createdAnyway: true });
+    expect(await createAccountsCli(["--dotenv", env.path], { env: {}, ...capture() }, { lookup: first.lookup, tokensOf: first.tokensOf, creator: first.creator })).toBe(1);
+    const evm = first.created[0]!.evm;
+    const accountId = (first.accounts.get(evm) as LedgerAccount).accountId;
+    first.tokens.set(accountId, new Set(["0.0.429274"]));
+    const io = capture();
+    expect(await createAccountsCli(["--dotenv", env.path], { env: {}, ...io }, { lookup: first.lookup, tokensOf: first.tokensOf, creator: first.creator })).toBe(0);
+    expect(first.associations).toEqual([{ accountId, tokenIds: ["0.0.5449", "0.0.15058"], signer: evm }]);
+    expect(env.values().get("API_DEMO_OWNER")).toBe(accountId);
+  });
+
+  it("stops without sending when the mirror node cannot say which tokens a found account holds", async () => {
+    const env = tempEnv(ALL_BUT_OWNER);
+    const first = fakeLedger({ failAt: 1, createdAnyway: true });
+    expect(await createAccountsCli(["--dotenv", env.path], { env: {}, ...capture() }, { lookup: first.lookup, tokensOf: first.tokensOf, creator: first.creator })).toBe(1);
+    const io = capture();
+    const down = async (): Promise<ReadonlySet<string>> => {
+      throw new Error("mirror down");
+    };
+    expect(await createAccountsCli(["--dotenv", env.path], { env: {}, ...io }, { lookup: first.lookup, tokensOf: down, creator: first.creator })).toBe(1);
+    expect(first.associations).toHaveLength(0);
+    expect(env.values().get("API_DEMO_OWNER")).toBe("");
+    expect(io.text()).toContain("the mirror node did not answer for the tokens of");
+  });
+
+  it("the real association: the owner's account and the three tokens, under the ops fee cap (frozen offline, never sent)", () => {
+    const client = testnetClient(PLATFORM_ID, { privateKey: PrivateKey.fromStringECDSA(FAKE_PLATFORM_KEY.slice(2)) } as LoadedKey);
+    try {
+      const tx = associationTransaction("0.0.7019310", DEMO_OWNER_TOKENS).freezeWith(client);
+      expect(tx.accountId?.toString()).toBe("0.0.7019310");
+      expect(tx.tokenIds?.map((t) => t.toString())).toEqual(["0.0.429274", "0.0.5449", "0.0.15058"]);
+      // three associations ≈ 3.2 HBAR measured: under the 10 HBAR cap (the SDK's own default is 5)
+      expect(OPS_MAX_TRANSACTION_FEE_HBAR).toBe(10);
+      expect(tx.maxTransactionFee?.toTinybars().toString()).toBe("1000000000");
+      expect(() => associationTransaction("0.0.7019310", [])).toThrow("no token to associate");
+    } finally {
+      client.close();
+    }
   });
 });
 

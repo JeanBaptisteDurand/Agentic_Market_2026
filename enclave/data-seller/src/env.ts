@@ -18,7 +18,11 @@
  * | `READ_TIMEOUT_MS` | 10000 | one chain read at most |
  * | `CHAINLINK_MAX_AGE_S`, `SUPRA_MAX_AGE_S` | 10800 | older prices are `stale` (3 h) |
  * | `SITE_URL` | none | our site, for the machine's page in the ERC-8004 file |
+ *
+ * An empty value means unset (the kit's `parseMachineEnv`), except `STOP_BELOW`, the seller's
+ * safety stop, which an empty value refuses (`DATA_SELLER_ENV_REFUSE_EMPTY`).
  */
+import { parseMachineEnv, type RawEnv } from "@am/enclave-kit";
 import { z } from "zod";
 
 const Units = z.coerce.bigint().refine((v) => v >= 0n && v < 10n ** 15n, "expected base units");
@@ -43,9 +47,10 @@ export const DataSellerEnvSchema = z.object({
 });
 export type DataSellerEnv = z.infer<typeof DataSellerEnvSchema>;
 
-/** Reads the environment (throws with the names of the bad variables, never their values). */
-export function readDataSellerEnv(env: Record<string, string | undefined> = process.env): DataSellerEnv {
-  const parsed = DataSellerEnvSchema.safeParse(env);
-  if (!parsed.success) throw new Error(`bad environment: ${parsed.error.issues.map((i) => i.path.join(".")).join(", ")}`);
-  return parsed.data;
+/** Settings whose absence lifts a limit: empty is refused, never read as unset. */
+export const DATA_SELLER_ENV_REFUSE_EMPTY = ["STOP_BELOW"] as const;
+
+/** Reads the environment, an empty value meaning unset (throws with the names of the bad variables, never their values). */
+export function readDataSellerEnv(env: RawEnv = process.env): DataSellerEnv {
+  return parseMachineEnv(DataSellerEnvSchema, env, { refuseEmpty: DATA_SELLER_ENV_REFUSE_EMPTY });
 }

@@ -16,7 +16,13 @@
  * | `MAX_AGENTS_PER_OWNER` | 3 | live agents of one owner account at once |
  * | `OWNER_ALLOWLIST` | none | comma-separated owner accounts (`0.0.x`) allowed to launch (the demo); none: any owner whose signature checks |
  * | `POLL_MS` | 5000 | the host's tick |
+ *
+ * An empty value means unset (the kit's `parseMachineEnv`), except the settings whose absence
+ * would widen trust (`FLEET_HOST_ENV_REFUSE_EMPTY`): an empty `OWNER_ALLOWLIST` would let any owner
+ * launch, an empty `GATEWAY_KEY` would unpin the gateway, an empty `AI_DAILY_CAP` would lift the
+ * host-wide ceiling. Those stop the host when empty.
  */
+import { parseMachineEnv, type RawEnv } from "@am/enclave-kit";
 import { z } from "zod";
 import { REPO_DEPLOYMENTS_FILE } from "./deployments.ts";
 import { DEFAULT_DECISION_MODEL, DEFAULT_DECISION_PRICE } from "./host/gatewayAi.ts";
@@ -40,9 +46,10 @@ export const FleetHostEnvSchema = z.object({
 });
 export type FleetHostEnv = z.infer<typeof FleetHostEnvSchema>;
 
-/** Reads the environment (throws with the names of the bad variables, never their values). */
-export function readFleetHostEnv(env: Record<string, string | undefined> = process.env): FleetHostEnv {
-  const parsed = FleetHostEnvSchema.safeParse(env);
-  if (!parsed.success) throw new Error(`bad environment: ${parsed.error.issues.map((i) => i.path.join(".")).join(", ")}`);
-  return parsed.data;
+/** Settings whose absence widens trust or lifts a limit: empty is refused, never read as unset. */
+export const FLEET_HOST_ENV_REFUSE_EMPTY = ["OWNER_ALLOWLIST", "GATEWAY_KEY", "AI_DAILY_CAP"] as const;
+
+/** Reads the environment, an empty value meaning unset (throws with the names of the bad variables, never their values). */
+export function readFleetHostEnv(env: RawEnv = process.env): FleetHostEnv {
+  return parseMachineEnv(FleetHostEnvSchema, env, { refuseEmpty: FLEET_HOST_ENV_REFUSE_EMPTY });
 }

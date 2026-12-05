@@ -11,8 +11,11 @@
  * | `SKILL_REGISTRY` | `SkillRegistry`'s address |
  * | `GATEWAY_URL` | the inference gateway (video-cut's plan purchase) |
  * | `SKILL_IN_DIR`, `SKILL_OUT_DIR`, `SKILL_CTL_DIR` | the shared folders (`/in`, `/out`, `/ctl`) |
+ *
+ * An empty value means unset (the kit's `parseMachineEnv`): an empty `SKILL_REGISTRY`, gate config
+ * or manifest is still missing and stops the machine.
  */
-import { createMachineFromEnv, MAX_SEALED_BYTES, machineRpcUrls, type Logger, type Machine, type MachineEnv } from "@am/enclave-kit";
+import { createMachineFromEnv, MAX_SEALED_BYTES, machineRpcUrls, parseMachineEnv, type Logger, type Machine, type MachineEnv, type RawEnv } from "@am/enclave-kit";
 import { HEDERA_TESTNET_EXTERNAL } from "@am/sdk";
 import { createClientHederaSigner, PrivateKey } from "@x402/hedera";
 import { ExactHederaScheme } from "@x402/hedera/exact/client";
@@ -37,18 +40,17 @@ export const SkillEnvSchema = z.object({
 });
 export type SkillEnv = z.infer<typeof SkillEnvSchema>;
 
-export function readSkillEnv(env: Record<string, string | undefined> = process.env): { skillEnv: SkillEnv; skill: LoadedSkill } {
-  const parsed = SkillEnvSchema.safeParse(env);
-  if (!parsed.success) throw new Error(`bad environment: ${parsed.error.issues.map((i) => i.path.join(".")).join(", ")}`);
+export function readSkillEnv(env: RawEnv = process.env): { skillEnv: SkillEnv; skill: LoadedSkill } {
+  const skillEnv = parseMachineEnv(SkillEnvSchema, env);
   let config: unknown;
   try {
-    config = JSON.parse(parsed.data.SKILL_GATE_CONFIG);
+    config = JSON.parse(skillEnv.SKILL_GATE_CONFIG);
   } catch {
     throw new Error("bad environment: SKILL_GATE_CONFIG is not JSON");
   }
-  const skill = loadSkill(config, new Uint8Array(Buffer.from(parsed.data.SKILL_MANIFEST_B64, "base64")));
-  if (skill.config.driver === "video-cut" && parsed.data.GATEWAY_URL === undefined) throw new Error("bad environment: GATEWAY_URL is needed for the plan purchase");
-  return { skillEnv: parsed.data, skill };
+  const skill = loadSkill(config, new Uint8Array(Buffer.from(skillEnv.SKILL_MANIFEST_B64, "base64")));
+  if (skill.config.driver === "video-cut" && skillEnv.GATEWAY_URL === undefined) throw new Error("bad environment: GATEWAY_URL is needed for the plan purchase");
+  return { skillEnv, skill };
 }
 
 export type SkillMachine = { machine: Machine; gate: SkillGate; splitter: Splitter; reads: GateChainReads };

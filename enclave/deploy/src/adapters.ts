@@ -59,6 +59,9 @@ export function createAdmissionReads(options: { rpcUrls: readonly string[]; encl
   };
 }
 
+/** The most one operator transaction of the admission may cost, HBAR (the client's default max fee: a cap). */
+export const OPERATOR_MAX_TRANSACTION_FEE_HBAR = 10;
+
 export function createAdmissionWrites(options: {
   rpcUrls: readonly string[];
   enclaveRegistry: Hex;
@@ -74,6 +77,9 @@ export function createAdmissionWrites(options: {
   const reader = createPublicClient({ chain: hederaTestnet, transport: transport(options.rpcUrls) });
   const client = Client.forTestnet();
   client.setOperator(AccountId.fromString(options.operatorId), operatorKey);
+  // a cap, not the fee: funding a machine's new EVM address pays its hollow account's creation
+  // (≈ 1 HBAR on testnet, December 5, 2026), at the SDK's 1 HBAR default for a transfer
+  client.setDefaultMaxTransactionFee(new Hbar(OPERATOR_MAX_TRANSACTION_FEE_HBAR));
   const txId = (id: string): string => normalizeTransactionId(id) ?? id;
 
   const send = async (hash: Hex): Promise<{ txHash: Hex }> => {

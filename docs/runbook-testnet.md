@@ -74,7 +74,7 @@ of 30 HBAR covers one machine deployed again (25 + 3). Total: 125 + 15 + 30 = **
 line preflight checks (ESTIMATED; `ops/src/preflight.ts`, `OPERATOR_MIN_HBAR`).
 
 **Faster: every account from one portal account.** Create only the platform account at the portal
-(ECDSA, with an EVM alias), fund it with ≈ 650 HBAR (its own ≈ 300 and the others' ≈ 324 with
+(ECDSA, with an EVM alias), fund it with ≈ 650 HBAR (its own ≈ 300 and the others' ≈ 330 with
 fees; the dry run prints the exact need and the platform's balance), and put `PLATFORM_ACCOUNT_ID` and `PLATFORM_PRIVATE_KEY` in `.env`
 (mode 0600). `create-accounts.ts` creates, paid by it, every account of the table whose settings
 are empty (a fresh ECDSA key each, with its EVM alias, the table's HBAR + 1), the machine
@@ -84,9 +84,17 @@ for step 12, then delete it). A value already set is never replaced; each key is
 its account is created and each id right after, so a run stopped halfway loses nothing: run it
 again (a key without its id is looked up by its EVM address, recorded if the account exists,
 created otherwise). It prints ids, EVM addresses, HBAR and HashScan links only, never a key. The
-demo owner gets 10 automatic association slots (Circle USDC from the faucet, SaucerSwap USDC,
-WHBAR at its first swap); the other accounts get Circle USDC from `associate-usdc.ts` below. Then
-fund with Circle USDC (Circle faucet) the faucet, the demo runner and the demo owner.
+demo owner is **associated at its creation** with Circle USDC `0.0.429274`, SaucerSwap's test USDC
+`0.0.5449` and WHBAR `0.0.15058` (one transaction paid by the platform, ≈ 3 × 1.06 HBAR, signed by
+its new key), before `API_DEMO_OWNER` is written: its automatic association slots (10, kept for any
+other token) were **not** used by SaucerSwap's token transfer on December 5 (`Safe token transfer
+failed!` from the V1 router). If the association fails, `API_DEMO_OWNER` stays empty and the key
+stays in `demo-owner.key`: run again, it finds the account by its EVM address, associates what the
+mirror node shows missing, then records it. A demo owner made before this (an `API_DEMO_OWNER`
+already set) is not touched: associate the three tokens once from its own wallet (signed by its key),
+and check them with the `tokens` read of step 12. The other accounts get Circle USDC from
+`associate-usdc.ts` below. Then fund with Circle USDC (Circle faucet) the faucet, the demo runner
+and the demo owner.
 
 ```sh
 node ops/scripts/create-accounts.ts --dotenv .env --dry-run   # the plan, the total HBAR, the platform's balance check
@@ -101,7 +109,18 @@ node ops/scripts/preflight.ts --dotenv .env --only network,platform,vault-deploy
 ```
 
 Checks: every account `exists`, `<KEY> matches its key`, `EVM address is its key's`, HBAR above the line, `USDC (associated)`
-where the table says yes; `preflight: 0 blocker(s)`. `VERIFIER_REPORT_BASE_URL` may stay empty until
+where the table says yes; `preflight: 0 blocker(s)`.
+
+**Measured on testnet, night of December 4 to 5, 2026** (the first real deployment; testnet's
+exchange rate, about 2.5 times the local network's): an account creation ≈ 1 HBAR, a token
+association ≈ 1.06 HBAR (three in one transaction ≈ 3.2 HBAR), an allowance about the same; a Phala
+`tdx.small` ≈ 0.061 $ an hour (≈ 1.46 $ a day). These are above some of the Hedera SDK's own
+per-transaction max fees (1 HBAR for a transfer, 2 for an allowance or a contract call), which is
+why the clients that send those transactions now set a default max fee: 10 HBAR for the owner, the
+ops scripts, the operator, the faucet and the verifier, 5 HBAR for a machine's own key. The others
+keep their caps (the skill split 1 HBAR for token transfers to associated accounts, `init`'s
+hollow-account completion and the agents' HCS and x402 transactions the SDK's defaults). A max fee
+is a cap: Hedera charges the real fee. `VERIFIER_REPORT_BASE_URL` may stay empty until
 the domain is chosen (`info … not set (optional)`): the verifier needs it at step 8. HashScan:
 `https://hashscan.io/testnet/account/<0.0.x>` for each.
 
@@ -168,6 +187,9 @@ docker buildx build --platform linux/amd64 -f enclave/deploy/docker/machine.Dock
 docker buildx build --platform linux/amd64 -f enclave/deploy/docker/machine.Dockerfile \
   --build-arg PACKAGE=@am/skill-base --build-arg ENTRY=enclave/skill-base/src/main.ts \
   -t <registry>/sealcell-skill-gate:<version> --push .
+docker buildx build --platform linux/amd64 -f enclave/deploy/docker/machine.Dockerfile \
+  --build-arg PACKAGE=@am/data-seller --build-arg ENTRY=enclave/data-seller/src/main.ts \
+  -t <registry>/sealcell-data-seller:<version> --push .
 # the fleet host after steps 2 and 3 are committed (its image carries deployments/hedera-testnet.json;
 # without it the build stops with "deployments/hedera-testnet.json is missing")
 docker buildx build --platform linux/amd64 -f enclave/fleet-host/deploy/fleet-host.Dockerfile \
@@ -179,6 +201,15 @@ buildx imagetools inspect <registry>/<name>:<version>` shows the same `Digest:` 
 `Platform: linux/amd64` (the `unknown/unknown` one is the build's attestation). That digest is the
 `image` of the configs below (`<registry>/<name>@sha256:<digest>`). The skills' worker images are built by the
 verifier (step 8), never by us by hand (I13).
+
+**Make each package public before step 5.** A package pushed to GitHub's registry (`ghcr.io`) is
+private by default, and Phala cannot pull a private image: the machine never starts (measured on
+December 5). GitHub has no API to change a user's package visibility: on github.com, your profile
+→ **Packages** → the package (`sealcell-gateway`, `sealcell-fleet-host`, `sealcell-data-seller`,
+`sealcell-skill-gate`, and each worker image the verifier pushes) → **Package settings** (right
+column) → **Danger Zone** → **Change visibility** → **Public**, then type the package's name to
+confirm. Once per package (a new tag or digest of a public package stays public). Check, logged
+out: `docker logout ghcr.io; docker pull <registry>/<name>@sha256:<digest>` succeeds.
 
 ## 5. The gateway machine (Phala, dstack 0.6.6 only)
 
@@ -208,9 +239,18 @@ must log in, use the device flow (`phala login` with no argument). The wrapper
 always passes `--no-pre-launch-script`: without it Phala Cloud adds its default pre-launch script
 (root, before the containers), which the admission refuses (I14) and which changes the compose hash.
 
-The gateway's secrets env file, outside the repository: `REDPILL_API_KEY`, `MACHINE_OPERATOR`
-(the operator's address, from `addresses.ts`), optionally `PUBLIC_URL`,
-`HEDERA_JSON_RPC_BACKUP_URL`.
+The gateway's secrets env file, outside the repository, with every name the compose passes
+encrypted, in this order, one per line: `REDPILL_API_KEY=<key>`, `MACHINE_OPERATOR=<the operator's
+address, from addresses.ts>`, `PUBLIC_URL=` (empty until the machine's URL is known, below),
+`HEDERA_JSON_RPC_BACKUP_URL=https://296.rpc.thirdweb.com` (or a keyed relay of ours; thirdweb's is
+also the sdk's last resort, so it only changes the order). **An empty value means unset** for every
+optional setting of the machines (since the fix of December 5: before it, Docker Compose's empty
+`${PUBLIC_URL}` stopped every machine at boot with `bad environment: PUBLIC_URL,
+HEDERA_JSON_RPC_BACKUP_URL`); an empty required one (`REDPILL_API_KEY`) still stops it, and so do an
+empty `ENCLAVE_REGISTRY`, `FACILITATOR_URLS`, `OWNER_ALLOWLIST`, `GATEWAY_KEY`, `AI_DAILY_CAP` or
+`STOP_BELOW` (an empty value never widens trust). Keep the same names in the same order in every
+later version of the file: Phala writes `allowed_envs` from the file (below), so another list is
+another compose hash.
 
 ```sh
 export PHALA_CLOUD_API_KEY   # already in your shell from .env
@@ -220,14 +260,45 @@ node enclave/deploy/src/cli/deploy-phala.ts --name sealcell-gateway --compose ou
   --instance-type tdx.small --env-file <gateway secrets file> --role inference
 ```
 
-Checks:
+**The machine's URL, then `PUBLIC_URL` (two steps).** Phala gives the URL only once the machine
+exists, and the machine needs it (`PUBLIC_URL`: its ERC-8004 card and its x402 resources; without it
+there is no ERC-8004 step). Read it, write it in the secrets file, then update the same machine in
+place: its app id and its URL stay the same. `deploy-phala.ts` has no `--cvm-id` yet, so run the
+Phala CLI itself, with a clean environment (never the whole `.env`: the reason is in the paragraph on
+the Phala CLI above):
+
+```sh
+phala_() { env -i PATH="$PATH" HOME="$HOME" PHALA_CLOUD_API_KEY="$PHALA_CLOUD_API_KEY" "${PHALA_BIN:-phala}" "$@"; }
+phala_ cvms get <cvm id> --json            # endpoints[0].app = <gateway URL> (https://…)
+# in the secrets file: PUBLIC_URL=<gateway URL>; nothing else changes
+phala_ deploy --cvm-id <cvm id> --compose out/inference/docker-compose.yml --no-pre-launch-script \
+  --env <gateway secrets file> --wait
+```
+
+Do it **before** the admission (step 6): the update restarts the machine, and a restarted machine
+draws new keys. Then:
 
 ```sh
 curl -s <gateway URL>/health                 # {"ok":true,"role":"inference","admitted":false,…}
-curl -s <gateway URL>/attestation | head -c 400   # role, address, hpkePublicKey, quote, composeHash = step 5's
-# a different composeHash: the app-compose Phala measured is not out/inference/app-compose.json
-# (compare the two); never allow an image you did not build
+curl -s <gateway URL>/attestation | head -c 400   # role, address, hpkePublicKey, quote, composeHash
 ```
+
+**Its `composeHash` is not the one `compose.ts` printed, and that is expected.** Phala's CLI does
+not measure our `out/inference/app-compose.json`: it rebuilds the app-compose around our docker
+compose file (`manifest_version` 3, `features`, `port_policy`, `storage_fs`, `key_provider: kms`,
+`allowed_envs` in the env file's order, `name` empty; measured on December 5). What must be the same
+is the **docker compose file** inside it, never the whole app-compose. Compare it (the machine
+serves the app-compose it runs, whose sha256 is its `composeHash`):
+
+```sh
+curl -s <gateway URL>/attestation \
+  | node -e 'let s="";process.stdin.on("data",(d)=>(s+=d)).on("end",()=>process.stdout.write(JSON.parse(JSON.parse(s).appCompose).docker_compose_file))' \
+  | diff - out/inference/docker-compose.yml && echo "same docker compose"
+```
+
+`same docker compose`, and the app-compose's `allowed_envs` are your secrets file's names: allow
+this machine's `composeHash` at step 6. Any other difference: stop, never allow an image you did not
+build.
 
 ## 6. Allow the system image and the gateway's image, then admit it
 
@@ -239,7 +310,10 @@ node enclave/deploy/src/cli/admit.ts --machine <gateway URL> --role inference --
 
 Then the platform allows them (once per role and per VM size; `AllowImage` also allows the system
 image), with the values of the dry run's `plan`: `MRTD` = `measurements.mrTd`, `RTMR0` to `RTMR2` =
-`measurements.rtMr0` to `rtMr2`, `COMPOSE_HASH` = `machine.composeHash`:
+`measurements.rtMr0` to `rtMr2`, `COMPOSE_HASH` = `machine.composeHash`: the hash the machine
+reports, which its RTMR3 measured (check `rtmr3-compose` ok), **never** the one of
+`out/<role>/app-compose.json` (step 5: Phala rebuilds the app-compose; compare the docker compose
+file first). After a `--cvm-id` update, take it from a dry run run after the update.
 
 ```sh
 cd contracts
@@ -288,9 +362,16 @@ and the `machine-proof` and `machine-verdict` messages on
 cp enclave/fleet-host/deploy/fleet-host.example.json enclave/fleet-host/deploy/fleet-host.json   # fill: image digest, enclaveRegistry, ownerAllowlist, GATEWAY_URL = <gateway URL>
 node enclave/deploy/src/cli/compose.ts --role fleet-host --config enclave/fleet-host/deploy/fleet-host.json --out out/fleet-host
 node enclave/deploy/src/cli/deploy-phala.ts --name sealcell-fleet --compose out/fleet-host/docker-compose.yml \
-  --instance-type tdx.small --env-file <fleet host secrets file> --role fleet-host      # MACHINE_OPERATOR inside
+  --instance-type tdx.small --env-file <fleet host secrets file> --role fleet-host
+# its URL, then PUBLIC_URL in place (as step 5): phala_ cvms get <cvm id> --json, then
+phala_ deploy --cvm-id <cvm id> --compose out/fleet-host/docker-compose.yml --no-pre-launch-script \
+  --env <fleet host secrets file> --wait
 node enclave/deploy/src/cli/admit.ts --machine <fleet host URL> --role fleet-host --vm-size tdx.small --route C --dry-run
 ```
+
+Its secrets file, as step 5's without the provider key: `MACHINE_OPERATOR=<operator address>`,
+`PUBLIC_URL=` (then its URL), `HEDERA_JSON_RPC_BACKUP_URL=https://296.rpc.thirdweb.com`. Compare
+its docker compose file with `out/fleet-host/docker-compose.yml` as in step 5 before allowing it.
 
 **Who may launch (the demo).** `ownerAllowlist` lists the team's demo owner accounts (`0.0.x`, one
 string each: the demo fleet's owner `API_DEMO_OWNER` and the accounts we launch from on camera);
@@ -311,6 +392,44 @@ Checks: `isAdmitted(<key>, "fleet-host")` true; `curl -s <fleet host URL>/health
 `{"v":1,"ok":true,"role":"fleet-host",…}`. A fleet host whose deployments file is missing stops at
 boot with `fleet host stopped: not deployed yet` in its (private) logs: rebuild its image after
 step 2.
+
+## 7 bis. The data seller machine
+
+The data seller (role `data-seller`) sells market snapshots in x402, with AI summaries bought from
+the gateway. Its image is step 4's `sealcell-data-seller` (`machine.Dockerfile`,
+`PACKAGE=@am/data-seller`, `ENTRY=enclave/data-seller/src/main.ts`), made public.
+
+```sh
+cp enclave/data-seller/deploy/data-seller.example.json enclave/data-seller/deploy/data-seller.json
+# fill the TODOs: image (step 4's digest), enclaveRegistry (step 2), settings.GATEWAY_URL = <gateway URL>
+# (the admitted gateway of step 6); the prices and caps are measured settings, keep the example's
+node enclave/data-seller/src/cli/compose.ts --config enclave/data-seller/deploy/data-seller.json --out out/data-seller
+node enclave/deploy/src/cli/deploy-phala.ts --name sealcell-data-seller --compose out/data-seller/docker-compose.yml \
+  --instance-type tdx.small --env-file <data seller secrets file> --role data-seller
+# its URL, then PUBLIC_URL in place (as step 5)
+phala_ cvms get <cvm id> --json
+phala_ deploy --cvm-id <cvm id> --compose out/data-seller/docker-compose.yml --no-pre-launch-script \
+  --env <data seller secrets file> --wait
+node enclave/deploy/src/cli/admit.ts --machine <data seller URL> --role data-seller --vm-size tdx.small --route C --dry-run
+```
+
+Check of the compose: `"check": { "ok": true, "errors": [] }` and a `composeHash` (a TODO left
+stops it: `still has TODO values`). Its secrets file holds only the kit's optional secrets (the
+builder refuses any other name): `MACHINE_OPERATOR=<operator address>`, `PUBLIC_URL=` (then its URL),
+`HEDERA_JSON_RPC_BACKUP_URL=https://296.rpc.thirdweb.com`. Compare its docker compose file with
+`out/data-seller/docker-compose.yml` as in step 5, then `AllowImage` with `ROLE=data-seller` and the
+dry run's values (as step 6), the dry run again (every check ok), and the admission:
+
+```sh
+cd contracts && ROLE=data-seller MRTD=<…> RTMR0=<…> RTMR1=<…> RTMR2=<…> COMPOSE_HASH=<machine.composeHash> \
+  ~/.foundry/bin/forge script script/AllowImage.s.sol:AllowImage --rpc-url "$RPC" --broadcast --slow && cd ..
+node enclave/deploy/src/cli/admit.ts --machine <data seller URL> --role data-seller --vm-size tdx.small --route C --wait-identity
+```
+
+Checks: `isAdmitted(<key>, "data-seller")` true; `curl -s <data seller URL>/health` shows
+`admitted: true`; `curl -s <data seller URL>/v1/snapshot/status` shows its price; an unpaid
+`curl -si <data seller URL>/v1/snapshot` answers `402` with its price (0.02 USDC by default) and
+`payTo` = its ERC-8004 agent wallet.
 
 ## 8. Skills: verified, published, then their machines (`trapped-demo`, then `video-cut`)
 
@@ -410,7 +529,11 @@ image. The order below is the one the scripts support. Run it in a shell where `
 8. **The skill's machine**: the compose of 3 (with the real worker image; its `composeHash` must be
    the one in the template), deployed and admitted as steps 5 and 6 with `--role skill:trapped-demo`
    (its secrets file: `MACHINE_OPERATOR`). `admit.ts` refuses a skill machine without the app-compose
-   it must be running (`--expected-compose`):
+   it must be running (`--expected-compose`). **Not yet run on Phala:** step 5's measurement shows
+   that Phala rebuilds the app-compose, so the machine's `composeHash` will not be the builder's
+   and this check (`compose-expected`) will refuse it until the skill compose is built in Phala's
+   app-compose format or the check compares the docker compose file (asked of the deploy lane on
+   December 5). Compare the docker compose file as in step 5 meanwhile:
 
    ```sh
    node enclave/skill-base/src/cli/compose.ts --skill trapped-demo --config skills/trapped-demo/machine/compose.json --out out/trapped-demo
@@ -537,12 +660,28 @@ node packages/cli/src/cli.ts wallet import-owner --key-type ecdsa < <owner key f
 node packages/cli/src/cli.ts wallet                  # both accounts, no key shown
 ```
 
-Fund the owner: HBAR (portal faucet, ≈ 40: 25 for the agent and the launch fees), Circle USDC (≥ 3
-for the AI budget), SaucerSwap test USDC `0.0.5449` (the SaucerSwap testnet app: the trading budget,
-14 for the demo draft), and associate WHBAR `0.0.15058` (the swaps' output) from the owner's wallet
-app (nothing in the CLI does it). An account with free automatic association slots takes WHBAR at the
-first swap without it: `curl -s "$MIRROR/api/v1/accounts/<owner 0.0.x>" | grep -o '"max_automatic_token_associations":[-0-9]*'`
-(`-1` or a slot left); `0` with WHBAR not associated makes every swap revert.
+Fund the owner: HBAR (portal faucet, ≈ 40: 25 for the agent and the launch fees, plus what the swap
+below spends), Circle USDC (≥ 3 for the AI budget), and SaucerSwap's test USDC `0.0.5449` (the
+trading budget, 14 for the demo draft). The owner must already be associated with the three tokens
+(step 1 does it at creation; its automatic slots are not enough: a contract's token transfer did not
+use them on December 5).
+
+SaucerSwap's test USDC, bought with HBAR on SaucerSwap's V1 router (`routerV1` of
+`deployments/hedera-testnet.json`, `0.0.19264`), signed by the owner's key on the demo workstation
+(`--interactive` asks for the key: never on the command line). The path is the WHBAR **token**
+`0x…3ad2` (`0.0.15058`), then SaucerSwap's USDC `0x…1549`: not what the router's `WHBAR()` returns
+(`0x…3ad1`, the WHBAR contract `0.0.15057`), which reverts in a path. `amountOutMin` 0 is for
+testnet only. Measured on December 5: 10 HBAR gave about 24.9 test USDC.
+
+```sh
+cast call 0x0000000000000000000000000000000000004b40 "WHBAR()(address)" --rpc-url "$RPC"   # 0x…3ad1: NOT the path's first token
+cast send 0x0000000000000000000000000000000000004b40 \
+  "swapExactETHForTokens(uint256,address[],address,uint256)" 0 \
+  "[0x0000000000000000000000000000000000003ad2,0x0000000000000000000000000000000000001549]" \
+  <owner EVM address> $(( $(date +%s) + 600 )) --value 10ether --rpc-url "$RPC" --interactive
+```
+
+(`--value 10ether` is 10 HBAR: the relay counts HBAR with 18 decimals.)
 
 Plan the agent's HBAR by its swaps (measured in the local rehearsal of 4/12, `docs/rehearsal.md`
 § 2): a Smart DCA+ swap costs the agent ≈ 0.67 HBAR, mostly the vault's HTS `approve(router)` before

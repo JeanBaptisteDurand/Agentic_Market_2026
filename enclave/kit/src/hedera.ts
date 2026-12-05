@@ -76,9 +76,26 @@ export type HederaOpsOptions = {
   minFundingTinybars?: bigint;
   mirrorBaseUrl?: string;
   fetch?: (url: string, init?: RequestInit) => Promise<Response>;
-  /** Max fee per transaction, tinybars (default 2 HBAR). */
+  /** Max fee per transaction, tinybars (default `MACHINE_MAX_TRANSACTION_FEE_TINYBARS`). */
   maxTransactionFeeTinybars?: number;
 };
+
+/**
+ * The most one machine transaction may cost (a cap, never the fee paid): 5 HBAR. Its dearest
+ * transaction is its Circle USDC association, measured on testnet on December 5, 2026 at ≈ 1.06 HBAR;
+ * the earlier 2 HBAR left less than a 2x margin over a fee that moves with testnet's exchange rate
+ * (the local rehearsal's rate gave 0.4256 HBAR for the same association). 5 HBAR is the SDK's own
+ * default for an association, and a fifth of the operator's 25 HBAR funding.
+ */
+export const MACHINE_MAX_TRANSACTION_FEE_TINYBARS = 500_000_000;
+
+/** The machine's testnet client: paid and signed by its own account, each transaction capped at `maxFeeTinybars`. */
+export function machineTestnetClient(accountId: string, privateKey: PrivateKey, maxFeeTinybars: number = MACHINE_MAX_TRANSACTION_FEE_TINYBARS): Client {
+  const client = Client.forTestnet();
+  client.setOperator(AccountId.fromString(accountId), privateKey);
+  client.setDefaultMaxTransactionFee(Hbar.from(maxFeeTinybars, HbarUnit.Tinybar));
+  return client;
+}
 
 /** The real one: the hiero SDK for transactions, the mirror node for reads. */
 export function createHederaOps(options: HederaOpsOptions): HederaOps {
@@ -92,9 +109,7 @@ export function createHederaOps(options: HederaOpsOptions): HederaOps {
   function clientFor(accountId: string): Client {
     if (client && operator === accountId) return client;
     client?.close();
-    client = Client.forTestnet();
-    client.setOperator(AccountId.fromString(accountId), privateKey);
-    client.setDefaultMaxTransactionFee(Hbar.from(options.maxTransactionFeeTinybars ?? 200_000_000, HbarUnit.Tinybar));
+    client = machineTestnetClient(accountId, privateKey, options.maxTransactionFeeTinybars);
     operator = accountId;
     return client;
   }
