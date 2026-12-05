@@ -10,11 +10,13 @@ import { prefersReduced } from "@/lib/utils";
 
 const SEL = "h1, [data-pixel], .lock-title, .gotcha, .sf-num, .vs-big, .c-proof .figure, .end-title";
 const BAYER = [0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22, 3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21];
+// ?pxslow=8 ralentit la construction (preuves sur une machine lente, où une capture prend plusieurs secondes)
+const SLOW = parseFloat(new URLSearchParams(location.search).get("pxslow") ?? "1") || 1;
 const FREEZE = (() => { const v = new URLSearchParams(location.search).get("px"); return v === null ? null : parseFloat(v); })();
 
 function build(el: HTMLElement, duration: number) {
   const r = el.getBoundingClientRect();
-  if (r.width < 4 || r.height < 4) return;
+  if (r.width < 4 || r.height < 4) { el.classList.add("px-on"); return; }
   // le masque couvre la boîte du titre, débordement des jambages compris
   const padY = Math.ceil(r.height * 0.25);
   const W = Math.ceil(Math.max(r.width, el.scrollWidth)) + 24, H = Math.ceil(r.height) + padY * 2; // une ligne qui déborde de sa boîte reste dans le masque
@@ -32,7 +34,7 @@ function build(el: HTMLElement, duration: number) {
     for (const k of ["maskImage", "webkitMaskImage", "maskSize", "webkitMaskSize", "maskPosition", "webkitMaskPosition", "maskRepeat", "webkitMaskRepeat"]) (style as unknown as Record<string, string>)[k] = "";
     el.classList.remove("px-building");
   };
-  el.classList.add("px-building");
+  el.classList.add("px-building", "px-on");
   const t0 = performance.now();
   const paint = (p: number) => {
     c.clearRect(0, 0, W, H);
@@ -49,7 +51,7 @@ function build(el: HTMLElement, duration: number) {
   paint(FREEZE ?? 0);
   if (FREEZE !== null) return;
   const step = () => {
-    const p = Math.min(1, (performance.now() - t0) / (duration * 1000));
+    const p = Math.min(1, (performance.now() - t0) / (duration * SLOW * 1000));
     if (p >= 1) { clearMask(); return; }
     paint(p);
     requestAnimationFrame(step);
@@ -58,14 +60,16 @@ function build(el: HTMLElement, duration: number) {
 }
 
 export function startPixelTitles() {
-  if (prefersReduced()) return () => {};
+  // dix-huitième retour : les titres restaient visibles en entier avant leur construction (le premier rendu les
+  // montrait déjà, la révélation passait inaperçue) ; main.tsx les cache (classe px-wait) jusqu'à leur tour
+  if (prefersReduced()) { document.documentElement.classList.remove("px-wait"); return () => {}; }
   const io = new IntersectionObserver((entries) => {
     for (const e of entries) {
       const el = e.target as HTMLElement;
       if (!e.isIntersecting || el.dataset.pxDone) continue;
       el.dataset.pxDone = "1";
       // un bloc (colonne, carte, message) se dissout plus vite qu'un titre ; data-px-delay décale l'entrée
-      const dur = el.tagName === "H1" ? 1.4 : el.matches(".mk-col") ? 0.8 : el.matches(".mk-you, .mk-card") ? 0.45 : 0.95;
+      const dur = el.tagName === "H1" ? 1.8 : el.matches(".mk-col") ? 0.8 : el.matches(".mk-you, .mk-card") ? 0.45 : 1.15;
       const delay = parseFloat(el.dataset.pxDelay ?? "0") * 1000;
       if (delay) { el.classList.add("px-building"); el.style.visibility = "hidden"; window.setTimeout(() => { el.style.visibility = ""; build(el, dur); }, delay); }
       else build(el, dur);

@@ -11,6 +11,10 @@ const l = document.createElement("link");
 l.rel = "preload"; l.as = "font"; l.type = "font/woff2"; l.crossOrigin = ""; l.href = fontUrl;
 document.head.appendChild(l);
 
+// les titres en pixels restent cachés jusqu'à leur construction (PixelTitle.ts) ; sans mouvement, rien n'est caché
+if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) document.documentElement.classList.add("px-wait");
+// filet : si les titres n'ont pas démarré au bout de 4 s (script en panne), on les montre
+window.setTimeout(() => document.documentElement.classList.add("px-timeout"), 4000);
 // deux pages, sans routeur : /market affiche le marché, tout le reste l'accueil (treizième retour)
 const isMarket = /^\/market\/?$/.test(location.pathname);
 document.title = isMarket ? "Claudus Market" : document.title;
