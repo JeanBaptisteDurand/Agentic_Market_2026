@@ -71,6 +71,14 @@ export interface FaucetTransfer {
   send(grant: Grant): Promise<GrantResult>;
 }
 
+/**
+ * The most one grant may cost the faucet, HBAR: the client's default max fee (a cap; Hedera charges
+ * the real fee). A grant to a new EVM address pays the hollow account's creation and the USDC's
+ * automatic association, each ≈ 1 HBAR at testnet's exchange rate (December 5, 2026), above the
+ * SDK's 1 HBAR default for a transfer.
+ */
+export const FAUCET_MAX_TRANSACTION_FEE_HBAR = 10;
+
 /** The real transfer. The key is read once here and kept in this closure only. */
 export async function hederaTransfer(options: { accountId: string; privateKeyHex: string; usdcTokenId: string; accountOf?: (evmAddress: string) => Promise<string | null> }): Promise<FaucetTransfer & { close(): void }> {
   const sdk = await import("@hiero-ledger/sdk");
@@ -86,6 +94,7 @@ export async function hederaTransfer(options: { accountId: string; privateKeyHex
     throw new Error("FAUCET_PRIVATE_KEY is not an ECDSA private key in hex");
   }
   client.setOperator(funder, key);
+  client.setDefaultMaxTransactionFee(new Hbar(FAUCET_MAX_TRANSACTION_FEE_HBAR));
   const token = TokenId.fromString(options.usdcTokenId);
   return {
     funder: options.accountId,

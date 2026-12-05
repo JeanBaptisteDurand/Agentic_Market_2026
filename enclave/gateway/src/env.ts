@@ -1,4 +1,10 @@
-/** The gateway's own environment (on top of the kit's `readMachineEnv`); see `main.ts`. */
+/**
+ * The gateway's own environment (on top of the kit's `readMachineEnv`); see `main.ts`. An empty
+ * value means unset (the kit's `parseMachineEnv`): an empty `REDPILL_API_KEY` is still missing and
+ * stops the gateway; the others take their default, which is the strict one (`CREDIT_PROOF`
+ * required, `RECEIPT_AUDIT` sync, a 20 $ budget).
+ */
+import { parseMachineEnv, type RawEnv } from "@am/enclave-kit";
 import { z } from "zod";
 
 export const GatewayEnvSchema = z.object({
@@ -24,3 +30,9 @@ export const GatewayEnvSchema = z.object({
     })
     .refine((micro) => micro > 0n, "the provider budget must be above zero"),
 });
+export type GatewayEnv = z.infer<typeof GatewayEnvSchema>;
+
+/** Reads the gateway's environment, an empty value meaning unset (throws with the names of the bad variables, never their values). */
+export function readGatewayEnv(env: RawEnv = process.env): GatewayEnv {
+  return parseMachineEnv(GatewayEnvSchema, env);
+}

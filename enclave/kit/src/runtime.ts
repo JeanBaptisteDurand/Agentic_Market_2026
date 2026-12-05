@@ -17,6 +17,11 @@
  * | `TEE` | `dstack` | `mock` runs without a TEE (never admissible: its quote has no signature) |
  * | `DSTACK_ENDPOINT` | the socket | dstack's guest agent |
  * | `VM_COST_MICRO_USD_PER_DAY` | 1460000 | the VM's declared daily cost (tdx.small with 20 GB, spec S2 § 4) |
+ *
+ * An empty value means unset (Docker Compose gives `""` for an optional secret the env file does
+ * not set: `src/env.ts`), except `ENCLAVE_REGISTRY` and `FACILITATOR_URLS`, which stop the machine
+ * when empty (`MACHINE_ENV_REFUSE_EMPTY`): an empty registry or facilitator list is a broken
+ * compose, never "use the default".
  */
 import { createServer } from "node:http";
 import { createJsonRpcClient, createMirrorNodeClient, HEDERA_TESTNET, serverRelays } from "@am/sdk";
@@ -25,6 +30,7 @@ import { z } from "zod";
 import { createAdmissionReader, createRegistryOperatorOps, type AdmissionReader } from "./admission.ts";
 import { createDstackAttester } from "./attestation/dstack.ts";
 import { createMockAttester } from "./attestation/mock.ts";
+import { parseMachineEnv, type RawEnv } from "./env.ts";
 import { createErc8004Ops } from "./erc8004.ts";
 import { createHederaOps } from "./hedera.ts";
 import { createMachineKeys } from "./keys.ts";
@@ -48,18 +54,20 @@ export const MachineEnvSchema = z.object({
   FACILITATOR_URLS: z
     .string()
     .default(DEFAULT_FACILITATOR_URLS.join(","))
-    .transform((v) => v.split(",").map((s) => s.trim()).filter((s) => s.length > 0)),
+    .transform((v) => v.split(",").map((s) => s.trim()).filter((s) => s.length > 0))
+    .refine((list) => list.length > 0, "at least one facilitator"),
   TEE: z.enum(["dstack", "mock"]).default("dstack"),
   DSTACK_ENDPOINT: z.string().optional(),
   VM_COST_MICRO_USD_PER_DAY: z.coerce.bigint().default(1_460_000n),
 });
 export type MachineEnv = z.infer<typeof MachineEnvSchema>;
 
-/** Reads the environment (throws with the names of the bad variables, never their values). */
-export function readMachineEnv(env: Record<string, string | undefined> = process.env): MachineEnv {
-  const parsed = MachineEnvSchema.safeParse(env);
-  if (!parsed.success) throw new Error(`bad environment: ${parsed.error.issues.map((i) => i.path.join(".")).join(", ")}`);
-  return parsed.data;
+/** The kit's settings that an empty value refuses instead of leaving unset (see the table above). */
+export const MACHINE_ENV_REFUSE_EMPTY = ["ENCLAVE_REGISTRY", "FACILITATOR_URLS"] as const;
+
+/** Reads the environment, an empty value meaning unset (throws with the names of the bad variables, never their values). */
+export function readMachineEnv(env: RawEnv = process.env): MachineEnv {
+  return parseMachineEnv(MachineEnvSchema, env, { refuseEmpty: MACHINE_ENV_REFUSE_EMPTY });
 }
 
 /** The JSON-RPC relays of a machine, in order: `HEDERA_JSON_RPC_URL`, the keyed backup, then the sdk's last resort. */

@@ -5,14 +5,15 @@
  * (`PLATFORM_ACCOUNT_ID`, `PLATFORM_PRIVATE_KEY`), every account of the step whose settings are
  * empty in the file (each a fresh ECDSA key with its EVM alias), the machine verifier's key
  * (`VERIFIER_KEY`, no account), and the demo owner (its key in `demo-owner.key` next to the `.env`,
- * its public id in `API_DEMO_OWNER`). A value already set is never replaced. Hedera testnet only.
+ * its public id in `API_DEMO_OWNER`, written once it is associated with Circle USDC, SaucerSwap's test
+ * USDC and WHBAR). A value already set is never replaced. Hedera testnet only.
  * Prints public facts only. `--dry-run` prints the plan, the total HBAR and the platform's balance
  * check (mirror node, read-only), and sends and writes nothing.
  * Exit: 0 done (or a complete plan), 1 refused, stopped or a role left incomplete, 2 bad usage.
  */
 import { parseArgs } from "node:util";
 import { dirname, join, resolve } from "node:path";
-import { AccountCreateTransaction, Hbar, Status } from "@hiero-ledger/sdk";
+import { AccountCreateTransaction, AccountId, Hbar, Status, TokenAssociateTransaction, TokenId } from "@hiero-ledger/sdk";
 import { createMirrorNodeClient, formatHbar, toDashTransactionId } from "@am/sdk";
 import { z } from "zod";
 import {
@@ -59,7 +60,25 @@ export function mirrorLookup(env: Env): AccountsDeps["lookup"] {
   };
 }
 
-/** The real creator: `Client.forTestnet()` paid by the platform; the new key signs too (its EVM alias). */
+const MirrorTokensSchema = z.object({ tokens: z.array(z.object({ token_id: z.string() })) });
+
+/** The tokens associated with an account (testnet's mirror node; its first 100, more than the demo owner's three). */
+export function mirrorTokens(env: Env): AccountsDeps["tokensOf"] {
+  const mirror = createMirrorNodeClient({ baseUrl: mirrorNodeUrl(env) });
+  return async (accountId) => {
+    const json = await mirror.getJson(`/api/v1/accounts/${accountId}/tokens?limit=100`);
+    if (json === null) throw new Error("no answer");
+    return new Set(MirrorTokensSchema.parse(json).tokens.map((t) => t.token_id));
+  };
+}
+
+/** The association of `tokenIds` with `accountId` (unsigned, unfrozen): paid by the client's operator, to be signed by the account's key too. */
+export function associationTransaction(accountId: string, tokenIds: readonly string[]): TokenAssociateTransaction {
+  if (tokenIds.length === 0) throw new HederaStepError("no token to associate");
+  return new TokenAssociateTransaction().setAccountId(AccountId.fromString(accountId)).setTokenIds(tokenIds.map((t) => TokenId.fromString(t)));
+}
+
+/** The real creator: `Client.forTestnet()` paid by the platform; the new key signs too (its EVM alias, its associations). */
 export function hieroAccountCreator(fileEnv: Env): AccountCreator {
   const client = testnetClient(requireAccountId(fileEnv, "PLATFORM_ACCOUNT_ID"), requirePrivateKey(fileEnv, "PLATFORM_PRIVATE_KEY"));
   return {
@@ -78,6 +97,18 @@ export function hieroAccountCreator(fileEnv: Env): AccountCreator {
       } catch (error) {
         if (error instanceof HederaStepError) throw error;
         throw new HederaStepError(`account creation failed: ${safeReason(error)}`);
+      }
+    },
+    async associate({ accountId, key, tokenIds }) {
+      try {
+        const signed = await associationTransaction(accountId, tokenIds).freezeWith(client).sign(key);
+        const response = await signed.execute(client);
+        const receipt = await response.getReceipt(client);
+        if (receipt.status !== Status.Success) throw new HederaStepError(`association: ${receipt.status.toString()}`);
+        return { txId: toDashTransactionId(response.transactionId.toString()) };
+      } catch (error) {
+        if (error instanceof HederaStepError) throw error;
+        throw new HederaStepError(`association failed: ${safeReason(error)}`);
       }
     },
     close: () => client.close(),
@@ -146,7 +177,7 @@ export async function createAccountsCli(argv: string[], io: CliIo = {}, deps: Cr
       ownerKeyPath,
       plan,
       print,
-      deps: { lookup, creator: deps.creator ?? (() => hieroAccountCreator(fileEnv)) },
+      deps: { lookup, tokensOf: deps.tokensOf ?? mirrorTokens(env), creator: deps.creator ?? (() => hieroAccountCreator(fileEnv)) },
     });
     print.line(`done: ${result.created.length} account(s) created, ${result.recorded.length} recorded, ${result.keys.length} key(s) written in ${envPath} (mode 0600)`);
     if (plan.items.some((i) => i.role.id === "demo-owner" && (i.action === "create" || i.action === "resume"))) {

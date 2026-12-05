@@ -7,6 +7,12 @@
  * - HIP-336 allowances (`AccountAllowanceApproveTransaction`), one transaction for both tokens;
  * - `orders-<agent>` (`TopicCreateTransaction` with the owner's key as submit key) and its messages;
  * - the agent's HBAR (`TransferTransaction` to its EVM address: a hollow account).
+ *
+ * Every transaction is capped at `OWNER_MAX_TRANSACTION_FEE_HBAR` (the client's default max fee).
+ * The SDK's own per-transaction defaults (1 HBAR for a transfer, 2 for an allowance or a contract
+ * call) are below what testnet charged on December 5, 2026: an allowance or an association cost
+ * about 1 to 2 HBAR at testnet's exchange rate, and `fleet_launch` stopped at its allowance step with
+ * `INSUFFICIENT_TX_FEE`. It is a cap: Hedera charges the real fee, never the cap.
  */
 import {
   AccountAllowanceApproveTransaction,
@@ -97,9 +103,19 @@ export function ownerSigner(wallet: OwnerWalletFile): OwnerSigner {
   };
 }
 
+/** The most one owner transaction may cost, HBAR (a cap; measured fees: an allowance or an association ≈ 1 to 2 HBAR). */
+export const OWNER_MAX_TRANSACTION_FEE_HBAR = 10;
+
+/** The owner's testnet client: paid by the owner account, every transaction capped at `OWNER_MAX_TRANSACTION_FEE_HBAR`. */
+export function ownerTestnetClient(accountId: string, key: PrivateKey): Client {
+  const client = Client.forTestnet().setOperator(AccountId.fromString(accountId), key);
+  client.setDefaultMaxTransactionFee(new Hbar(OWNER_MAX_TRANSACTION_FEE_HBAR));
+  return client;
+}
+
 export function createHieroOwnerChain(wallet: OwnerWalletFile): OwnerChain {
   const key = ownerKey(wallet);
-  const client = Client.forTestnet().setOperator(AccountId.fromString(wallet.accountId), key);
+  const client = ownerTestnetClient(wallet.accountId, key);
 
   async function contract(contractId: string, data: Hex, gas: bigint) {
     const response = await new ContractExecuteTransaction()
