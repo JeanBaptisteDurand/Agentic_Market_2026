@@ -286,7 +286,7 @@ and the panel's empty state (the panel reads `name` and `sentence`).
   verified and not stopped, else null. `fleet_launch` cannot launch it.
   **Its sentence launches nothing (since PR #48):** a data seller is a machine, not a fleet agent, so
   the panel shows it with no button ("a machine that sells to other agents: buy its snapshot, nothing
-  to launch") and, once the site's address is set, a "See it ↗" link to its `/data-seller` page, and
+  to launch") and a "See it ↗" link to its `/data-seller` page on the pane's `apiBaseUrl` (the live site by default), and
   `fleet_plan` answers its sentence with `not-supported` and a pointer to that page
   (`asksForDataSeller` in `packages/cli/src/mcp/fleet/plan.ts`): nothing is signed.
 

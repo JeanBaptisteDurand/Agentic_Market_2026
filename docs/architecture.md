@@ -1,6 +1,6 @@
 # Architecture, on one page
 
-The detailed version, with every flow (F1 to F10) and every invariant (I1 to I18) and its test, is the pre-event plan [`specs/plans/ARCHITECTURE.md`](specs/plans/ARCHITECTURE.md) (in French). The wire formats between pieces are in [`contracts/`](contracts/README.md). This page is the English summary of what the code on `main` does. Where each invariant is enforced and which tests prove it: [`invariants.md`](invariants.md). **The product runs on Hedera testnet since December 4 and 5** (route C, [`status.md`](status.md#live-on-hedera-testnet)): the four flows below have run there, the private inference call as a replay of an agent's request through the bridge rather than from a coding client. Before that, they ran on a local Hedera network with stand-ins for Intel, the model provider, SaucerSwap and the oracles ([`rehearsal.md`](rehearsal.md)). How each boundary was attacked: [`security-review.md`](security-review.md).
+The detailed version, with every flow (F1 to F10) and every invariant (I1 to I18) and its test, is the pre-event plan [`specs/plans/ARCHITECTURE.md`](specs/plans/ARCHITECTURE.md) (in French). The wire formats between pieces are in [`contracts/`](contracts/README.md). This page is the English summary of what the code on `main` does. Where each invariant is enforced and which tests prove it: [`invariants.md`](invariants.md). **The product runs on Hedera testnet since December 4 and 5** (route C, [`status.md`](status.md#live-on-hedera-testnet)): the four flows below have run there, the private inference call both as a replay of an agent's request through the bridge and, on December 5, from OpenCode installed by the one-line installer (Claude Code's runs through the bridge are on the local network only). Before that, they ran on a local Hedera network with stand-ins for Intel, the model provider, SaucerSwap and the oracles ([`rehearsal.md`](rehearsal.md)). How each boundary was attacked: [`security-review.md`](security-review.md).
 
 ## The pieces
 
@@ -41,9 +41,10 @@ The detailed version, with every flow (F1 to F10) and every invariant (I1 to I18
  OUR SERVER (VPS, behind Caddy)
   indexer `services/api` (/api/fleet, /api/agents, /api/machines, /api/skills, /api/ledger, revenue in 3 classes, I12;
           a revenue line counts only once the mirror node shows its settlement)
-  site `front/` (landing, Market) and `web/` (proofs, store, agents, templates, data seller, trapped page;
+  site `front/` (landing, Market and its sealed chat, Technology, Publish, the Proofs page: machines, store, agents,
+       templates, data seller, trapped page, measurement; /install.sh) and `web/` (/.well-known/, every other path;
        one origin, one Content-Security-Policy) · verifier (builds skill images from source)
-  demo services: faucet (demo credit, I12) · demo-runner (the "Try it" button) · fake attacker (marked values only)
+  demo services: faucet (demo credit, I12) · demo-runner (the "Try it" button; relays and pays the Market chat's sealed answers) · fake attacker (marked values only)
   discovery files `/.well-known/` (services/well-known)
 ```
 

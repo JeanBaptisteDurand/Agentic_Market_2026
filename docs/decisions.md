@@ -39,7 +39,7 @@ One line per decision: time (Paris), who, what. Newest at the bottom. "Lead agen
 
 ## Open
 
-- **The domain and the npm package.** The name is decided (`sealcell`, JB, December 4, about 22:40). The domain is not bought, so the site's and the pane's placeholders stay; the npm name must be reserved before anyone sets an exact published version (red team goal 8).
+- **The npm package.** The name is decided: `sealcell` is the technical name (JB, December 4, about 22:40), and the product is shown as Sealy since December 5; the site is live at https://sealy-ia-harness.xyz, the CLI's and the pane's default address. The npm package is not published: the npm name must be reserved before anyone sets an exact published version (red team goal 8).
 - **The second red team's choices** (PR #79), merged as listed above; each is in the redteam2 journal's "Decisions to check" with its alternative (for example, letting a third-party x402 client pay `video-cut` per call would bring back the free hold of the machine's only worker).
 - **The price floor at half the pool's rate at launch** (PR #69): tighter would stop an honest agent after an ordinary move of the thin test pools, since the owner cannot lower a floor while the agent runs; looser lets a hacked host sell lower (hardfleet journal, decision 1).
 - **The prepaid skill credit** (PR #70): one call per credit (not a pack), bought for every `skill_run` and not only for long skills; an unspent credit expires after one day and stays with the machine (hardpay journal, decisions 1, 3 and 4).

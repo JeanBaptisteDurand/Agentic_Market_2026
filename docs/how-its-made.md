@@ -31,7 +31,7 @@ How the team builds this project at ETHGlobal Agentic Markets with coding agents
 | Dec 5, 02:05 to 03:34 | The first night on testnet: what no local run could show, fixed (empty settings, fee caps, a price history cut by one failed read, the gap between SaucerSwap's two test pools, the gas of an agent's first top-up, the model's reasoning against its output bound); both skills published, five machines admitted by route C, paid x402 calls, the data seller paying for its AI from its own sales | PRs #88 to #90 |
 | Dec 5, 04:11 to 05:31 | Before filming: the planner takes the product's own sentence, the vault test's dialog, the creator's share of a split on the site; `dca-5`'s first buy decided by the AI (05:24) in the README | PRs #91 and #92 |
 | Dec 5, 12:19 to 13:34 | Florent's front merged with his 63 commits under his name; one site on one origin (the front at `/` and `/market`, the explorer's pages at their URLs); the front on the live indexer | PRs #93 to #95 |
-| Next | The public site (one block in the server's front Caddy), the video and the submission | [`status.md`](status.md#what-is-still-open) |
+| Next | The video and the submission (the public site is live since December 5 evening, at https://sealy-ia-harness.xyz) | [`status.md`](status.md#what-is-still-open) |
 
 At `8121bd7` (after PR #95): 95 pull requests merged, 636 commits (514 without merges, 63 of them Florent's, from PR #93), all with a team member as author (`git log main`). The event ends on Sunday, December 6, 18:00 Paris.
 
@@ -209,11 +209,11 @@ Exact versions, from the `package.json` files, `contracts/foundry.toml`, `contra
 
 ## What is not done
 
-- **On Hedera testnet, not everything yet:** the public site waits for one block in the server's front Caddy (runbook step 10), the Hashgraph Online listing has run only as a dry run (step 12 bis), the indexer's `team` list lacks the other members' own accounts (step 9), and one outside buyer has paid so far (a data seller snapshot, December 5, 15:14 UTC) ([`status.md`](status.md#what-is-still-open)).
+- **On Hedera testnet, not everything yet** (the public site is live since December 5 at https://sealy-ia-harness.xyz: runbook steps 10 and 11 are done): the Hashgraph Online listing has run only as a dry run (step 12 bis), the indexer's `team` list lacks the other members' own accounts (step 9), and one outside buyer has paid so far (a data seller snapshot, December 5, 15:14 UTC, from another project's account that the team checked is none of its members') ([`status.md`](status.md#what-is-still-open)).
 - **Thursday tests still open:** S2 (route A on Hedera; route C is the route in use) and S8 (the pane in a real session). S3, S4's model provider half and S5 passed on testnet on December 4 and 5, the parts of S1 and S7 that need keys ran inside the product there, and S0 (the network's state) was read again on December 5 ([`spikes.md`](spikes.md)).
 - **The measurement** ("before and after" on public repositories): the tooling is merged (`demo/measurement/`, PR #33, [`measurement.md`](measurement.md)); no run yet, and its repositories, task and model wait for the team's confirmation (measure journal).
 - **`store_publish`** answers `not-supported`; skills are published by the team's script (`ops/scripts/publish-skill.ts`, which now has a creator-only mode). No outside creator's skill yet.
 - **The OpenCode 2 plugin** for the pane (P2), chunked uploads for large skill inputs, and the pane's line for the bridge's counters (it must read the bridge's token first).
 - **Open after the two red teams:** 3 low side channels of a sealed skill (its run's duration, its answer's size, numbers sent to the admitted gateway), the items of each goal's "What remains" ([`security-review.md`](security-review.md)), and the second round's 32 limits of the design, most with an exact fix, 6 of them already in the first round's (for example, about 500 funded accounts can still fill a skill machine's credit cap for a day; the faucet's taint is followed 3 hops and Circle USDC only) ([`security-review-2.md`](security-review-2.md)).
-- **The domain and the npm package** (the name `sealcell` is decided).
+- **The npm package** (not published: the hosted installer at https://sealy-ia-harness.xyz/install.sh clones the repository). The domain is live since December 5; the product is shown as Sealy, and its technical name stays `sealcell`.
 - The full list of limits: [`limits.md`](limits.md).

@@ -29,7 +29,7 @@ unknown or repeated one is a `400`. Errors are `{ error, message, missing?, retr
 | `/api/templates` | **exactly** `TemplatesResponseSchema`: only templates an agent really ran, and the data seller once it has sold (plus `priceSource`, ignored by readers) |
 | `/api/owners` | the owners that have agents (`OwnersResponseSchema`) |
 
-**Not deployed yet.** While `deployments/hedera-testnet.json` is absent, every data route answers
+**Before a deployment.** While `deployments/hedera-testnet.json` is absent, every data route answers
 `503 {"error":"not-deployed","missing":["deployments/hedera-testnet.json"]}`; while a route's contract
 is missing from it, `missing` names the contract (`EnclaveRegistry` for machines, ledgers and revenue,
 `SkillRegistry` for the store, `AgentVaultFactory` for the fleet). The file is re-read at every refresh:

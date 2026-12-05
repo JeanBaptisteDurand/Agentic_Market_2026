@@ -110,7 +110,7 @@ we state: "the configuration it needs" pushes the agent to open configuration fi
    CLI's config folder (`bridge-token`, 0600), first checks that the process on the port is the
    bridge (its proof, `@am/cli/bridge-client`), then sends it on the status reads and gives it to the
    agent as its API key (the relay forwards headers and never stores them); it is written nowhere.
-6. **Publish.** `results.json` in the site's format (`web/src/pages/Measurement.tsx`,
+6. **Publish.** `results.json` in the site's format (read by the Proofs page's Measurement tab, `front/src/pages/proofs/tabs/Measurement.tsx`;
    `MeasurementSchema` version 1), only when every repository has both runs.
 
 ### The fabricated repository

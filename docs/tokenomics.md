@@ -13,7 +13,7 @@ our own: "paid in tokens" means paid in Circle USDC, an HTS token.
 
 | Piece | Where | Live on testnet |
 |---|---|---|
-| Anyone publishes a skill (`docs/creators.md`); the verifier marks each version `verified` or `flagged` | `SkillRegistry` (`0.0.11735602`) | yes: `trapped-demo` (flagged) and `video-cut` (verified) |
+| Anyone publishes a skill (`docs/creators.md`, and the site's Publish page, `/publish`); the verifier marks each version `verified` or `flagged` | `SkillRegistry` (`0.0.11735602`) | yes: `trapped-demo` (flagged) and `video-cut` (verified) |
 | Every paid call is split **85 % creator, 10 % operator, 5 % platform**, in one HTS transfer made by the skill's own sealed machine | the machine's account, its ledger topic (`docs/contracts/skill-machine.md`) | yes: `video-cut` paid calls |
 | Votes bound to paid receipts: only the payer can vote, once per paid receipt signed by the admitted machine, rating 1 to 5, weighted by the amount paid | `ReceiptVotes` (`0.0.11735603`) | the contract, yes; **one vote so far** (December 5, 17:50 UTC: 5/5 on `video-cut`, by our own test wallet that paid for a cut, [the vote](https://hashscan.io/testnet/transaction/0x846144659c3cccd9df7b37e44c4d60c49f3fe2c3124e67e25998542ee1893495)) |
 | The creators' pool, rule v1 | `ops/scripts/rewards-epoch.ts`, `rewards-epoch` messages on the `skills` topic (`0.0.11735631`) | the script and its dry run against testnet, yes; **epoch 1 recorded** (December 5, 17:50 UTC, [its message](https://hashscan.io/testnet/transaction/0.0.11735479-1796493053-472598720) on the `skills` topic): nothing paid, since its only eligible skill, `video-cut`, is ours |

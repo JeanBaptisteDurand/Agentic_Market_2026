@@ -22,13 +22,13 @@ In EIP-712 the field names are part of the type hash: rename one field and every
 
 ```text
 EIP712Domain(string name,string version,uint256 chainId)
-name    = BRAND.name   (today "sealcell": the product's working name)
+name    = BRAND.name   ("sealcell": the technical name, fixed by the deployed contracts; the product is shown as Sealy)
 version = "1"
 chainId = 296          (Hedera testnet)
 ```
 
 No `verifyingContract`: a receipt does not depend on the address of `ReceiptVotes`.
-**When the product name changes, the domain changes:** the contracts that check these
+**The domain's name is the technical name, `BRAND.name` (`sealcell`), not the name shown (Sealy, `BRAND.displayName`); changing `BRAND.name` would change the domain:** the contracts that check these
 signatures must use the same name (the sdk tests pin today's digests, and fail on a rename).
 
 ```text
@@ -89,7 +89,7 @@ behind), the MCP tool `skill_rate` votes on its `successor()`, one step only, an
 successor's `previous()` is the deployment of the file and it is not retired itself; otherwise
 it sends nothing and says why (`retired`).
 
-**Test vector** (the digest changes with the product name; today `sealcell`):
+**Test vector** (the digest depends on the domain's name, `sealcell`):
 
 <!-- schema: ReceiptSchema -->
 ```json

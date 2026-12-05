@@ -3,7 +3,7 @@
 The order and the commands to put everything on Hedera testnet once the team's `.env` is filled,
 with the check after each step. **Commands only: no key, no account id, no host name in this
 file.** A value written `<like-this>` comes from the step before it, from the team's secrets vault,
-or from a decision not taken yet (the domain). HashScan links are written without `@`
+or from the team's choices (the site's domain, chosen on December 5). HashScan links are written without `@`
 (transaction ids in the dash form `0.0.x-seconds-nanos`).
 
 Rules for every step:
@@ -120,8 +120,8 @@ why the clients that send those transactions now set a default max fee: 10 HBAR 
 ops scripts, the operator, the faucet and the verifier, 5 HBAR for a machine's own key. The others
 keep their caps (the skill split 1 HBAR for token transfers to associated accounts, `init`'s
 hollow-account completion and the agents' HCS and x402 transactions the SDK's defaults). A max fee
-is a cap: Hedera charges the real fee. `VERIFIER_REPORT_BASE_URL` may stay empty until
-the domain is chosen (`info … not set (optional)`): the verifier needs it at step 8. HashScan:
+is a cap: Hedera charges the real fee. `VERIFIER_REPORT_BASE_URL` may stay empty while
+no domain is set (`info … not set (optional)`): the verifier needs it at step 8. HashScan:
 `https://hashscan.io/testnet/account/<0.0.x>` for each.
 
 ## 2. Contracts
@@ -655,10 +655,10 @@ curl -sI https://<site domain>/ | grep -iE '^HTTP|content-security-policy'      
 curl -s https://<site domain>/market | grep -o '/assets/index-[^"]*\.js'            # the front's script
 curl -sI https://<site domain>/technology | grep -iE '^HTTP|content-security-policy' # 200, the policy (the Technology page)
 curl -sI https://<site domain>/assets/nope.js | head -1                              # 404 (no fallback)
-# an explorer page, its script and the SPA fallback
+# the Proofs page (the front's since PRs #101 to #103), its script, and the explorer's SPA fallback
 curl -sI https://<site domain>/proofs | grep -iE '^HTTP|content-security-policy'    # 200, the same policy
-curl -s https://<site domain>/proofs | grep -o '/app-assets/index-[^"]*\.js'       # the explorer's script
-curl -sI https://<site domain>/agents/x | head -1                                    # 200 (SPA fallback)
+curl -s https://<site domain>/proofs | grep -o '/assets/index-[^"]*\.js'           # the front's script
+curl -sI https://<site domain>/anything/else | head -1                               # 200 (the explorer's SPA fallback)
 ```
 
 Then in a browser, from a workstation: the strict browser check against the public site

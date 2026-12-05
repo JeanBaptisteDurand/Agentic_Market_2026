@@ -171,8 +171,8 @@ formats in `services/well-known/README.md`. The registration file follows the sd
 ```json
 {
   "type": "https://eips.ethereum.org/EIPS/eip-8004#registration-v1",
-  "name": "Sealcell",
-  "description": "Sealcell: sealed agent skills and online agents on Hedera testnet, run in machines whose code Hedera verified. Testnet only.",
+  "name": "Sealy",
+  "description": "Sealy: sealed agent skills and online agents on Hedera testnet, run in machines whose code Hedera verified. Testnet only.",
   "image": "https://example.org/favicon.svg",
   "services": [
     { "name": "web", "endpoint": "https://example.org" },

@@ -26,7 +26,7 @@ pnpm --filter @am/front test         # Vitest, offline
 | `/technology` | the machines, payments, sealed skills, online agents, private AI, identity and discovery, and the open market with its tokenomics (the 85/10/5 split, votes bound to paid receipts, the creators' pool and its first epoch on Hedera): how each works, with its proof page and HashScan links; live figures from the indexer; the honest limits |
 | `/publish` | the open market's door: "Your wallet" (connect a browser wallet, read only: its Hedera account, whether it can receive Circle USDC, the skills it published with what they earned, its online agents) and two tabs, "Publish a skill" (six steps: the template, the tests, the pull request, our validation, the creator's own publication on Hedera, the sealed machine; then the 85/10/5 split, votes and the creators' pool) and "Publish an agent" (a recipe, our review, the fleet host's next image; its creator's pay marked Next, not built); `/publish#agent` opens the second tab |
 
-The same domain serves the explorer pages (`web/`, the "site" lane), linked from the navigation, the footer and each
+Since December 5 the front also serves the Proofs page (`src/pages/proofs/`, eight tabs) at the explorer's old URLs, the explorer (`web/`) keeping every other path; it is linked from the navigation, the footer and each
 Market card: `/proofs`, `/skills`, `/skills/<id>`, `/agents`, `/agents/<name>?owner=<0.0.x>`, `/templates`,
 `/data-seller`, `/inference`, `/trapped`, `/measurement`.
 
@@ -119,7 +119,7 @@ from script, which the policy allows); the browser check walks the tour under th
 
 ## The install command
 
-The CLI is not published on npm yet: the page shows `node packages/cli/src/cli.ts init` (run from a clone of the
+The CLI is not published on npm yet: the landing and the Technology page show the hosted installer's line, `curl -fsSL https://sealy-ia-harness.xyz/install.sh | sh` (OpenCode) or `| sh -s -- claude` (Claude Code), with a Copy button and a note; the Market shows the CLI's other commands as `node packages/cli/src/cli.ts …` (run from a clone of the
 repository, the README says how), with no Copy button and a note that says so. When it is published, set
 `CLI_PUBLISHED = true` and `CLI_VERSION` to the exact version in `src/lib/brand.ts`: every command becomes
 `npx sealcell@x.y.z …` and the Copy button comes back. Never a bare `npx sealcell` (the npm name is not ours yet).

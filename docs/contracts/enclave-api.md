@@ -515,7 +515,7 @@ of the HPKE envelope: the bytes the gateway will count), and keeps the I11 caps 
 whose price by size is above the per-call cap (0.20 USDC by default) is refused before anything is
 signed** (no credit proof, no pack, no payment), with the way to raise the cap
 (`<name> wallet caps --per-call 0.60`, then restart the bridge; or `SEALCELL_CAP_PER_CALL=0.60`
-with the working name, in the bridge's environment). A call of up to 10 units takes them from a
+in the bridge's environment). A call of up to 10 units takes them from a
 pack (a new pack is bought when none has enough left; the older one is kept for smaller calls;
 **a pack is bought only when its price is within the per-call cap**, as I11 applies to the pack
 purchase too); a call of 11 or 12 units, or a call no held pack covers when a pack costs more than
