@@ -91,7 +91,7 @@ main { position: relative; }
 .ch-para { margin: 0; font-size: clamp(1.25rem, calc(34 * var(--u)), 2.125rem); font-weight: 450; line-height: 1.3; text-wrap: pretty; }
 .ch-note { position: absolute; right: var(--margin); bottom: 7vh; width: min(24vw, 360px); }
 .continue {
-  position: absolute; left: 50%; bottom: 3.2vh; translate: -50% 0; margin: 0; display: flex; align-items: center; gap: 10px;
+  position: absolute; left: 50%; bottom: 3.2vh; translate: -50% 0; margin: 0; display: flex; align-items: center; gap: 8px;
   font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--c-cream); white-space: nowrap;
 }
 .continue-ring { width: 24px; height: 24px; border-radius: 50%; border: 1.5px dashed currentColor; display: grid; place-items: center; }
@@ -100,7 +100,7 @@ main { position: relative; }
 /* accueil : le titre à gauche, Sealy émerge à droite */
 .c-welcome { min-height: 150svh; }
 .c-welcome .seal-spot { left: auto; right: 2vw; translate: none; top: 13vh; width: 38vw; height: 56vh; }
-.hero { position: absolute; left: var(--margin); top: max(calc(var(--nav-h) + 40px), 20vh); display: flex; flex-direction: column; gap: max(28px, 5vh); pointer-events: auto; }
+.hero { position: absolute; left: var(--margin); top: max(calc(var(--nav-h) + 40px), 20vh); display: flex; flex-direction: column; gap: max(28px, round(5vh, 4px)); pointer-events: auto; }
 .h1 { color: var(--c-cream); font-variation-settings: "wdth" var(--wdth, 66); }
 .hero-body { display: flex; flex-direction: column; gap: var(--s-4); max-width: min(44vw, 640px); }
 .hero-body .rule { color: var(--c-paper-soft); max-width: 46ch; }
@@ -130,7 +130,7 @@ html[data-phase="evil"] .ch-title { color: var(--c-evil-ink); }
 .c-live .stage { contain: paint; }
 .receipt {
   flex: 0 0 clamp(210px, 19vw, 300px); min-width: 0; scale: var(--stx, 1) var(--sty, 1);
-  background: var(--c-cream); color: var(--c-ink); padding: 22px 16px 16px; display: flex; flex-direction: column; gap: 6px;
+  background: var(--c-cream); color: var(--c-ink); padding: 24px 16px 16px; display: flex; flex-direction: column; gap: 8px;
   font-size: var(--fs-small); line-height: 1.35; transform-origin: 50% 0; box-sizing: border-box;
 }
 html[data-phase="evil"] .receipt { background: var(--c-evil-frame); color: var(--c-evil-text); }
@@ -176,8 +176,8 @@ html[data-phase="evil"] .scrollbar span { background: var(--c-evil-ink); }
 }
 html[data-phase="evil"] .nav { color: var(--c-evil-ink); }
 .nav-mark { font-size: 20px; font-weight: 700; font-variation-settings: "wdth" 70; text-decoration: none; letter-spacing: 0.02em; text-transform: uppercase; }
-.nav-links { display: flex; gap: 26px; margin-left: auto; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
-.nav-links a { text-decoration: none; padding-block: 14px; border-bottom: 1.5px dotted transparent; }
+.nav-links { display: flex; gap: 24px; margin-left: auto; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+.nav-links a { text-decoration: none; padding-block: 16px; border-bottom: 1.5px dotted transparent; }
 .nav-links a[aria-current] { border-bottom-color: currentColor; }
 .nav-links a:hover { border-bottom-color: currentColor; }
 .nav .nav-action { background: var(--c-cream); color: var(--c-ink); height: 36px; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; padding-inline: 16px; }
@@ -190,7 +190,7 @@ html[data-phase="evil"] .nav .nav-action { background: var(--c-evil-ink); color:
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  gap: 8px;
   border: 0;
   border-radius: 0;
   font: inherit;
@@ -229,7 +229,7 @@ html[data-phase="evil"] .nav .nav-action { background: var(--c-evil-ink); color:
   flex: 1;
   display: block;
   line-height: 52px;
-  padding-inline: 18px;
+  padding-inline: 20px;
   font-size: 16px;
   min-height: 52px;
   white-space: nowrap;
@@ -273,7 +273,7 @@ html[data-demo] .bubble { z-index: 47; }
   left: 0;
   top: 0;
   max-width: 340px;
-  padding: 14px 18px 15px;
+  padding: 12px 20px 16px;
   text-wrap: balance;
   background: var(--c-cream);
   color: var(--c-ink);
@@ -366,7 +366,7 @@ html[data-demo] main { visibility: hidden; } /* pendant la démo : l'eau rouge, 
   .nav { gap: var(--s-3); }
   .nav-mark { font-size: 18px; }
   .nav-menu {
-    display: inline-flex; align-items: center; height: 44px; padding: 0 6px; border: 0; background: none;
+    display: inline-flex; align-items: center; height: 44px; padding: 0 8px; border: 0; background: none;
     color: inherit; font: inherit; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; cursor: pointer;
     text-decoration: underline dotted; text-underline-offset: 6px;
   }
@@ -411,7 +411,7 @@ html[data-demo] main { visibility: hidden; } /* pendant la démo : l'eau rouge, 
   .footer-big { justify-content: flex-start; }
   .scrollbar { display: none; }
 
-  .bubble { max-width: 250px; font-size: 17.5px; padding: 11px 14px 12px; box-shadow: 0 0 0 3px var(--c-ink), 5px 5px 0 3px var(--c-foam); }
+  .bubble { max-width: 250px; font-size: 17.5px; padding: 12px 16px 12px; box-shadow: 0 0 0 3px var(--c-ink), 5px 5px 0 3px var(--c-foam); }
   .demo-above { grid-template-rows: auto auto auto; overflow: auto; padding-bottom: var(--s-6); }
   .demo .h2 { grid-column: 1 / -1; max-width: 48%; }
   .demo-seal { width: 56vw; height: 30svh; top: calc(var(--nav-h) - 16px); right: 0; }
@@ -423,4 +423,38 @@ html[data-demo] main { visibility: hidden; } /* pendant la démo : l'eau rouge, 
   .btn, .bubble, .rw { transition-duration: 0.2s; }
   .btn:hover { translate: none; }
   .vf-reticle { animation: none; }
+}
+
+/* ---------- build-1, bloc 1 ---------- */
+.footer-cols .soon { margin-left: 8px; }
+@media (max-width: 760px) {
+  /* la fin au téléphone : Sealy plus petit sous la navigation, sa bulle dessous, puis le titre */
+  .c-end .stage { height: auto; padding-bottom: 104px; }
+  .chapter.c-end .seal-spot { margin-top: calc(var(--nav-h) + 8px) !important; height: 30svh !important; width: 70vw !important; }
+  /* les reçus : la bulle sous la tête ne touche plus le paragraphe, les anneaux du cou non plus */
+  .chapter.c-live .seal-spot { margin-bottom: 72px !important; }
+  .chapter.c-seal .seal-spot { margin-bottom: 56px !important; }
+}
+/* sans WebGL : l'eau reste là, en image fixe (une vue de la vraie eau tramée), et vire au rouge sombre au piège */
+html[data-nowater] body { background: var(--c-ink) url("/water-still.png") center / cover no-repeat fixed; }
+html[data-nowater][data-phase="evil"] body { background: var(--c-evil-ground); }
+
+/* le focus clavier, visible sur toutes les surfaces : un trait crème épais doublé d'un liseré d'encre (sur l'eau
+   comme sur un bouton clair) ; encre sur les feuilles crème ; rouge au piège */
+:focus-visible { outline: 3px solid var(--c-cream); outline-offset: 3px; box-shadow: 0 0 0 3px var(--c-ink); }
+:is(.end-sheet, .receipt, .pick-card, .relay-sheet) :focus-visible { outline-color: var(--c-ink); box-shadow: 0 0 0 3px var(--c-cream); }
+html[data-phase="evil"] :focus-visible { outline-color: var(--c-evil-ink); box-shadow: 0 0 0 3px var(--c-evil-ground); }
+/* Sealy au clavier : un cadre de tirets carrés autour de la tête, comme sa trame */
+.seal-hit:focus-visible { outline: 3px dashed var(--c-cream); outline-offset: 10px; box-shadow: none; }
+
+/* ---------- build-1, bloc 2 : échelle typographique et espacements resserrés (porte F4) ----------
+   Au bureau, la page tient sur huit tailles : 12 (navigation), 15 (légendes, schéma), 18 (texte, boutons, commande),
+   21 (bulle, marque), 24 (phrases d'appui), 36, 66 (titres de partie), 123 (titre). Les marges tombent sur l'échelle de 4. */
+:root { --margin: max(16px, round(3.125vw, 4px)); }
+@media (min-width: 761px) {
+  .nav-mark { font-size: 21px; }
+  .btn-lg { font-size: 18px; }
+  .command-text { font-size: 18px; }
+  .btn-icon { font-size: 15px; }
+  .ch-para, .sol-label { font-size: var(--fs-lead); }
 }
