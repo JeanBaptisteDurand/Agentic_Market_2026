@@ -402,10 +402,10 @@ describe('the draft card (S7 § 7)', () => {
 })
 
 describe('options and the command text', () => {
-  it('uses a placeholder domain that never resolves until one is chosen', () => {
+  it('uses our live site by default (sealy-ia-harness.xyz since December 5)', () => {
     const options = readOptions({})
     expect(options.apiBaseUrl).toBe(DEFAULT_API_BASE_URL)
-    expect(new URL(DEFAULT_API_BASE_URL).hostname.endsWith('.invalid')).toBe(true)
+    expect(new URL(DEFAULT_API_BASE_URL).hostname).toBe('sealy-ia-harness.xyz')
     expect(options.mirrorNodeUrl).toBe(DEFAULT_MIRROR_NODE_URL)
     expect(options.spendVia).toBe('mcp')
     expect(options.turnMinutes).toBe(60)

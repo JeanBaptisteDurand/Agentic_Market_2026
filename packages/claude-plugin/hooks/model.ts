@@ -1061,7 +1061,7 @@ export type Options = {
 }
 
 /** The site's domain is not chosen yet: this placeholder never resolves (RFC 2606). */
-export const DEFAULT_API_BASE_URL = 'https://domain-not-chosen.invalid'
+export const DEFAULT_API_BASE_URL = 'https://sealy-ia-harness.xyz'
 export const DEFAULT_MIRROR_NODE_URL = 'https://testnet.mirrornode.hedera.com'
 
 /** An https base URL without its trailing slash; http only for this machine. */

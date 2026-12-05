@@ -230,9 +230,60 @@ pnpm test                                           # ~1-2 min  23 packages (`fr
 HOME="$(mktemp -d)" node packages/cli/src/cli.ts init --dry-run   # < 1 s   "Dry run: nothing is written, nothing is sent."
 ```
 
+`init --dry-run` reads one thing from the network: the list of verified machines on our site
+(`GET /api/machines`, read-only), which it prints as "would be added"; `SEALCELL_API_URL` points it at
+another indexer.
+
 Times are from fresh clones on an Apple M5 laptop: `install`, `typecheck` and `init` from the first one (December 4, `main` at `3b7f772`, journal [`2026-12-04-fresh`](docs/ai/journal/2026-12-04-fresh.md)); `pnpm typecheck && pnpm test` took 92 s together in the runbook's literal run (`main` at `d601235`, [`docs/rehearsal.md`](docs/rehearsal.md) § 7.1), with fewer tests than today. The counts in the comments are those of [What runs today](#what-runs-today), plus `front/`, the 23rd package since PR #95. Before `front/` joined, a fresh clone of `main` at `f449a7b` (PR #76) printed 22 "Tests" lines, 2,580 passed and 13 skipped, none failed (Node 24.23.0, ffmpeg, Docker without its `compose` plugin, which skips one more `ops` check than the table's 12 of that day; the table now says 13, with the skill base's Docker control case added since). On a laptop busy with other work (load average above 40 on 10 cores), the same steps took up to three times longer: `pnpm typecheck` 15 s, `pnpm test` 2 min 34 s, the contracts step 3 min 6 s (solc 128 s), `init --dry-run` 3 s ([journal](docs/ai/journal/2026-12-04-judgewalk.md)). The first `forge test` compiles the contracts with via-IR (47 s on a quiet laptop, 86 to 91 s on the busy one of [What runs today](#what-runs-today)), then runs the 264 tests, the 20 invariant fuzzing campaigns included, in 12 to 16 s. `init --dry-run` writes nothing and starts no tool; the temporary `HOME` is a habit for the commands below that do write (`wallet caps`).
 
 ## How to try it
+
+**One line, on our live deployment** (Hedera testnet). You need Git, **Node 22.18 or later** (`npx` comes
+with it and fetches pnpm 10.26.2, the repository's pinned version) and the assistant you choose. The npm
+package is not published yet, so each line starts from a fresh clone.
+
+With **OpenCode** (install it first if needed: `npm install -g opencode-ai`):
+
+```sh
+curl -fsSL https://sealy-ia-harness.xyz/install.sh | sh
+```
+
+With **Claude Code** (`init` also installs the panel module when the `claude` command is there):
+
+```sh
+curl -fsSL https://sealy-ia-harness.xyz/install.sh | sh -s -- claude
+```
+
+The installer, [`front/public/install.sh`](front/public/install.sh) (served at `/install.sh`; read it first), clones the repository into `~/.sealy/app` (or updates it), adds a `sealy` command in `~/.local/bin`, then runs the steps below. By hand, from a clone, the same:
+
+```sh
+git clone --depth 1 https://github.com/JeanBaptisteDurand/Agentic_Market_2026 sealcell && cd sealcell && npx -y pnpm@10.26.2 install --frozen-lockfile --filter @am/cli... && node packages/cli/src/cli.ts init && node packages/cli/src/cli.ts opencode
+```
+
+Step by step:
+
+1. **Clone** without history (a few seconds).
+2. **Install only the CLI** and what it imports, at the lockfile's versions: about 280 packages, 25 s on a
+   cold cache (measured on December 5 from a fresh clone; the full `pnpm install` is not needed).
+3. **`init`**: two wallets in `~/.config/sealcell` (0600, keys never printed); the **demo credit** from our
+   faucet, about 1 HBAR and 0.50 USDC of test money, counted as funded by us; the account completed on
+   Hedera by its first transaction; the machines' addresses **discovered** from our indexer
+   (`/api/machines`: verified machines only, public https URLs only), each one still checked on
+   `EnclaveRegistry` and through its ERC-8004 `agentWallet` before it gets a byte or a payment; OpenCode's
+   config written in the format of its version (backed up first); the panel module when Claude Code is
+   there; then the proofs: the gateway verified on Hedera, its GPU link verified.
+4. **`opencode`** (or **`claude`**): starts the local bridge in the same process, waits for its proof,
+   opens the assistant on the sealed model (DeepSeek V4.1 Flash), checks the bridge's proof every second,
+   and stops the bridge when you quit the assistant.
+
+**What it costs you:** nothing. The demo credit is test money on Hedera testnet; the first pack of 10 AI
+requests costs 0.15 USDC of it. More test USDC: the Circle faucet steps `init` prints (20 USDC every 2
+hours). **The manual path**, if you prefer it: `node packages/cli/src/cli.ts init`, then
+`node packages/cli/src/cli.ts up` in a terminal you keep open, then OpenCode as usual
+(`opencode -m sealcell/deepseek/deepseek-v4.1-flash-1017`) or `node packages/cli/src/cli.ts claude` in
+another. Details: [`packages/cli/README.md`](packages/cli/README.md).
+
+Other ways in:
 
 - **Without any key (now):** the [Quick check](#quick-check) above.
 - **The site with example data:** `pnpm --filter @am/front build && pnpm --filter @am/web build && pnpm --filter @am/web site`, then open `http://localhost:4173/` (the landing), `/market` and an explorer page with example data, `http://localhost:4173/proofs?demo=1` (the server listens on `localhost`, which may not be `127.0.0.1`). It serves both apps with the VPS's routes and Content-Security-Policy ([The site](#the-site)). Example data always shows under a banner, its HashScan ids are invented and shown as text marked "(example)", never as links; without `?demo=1`, every explorer page reads the indexer and says "not deployed yet" when it has no deployment. The indexer, the fake attacker, the demo runner and the faucet behind it: [`web/README.md`](web/README.md).

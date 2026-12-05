@@ -20,7 +20,8 @@ function io(env: Record<string, string>, stdin = ""): Io & { lines: string[]; er
 
 async function home() {
   const dir = await tempDir();
-  return { dir, env: { HOME: dir, PATH: "/usr/bin:/bin", [envName("CONFIG_DIR")]: join(dir, "cfg"), [envName("BRIDGE_PORT")]: "1" } };
+  // offline: the indexer is a name that never resolves (discovery does not even try it)
+  return { dir, env: { HOME: dir, PATH: "/usr/bin:/bin", [envName("CONFIG_DIR")]: join(dir, "cfg"), [envName("BRIDGE_PORT")]: "1", [envName("API_URL")]: "https://indexer.invalid" } };
 }
 
 describe("the command line", () => {
@@ -28,7 +29,7 @@ describe("the command line", () => {
     const h = await home();
     const ok = io(h.env);
     expect(await main(["help"], ok)).toBe(0);
-    for (const name of ["init", "up", "mcp", "claude", "skill", "wallet", "leaks"]) expect(ok.lines.join("\n")).toContain(`  ${name}`);
+    for (const name of ["init", "up", "mcp", "opencode", "claude", "skill", "wallet", "leaks"]) expect(ok.lines.join("\n")).toContain(`  ${name}`);
     const bad = io(h.env);
     expect(await main(["deploy"], bad)).toBe(1);
     expect(bad.errors.join("\n")).toMatch(/unknown command/);

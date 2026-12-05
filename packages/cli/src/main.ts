@@ -1,5 +1,5 @@
 /**
- * The command line (spec S3): `init`, `up`, `mcp`, `claude`, `skill`, `wallet`, `leaks`.
+ * The command line (spec S3): `init`, `up`, `mcp`, `opencode`, `claude`, `skill`, `wallet`, `leaks`.
  * `main` returns the exit code; `cli.ts` is the executable.
  */
 import { parseArgs } from "node:util";
@@ -8,6 +8,9 @@ import { startBridge } from "./bridge/up.ts";
 import { chainReadsFromConfig } from "./chain.ts";
 import { resolveConfig, type Env, type ResolvedConfig } from "./config.ts";
 import { runClaude, spawnInherit } from "./commands/claude.ts";
+import { onPath, type LaunchDeps } from "./commands/launch.ts";
+import { runOpenCode } from "./commands/opencode.ts";
+import { discoverMachines, ensureMachines } from "./discovery.ts";
 import { showLeaks } from "./commands/leaksCmd.ts";
 import { importOwner, setCaps, showWallets } from "./commands/walletCmd.ts";
 import { COMMANDS } from "./index.ts";
@@ -46,6 +49,7 @@ export function helpText(): string {
     "",
     "  init      [--dry-run] [--no-demo-credit] [--skip-opencode] [--skip-plugin]",
     "  up        [--port <n>]",
+    "  opencode  [-- <opencode arguments>]",
     "  claude    [--disable-betas] [-- <claude arguments>]",
     "  skill     search [text] | add <id> [--confirm-flagged] | run <id> --file <path>… [--instruction <text>] [--out <dir>] [--confirm-flagged] | rate <id> <1-5>",
     "  wallet    [import-owner [--account 0.0.x] [--key-type ecdsa|ed25519] < key-file] [caps [--per-call <usdc>] [--daily <usdc>]]",
@@ -67,6 +71,65 @@ async function gatewayProof(config: ResolvedConfig): Promise<GatewayProof> {
   } catch (error) {
     const reason = error instanceof MachineRefusedError ? error.message : "the check failed";
     return { verified: false, line: `Gateway machine not verified ✗ (${reason})`, gpuLine: "GPU link ✗ (not checked)" };
+  }
+}
+
+/** I1 for the gateway, read-only: is the machine at the configured URL admitted now? */
+async function gatewayAdmitted(config: ResolvedConfig): Promise<boolean> {
+  const { reads } = chainReadsFromConfig(config);
+  try {
+    await verifyMachine({ baseUrl: config.gatewayUrl, role: "inference", knownKey: config.gatewayKey, reads, fetch: globalThis.fetch });
+    return true;
+  } catch (error) {
+    if (error instanceof MachineRefusedError) return false;
+    throw error;
+  }
+}
+
+/** Discovery before the bridge starts (a machine URL missing, or the discovered gateway no longer admitted). */
+function prepareMachines(config: ResolvedConfig, io: Io): Promise<ResolvedConfig> {
+  return ensureMachines(config, { fetch: globalThis.fetch, env: io.env, log: io.err, gatewayAdmitted });
+}
+
+/**
+ * What `opencode` and `claude` need to start the bridge in this process when none runs: discovery
+ * first, then the bridge as `up` serves it, without the periodic status line, its log on stderr until
+ * the assistant starts and silent after (the assistant owns the terminal).
+ */
+function launchDeps(config: ResolvedConfig, io: Io): LaunchDeps {
+  let quiet = false;
+  const bridgeLog = (line: string) => {
+    if (!quiet) io.err(line);
+  };
+  return {
+    fetch: globalThis.fetch,
+    start: spawnAssistant,
+    env: io.env,
+    log: io.err,
+    isInstalled: (command) => onPath(command, io.env),
+    onAssistantStart: () => {
+      quiet = true;
+    },
+    startBridge: async () => {
+      const ready = await prepareMachines(config, io);
+      const running = await startBridge(ready, { port: ready.bridgePort, log: bridgeLog, statusEveryMs: 0 });
+      return { close: running.close };
+    },
+  };
+}
+
+/**
+ * The assistant with inherited stdio. While it runs, an interrupt typed in the terminal is the
+ * assistant's to handle (it reaches the whole process group): this process ignores it, so that it can
+ * stop its bridge after the assistant exits.
+ */
+async function spawnAssistant(command: string, args: string[], env: Record<string, string | undefined>, signal: AbortSignal): Promise<number> {
+  const ignore = () => undefined;
+  process.on("SIGINT", ignore);
+  try {
+    return await spawnInherit(command, args, env, signal);
+  } finally {
+    process.off("SIGINT", ignore);
   }
 }
 
@@ -180,7 +243,8 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
             fetch: globalThis.fetch,
             mirrorGetJson: (path) => mirror.getJson(path),
             completeAccount: completeWithHederaSdk,
-            checkGateway: () => gatewayProof(config),
+            checkGateway: (current) => gatewayProof(current),
+            discover: async (current, write) => discoverMachines(current, { fetch: globalThis.fetch, env: io.env, write }),
             log: io.out,
           },
           {
@@ -194,6 +258,7 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
       }
       case "up": {
         const { values } = parseArgs({ args, options: { port: { type: "string" } } });
+        config = await prepareMachines(config, io);
         const port = values.port !== undefined ? Number(values.port) : config.bridgePort;
         const tty = process.stdout.isTTY === true && io === defaultIo;
         const running = await startBridge(config, {
@@ -217,7 +282,15 @@ export async function main(argv: string[], io: Io = defaultIo): Promise<number> 
         const own = split === -1 ? args : args.slice(0, split);
         const passThrough = split === -1 ? [] : args.slice(split + 1);
         const { values } = parseArgs({ args: own, options: { "disable-betas": { type: "boolean" } } });
-        return runClaude(config, passThrough, { fetch: globalThis.fetch, start: spawnInherit, env: io.env, log: io.err }, { disableBetas: values["disable-betas"] === true });
+        return runClaude(config, passThrough, launchDeps(config, io), { disableBetas: values["disable-betas"] === true });
+      }
+      case "opencode": {
+        const split = args.indexOf("--");
+        if (split === -1 && args.length > 0) {
+          io.err(`usage: ${BRAND.name} opencode [-- <opencode arguments>]`);
+          return 2;
+        }
+        return runOpenCode(config, split === -1 ? [] : args.slice(split + 1), { ...launchDeps(config, io), run: commandRunner(io.env) });
       }
       case "skill":
         return skillCommand(config, args, io);

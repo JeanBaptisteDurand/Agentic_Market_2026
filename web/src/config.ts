@@ -65,6 +65,34 @@ export function cliCommand(args: string, version: string | null = SITE.cliVersio
   return version === null ? `node ${CLI_FROM_CLONE} ${args}` : `npx ${SITE.cli}@${version} ${args}`;
 }
 
+/** The repository's pinned pnpm (`packageManager`) and the lowest Node that runs the CLI's TypeScript (`engines`). */
+export const PNPM = { version: "10.26.2" } as const;
+
+/** The hosted installer (front/public/install.sh): it clones the repository, installs the CLI, runs init and starts the assistant. */
+export const INSTALLER_URL = "https://sealy-ia-harness.xyz/install.sh";
+export const NODE_MIN = "22.18";
+
+/** The two coding assistants: the id is the CLI's subcommand. */
+export const ASSISTANTS = [
+  { id: "opencode", label: "OpenCode" },
+  { id: "claude", label: "Claude Code" },
+] as const;
+export type AssistantId = (typeof ASSISTANTS)[number]["id"];
+
+/** The README's section that explains the one-line install step by step. */
+export const ONE_SHOT_DOCS_URL = `${SITE.repoUrl}#how-to-try-it`;
+
+/**
+ * The one line that installs everything and starts the assistant (the same lines as Florent's front,
+ * front/src/lib/brand.ts): from a fresh clone while the CLI is not published (`--filter @am/cli...`
+ * installs the CLI and what it imports, at the lockfile's versions); once published at an exact
+ * version, `npx <name>@x.y.z init && npx <name>@x.y.z <assistant>`.
+ */
+export function oneShotCommand(assistant: AssistantId, version: string | null = SITE.cliVersion): string {
+  if (version !== null) return `${cliCommand("init", version)} && ${cliCommand(assistant, version)}`;
+  return assistant === "opencode" ? `curl -fsSL ${INSTALLER_URL} | sh` : `curl -fsSL ${INSTALLER_URL} | sh -s -- ${assistant}`;
+}
+
 /** The MCP server's command for OpenCode's settings, in the same two forms. */
 export function mcpCommandJson(version: string | null = SITE.cliVersion): string {
   return version === null ? `["node", "<your clone>/${CLI_FROM_CLONE}", "mcp"]` : `["npx", "--yes", "${SITE.cli}@${version}", "mcp"]`;
