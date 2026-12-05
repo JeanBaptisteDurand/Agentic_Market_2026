@@ -1,6 +1,8 @@
 // The one-line install: the same two lines in the READMEs, the site (front/src/lib/brand.ts) and the explorer
 // (web/src/config.ts), with the repository's pinned pnpm and its lowest Node.
-import { readFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BRAND } from "@am/sdk";
 import { describe, expect, it } from "vitest";
@@ -39,6 +41,42 @@ describe("the one-line install", () => {
     expect(sh).toContain(`PNPM="pnpm@${PNPM}"`);
     expect(sh).toContain('--filter "@am/cli..."');
     for (const assistant of ["init", "opencode", "claude"]) expect(sh).toContain(`node packages/cli/src/cli.ts ${assistant}`);
+  });
+
+  // The installer run with only git, node and npx on its PATH, and no terminal (a new session: /dev/tty cannot open):
+  // it stops at its checks, before any clone or download.
+  const runInstaller = (args: string[]): Promise<{ code: number | null; out: string }> => {
+    const dir = mkdtempSync(join(tmpdir(), "sealy-installer-"));
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    for (const b of ["git", "node", "npx"]) symlinkSync(execFileSync("/bin/sh", ["-c", `command -v ${b}`], { encoding: "utf8" }).trim(), join(bin, b));
+    return new Promise((resolve) => {
+      const p = spawn("/bin/sh", [join(ROOT, "front/public/install.sh"), ...args], { detached: true, stdio: ["ignore", "pipe", "pipe"], env: { PATH: bin, HOME: join(dir, "home") } });
+      let out = "";
+      p.stdout.on("data", (d) => (out += String(d)));
+      p.stderr.on("data", (d) => (out += String(d)));
+      p.on("close", (code) => resolve({ code, out }));
+    });
+  };
+
+  it("the hosted installer asks which assistant when its line names none: OpenCode, recommended for privacy, or Claude Code", async () => {
+    const sh = read("front/public/install.sh");
+    expect(sh).toContain('CLIENT="${1:-}"');
+    expect(sh).toContain("1) OpenCode     recommended for privacy");
+    expect(sh).toContain("2) Claude Code");
+    execFileSync("/bin/sh", ["-n", join(ROOT, "front/public/install.sh")]);
+    // no terminal: no question, OpenCode by default (absent here, so it stops and says where to get it)
+    const plain = await runInstaller([]);
+    expect(plain.code).toBe(1);
+    expect(plain.out).not.toContain("which coding assistant");
+    expect(plain.out).toContain("OpenCode is not installed");
+    // a named assistant is never asked about, and each is checked before anything is downloaded
+    const claude = await runInstaller(["claude"]);
+    expect(claude.out).not.toContain("which coding assistant");
+    expect(claude.out).toContain("Claude Code is not installed: get it at https://code.claude.com/docs/en/setup");
+    expect((await runInstaller(["opencode"])).out).toContain("OpenCode is not installed");
+    expect((await runInstaller(["bogus"])).out).toContain("usage: sh install.sh [opencode|claude|none]");
+    for (const r of [plain, claude]) expect(r.out).not.toContain("cloning the repository");
   });
 
   it("the site and the explorer build the same lines from the same pins", () => {

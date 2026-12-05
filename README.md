@@ -246,13 +246,13 @@ Times are from fresh clones on an Apple M5 laptop: `install`, `typecheck` and `i
 with it and fetches pnpm 10.26.2, the repository's pinned version) and the assistant you choose. The npm
 package is not published yet, so each line starts from a fresh clone.
 
-With **OpenCode** (install it first if needed: `npm install -g opencode-ai`):
+With **OpenCode**, recommended for privacy: it is open source and talks only to the sealed bridge (install it first if needed: `npm install -g opencode-ai`). Run in a terminal, this line asks which assistant to use, OpenCode by default:
 
 ```sh
 curl -fsSL https://sealy-ia-harness.xyz/install.sh | sh
 ```
 
-With **Claude Code** (`init` also installs the panel module when the `claude` command is there):
+With **Claude Code**: its model calls go through the sealed bridge too, but the app is not open source and may contact Anthropic for other things (`init` also installs the panel module when the `claude` command is there):
 
 ```sh
 curl -fsSL https://sealy-ia-harness.xyz/install.sh | sh -s -- claude
