@@ -7,7 +7,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { PUBLIC_RELAYS } from "@am/sdk";
+import { HEDERA_TESTNET, PUBLIC_RELAYS } from "@am/sdk";
 import { describe, expect, it } from "vitest";
 import { globalConfig } from "zod/v4/core";
 import { SITE_CSP, SITE_CSP_DIRECTIVES, SITE_CSP_META } from "../csp.ts";
@@ -45,10 +45,10 @@ describe("the site's Content-Security-Policy", () => {
     expect(SITE_CSP).toContain("frame-ancestors 'none'");
   });
 
-  it("lets the Proofs page ask the two public relays from the browser, and nothing else outside the site", () => {
+  it("lets the browser ask the two public relays and the testnet mirror node (the Publish page's wallet), and nothing else outside the site", () => {
     const connect = SITE_CSP_DIRECTIVES.find(([name]) => name === "connect-src")![1];
-    expect(connect).toEqual(["'self'", ...PUBLIC_RELAYS.map((r) => new URL(typeof r === "string" ? r : r.url).origin)]);
-    expect(connect).toEqual(["'self'", "https://testnet.hashio.io", "https://296.rpc.thirdweb.com"]);
+    expect(connect).toEqual(["'self'", ...PUBLIC_RELAYS.map((r) => new URL(typeof r === "string" ? r : r.url).origin), new URL(HEDERA_TESTNET.mirrorNodeUrl).origin]);
+    expect(connect).toEqual(["'self'", "https://testnet.hashio.io", "https://296.rpc.thirdweb.com", "https://testnet.mirrornode.hedera.com"]);
     const others = SITE_CSP_DIRECTIVES.filter(([name]) => name !== "connect-src" && name !== "img-src").flatMap(([, sources]) => sources);
     expect(others.every((s) => s === "'self'" || s === "'none'")).toBe(true);
     // images: the site's own, or data: drawn in the page (never another origin)

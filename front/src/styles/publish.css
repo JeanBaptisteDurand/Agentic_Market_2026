@@ -1,0 +1,78 @@
+/* La page Publish (5/12 au soir) : la même eau, le même verre et les mêmes capitales étroites que la page
+   Technologie (tech.css, dont elle reprend .tk, .tk-hero, .tk-block, .tk-h2, .tk-lines, .tk-links), les onglets de la
+   page Proofs (proofs.css : capitales, numéro en chasse fixe, trait crème sous l'onglet ouvert), et les commandes en
+   bande de papier crème, comme la bande d'installation de l'accueil (index.css : .command). */
+
+/* le wallet */
+.pb-wallet { gap: 16px; }
+.pb-wallet-head { display: flex; align-items: center; justify-content: space-between; gap: 12px 24px; flex-wrap: wrap; }
+.pb-wallet .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.pb-wallet-why { max-width: 62ch; font-size: clamp(1.0625rem, calc(24 * var(--u)), 1.375rem); }
+.pb-wallet-state .note { max-width: 70ch; }
+.pb-wallet-row { display: flex; align-items: center; gap: 12px 20px; flex-wrap: wrap; }
+.pb-wallet-row .note { padding-top: 0; border-top: 0; }
+.pb-warn { color: var(--c-cream); }
+.pb-facts { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 10px; }
+.pb-facts > div {
+  min-width: 0; margin: 0; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px;
+  background: color-mix(in oklab, var(--c-glass) 35%, transparent);
+  box-shadow: inset 2px 0 0 var(--c-proof), inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 11%, transparent);
+}
+.pb-facts dt { font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--c-paper-soft); }
+.pb-facts dd { margin: 0; font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
+.pb-facts code { font-size: 0.9em; }
+.pb-mine { display: block; }
+
+/* les deux onglets */
+.pb-tabs { box-shadow: inset 0 -1px 0 color-mix(in oklab, var(--c-cream) 16%, transparent); }
+.pb-tablist { min-width: 0; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+.pb-tablist::-webkit-scrollbar { display: none; }
+.pb-tab {
+  flex: none; display: inline-flex; align-items: baseline; gap: 8px; min-height: 44px; box-sizing: border-box; padding: 12px 12px 10px;
+  background: none; border: 0; border-bottom: 3px solid transparent; cursor: pointer;
+  color: var(--c-paper-soft); font: inherit; font-size: 14px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap;
+  transition: color 0.18s var(--e-out), border-color 0.18s var(--e-out);
+}
+.pb-tab-n { font-family: var(--f-mono); font-weight: 400; font-size: 12px; letter-spacing: 0; opacity: 0.7; }
+.pb-tab:hover { color: var(--c-cream); border-bottom-color: color-mix(in oklab, var(--c-cream) 40%, transparent); }
+.pb-tab[aria-selected="true"] { color: var(--c-cream); border-bottom-color: var(--c-cream); }
+.pb-tab:focus-visible { outline: 2px solid var(--c-cream); outline-offset: -2px; }
+
+/* un onglet : le parcours, puis la paie */
+.pb-panel { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 16px 20px; align-items: start; }
+.pb-h { display: flex; align-items: center; gap: 12px; }
+.pb-lead { max-width: 60ch; font-size: clamp(1.0625rem, calc(24 * var(--u)), 1.375rem); }
+.pb-tag { padding: 3px 8px 2px; font-family: var(--f-mono); font-size: 12px; font-weight: 400; letter-spacing: 0.04em; text-transform: uppercase; box-shadow: inset 0 0 0 1.5px var(--c-paper-soft); color: var(--c-paper-soft); }
+.pb-store { max-width: 70ch; }
+.pb-next { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 16%, transparent), 0 26px 50px -18px rgb(6 10 22 / 0.6); }
+
+/* les étapes : un numéro en chasse fixe, qui fait quoi, le texte, la commande */
+.pb-steps { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 18px; }
+.pb-step { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 16px; min-width: 0; }
+.pb-step-n { font-family: var(--f-mono); font-size: 13px; line-height: 1.9; color: var(--c-paper-soft); }
+.pb-step-body { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.pb-step-h { margin: 0; display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; font-size: 17px; font-weight: 700; letter-spacing: 0.02em; text-transform: uppercase; }
+.pb-who { font-family: var(--f-mono); font-size: 12px; font-weight: 400; letter-spacing: 0.02em; text-transform: none; }
+.pb-who-you { color: var(--c-money); }
+.pb-who-we { color: var(--c-proof); }
+.pb-step-text { font-size: 16px; line-height: 1.45; text-wrap: pretty; }
+.pb-step-text code, .pb-lead code { font-size: 0.92em; }
+
+/* une commande : la bande de papier crème de l'accueil, qui passe à la ligne sans jamais déborder */
+.pb-code { display: flex; align-items: stretch; min-width: 0; background: var(--c-cream); color: var(--c-ink); }
+.pb-code pre { flex: 1; min-width: 0; margin: 0; padding: 12px 16px; overflow-x: auto; font-family: var(--f-mono); font-size: 13.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pb-code pre:focus-visible { outline: 2px solid var(--c-ink); outline-offset: -2px; }
+.pb-copy { flex: none; align-self: stretch; min-width: 72px; padding: 0 14px; border: 0; cursor: pointer; background: var(--c-sand); color: var(--c-ink); font-family: var(--f-mono); font-size: 13px; }
+.pb-copy:hover { background: color-mix(in oklab, var(--c-sand) 80%, var(--c-ink)); }
+.pb-copy:focus-visible { outline: 2px solid var(--c-ink); outline-offset: -3px; }
+
+@media (max-width: 1100px) {
+  .pb-panel { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 760px) {
+  .pb-step { grid-template-columns: minmax(0, 1fr); }
+  .pb-step-n { line-height: 1; }
+  .pb-code { flex-direction: column; }
+  .pb-copy { min-height: 40px; }
+  .pb-facts { grid-template-columns: minmax(0, 1fr); }
+}

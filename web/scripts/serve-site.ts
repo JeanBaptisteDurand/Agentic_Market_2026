@@ -54,7 +54,7 @@ export type SiteRoute =
  */
 export const PROOF_PAGES = ["/proofs", "/proofs/", "/skills", "/skills/*", "/agents", "/agents/*", "/templates", "/templates/", "/data-seller", "/data-seller/", "/inference", "/inference/", "/trapped", "/trapped/", "/measurement", "/measurement/"] as const;
 /** The front's pages (one `index.html`; it picks the page from the path). Caddyfile: `@front_pages`. */
-export const FRONT_PAGES = ["/", "/market", "/market/", "/technology", "/technology/", ...PROOF_PAGES] as const;
+export const FRONT_PAGES = ["/", "/market", "/market/", "/technology", "/technology/", "/publish", "/publish/", ...PROOF_PAGES] as const;
 /** The front's files (Caddyfile: `@front_files`); a missing one is a 404, never a fallback. */
 export const FRONT_FILES = ["/assets/*", "/seal/*", "/phoque.glb", "/water-still.png", "/install.sh"] as const;
 
