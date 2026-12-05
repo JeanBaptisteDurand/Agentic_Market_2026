@@ -1,6 +1,7 @@
 /**
  * Red team, goal 2, "What remains" 1: the site's Content-Security-Policy. One list (`web/csp.ts`):
- * the VPS's Caddyfile sends it on the site's block only, `vite preview` sends the same header (the
+ * the VPS's Caddyfile sends it on the site's blocks only (Florent's front and the explorer, one
+ * origin; `scripts/serve-site.ts` does the same locally), `vite preview` sends the same header (the
  * browser check runs under it), and the built page carries it as a meta tag. No `unsafe-eval`, no
  * `unsafe-inline`, no wildcard, no bare scheme; zod's compiled parsers are off (they probe eval).
  */
@@ -49,15 +50,24 @@ describe("the site's Content-Security-Policy", () => {
     expect(others.every((s) => s === "'self'" || s === "'none'")).toBe(true);
   });
 
-  it("the Caddyfile sends exactly SITE_CSP, once, on the site's block and not on the attacker page's", () => {
+  it("the Caddyfile sends exactly SITE_CSP, once, on both apps' blocks (front and explorer) and not on the attacker page's nor the services'", () => {
     const line = `header Content-Security-Policy "${SITE_CSP}"`;
     expect(caddy.split(line).length - 1).toBe(1);
     expect(caddy.match(/Content-Security-Policy/g)?.length).toBe(2); // the header, and the comment that names it
-    const site = block(caddy, "\n\thandle {");
-    expect(site).toContain(line);
-    expect(site).toContain("try_files {path} /index.html");
-    expect(block(caddy, "handle_path /attacker/*")).not.toContain("Content-Security-Policy");
-    expect(block(caddy, "handle /api/*")).not.toContain("Content-Security-Policy");
+    // written once, in a snippet that the three static blocks of the site import
+    expect(block(caddy, "(site_csp) {")).toContain(line);
+    expect(caddy.match(/^\t\timport site_csp$/gm)?.length).toBe(3);
+    const explorer = block(caddy, "\n\thandle {");
+    expect(explorer).toContain("import site_csp");
+    expect(explorer).toContain("try_files {path} /index.html");
+    expect(block(caddy, "handle @front_pages {")).toContain("import site_csp");
+    expect(block(caddy, "handle @front_files {")).toContain("import site_csp");
+    for (const service of ["handle_path /attacker/*", "handle /api/*", "handle /api/demo-credit", "handle /collect/*", "handle_path /demo-runner/*", "handle /faucet {", "handle_path /faucet/*", "handle /.well-known/*"]) {
+      const b = block(caddy, service);
+      expect(b, service).not.toBe("");
+      expect(b, service).not.toContain("Content-Security-Policy");
+      expect(b, service).not.toContain("site_csp");
+    }
   });
 
   it("the meta fallback is the same policy without frame-ancestors (ignored in a meta tag)", () => {

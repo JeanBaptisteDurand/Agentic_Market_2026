@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { expectedFailure, liveOwner } from "../scripts/check-site.ts";
+import { FRONT_PAGES, expectedFailure, liveOwner } from "../scripts/check-site.ts";
+import { routeOf } from "../scripts/serve-site.ts";
 
 describe("the site check's expected failures", () => {
   it("allows only the indexer's 503 and the unpublished measurement's 404", () => {
@@ -26,5 +27,12 @@ describe("the owner of the non-demo agent page (SITE_CHECK_OWNER)", () => {
 
   it("refuses anything that is not an account id, so nothing else reaches the page's URL", () => {
     for (const bad of ["4321", "0.0.", "0.0.12&demo=1", "0.0.1/../x", " 0.0.1", "0.1.5"]) expect(() => liveOwner(bad)).toThrow(/SITE_CHECK_OWNER/);
+  });
+});
+
+describe("the pages of Florent's front in the check (one site)", () => {
+  it("opens / and /market, which the edge and the local server answer with the front", () => {
+    expect(FRONT_PAGES.map(([, path]) => path)).toEqual(["/", "/market"]);
+    for (const [, path] of FRONT_PAGES) expect(routeOf(new URL(path, "http://localhost").pathname)).toEqual({ kind: "front-page" });
   });
 });

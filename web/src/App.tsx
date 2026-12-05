@@ -117,33 +117,50 @@ export class PageBoundary extends Component<{ children: ReactNode }, { failed: b
       <div role="alert" className="max-w-[60ch]">
         <h1 className="text-2xl font-bold">This page could not be shown</h1>
         <p className="mt-2 text-muted">
-          Something in its address or in the data it read did not fit. The rest of the site still works: <Link to="/">go to the home page</Link>.
+          Something in its address or in the data it read did not fit. The rest of the site still works: <a href={FRONT_LINKS.landing}>go to the home page</a>.
         </p>
       </div>
     );
   }
 }
 
+/**
+ * The pages of Florent's front (front/), on the same origin: the landing at `/` and the Market at
+ * `/market`. Another app, so plain links (a full page load), never the explorer's own router.
+ */
+export const FRONT_LINKS = { landing: "/", market: "/market" } as const;
+
 function Header({ route }: { route: Route }) {
   return (
     <header className="border-b border-rule">
-      <div className="mx-auto flex max-w-[72rem] flex-wrap items-center justify-between gap-x-8 gap-y-3 px-4 py-4 sm:px-6">
-        <Link to="/" className="text-xl font-extrabold tracking-[-0.02em] no-underline">
-          {SITE.name}
-          <span className="ml-2 text-sm font-semibold text-muted">on Hedera testnet</span>
-        </Link>
-        <nav aria-label="Main" className="flex flex-wrap items-center gap-x-5 gap-y-2 text-[0.95rem] font-semibold">
+      <div className="mx-auto max-w-[72rem] px-4 pt-4 pb-3 sm:px-6">
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+          <p className="flex items-baseline gap-2">
+            <a href={FRONT_LINKS.landing} className="wordmark text-xl no-underline">
+              {SITE.name}
+            </a>
+            <span className="text-sm font-semibold text-muted">on Hedera testnet</span>
+          </p>
+          <ThemeToggle />
+        </div>
+        <nav aria-label="Main" className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
+          <a href={FRONT_LINKS.market} className="nav-link text-muted no-underline hover:text-ink">
+            Market
+          </a>
           {NAV.map(([to, label, names]) => (
             <Link
               key={to}
               to={to}
-              className={names.includes(route.name) ? "text-ink underline decoration-seal decoration-2 underline-offset-[6px]" : "text-muted no-underline hover:text-ink"}
+              className={
+                names.includes(route.name)
+                  ? "nav-link text-ink underline decoration-seal decoration-dotted decoration-2 underline-offset-[6px]"
+                  : "nav-link text-muted no-underline hover:text-ink"
+              }
               aria-current={names.includes(route.name) ? "page" : undefined}
             >
               {label}
             </Link>
           ))}
-          <ThemeToggle />
         </nav>
       </div>
     </header>
@@ -178,10 +195,17 @@ function ThemeToggle() {
   }, [theme]);
   const next = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length]!;
   return (
-    <button type="button" onClick={() => setTheme(next)} className="rounded border border-rule px-2 py-0.5 text-sm font-semibold text-muted hover:text-ink" title={`Switch to the ${next} theme`}>
+    <button type="button" onClick={() => setTheme(next)} className="nav-link rounded border border-rule px-2 py-1 text-muted hover:text-ink" title={`Switch to the ${next} theme`}>
       Theme: {theme}
     </button>
   );
+}
+
+/** The same page without the example data (`/` is now the front's landing, not this page). */
+export function liveDataHref(loc: { pathname: string; search: string } = location): string {
+  const query = new URLSearchParams(loc.search);
+  query.set("demo", "0");
+  return `${loc.pathname}?${query.toString()}`;
 }
 
 function DemoBanner() {
@@ -191,7 +215,7 @@ function DemoBanner() {
         <p className="font-semibold">Demo data: these figures are examples written by us, not read from Hedera.</p>
         {SITE.demoBuild ? null : (
           <a
-            href="/?demo=0"
+            href={liveDataHref()}
             onClick={() => leaveDemoMode()}
             className="rounded border border-caution px-2 py-0.5 text-sm font-semibold no-underline"
           >

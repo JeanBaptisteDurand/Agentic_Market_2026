@@ -1,6 +1,6 @@
 # `ops/vps/`: the demo's server side
 
-The site (static `web/dist`), the indexer (`services/api`), the fake attacker, the faucet and the
+The site (static: Florent's front `front/dist` and the explorer `web/dist`, one origin), the indexer (`services/api`), the fake attacker, the faucet and the
 demo runner on our VPS, in Docker, behind our own small Caddy ("edge"). The VPS already runs
 another project's Caddy in a container, which owns ports 80 and 443: **we never edit its files**.
 The team adds one site block there, by hand, after review (`Caddyfile.front`).
@@ -11,14 +11,15 @@ visitor ──https──> front Caddy (the other project's container, certifica
                      ▼
                    edge (ours, plain HTTP, Caddyfile.sealcell) ──> api, attacker, faucet, demo-runner
                      │                                              (our compose network only)
-                     └─ static: web/dist, /.well-known/, /verify-reports/
+                     └─ static: front/dist (/, /market, /assets/, …), web/dist (the explorer),
+                               /.well-known/, /verify-reports/
 ```
 
 | File | What |
 |---|---|
-| `compose.yaml` | the five services, hardened (below) |
+| `compose.yaml` | the five services, hardened (below); the edge mounts `web/dist` and `front/dist` read-only |
 | `services.Dockerfile` | one image for the four Node services (same image, another command) |
-| `Caddyfile.sealcell` | the edge's routes: `/`, `/api/`, `/attacker/`, `/collect/`, `/demo-runner/`, `/faucet`, `/verify-reports/`, `/.well-known/` (`ucp` as `application/json`), SPA fallback `try_files {path} /index.html` |
+| `Caddyfile.sealcell` | the edge's routes: the front's `/` and `/market` and its files, `/api/`, `/attacker/`, `/collect/`, `/demo-runner/`, `/faucet`, `/verify-reports/`, `/.well-known/` (`ucp` as `application/json`), the explorer with its SPA fallback `try_files {path} /index.html` |
 | `Caddyfile.front` | the block the team adds to the front Caddy (the only change there) |
 | `compose.env.example` | the compose variables (no secret) |
 | `env/`, `compose.env`, `data/` | written on the server, git-ignored |
@@ -35,7 +36,38 @@ visitor ──https──> front Caddy (the other project's container, certifica
 | `/faucet` (POST), `/faucet/*` | faucet `faucet:8790` | stripped (`/faucet` → `/`) |
 | `/verify-reports/*` | the verifier's reports (`SEALCELL_VERIFY_REPORTS_DIR`) | static |
 | `/.well-known/*` | the discovery files, copied into `web/dist/.well-known/` by `web/scripts/well-known.ts`; `ucp` as `application/json`, `SKILL.md` as `text/markdown`; a missing file is a 404 (no SPA fallback) | static |
-| anything else | `web/dist`, unknown paths answered with `index.html` | static |
+| `/`, `/market`, `/market/` | Florent's front: `front/dist/index.html` (mounted at `/srv/front`) | static, site CSP |
+| `/assets/*`, `/seal/*`, `/phoque.glb`, `/water-still.png` | the front's files, `front/dist`; a missing one is a 404 | static, site CSP |
+| anything else | the explorer, `web/dist` (its files under `/app-assets/`, `/favicon.svg`): `/proofs`, `/skills/<id>`, `/agents/<name>?owner=…`, … and unknown paths answered with its `index.html` | static, site CSP |
+
+The site's Content-Security-Policy (`web/csp.ts`, word for word) is written once, in the
+`(site_csp)` snippet, and imported by the three static blocks of the two apps only: never by the
+services' blocks (the attacker's page sends its own policy), the discovery files or the reports.
+`web/test/csp.test.ts` checks it. `-Server`, `nosniff` and the `Referrer-Policy` are on every
+answer, Caddy's own error answers included (a missing front file, a `POST` to a static page, a
+service that is down): the top-level `header` block is applied late and Caddy's error answers skip
+it, so `handle_errors` sets the same three and answers the status (`404 Not Found`). Caddy matches
+and serves the canonical path (decoded, `//` merged, `..` resolved): `/market//` is the front,
+`/%61ssets/x.js` the front's file, `/.well-known/..%2findex.html` the explorer under the site's CSP.
+
+The same routes, locally, for the filming and the browser check: `pnpm --filter @am/web site`
+(`web/scripts/serve-site.ts`, routed on the same canonical path; `web/test/serveSite.test.ts` checks
+its table against this Caddyfile; `web/README.md` "One site"). To compare the two answer by answer
+(status, body, CSP, `nosniff`, `Server`), with this image already on the machine (never pulled; a
+throwaway container, `--network none`, read-only mounts, removed after):
+
+```sh
+SITE_EDGE_PARITY=1 pnpm --filter @am/web exec vitest run test/edgeParity.test.ts
+```
+
+Check the Caddyfile after any change, with the image tag of `compose.yaml` (read-only, nothing else
+touched):
+
+```sh
+docker run --rm -v "$PWD/ops/vps/Caddyfile.sealcell:/etc/caddy/Caddyfile:ro" \
+  caddy:2-alpine@sha256:78bd35025c7ba85961dd149ae670315129954e77abe2383ac47c89106b35ade9 \
+  caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile      # "Valid configuration"
+```
 
 ## Safety
 
@@ -71,7 +103,8 @@ visitor ──https──> front Caddy (the other project's container, certifica
 
 ```sh
 git pull && pnpm install --frozen-lockfile
-pnpm --filter @am/web build                                       # web/dist
+pnpm --filter @am/front build                                     # front/dist: the landing and the Market
+pnpm --filter @am/web build                                       # web/dist: the explorer
 node services/well-known/src/cli.ts --out /tmp/well-known …        # runbook step 13
 node web/scripts/well-known.ts /tmp/well-known                     # → web/dist/.well-known/
 node ops/scripts/vps-env.ts --dotenv <server .env> --out ops/vps   # names only are printed
@@ -92,11 +125,15 @@ curl -s -H 'Host: x' http://<edge bind>:18780/api/health            # through th
 Then the front Caddy (`Caddyfile.front`, by hand, after review), and from outside:
 
 ```sh
-curl -sI https://<site domain>/ | head -1                          # 200
+curl -sI https://<site domain>/ | head -1                          # 200, the front's landing
+curl -sI https://<site domain>/market | grep -i content-security-policy   # the site's CSP
+curl -s https://<site domain>/proofs | grep -o '/app-assets/[^"]*\.js'     # the explorer's script
 curl -s https://<site domain>/api/health
 curl -sI https://<site domain>/.well-known/ucp | grep -i content-type   # application/json
 curl -sI https://<site domain>/agents/anything | head -1           # 200 (SPA fallback)
 ```
 
 After a change of `deployments/hedera-testnet.json` (mounted read-only): `docker compose … restart
-api demo-runner`. After a change of the code: `… up -d --build`.
+api demo-runner`. After a change of the code: `… up -d --build`. After a new build of either app
+(`front/dist`, `web/dist`): nothing to restart, the edge reads the mounted folders on each request
+(the discovery files must be copied into `web/dist/.well-known/` again after each `web` build).

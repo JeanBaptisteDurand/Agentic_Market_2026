@@ -1,4 +1,4 @@
-# The demo's server side on the VPS: the site (static), the indexer, the fake attacker, the faucet
+# The demo's server side on the VPS: the site (static: Florent's front and the explorer), the indexer, the fake attacker, the faucet
 # and the demo runner, behind our own small Caddy ("edge"). Run from the repository root:
 #
 #   node ops/scripts/vps-env.ts --dotenv <server .env> --out ops/vps      # env/*.env + compose.env, 0600
@@ -127,8 +127,10 @@ services:
     tmpfs: ["/tmp:size=8m", "/data:size=8m,uid=1000,gid=1000", "/config:size=8m,uid=1000,gid=1000"]
     volumes:
       - ./Caddyfile.sealcell:/etc/caddy/Caddyfile:ro
-      # the built site; its .well-known/ is copied in by web/scripts/well-known.ts at deploy time
+      # the explorer's build (web/dist); its .well-known/ is copied in by web/scripts/well-known.ts at deploy time
       - ../../web/dist:/srv/site:ro
+      # Florent's front (front/dist): the landing at /, the Market at /market, /assets/, /seal/, …
+      - ../../front/dist:/srv/front:ro
       - "${SEALCELL_VERIFY_REPORTS_DIR:-./data/verify-reports}:/srv/verify-reports:ro"
     ports: ["${SEALCELL_EDGE_BIND:-127.0.0.1}:${SEALCELL_EDGE_PORT:-18780}:8080"]
 

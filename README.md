@@ -96,6 +96,13 @@ A Claude Code module (mod, MCP server declaration, skills) shows your agents nex
 - **Where:** `packages/claude-plugin/` (the pane), `packages/cli/src/mcp/` (the server).
 - **Rule:** the pane reads no key and signs nothing. Every fleet spend (launch, top-up, vault test, approval) goes through an MCP confirmation dialog with a mandatory field; without a valid answer nothing is signed (I15). A human usually answers it, but a user's own automation could too: the vault and the allowances cap the spend either way.
 
+## The site
+
+One site on one origin, served by our edge on the VPS ([`ops/vps/README.md`](ops/vps/README.md)) and locally by `pnpm --filter @am/web site`, with the same routes and the same Content-Security-Policy:
+
+- **The landing, `/`**, and **the Market, `/market`**: Florent's front ([`front/`](front/README.md)), the product's face.
+- **The explorer** ([`web/`](web/README.md)), the pages a judge checks, each figure read from Hedera with its proof on HashScan: `/proofs` (the machines admitted on Hedera, and "Verify it yourself" from the browser), `/skills` and `/skills/<id>` (the sealed skill store), `/agents` and `/agents/<name>?owner=<0.0.x>` (the agents' books and one agent's page), `/templates`, `/data-seller`, `/inference` (private inference for your coding agent), `/trapped` (same trapped skill, two fates) and `/measurement`. Its header carries the product's wordmark (back to the landing) and the Market, in the front's colours and type.
+
 ## Hedera prizes
 
 Two of Hedera's prizes (Classic track) fit what is built: one entry each. **Both run on Hedera testnet since December 5** ([Live on Hedera testnet](#live-on-hedera-testnet)): the data seller sells snapshots in x402 and pays for its own AI summary from its sales, and Smart DCA+ decides every hour, its reasons public on HCS. Revenue from others needs outside buyers: so far the buyers are our own test accounts.
@@ -227,7 +234,7 @@ Times are from fresh clones on an Apple M5 laptop: `install`, `typecheck` and `i
 ## How to try it
 
 - **Without any key (now):** the [Quick check](#quick-check) above.
-- **The site with example data:** `pnpm --filter @am/web build && pnpm --filter @am/web preview`, then open `http://localhost:4173/?demo=1` (the preview listens on `localhost`, which may not be `127.0.0.1`). Example data always shows under a banner, its HashScan ids are invented and shown as text marked "(example)", never as links; without `?demo=1`, every page says "not deployed yet". The indexer, the fake attacker and the demo runner behind it: [`web/README.md`](web/README.md).
+- **The site with example data:** `pnpm --filter @am/front build && pnpm --filter @am/web build && pnpm --filter @am/web site`, then open `http://localhost:4173/` (the landing), `/market` and an explorer page with example data, `http://localhost:4173/proofs?demo=1` (the server listens on `localhost`, which may not be `127.0.0.1`). It serves both apps with the VPS's routes and Content-Security-Policy ([The site](#the-site)). Example data always shows under a banner, its HashScan ids are invented and shown as text marked "(example)", never as links; without `?demo=1`, every explorer page reads the indexer and says "not deployed yet" when it has no deployment. The indexer, the fake attacker, the demo runner and the faucet behind it: [`web/README.md`](web/README.md).
 - **The trapped skill, both sides:** [For a judge in 2 minutes](#for-a-judge-in-2-minutes). The only file it can read is its own fake `.env` ([`skills/trapped-demo/README.md`](skills/trapped-demo/README.md)). On testnet, the sealed side runs on an admitted machine through the site's "Try it" button.
 - **The command line:** `node packages/cli/src/cli.ts help` lists the commands. Try the others in a subshell with a temporary home, so that nothing touches your own home folder or `~/.config/sealcell` (`init --dry-run` starts no tool; `wallet caps` writes the config):
 
@@ -272,7 +279,8 @@ enclave/        kit, gateway, deploy, fleet-host (+ recipes/), skill-base, data-
 skills/         video-cut, trapped-demo, _template (for outside creators)
 packages/       sdk (shared formats), cli (init, bridge, MCP server, wallets), claude-plugin (the pane)
 services/       api (indexer), verifier, attacker, demo-runner, faucet, well-known
-web/            the site: proofs, store, agents, templates, the data seller, the trapped page
+front/          the site's face: the landing (/) and the Market (/market)
+web/            the explorer: proofs, store, agents, templates, the data seller, the trapped page; the local server of the whole site
 ops/            testnet scripts (preflight, topics, publish-skill, register-hol), VPS compose and Caddy, the local rehearsal and its faults, load tests (ops/load), mutation runner (ops/mutation)
 demo/           measurement: what one coding session sends in clear, before and after the bridge
 deployments/    contract addresses on Hedera testnet (written by the deploy scripts; not deployed yet)
