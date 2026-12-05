@@ -1,0 +1,54 @@
+/* Dixième tour : titres de partie verrouillés, la démo en une scène (démo puis schéma), We seal, reçus, vérifier.
+   Chargé après index.css (main.tsx) : ces règles l'emportent à spécificité égale. */
+
+/* ---------- le titre de partie : il arrive en flottant vers la gauche, puis reste en haut à gauche ---------- */
+:root { --lock-fs: clamp(2.25rem, calc(88 * var(--u)), 5.5rem); --lock-top: calc(var(--nav-h) + 2vh); --below-lock: calc(var(--lock-top) + var(--lock-fs) * 0.9 + 3.5vh); }
+.lock-title {
+  position: absolute; left: var(--margin); top: var(--lock-top); z-index: 3; margin: 0; width: fit-content;
+  font-size: var(--lock-fs); font-weight: 800; font-variation-settings: "wdth" 62; text-transform: uppercase;
+  letter-spacing: -0.01em; line-height: 0.9; color: var(--c-cream); white-space: nowrap;
+}
+html[data-phase="evil"] .lock-title { color: var(--c-evil-ink); }
+
+/* ---------- la démo : une scène, deux panneaux sur une piste horizontale ---------- */
+.c-demo { min-height: 820svh; }
+
+.c-demo .stage { overflow: clip; }
+.c-demo .seal-spot[data-side="center"] { left: 56vw; top: 22vh; width: 28vw; height: 52vh; }
+.c-demo .seal-spot { transition: left 0.9s var(--e-out), top 0.9s var(--e-out), width 0.9s var(--e-out), height 0.9s var(--e-out); }
+.c-demo .seal-spot[data-side="right"] { left: 62vw; translate: none; top: 26vh; width: 28vw; height: 50vh; }
+.c-demo .seal-spot[data-side="schema"] { left: 77vw; translate: none; top: 30vh; width: 19vw; height: 28vh; }
+.sol-track { position: absolute; inset: 0 auto 0 0; width: 200vw; display: flex; will-change: transform; }
+.sol-panel { position: relative; width: 100vw; height: 100%; flex: none; }
+
+.dp { position: absolute; left: var(--margin); top: calc(50% + 3vh); translate: 0 -50%; width: min(50vw, 820px); display: flex; flex-direction: column; align-items: flex-start; gap: var(--s-5); }
+.dp[hidden] { display: none; }
+.dp-intro { width: min(30vw, 560px); }
+.dp-intro .note { max-width: 40ch; }
+
+.pick-card, .hack-card { width: min(40vw, 580px); box-sizing: border-box; display: flex; flex-direction: column; gap: var(--s-4); padding: clamp(20px, 2.2vw, 36px); }
+.pick-card { background: var(--c-cream); color: var(--c-ink); }
+.card-kind { margin: 0; display: flex; justify-content: space-between; gap: var(--s-4); padding-bottom: 10px; border-bottom: 2px dotted currentColor; font-family: var(--f-mono); font-size: var(--fs-small); color: var(--c-ink-soft); }
+.card-name { margin: 0; font-size: clamp(3rem, calc(128 * var(--u)), 7.5rem); font-weight: 800; font-variation-settings: "wdth" 62; line-height: 0.85; letter-spacing: -0.02em; }
+.card-desc { margin: 0; font-size: var(--fs-lead); font-weight: 500; line-height: 1.3; }
+.card-cmd { margin: 0; }
+.card-cmd code { display: inline-block; background: var(--c-sand); padding: 8px 12px; font-size: var(--fs-small); }
+.install-button { align-self: flex-start; min-width: 180px; }
+
+.gotcha { margin: 0; font-size: clamp(4rem, calc(220 * var(--u)), 13rem); font-weight: 800; font-variation-settings: "wdth" 62; text-transform: uppercase; line-height: 0.8; letter-spacing: -0.03em; color: var(--c-evil-ink); transform-origin: 0 100%; }
+.hack-card { background: var(--c-evil-frame); color: var(--c-evil-text); }
+.hack-card .card-kind { color: var(--c-evil-text); }
+.hack-card .recon { font-size: var(--fs-body); }
+.hack-env { position: absolute; left: calc(min(40vw, 580px) - 110px); top: 40%; width: clamp(130px, 10vw, 180px); height: auto; overflow: visible; opacity: 0; }
+.hack-env .env-body { fill: var(--c-evil-text); stroke: var(--c-evil-ground); stroke-width: 3; }
+.hack-env .env-fold, .hack-env .env-flap-open { fill: var(--c-evil-text); stroke: var(--c-evil-ground); stroke-width: 3; stroke-linejoin: round; }
+.hack-env .env-letter { fill: var(--c-cream); stroke: var(--c-evil-ground); stroke-width: 2; }
+.hack-env .env-letter-t { font-family: var(--f-mono); font-size: 15px; fill: var(--c-evil-ground); }
+.hack-env .env-letter-l { stroke: var(--c-evil-ink); stroke-width: 3; }
+
+.sorry-title { margin: 0; font-size: clamp(1.75rem, calc(56 * var(--u)), 3.5rem); font-weight: 600; line-height: 1.04; letter-spacing: -0.01em; max-width: 20ch; text-wrap: balance; }
+.sorry-figure { margin: 0; display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 var(--s-4); }
+.sf-num { font-size: clamp(4rem, calc(200 * var(--u)), 12rem); font-weight: 800; font-variation-settings: "wdth" 62; line-height: 0.82; letter-spacing: -0.03em; }
+.sf-unit { font-size: var(--fs-lead); font-weight: 500; color: var(--c-paper-soft); }
+.sorry-para { margin: 0; font-size: var(--fs-lead); line-height: 1.3; max-width: 38ch; color: var(--c-cream); text-wrap: pretty; }
+.sol-next { gap: 10px; text-decoration: none; }
