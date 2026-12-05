@@ -21,7 +21,7 @@
  *   itself; otherwise it sends nothing and says why.
  */
 import { createHash, randomBytes } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { realpath } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, resolve, sep } from "node:path";
 import {
@@ -171,9 +171,10 @@ const InstallSchema = z.object({
 });
 type InstallRecord = z.infer<typeof InstallSchema>;
 
-const installDir = (deps: SkillToolDeps, id: string) => join(configPath(deps.config.configDir, "skills"), id);
+const installRoot = (deps: Pick<SkillToolDeps, "config">) => configPath(deps.config.configDir, "skills");
+const installDir = (deps: Pick<SkillToolDeps, "config">, id: string) => join(installRoot(deps), id);
 
-async function readInstall(deps: SkillToolDeps, id: string): Promise<{ record: InstallRecord; manifestBytes: Uint8Array } | null> {
+async function readInstall(deps: Pick<SkillToolDeps, "config">, id: string): Promise<{ record: InstallRecord; manifestBytes: Uint8Array } | null> {
   const text = await readTextIfExists(join(installDir(deps, id), "install.json"));
   if (text === null) return null;
   const record = InstallSchema.safeParse(JSON.parse(text));
@@ -207,9 +208,71 @@ export async function skillSearch(deps: SkillToolDeps, input: { text?: string })
       summary: s.summary,
       rating: ratingOf(s),
       votes: voteCountOf(s),
+      // The creator's Hedera account as the store has it (a `0.0.x` id only, never a name: I4).
+      creator: s.creator?.account ?? null,
       installable: s.status === "verified" || s.status === "flagged",
     }));
   return { ok: true, skills: results, note: "Summaries are filtered and for display only. Install with skill_add: it checks the fingerprint on Hedera." };
+}
+
+// ---------------------------------------------------------------- skill_list
+
+/** Whether the `SKILL.md` that `skill_add` wrote is still the one it wrote (its sha256 in the install record). */
+async function skillMdState(record: InstallRecord): Promise<"ok" | "missing" | "changed"> {
+  const text = await readFile(record.skillMdPath).catch(() => null);
+  if (text === null) return "missing";
+  return createHash("sha256").update(text).digest("hex") === record.skillMdSha256 ? "ok" : "changed";
+}
+
+/**
+ * `skill_list`: the skills installed on this workstation, from the install records `skill_add`
+ * wrote (`<config folder>/skills/<id>/install.json` and the manifest checked against Hedera). Reads
+ * local files only; a record that does not fit is counted, never shown (no free text reaches the
+ * agent: ids, versions, statuses, prices and dates have fixed shapes).
+ */
+export async function skillList(deps: Pick<SkillToolDeps, "config">): Promise<ToolResult> {
+  let names: string[];
+  try {
+    names = (await readdir(installRoot(deps), { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name);
+  } catch {
+    names = [];
+  }
+  const skills = [];
+  let unreadable = 0;
+  for (const name of names.sort()) {
+    const installed = SkillIdSchema.safeParse(name).success ? await readInstall(deps, name).catch(() => null) : null;
+    if (installed === null || installed.record.id !== name) {
+      unreadable += 1;
+      continue;
+    }
+    const { record, manifestBytes } = installed;
+    let price: string | null = null;
+    try {
+      const manifest = SkillManifestSchema.safeParse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(manifestBytes)));
+      if (manifest.success) price = formatUsdc(parseUsdc(manifest.data.price), { minFractionDigits: 2 });
+    } catch {
+      price = null;
+    }
+    skills.push({
+      id: record.id,
+      version: SemverSchema.safeParse(record.version).success ? record.version : null,
+      status: record.status,
+      price,
+      installedAt: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(record.installedAt) ? record.installedAt : null,
+      skillMdPath: record.skillMdPath,
+      skillMd: await skillMdState(record),
+      manifestHash: record.manifestHash,
+    });
+  }
+  return {
+    ok: true,
+    skills,
+    unreadable,
+    note:
+      skills.length === 0
+        ? "No sealed skill is installed on this workstation. skill_search lists the store; skill_add installs one after checking its fingerprint on Hedera."
+        : "Status and price as checked on Hedera at install time; skill_run checks SkillRegistry and the skill's machine again before paying. skillMd: ok = the SKILL.md generated at install, changed or missing = run skill_add again.",
+  };
 }
 
 // ---------------------------------------------------------------- skill_add

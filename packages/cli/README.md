@@ -77,6 +77,20 @@ sealcell leaks
 | I1, I16 after discovery | `src/discovery.ts` | `init` reads `<apiBaseUrl>/api/machines` and writes each **verified** machine's `publicUrl` by role (`inference` → `gatewayUrl`, `fleet-host` → `fleetHostUrl`, `skill:<id>` → `skillMachines.<id>`) to `config.json`; only public https URLs (sdk `publicMachineUrl`), never over a value you set (the environment, or a setting not listed in `discovered`). `up`, `opencode` and `claude` discover again before starting a bridge when a URL is missing or the discovered gateway is no longer admitted. A URL is only an address: the checks above still run before any byte or payment. |
 | I15 | `src/mcp/confirm.ts` | The fleet's spends go through an MCP form elicitation with one mandatory field (type the value, or tick "I confirm", unticked). Declined, cancelled, empty, wrong or no dialog: not confirmed. `skill_run` and the bridge never open it (I11 caps instead); a `flagged` skill asks before installing and before running. |
 
+## MCP tools (`sealcell mcp`)
+
+| Tool | Reads or does | Spends |
+|---|---|---|
+| `skill_search` | the store's skills (`/api/skills`): id, version, status, price, rating, votes, `creator` (`0.0.x`), filtered summary | no |
+| `skill_list` | the skills installed here (install records in `<config>/skills/<id>/`): id, version, status at install, price, `installedAt`, `skillMdPath`, `skillMd` (`ok`, `changed`, `missing`) | no |
+| `skill_add` | installs a skill whose manifest matches `SkillRegistry` (I5), generates its `SKILL.md` (I4) | no |
+| `skill_run` | runs an installed skill on files, sealed, pays its fixed price under the caps (I11, I16) | yes (caps) |
+| `skill_rate` | votes 1-5 with an unused receipt (`ReceiptVotes`) | HBAR gas |
+| `wallet_status`, `proofs` | wallets, caps, spending; the machines used and their admission on Hedera | no |
+| `store_publish` | not available yet (`not-supported`) | no |
+| `fleet_templates` | the agent templates that ran end to end, live from the indexer (`/api/templates`, the site's Agent templates page): name, `whatItDoes`, `paysFor`, `pricePerAction`, `protections`, example `sentence`, `aiModel`, `liveAgentUrl`, `howToLaunch`; `indexer-unreachable` / `indexer-error` when it cannot be read | no |
+| `fleet_*` (lane C) | `fleet_list`, `fleet_plan`, `fleet_status`, `fleet_logs` read; `fleet_launch`, `fleet_topup`, `fleet_test_vault`, `fleet_approve`, `fleet_resume` open the I15 dialog; `fleet_pause`, `fleet_stop`, `fleet_test_sentinel` | dialog |
+
 ## The launchers (`opencode`, `claude`)
 
 `src/commands/launch.ts`. The proof first, without the token. Your bridge answers: it is used and left
@@ -100,9 +114,9 @@ template }` and `agent.sealy = { description, mode, model, prompt }`; 2.x `comma
 | Command | What it does (MCP tools it drives) |
 |---|---|
 | `/sealy` | one screen of help: the private AI, then the sealed skills, then the online agents, and the commands below |
-| `/sealy-skills [words]` | installed skills (their install records) and the store's (`skill_search`): status, price, rating, what each does; installs nothing |
-| `/sealy-agents` | your agents on chain (`fleet_list`, `fleet_status`: state, caps, spent today, last action) and the templates you can launch; launches only on your own rule (`fleet_plan`, then `fleet_launch` and its dialog) |
-| `/sealy-run <skill> <files…> [instruction]` | shows the price, files and outputs, asks, then `skill_run` |
+| `/sealy-skills [words]` | installed skills (`skill_list`) and the store's (`skill_search`): status, price, rating, creator, what each does; installs nothing |
+| `/sealy-agents` | your agents on chain (`fleet_list`, `fleet_status`: state, caps, spent today, last action) and the templates you can launch, live from the indexer (`fleet_templates`); launches only on your own rule (`fleet_plan`, then `fleet_launch` and its dialog) |
+| `/sealy-run <skill> <files…> [instruction]` | finds the installed skill (`skill_list`), shows the price, files and outputs, asks, then `skill_run` |
 | `/sealy-proofs` | the machines this session uses (`proofs`): admission, expiry, GPU link, HashScan links |
 
 The agent `sealy` uses the sealed model (`sealcell/<model>`) with the same instructions as the help.
