@@ -61,7 +61,7 @@ hash and ciphertext only. Details and caps: `services/demo-runner/README.md`, "T
 | Route | Answer |
 |---|---|
 | `GET /ai/health` | `{ok: true, configured, model: "<model id>" \| null, gateway: {address: "0x…", role: "inference"} \| null, payer: {account: "0.0.x", address: "0x…"} \| null, unitUsdc: "0.015", today: {spentUsdc: "0.30", capUsdc: "0.75"}, perClient: {max: 8, windowSeconds: 3600}}` |
-| `POST /ai/credit` (JSON, 1 KB at most) `{bodySha256: "0x<64 lowercase hex>", sealedBytes: <integer>, enc: "0x<64 lowercase hex>"}` | `200 {token, proof: "0x<130 hex>", packId, payer: "0x…", model, units, gateway: {address: "0x…"}}`; `400` bad body (`enc` missing or not 32 bytes of lowercase hex); `413` (`sealedBytes` over 1 MB + 64 KiB, or the body over 1 KB); `429` + `Retry-After` (`DEMO_RUNNER_AI_PER_CLIENT` per visitor per hour, default 8, an IPv6 visitor by its /64; `DEMO_RUNNER_AI_PER_HOUR` for all, default 40; both in size units, a question over 1 MB counting twice); `503` + `Retry-After` (not configured, the gateway not admitted now or its `payTo` refused by I16, the AI's budget of the UTC day spent, `DEMO_RUNNER_AI_DAILY_USDC` default 0.75, the demo's total spent, the gateway did not sell, or it sells v1 packs only) |
+| `POST /ai/credit` (JSON, 1 KB at most) `{bodySha256: "0x<64 lowercase hex>", sealedBytes: <integer>, enc: "0x<64 lowercase hex>"}` | `200 {token, proof: "0x<130 hex>", packId, payer: "0x…", model, units, gateway: {address: "0x…"}}`; `400` bad body (`enc` not 32 bytes of lowercase hex; `enc` the only thing missing, a page loaded before 6/12: `{error: "this page is older than the chat: reload it"}`); `413` (`sealedBytes` over 1 MB + 64 KiB, or the body over 1 KB); `429` + `Retry-After` (`DEMO_RUNNER_AI_PER_CLIENT` per visitor per hour, default 8, an IPv6 visitor by its /64; `DEMO_RUNNER_AI_PER_HOUR` for all, default 40; both in size units, a question over 1 MB counting twice); `503` + `Retry-After` (not configured, the gateway not admitted now or its `payTo` refused by I16, the AI's budget of the UTC day spent, `DEMO_RUNNER_AI_DAILY_USDC` default 0.75, the demo's total spent, the gateway did not sell); `503` without `Retry-After` when the gateway sells v1 packs only (seen on its free `402` before anything is paid: until its new image is admitted) |
 | `POST /ai/sealed` (octet-stream, 1 MB + 64 KiB at most) | the gateway's `POST /sealed/v1` answer as it is: status, body bytes, and only `Content-Type`, `Retry-After`, `X-Credit-Refused` (a `402` is passed through, never paid); `429` (no issued credit: 2 relays per credit within 3 minutes); `413` (over the size its credit was issued for); `504` (100 s); `503` (not configured, the gateway not admitted now or unreachable) |
 
 - `bodySha256` = `hashBody(JSON.stringify(innerBody))` of `@am/sdk`: `"0x"` and 64 lowercase hex
@@ -73,7 +73,8 @@ hash and ciphertext only. Details and caps: `services/demo-runner/README.md`, "T
   (the gateway's `creditProofMessageV2`, `enclave/gateway/src/credits.ts`; since 6/12, on packs
   bought with `{"proof": "v2"}`); the browser puts `token` and `proof` in the inner headers
   `x-credit-token` and `x-credit-proof`. Single use: the gateway checks the `enc` and the units
-  against the message it opens, and serves one message per `enc`.
+  against the message it opens, and serves one message per `enc` (its replay guard, and the pack
+  itself, which remembers the `enc`s it spent).
 - `units` = started size units of `sealedBytes` (`aiSizeUnits`: 1 MB + 16 KiB each), 1 or 2.
 - `payer` (health): the shared test wallet that pays every visitor's question (the demo account,
   `DEMO_RUNNER_ACCOUNT_ID`, and its EVM address, the packs' payer); null while not configured.

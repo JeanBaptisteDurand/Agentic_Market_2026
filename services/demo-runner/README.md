@@ -37,7 +37,7 @@ account pays**, from the same 2 USDC total, under a cap per UTC day of its own.
 | Route (on the site: `/demo-runner/ai/...`) | Answer |
 |---|---|
 | `GET /ai/health` | `200 {ok: true, configured, model \| null, gateway: {address, role: "inference"} \| null, payer: {account, address} \| null, unitUsdc, today: {spentUsdc, capUsdc}, perClient: {max, windowSeconds: 3600}}`: public values only |
-| `POST /ai/credit` `{"bodySha256": "0x<64 lowercase hex>", "sealedBytes": n, "enc": "0x<64 lowercase hex>"}` (JSON, 1 KB at most) | `200 {token, proof, packId, payer, model, units, gateway: {address}}`; `400` bad body (`enc` missing, or not exactly 32 bytes in lowercase hex); `413` body over 1 KB, or `sealedBytes` over 1 MB + 64 KiB; `429` + `Retry-After` (per visitor per hour, or all visitors per hour); `503` + `Retry-After` (not configured, the gateway not admitted now, its `payTo` refused by I16, the AI's day budget or the demo's total spent, the gateway failed to sell a pack, or it sells v1 packs only: an image from before 6/12) |
+| `POST /ai/credit` `{"bodySha256": "0x<64 lowercase hex>", "sealedBytes": n, "enc": "0x<64 lowercase hex>"}` (JSON, 1 KB at most) | `200 {token, proof, packId, payer, model, units, gateway: {address}}`; `400` bad body (`enc` not exactly 32 bytes in lowercase hex; `enc` the only thing missing: `{"error": "this page is older than the chat: reload it"}`, a page loaded before 6/12); `413` body over 1 KB, or `sealedBytes` over 1 MB + 64 KiB; `429` + `Retry-After` (per visitor per hour, or all visitors per hour); `503` + `Retry-After` (not configured, the gateway not admitted now, its `payTo` refused by I16, the AI's day budget or the demo's total spent, the gateway failed to sell a pack); `503` **without** `Retry-After` when the gateway sells v1 packs only (an image from before 6/12: until its new image is admitted) |
 | `POST /ai/sealed` (octet-stream, 1 MB + 64 KiB at most) | the gateway's answer to `POST /sealed/v1`, as it is: same status, same body bytes, and only `Content-Type`, `Retry-After`, `X-Credit-Refused`; `429` without an issued credit (each credit: 2 relays within 3 minutes, the call and one retry); `413` over the size its credit was issued for; `504` after 100 s; `503` not configured, the gateway not admitted now or unreachable |
 
 How the browser uses it (the "aichat" lane, `front/src/ai/chat.ts`): build the inner body (`{model, messages}`),
@@ -50,7 +50,10 @@ lowercase hex) with `POST /ai/credit`; seal `{v: 1, method: "POST", path:
 "/v1/chat/completions", headers: {"x-credit-token": token, "x-credit-proof": proof}, body}` **with
 that same context** (padded with spaces after the JSON up to `units` when the estimate crossed a
 unit's boundary: the proof names the units the call takes); `POST /ai/sealed`; open the answer with
-the request's own key.
+the request's own key. The browser refuses a credit whose `units` is not `aiSizeUnits(sealedBytes)`
+before padding or sealing anything. A page loaded before 6/12 sends no `enc`: the runner answers
+`400` "this page is older than the chat: reload it", which that page shows as it is ("The private
+AI did not answer: this page is older than the chat: reload it. I answer from my script.").
 
 - **What the runner sees:** a hash, a size, the sealed request's `enc` (a public value) and
   ciphertext. It never opens, logs or stores the sealed bytes, the question, the folder or the
@@ -63,6 +66,9 @@ the request's own key.
   one message per `enc` (the same bytes again: the kept answer, no new charge), so **one credit
   spends once**: a visitor who seals the same body again (a new `enc`) and sends it straight to the
   gateway's public `/sealed/v1` is refused (`402`, `credit proof v2 does not match this sealed call`).
+  From the gateway image after 0.1.2, the pack itself also remembers the `enc`s it spent, so a
+  visitor who kept a spent message's ephemeral key and flushed the replay guard (2 million free
+  sealed requests) is refused too (`credit proof v2 already spent on this sealed message`).
   This closes the gap found in the review of 5/12; its hang-up half was closed by #129 (a prepaid
   call whose caller hung up is charged and never counts as unpaid work). The runner only buys packs
   that require the v2 proof (`{"proof": "v2"}`, see below): on those, the gateway refuses any v1
@@ -70,9 +76,18 @@ the request's own key.
 - **Packs:** bought in x402 from `POST <gateway>/v1/credits` with `{"model": "…", "proof": "v2"}`
   (0.15 USDC for 10 size units of DeepSeek V4.1 Flash), with the CLI's payer: the exact pack price,
   and **I16** (the `payTo` is the key admitted now for `inference` and its ERC-8004 `agentWallet`,
-  and the key verified on Hedera). A pack whose token does not say `proof: "v2"` (a gateway image
-  from before 6/12) is never used: the runner answers `503` and buys nothing more from that gateway
-  (one pack lost, then nothing). Kept in memory (a restart buys a new one). The runner counts the units it issued per pack (one
+  and the key verified on Hedera). **Before its first purchase from a gateway, the runner reads that
+  gateway's free `402`** (`POST /v1/credits` without payment, 15 s at most): its x402 requirements
+  must declare the body option `proof: "v2"` (the Bazaar discovery's `inputSchema`, as the gateway
+  writes it). An image from before 6/12 does not, and would sell a v1 pack: the runner pays nothing,
+  answers `503` **without `Retry-After`** (the refusal lasts until the new image is admitted, an
+  operator's step no client can time; the site shows "The private AI is not switched on here now
+  (the AI gateway runs an older image …)") and asks that gateway nothing more. The refusal is held
+  for that gateway's key: a new image has a new key, which the runner reads at its next check of the
+  gateway (every 5 minutes), or at a restart. A `402` it cannot read is a `503` with `Retry-After:
+  30`, nothing paid, read again at the next question. A gateway that offers the option and still
+  sells a pack whose token lacks `proof: "v2"` loses that one pack (never used, nothing more bought
+  from it). Kept in memory (a restart buys a new one). The runner counts the units it issued per pack (one
   per started 1 MB + 16 KiB of `sealedBytes`, the gateway's `aiSizeUnits`: 1 below 1 016 384 bytes,
   2 above), spent when issued, so it never promises more than a pack has; a new pack is bought when
   none covers the call (one purchase at a time). A `402` relayed with "credit pack has N units

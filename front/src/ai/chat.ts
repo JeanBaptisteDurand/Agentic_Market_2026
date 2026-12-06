@@ -336,6 +336,10 @@ export function createAiChat(deps: AiChatDeps = {}) {
     if (!res.ok) throw new AiError("relay", (await errorText(res)) ?? `our relay answered HTTP ${res.status}`);
     const credit = parseCredit(await res.json().catch(() => null));
     if (!credit) throw new AiError("refused", "our relay's credit is not in the expected shape");
+    // les unités que le lanceur compte pour cette taille, rien d'autre : avant tout remplissage (d'autres unités feraient
+    // allouer et sceller ici autant de Mo, ou lever une RangeError)
+    const units = k.aiSizeUnits(sealedBytes);
+    if (credit.units !== units) throw new AiError("refused", `our relay's credit is for ${credit.units} size unit${credit.units === 1 ? "" : "s"}, this question takes ${units}: nothing was sealed or sent`);
     if (credit.gateway.address !== gw.address) throw new AiError("unverified", "the credit is for another gateway than the one admitted on Hedera");
     if (credit.model !== body.model) throw new AiError("refused", "the credit is for another model");
 
