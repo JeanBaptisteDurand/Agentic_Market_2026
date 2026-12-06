@@ -1,0 +1,21 @@
+{
+  "name": "@am/skill-trade-pnl",
+  "version": "0.0.1",
+  "private": true,
+  "description": "The sealed skill trade-pnl: realized profit and loss per asset from a CSV trade history (FIFO, LIFO or average cost), in exact decimals. Its worker reads /in and writes /out, with no network.",
+  "type": "module",
+  "exports": {
+    ".": "./src/pnl.ts"
+  },
+  "scripts": {
+    "start": "node src/cli.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --testTimeout=30000"
+  },
+  "devDependencies": {
+    "@am/ops": "workspace:*",
+    "@am/sdk": "workspace:*",
+    "@am/skill-base": "workspace:*",
+    "@am/verifier": "workspace:*"
+  }
+}

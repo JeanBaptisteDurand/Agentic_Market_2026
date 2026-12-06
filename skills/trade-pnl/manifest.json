@@ -1,0 +1,48 @@
+{
+  "name": "trade-pnl",
+  "version": "0.1.0",
+  "summary": "Realized profit and loss per asset from a CSV trade history, by FIFO, LIFO or average cost.",
+  "tool": {
+    "name": "realized_pnl",
+    "inputs": [
+      {
+        "name": "trades",
+        "type": "files",
+        "mediaTypes": [
+          "text/*"
+        ],
+        "maxCount": 1,
+        "maxTotalBytes": 5242880
+      },
+      {
+        "name": "options",
+        "type": "text",
+        "maxLength": 500
+      }
+    ],
+    "outputs": [
+      {
+        "name": "report",
+        "type": "file",
+        "mediaType": "application/json"
+      }
+    ]
+  },
+  "runtime": "sealed",
+  "image": "pending.invalid/trade-pnl@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "permissions": {
+    "network": "none",
+    "files": "in/out",
+    "maxInputBytes": 5242880
+  },
+  "price": "0.03",
+  "split": {
+    "creator": 8500,
+    "operator": 1000,
+    "platform": 500
+  },
+  "creator": {
+    "account": "0.0.11735545",
+    "address": "0x1082686c956d559c41aadb03cc0032240dbe560f"
+  }
+}
