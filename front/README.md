@@ -234,28 +234,38 @@ console error or warning, policy violation, request to another origin, horizonta
 ## Launching an agent from the Chat (December 5, 23:10)
 
 A visitor launches an online agent from the Chat with their own wallet, as they already pause, resume and stop one:
-the model's tool `launch_agent` or `/launch` (`src/ai/launchChat.ts`), on the eleven steps of `src/lib/launch.ts`
+the model's tool `launch_agent` or `/launch` (`src/ai/launchChat.ts`), on the twelve steps of `src/lib/launch.ts`
 (loaded on demand: it brings the sdk and viem).
 
 1. **The launch relay first** (`GET /demo-runner/launch/health`): not configured, or no fleet host → "Browser launches
    are closed right now", with the OpenCode / Claude Code way (`/sealy-agents`, then `fleet_plan` and `fleet_launch`).
    Never a fake launch.
-2. **The chat's wallet**: none → "Connect wallet", nothing else; on another network → "Switch to Hedera testnet".
+2. **The chat's wallet**: no wallet extension → the browser has none (MetaMask on Hedera testnet, or the terminal's
+   way); not connected → "Connect wallet", nothing else; on another network → "Switch to Hedera testnet". Then, for a
+   new launch, before the card (6/12, reviews of PR #130 and #132): the fleet host's room for this owner
+   (`/demo-runner/launch/health?owner=`: full, or its own agent already live) and a live agent of the same name on our
+   indexer (`/api/fleet?owner=`).
 3. **The plan card** (`planLaunch`; the AI model is the host's, its decision priced as `AI_DECISION_PRICES` of the
    CLI): the template, what it does, the budget the vault may spend (per operation, per day, the days, the allowances
    in SaucerSwap test USDC and Circle test USDC, the agent's HBAR, the AI decisions per day and their daily cap), the
    wallet windows (vault, association, allowances, HBAR, registration) and the 3 signatures (topic, rules, birth),
    "Hedera testnet only; the agent executes your rule, it recommends nothing", and the owner's balances read on the
    mirror node: what is missing is said with its faucet (the Hedera portal for HBAR, Circle's faucet, SaucerSwap's
-   testnet app), and does not block.
-4. **The confirmation (I15)**: the visitor types the agent's name before "Launch, sign in your wallet" is enabled;
-   "Cancel" stops everything.
+   testnet app), and does not block. A token the account is not associated with cannot be allowed (an approval reverts
+   with `TOKEN_NOT_ASSOCIATED_TO_ACCOUNT`): the card says so, and the launch first opens a wallet window for HIP-719
+   `associate()` on that token (step `tokens`, before the vault).
+4. **The confirmation (I15, as `fleet_launch`)**: the visitor types the total budget the vault may spend (the
+   SaucerSwap test USDC allowance) before "Launch, sign in your wallet" is enabled; "Cancel" stops everything.
 5. **The run**: `runLaunch` on the chat's wallet, our origin and the public mirror node only; `EnclaveRegistry` and
    `AgentVaultFactory` from `deployments/hedera-testnet.json`; one row per step with its HashScan links. The state is
    kept in `localStorage` after each step (`sealcell-launch-<0.0.x>-<name>`, and the last name per account): a refused
    wallet window stops with "nothing more is sent; type /launch resume to continue", and `/launch resume` (or the tool
-   with `resume`) goes on from the first step not done. At the end: the agent's page `/agents/<name>?owner=<0.0.x>`,
-   its journal topic, its birth certificate checked in the browser.
+   with `resume`) goes on from the first step not done. Each wallet transaction's hash is kept as soon as the wallet
+   gives it: a resume looks at its receipt instead of sending it again (no second vault, no second 25 HBAR). Before
+   the vault, a resume checks the host and the rules again (today's floors, an end counted from now); after it, an end
+   within 10 minutes refuses. The agent's HBAR are sent only to an agent the host still holds as born (else it is born
+   again). One tab at a time per launch (a lock in `localStorage`). At the end: the agent's page
+   `/agents/<name>?owner=<0.0.x>`, its journal topic, its birth certificate checked in the browser.
 
-Tests: `test/chatlaunch.test.tsx`, on the fake wallet, relay and fleet host of `test/fakeLaunch.ts` (shared with
-`test/launch.test.ts`).
+Tests: `test/chatlaunch.test.tsx` and `test/launch-pr132.test.tsx` (the review of PR #132), on the fake wallet, relay
+and fleet host of `test/fakeLaunch.ts` (shared with `test/launch.test.ts`).

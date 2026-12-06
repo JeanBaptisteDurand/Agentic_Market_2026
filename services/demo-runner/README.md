@@ -117,7 +117,11 @@ Every request it acts on is signed by the owner (EIP-191, recovered to the EVM a
 account's current ECDSA key on the mirror node), and the fleet host checks the owner's signatures
 again: the relay can neither forge a launch nor an order, nor read the strategy. Routes, formats and
 caps: `docs/contracts/fleet-host-api.md`, "Relayed orders" and "The launch relay". A topic costs the
-demo account about 0.01 USD, a message about 0.0001 USD (each transaction capped at 5 HBAR).
+demo account about 0.01 USD, a message about 0.0001 USD (each transaction capped at 5 HBAR); the
+relay counts them against a daily budget (2 USD). Every count is claimed before any await and given
+back on a refusal (review of PR #130, 6/12). `GET /launch/health?owner=0.0.x` also says whether the
+fleet host has room for that owner (its slots, the owner's cap) and gives the relay's clock (`now`), so
+the Chat refuses before any wallet window and dates its signatures by our clock.
 
 ## Safety
 
@@ -150,7 +154,7 @@ demo account about 0.01 USD, a message about 0.0001 USD (each transaction capped
 | `DEMO_RUNNER_RUNS_PER_HOUR` | `6` | sealed runs per hour, all visitors together (1 to 120) |
 | `DEMO_RUNNER_GATEWAY_URL` | none | the AI chat: the gateway machine's public URL (https); its `/attestation` must name a key admitted now for `inference` |
 | `DEMO_RUNNER_FLEET_HOST_URL` | none | the launch relay: the fleet host's public URL (https); without it `/launch/sealed` answers 503 |
-| `DEMO_RUNNER_LAUNCH_TOPICS_PER_OWNER` / `_TOPICS_PER_HOUR` / `_ORDERS_PER_TOPIC` / `_SEALED_PER_CLIENT` / `_SEALED_PER_HOUR` | 3 / 20 / 30 / 30 / 200 | the launch relay's caps, per hour |
+| `DEMO_RUNNER_LAUNCH_TOPICS_PER_OWNER` / `_TOPICS_PER_HOUR` / `_ORDERS_PER_TOPIC` / `_SEALED_PER_CLIENT` / `_SEALED_PER_HOUR` | 3 / 60 / 30 / 30 / 5000 | the launch relay's caps, per hour (also, in code: 12 topic requests and 120 orders per client per hour, and the demo account's HCS spending through the relay at 2 USD a UTC day) |
 | `DEMO_RUNNER_AI_MODEL` | `deepseek/deepseek-v4.1-flash-1017` | the model the packs are bought for (a model `@am/sdk` prices) |
 | `DEMO_RUNNER_AI_DAILY_USDC` | `0.75` | AI pack purchases per UTC day, inside the total (at most `DEMO_RUNNER_TOTAL_USDC`) |
 | `DEMO_RUNNER_AI_PER_CLIENT` | `8` | AI questions per visitor per hour, in size units (1 to 1000) |

@@ -66,7 +66,9 @@ describe("the fleet host on the enclave kit", () => {
     // and the price of one decision at most (AI_MAX_PRICE), so the MCP prices the AI cap for that model
     expect(health["aiPricePerDecision"]).toBe("0.05");
     // public: no gateway URL, no key, nothing else of the settings
-    expect(Object.keys(health).sort()).toEqual(["agents", "aiModel", "aiPricePerDecision", "ok", "role", "slots", "v", "version"]);
+    expect(Object.keys(health).sort()).toEqual(["agents", "aiModel", "aiPricePerDecision", "free", "ok", "open", "role", "slots", "v", "version"]);
+    // No allowlist: the open policy is on by default, one live agent per owner outside the team (review of PR #130).
+    expect(health["open"]).toEqual({ slots: 5, free: 5, perOwner: 1 });
     const { base: noGateway } = await boot();
     const bare = (await (await fetch(`${noGateway}/health`)).json()) as Record<string, unknown>;
     expect(bare["aiModel"]).toBeNull();

@@ -271,3 +271,14 @@ describe("Smart DCA+ recipe", () => {
     expect(SmartDcaPlusParamsSchema.safeParse({ unknown: 1 }).success).toBe(false);
   });
 });
+
+describe("Smart DCA+ skip reasons (launch check of 6/12, LAUNCH-1)", () => {
+  it("names the condition that failed: enough hours of history but too few samples", () => {
+    // 6 samples over 7 days (and the latest): 150 h covered, more than the 72 h needed, but 7 samples, not 12.
+    const sparse = history("0.0520").filter((_, i) => i % 14 === 0);
+    const d = decide(input({ history: sparse }), params);
+    expect(d.actions).toEqual([]);
+    expect(d.reason).toMatch(/^Only 7 price samples in 7 days \(need 12\)/);
+    expect(d.reason).not.toMatch(/of price history/);
+  });
+});

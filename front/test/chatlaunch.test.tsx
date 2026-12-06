@@ -90,6 +90,14 @@ describe("before anything is signed", () => {
     expect(body(r)).toMatchObject({ ok: false, connectWallet: true });
     expect(String(body(r).message)).toMatch(/Connect wallet/);
     expect(c.cards).toEqual([]);
+    // No wallet extension at all: no button to promise; how to get one (the Chat lane's /agents wording).
+    const bare = await chat({ wallet: null });
+    bare.host.provider = () => null;
+    const none = await runLaunchTool(DCA, bare.host);
+    expect(body(none)).toMatchObject({ ok: false, noBrowserWallet: true });
+    expect(String(body(none).message)).toMatch(/no wallet extension .*MetaMask on Hedera testnet .*portal\.hedera\.com/);
+    expect(String(body(none).message)).not.toMatch(/Connect wallet button in the chat's header/);
+    expect(none.shown).toBe("this browser has no wallet: nothing signed");
     const wrong = await chat({ wallet: { address: OWNER, account: ACCOUNT, wrongChain: true } });
     expect(String(body(await runLaunchTool(DCA, wrong.host)).message)).toMatch(/Switch to Hedera testnet/);
     expect(wrong.cards).toEqual([]);
@@ -113,7 +121,8 @@ describe("the plan card", () => {
     const card = launchCard(plan, { balances: { hbarTinybars: 100_000_000_000n, tokens: { [SAUCER_USDC]: 10_000_000n, [CIRCLE_USDC]: 0n } } });
     const t = card.lines.join("\n");
     expect(card.title).toBe("Launch dca-1 (Smart DCA+)");
-    expect(card.name).toBe("dca-1");
+    // I15 as fleet_launch: the visitor types the total budget (review of PR #132, PR132-3): 2 a day for 3 days.
+    expect(card.name).toBe("6");
     expect(card.ok).toBe("Launch, sign in your wallet");
     expect(card.skip).toBe("Cancel");
     expect(t).toContain("0.5 SaucerSwap test USDC per buy, 2 per day, for 3 days");
@@ -126,7 +135,7 @@ describe("the plan card", () => {
     expect(t).toContain("Hedera testnet only; the agent executes your rule, it recommends nothing.");
     expect(t).toContain("Your SaucerSwap test USDC (0.0.5449): 10, enough");
     expect(t).toMatch(/Your Circle test USDC \(0\.0\.429274\): 0, less than the 1\.2 allowed\. The allowance works without it.*faucet\.circle\.com/);
-    expect(t).toContain("Type the agent's name, dca-1, to enable the button.");
+    expect(t).toContain("To confirm, type the total budget your vault may spend, 6 (SaucerSwap test USDC), to enable the button.");
   });
 
   it("threshold order: one amount, its threshold, one allowance, no AI; a missing HBAR balance points to the portal's faucet", () => {
@@ -136,7 +145,8 @@ describe("the plan card", () => {
     expect(t).toContain("Your allowance to the vault: 3 SaucerSwap test USDC.");
     expect(t).toContain("Your wallet opens 5 windows");
     expect(t).not.toContain("Circle test USDC");
-    expect(t).toMatch(/Your HBAR: 1; the agent's 25 and the fees need about 35\. Get test HBAR at the Hedera portal's faucet \(portal\.hedera\.com\)/);
+    // The fees as measured on 5/12 (LAUNCH-2: 15.15 HBAR), said as about 17.
+    expect(t).toMatch(/Your HBAR: 1; the agent's 25 and the fees need about 43\. Get test HBAR at the Hedera portal's faucet \(portal\.hedera\.com\)/);
     expect(t).toContain("Your SaucerSwap test USDC (0.0.5449): not read now.");
     expect(launchCard(plan, { balances: null }).lines.join("\n")).toMatch(/could not be read.*does not need them/);
   });
@@ -166,8 +176,8 @@ describe("the run", () => {
     expect(b).toMatchObject({ ok: true, agent: "dca-1", template: "smart-dca-plus", page: `/agents/dca-1?owner=${ACCOUNT}`, agentAccount: "0.0.7020300", journalTopic: "0.0.9001", vault: VAULT });
     expect(String(b.birthCertificate)).toMatch(/^verified/);
     expect(r.href).toBe(`/agents/dca-1?owner=${ACCOUNT}`);
-    // the card came first, gated on the name; then the wallet: createVault, associate, two approvals, the HBAR, registerAgent
-    expect(c.cards.map((x) => x.name)).toEqual(["dca-1"]);
+    // the card came first, gated on the typed total budget; then the wallet: createVault, associate, two approvals, the HBAR, registerAgent
+    expect(c.cards.map((x) => x.name)).toEqual(["6"]);
     expect(c.w.sent.map((t) => t.to)).toEqual([FACTORY, VAULT, HEDERA_TESTNET_EXTERNAL.saucerUsdc.address, HEDERA_TESTNET_EXTERNAL.usdc.address, AGENT, VAULT]);
     expect(c.w.signed).toHaveLength(3);
     // every step's row, all done at the end, with the transactions' links
@@ -188,7 +198,11 @@ describe("the run", () => {
     expect(html).toContain(`href="/agents/dca-1?owner=${ACCOUNT}"`);
     // the state is kept, finished: the same name is not launched twice, and resume says it is done
     expect(loadLaunch(c.store, ACCOUNT, "dca-1")?.done).toEqual([...STEPS]);
-    expect(String(body(await runLaunchTool(DCA, c.host)).message)).toMatch(/launched already/);
+    const again = await runLaunchTool(DCA, c.host);
+    expect(String(body(again).message)).toMatch(/launched already/);
+    // The thread shows "shown. message": shown does not repeat the message (launch check, LAUNCH-5).
+    expect(again.shown).toBe("name already used");
+    expect(String(body(again).message)).not.toContain(again.shown);
     expect(body(await runLaunchTool(JSON.stringify({ resume: "true" }), c.host))).toMatchObject({ ok: true, alreadyDone: true });
   });
 
@@ -202,7 +216,7 @@ describe("the run", () => {
     expect(stopped.steps.find((s) => s.id === "set-rules")?.status).toBe("failed");
     expect(renderToStaticMarkup(createElement(LaunchSteps, { v: stopped }))).toContain("type /launch resume to continue");
     const kept = JSON.parse(c.store.data.get(launchKey(ACCOUNT, "order-1"))!) as { done: string[] };
-    expect(kept.done).toEqual(["host", "rules", "vault", "associate", "allowances", "topic"]);
+    expect(kept.done).toEqual(["host", "rules", "tokens", "vault", "associate", "allowances", "topic"]);
     expect(c.w.sent.map((t) => t.to)).toEqual([FACTORY, VAULT, HEDERA_TESTNET_EXTERNAL.saucerUsdc.address]);
     // a new launch of the same name points to resume
     expect(String(body(await runLaunchTool(JSON.stringify({ template: "threshold-order", name: "order-1", maxPerOperation: "3" }), c.host)).message)).toMatch(/type \/launch resume/);
@@ -280,5 +294,17 @@ describe("the words and the commands", () => {
     expect(FACTORY_ADDRESS).toBe(deployments.contracts.AgentVaultFactory.address.toLowerCase());
     expect(REGISTRY_ADDRESS).toBe(deployments.contracts.EnclaveRegistry.address.toLowerCase());
     expect(LAUNCH_RELAY).toBe(RELAY_BASE);
+  });
+});
+
+describe("review of PR #130 (6/12): the host's room before the card", () => {
+  it("a host with no room for this owner refuses before the plan card and any wallet window", async () => {
+    const c = await chat({ full: "this owner already has a live agent or a launch under way on this host" });
+    const r = await runLaunchTool(DCA, c.host);
+    expect(body(r)).toMatchObject({ ok: false, hostFull: true });
+    expect(String(body(r).message)).toMatch(/cannot take this launch now \(this owner already has a live agent/);
+    expect(c.cards).toEqual([]);
+    expect([...c.w.sent, ...c.w.signed]).toEqual([]);
+    expect(await relayHealth(c.w.deps.fetch, undefined, ACCOUNT)).toMatchObject({ open: true, room: { canLaunch: false } });
   });
 });

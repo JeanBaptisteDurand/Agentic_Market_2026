@@ -139,6 +139,16 @@ export class LaunchError extends Error {
   }
 }
 
+/** Un refus de l'hôte de la flotte dans l'enveloppe scellée, avec son code (`unknown-agent`, `wrong-phase`, `slots-full`…). */
+export class HostRefusal extends Error {
+  override name = "HostRefusal";
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
 /** Les décisions d'IA d'un jour au plus : une par tour (plan.ts, aiTurnsPerDay). */
 export function aiTurnsPerDay(turnSeconds: number): number {
   return Math.ceil(DAY / turnSeconds);
@@ -253,13 +263,14 @@ export function vaultConfig(rules: VaultRules, rulesHash: Hex) {
 
 // ---------------------------------------------------------------- l'état du lancement
 
-export const STEPS = ["host", "rules", "vault", "associate", "allowances", "topic", "set-rules", "born", "funded", "active", "registered"] as const;
+export const STEPS = ["host", "rules", "tokens", "vault", "associate", "allowances", "topic", "set-rules", "born", "funded", "active", "registered"] as const;
 export type StepId = (typeof STEPS)[number];
 
 /** Ce que voit le visiteur de chaque étape (l'outil du Chat les montre une à une). */
 export const STEP_LABELS: Record<StepId, string> = {
   host: "Checking the fleet host on Hedera",
   rules: "Setting the price floors from SaucerSwap",
+  tokens: "Letting your account hold the plan's tokens (wallet, only if needed)",
   vault: "Creating your vault (wallet)",
   associate: "Letting the vault hold its tokens (wallet)",
   allowances: "Allowing the vault to spend the budget (wallet)",
@@ -283,6 +294,13 @@ export type LaunchState = {
   rules?: { json: string; hash: Hex; endsAt: number };
   vault?: { address: Address; tx: string };
   txs: Partial<Record<StepId, string[]>>;
+  /**
+   * The hash of each wallet transaction, kept as soon as the wallet gives it and before its receipt (review of PR #132,
+   * PR132-2): a resume looks at that receipt instead of sending again (no second vault, no second 25 HBAR).
+   */
+  pending?: Partial<Record<string, string>>;
+  /** The plan's tokens the owner's account was associated with by this launch (HIP-719), so a resume never associates twice. */
+  associated?: string[];
   ordersTopic?: string;
   born?: BornAgent;
   active?: ActiveAgent;
@@ -353,7 +371,7 @@ export async function sendAndWait(
   p: Eip1193,
   from: Address,
   tx: { to: string; data?: Hex; value?: bigint; gas?: bigint },
-  o: { sleep: (ms: number) => Promise<void>; tries: number },
+  o: { sleep: (ms: number) => Promise<void>; tries: number; onSent?: (hash: string) => void },
 ): Promise<{ hash: string; receipt: Receipt }> {
   await ensureHedera(p);
   const params: Record<string, string> = { from, to: tx.to.toLowerCase(), value: `0x${(tx.value ?? 0n).toString(16)}`, chainId: HEDERA_TESTNET_CHAIN_ID };
@@ -361,19 +379,33 @@ export async function sendAndWait(
   if (tx.gas !== undefined) params.gas = `0x${tx.gas.toString(16)}`;
   const hash = await p.request({ method: "eth_sendTransaction", params: [params] });
   if (typeof hash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(hash)) throw new Error("The wallet gave no transaction hash.");
+  // Gardé avant l'attente du reçu (revue de la PR n° 130, PR130-4) : une reprise sait qu'elle a déjà été envoyée.
+  o.onSent?.(hash);
+  return { hash, receipt: await waitReceipt(p, hash, o) };
+}
+
+/** Un reçu lu une fois : le reçu, "reverted", ou null (pas encore vu). */
+async function lookReceipt(p: Eip1193, hash: string): Promise<Receipt | "reverted" | null> {
+  let r: unknown = null;
+  try {
+    r = await p.request({ method: "eth_getTransactionReceipt", params: [hash] });
+  } catch {
+    r = null;
+  }
+  if (typeof r !== "object" || r === null) return null;
+  const st = (r as { status?: unknown }).status;
+  const logs = Array.isArray((r as { logs?: unknown }).logs) ? ((r as { logs: Receipt["logs"] }).logs) : [];
+  if (st === "0x1" || st === 1) return { status: "success", logs };
+  if (st === "0x0" || st === 0) return "reverted";
+  return null;
+}
+
+/** Le reçu d'une transaction déjà envoyée (par le wallet) ; une transaction refusée par le contrat est une erreur. */
+async function waitReceipt(p: Eip1193, hash: string, o: { sleep: (ms: number) => Promise<void>; tries: number }): Promise<Receipt> {
   for (let i = 0; i < o.tries; i++) {
-    let r: unknown = null;
-    try {
-      r = await p.request({ method: "eth_getTransactionReceipt", params: [hash] });
-    } catch {
-      r = null;
-    }
-    if (typeof r === "object" && r !== null) {
-      const st = (r as { status?: unknown }).status;
-      const logs = Array.isArray((r as { logs?: unknown }).logs) ? ((r as { logs: Receipt["logs"] }).logs) : [];
-      if (st === "0x1" || st === 1) return { hash, receipt: { status: "success", logs } };
-      if (st === "0x0" || st === 0) throw new Error(`The transaction was reverted: https://hashscan.io/testnet/transaction/${hash}`);
-    }
+    const seen = await lookReceipt(p, hash);
+    if (seen === "reverted") throw new Error(`The transaction was reverted: https://hashscan.io/testnet/transaction/${hash}`);
+    if (seen !== null) return seen;
     await o.sleep(1500);
   }
   throw new Error(`No receipt yet for https://hashscan.io/testnet/transaction/${hash}: check it on HashScan, then resume.`);
@@ -420,8 +452,8 @@ async function relayJson(deps: LaunchDeps, path: string, body: unknown): Promise
 }
 
 /** Une demande scellée à l'hôte (HPKE vers sa clé admise, lue sur Hedera), par le relais ; sa réponse ouverte ici. */
-async function sealedCall(deps: LaunchDeps, host: NonNullable<LaunchState["host"]>, path: string, body?: unknown): Promise<unknown> {
-  const inner = new TextEncoder().encode(JSON.stringify({ v: 1, method: "POST", path, headers: {}, ...(body === undefined ? {} : { body }) }));
+async function sealedCall(deps: LaunchDeps, host: NonNullable<LaunchState["host"]>, path: string, body?: unknown, method: "POST" | "GET" = "POST"): Promise<unknown> {
+  const inner = new TextEncoder().encode(JSON.stringify({ v: 1, method, path, headers: {}, ...(body === undefined ? {} : { body }) }));
   const sealed = await sealRequest(parseHpkePublicKey(host.hpkeKey), inner, { info: DEFAULT_HPKE_INFO, aad: SEALED_AAD });
   const base = deps.relayBase ?? RELAY_BASE;
   const r = await deps.fetch(`${base}/sealed`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: sealed.message as Uint8Array<ArrayBuffer> });
@@ -438,13 +470,51 @@ async function sealedCall(deps: LaunchDeps, host: NonNullable<LaunchState["host"
   const status = typeof answer.status === "number" ? answer.status : 0;
   if (status < 200 || status >= 300) {
     const err = (answer.body as { error?: { code?: unknown; message?: unknown } } | null)?.error;
-    throw new Error(`The fleet host said no (${typeof err?.code === "string" ? err.code : status})${typeof err?.message === "string" ? `: ${err.message.slice(0, 160)}` : ""}.`);
+    const code = typeof err?.code === "string" ? err.code : String(status);
+    throw new HostRefusal(code, `The fleet host said no (${code})${typeof err?.message === "string" ? `: ${err.message.slice(0, 160)}` : ""}.`);
   }
   return answer.body;
 }
 
 const lowerHex = (v: unknown, bytes: number): Hex | null =>
   typeof v === "string" && new RegExp(`^0x[0-9a-fA-F]{${bytes * 2}}$`).test(v) ? (v.toLowerCase() as Hex) : null;
+
+/** La phase d'un agent sur l'hôte (`GET /agents/<adresse>`, scellé) ; null : l'hôte ne le connaît plus (expiré, ou l'hôte a redémarré). */
+export async function agentPhase(deps: LaunchDeps, host: NonNullable<LaunchState["host"]>, address: string): Promise<string | null> {
+  try {
+    const status = (await sealedCall(deps, host, `/agents/${address}`, undefined, "GET")) as { phase?: unknown } | null;
+    return typeof status?.phase === "string" ? status.phase : null;
+  } catch (e) {
+    if (e instanceof HostRefusal && e.code === "unknown-agent") return null;
+    throw e;
+  }
+}
+
+/** HIP-719 : `associate()` sur l'adresse EVM d'un jeton HTS associe le compte qui l'appelle (sélecteur 0x0a754de6). */
+export const ASSOCIATE_SELECTOR = "0x0a754de6" as Hex;
+
+/** Le compte est-il associé à ce jeton (mirror node, la relation elle-même) ? Une approbation sans elle échoue (TOKEN_NOT_ASSOCIATED_TO_ACCOUNT). */
+export async function accountHoldsToken(f: FetchLike, account: string, tokenId: string): Promise<boolean> {
+  const r = await f(`${MIRROR_NODE}/api/v1/accounts/${account}/tokens?token.id=${tokenId}`);
+  if (!r.ok) throw new Error(`Hedera's mirror node answered ${r.status} for your account's tokens: try again in a moment, then resume.`);
+  const j = (await r.json().catch(() => null)) as { tokens?: Array<{ token_id?: unknown }> } | null;
+  return Array.isArray(j?.tokens) && j.tokens.some((t) => t.token_id === tokenId);
+}
+
+/** Un agent né est relancé quand il lui reste moins que ceci avant `activateBefore` (l'hôte l'oublie après). */
+export const RELAUNCH_MARGIN_MS = 3 * 60_000;
+
+/** Ce que l'hôte et le relais disent de l'heure (secondes), moins la nôtre : les signatures sont datées à leur heure (PR130-7). */
+async function serverOffset(deps: Pick<LaunchDeps, "fetch" | "relayBase" | "now">): Promise<number> {
+  try {
+    const r = await deps.fetch(`${deps.relayBase ?? RELAY_BASE}/health`);
+    const j = (await r.json().catch(() => null)) as { now?: unknown } | null;
+    const local = Math.floor((deps.now ?? (() => Date.now()))() / 1000);
+    return r.ok && typeof j?.now === "number" && Number.isFinite(j.now) ? Math.round(j.now) - local : 0;
+  } catch {
+    return 0;
+  }
+}
 
 // ---------------------------------------------------------------- les étapes
 
@@ -462,17 +532,57 @@ export async function runLaunch(state: LaunchState, deps: LaunchDeps, onProgress
   const randomNonce = deps.nonce ?? (() => hex(crypto.getRandomValues(new Uint8Array(16))));
   const p = deps.wallet;
   const from = state.owner.address;
-  const send = (tx: Parameters<typeof sendAndWait>[2]) => sendAndWait(p, from, tx, { sleep, tries });
+  /**
+   * One wallet transaction for `key`, sent once (review of PR #132, PR132-2): its hash is kept before the receipt; a hash kept
+   * by an earlier run is looked at first (its receipt), and only a reverted one is sent again.
+   */
+  const sendOnce = async (key: string, step: StepId, tx: Parameters<typeof sendAndWait>[2]): Promise<{ hash: string; receipt: Receipt }> => {
+    const kept = state.pending?.[key];
+    if (kept !== undefined) {
+      const seen = await lookReceipt(p, kept);
+      if (seen === null) throw new Error(`This step's transaction was sent already (https://hashscan.io/testnet/transaction/${kept}) and its receipt is not seen yet: nothing is sent again. Check it on HashScan, then resume.`);
+      delete state.pending![key];
+      if (seen !== "reverted") return { hash: kept, receipt: seen };
+    }
+    const out = await sendAndWait(p, from, tx, {
+      sleep,
+      tries,
+      onSent: (h) => {
+        (state.pending ??= {})[key] = h;
+        onProgress(state, step, "start");
+      },
+    });
+    delete state.pending?.[key];
+    return out;
+  };
   const plan = state.plan;
+  // L'heure du relais (PR130-7) : une horloge locale décalée ne fait plus échouer chaque signature.
+  let offset: number | null = null;
+  const signNow = async (): Promise<number> => {
+    offset ??= await serverOffset(deps);
+    return nowS() + offset;
+  };
+  /** Oublie l'agent né (et ce qui le suit) : la prochaine étape le fait naître à nouveau. */
+  const forgetBorn = (also: StepId[] = []) => {
+    const drop = new Set<StepId>(["born", ...also]);
+    state.done = state.done.filter((s) => !drop.has(s));
+    delete state.born;
+    for (const s of also) delete state.txs[s];
+  };
 
-  const steps: Record<StepId, () => Promise<void>> = {
+  const steps: Record<StepId, () => Promise<void | "redo">> = {
     async host() {
       const base = deps.relayBase ?? RELAY_BASE;
-      const r = await deps.fetch(`${base}/health`);
-      const health = (await r.json().catch(() => null)) as { configured?: { topics?: unknown; host?: unknown }; host?: { address?: unknown; aiModel?: unknown } | null } | null;
+      const r = await deps.fetch(`${base}/health?owner=${encodeURIComponent(state.owner.account)}`);
+      const health = (await r.json().catch(() => null)) as { now?: unknown; configured?: { topics?: unknown; host?: unknown }; host?: { address?: unknown; aiModel?: unknown; owner?: { canLaunch?: unknown; reason?: unknown } | null } | null } | null;
       if (!r.ok || health?.configured?.topics !== true || health.configured.host !== true) throw new Error("Online launches are not switched on for this site now.");
       const address = typeof health.host?.address === "string" && /^0x[0-9a-fA-F]{40}$/.test(health.host.address) ? (health.host.address.toLowerCase() as Address) : null;
       if (address === null) throw new Error("The fleet host does not answer now.");
+      if (typeof health.now === "number" && Number.isFinite(health.now)) offset = Math.round(health.now) - nowS();
+      // Plein, ou ce propriétaire a déjà son agent : dit avant toute fenêtre du wallet (revue de la PR n° 130, PR130-2).
+      if (health.host?.owner?.canLaunch === false) {
+        throw new Error(`The fleet host cannot take this launch now${typeof health.host.owner.reason === "string" ? ` (${health.host.owner.reason.slice(0, 200)})` : ""}. Nothing was signed.`);
+      }
       const hostModel = typeof health.host?.aiModel === "string" ? health.host.aiModel : null;
       if (plan.aiModel !== null && hostModel !== null && hostModel !== plan.aiModel) throw new Error(`The fleet host buys AI decisions from ${hostModel} only, not ${plan.aiModel}: plan again.`);
       let a: Admission;
@@ -493,9 +603,26 @@ export async function runLaunch(state: LaunchState, deps: LaunchDeps, onProgress
       state.rules = { json, hash: rulesHashOfText(json), endsAt: rules.endsAt };
     },
 
+    async tokens() {
+      // Review of PR #132 (PR132-1): an account not associated with a token cannot approve it (TOKEN_NOT_ASSOCIATED_TO_ACCOUNT),
+      // which reverted at the allowances after the vault and its association (about 11 HBAR). HIP-719 first, only if needed.
+      const { saucerUsdc, usdc } = HEDERA_TESTNET_EXTERNAL;
+      const wanted = [
+        { id: saucerUsdc.tokenId, address: saucerUsdc.address, amount: BigInt(plan.budget.saucer) },
+        { id: usdc.tokenId, address: usdc.address, amount: BigInt(plan.budget.circle) },
+      ].filter((t) => t.amount > 0n && !(state.associated ?? []).includes(t.id));
+      for (const t of wanted) {
+        if (state.pending?.[`tokens:${t.id}`] === undefined && (await accountHoldsToken(deps.fetch, state.owner.account, t.id))) continue;
+        const { hash } = await sendOnce(`tokens:${t.id}`, "tokens", { to: t.address, data: ASSOCIATE_SELECTOR });
+        state.associated = [...(state.associated ?? []), t.id];
+        state.txs.tokens = [...(state.txs.tokens ?? []), hash];
+        onProgress(state, "tokens", "start");
+      }
+    },
+
     async vault() {
       const rules = JSON.parse(state.rules!.json) as VaultRules;
-      const { hash, receipt } = await send({ to: deps.factory, data: encodeFunctionData({ abi: FACTORY_ABI, functionName: "createVault", args: [vaultConfig(rules, state.rules!.hash)] }), gas: GAS.createVault });
+      const { hash, receipt } = await sendOnce("vault", "vault", { to: deps.factory, data: encodeFunctionData({ abi: FACTORY_ABI, functionName: "createVault", args: [vaultConfig(rules, state.rules!.hash)] }), gas: GAS.createVault });
       let vault: Address | null = null;
       for (const log of receipt.logs) {
         try {
@@ -511,7 +638,7 @@ export async function runLaunch(state: LaunchState, deps: LaunchDeps, onProgress
     },
 
     async associate() {
-      const { hash } = await send({ to: state.vault!.address, data: encodeFunctionData({ abi: VAULT_ABI, functionName: "associateTokens" }), gas: GAS.associate });
+      const { hash } = await sendOnce("associate", "associate", { to: state.vault!.address, data: encodeFunctionData({ abi: VAULT_ABI, functionName: "associateTokens" }), gas: GAS.associate });
       state.txs.associate = [hash];
     },
 
@@ -524,7 +651,7 @@ export async function runLaunch(state: LaunchState, deps: LaunchDeps, onProgress
         { token: usdc.address, amount: BigInt(plan.budget.circle) },
       ].filter((a) => a.amount > 0n);
       for (const a of wanted.slice(hashes.length)) {
-        const { hash } = await send({ to: a.token, data: encodeFunctionData({ abi: ERC20_ABI, functionName: "approve", args: [state.vault!.address, a.amount] }) });
+        const { hash } = await sendOnce(`allowances:${a.token}`, "allowances", { to: a.token, data: encodeFunctionData({ abi: ERC20_ABI, functionName: "approve", args: [state.vault!.address, a.amount] }) });
         hashes.push(hash);
         state.txs.allowances = hashes;
         onProgress(state, "allowances", "start");
@@ -532,7 +659,7 @@ export async function runLaunch(state: LaunchState, deps: LaunchDeps, onProgress
     },
 
     async topic() {
-      const expiresAt = nowS() + LAUNCH_AUTH_TTL_SECONDS;
+      const expiresAt = (await signNow()) + LAUNCH_AUTH_TTL_SECONDS;
       const signature = await personalSign(p, from, topicRequestMessage(state.owner.account, expiresAt));
       const j = await relayJson(deps, "/topic", { ownerAccount: state.owner.account, expiresAt, signature });
       if (typeof j.topicId !== "string" || !/^0\.0\.\d+$/.test(j.topicId)) throw new Error("Our launch relay gave no topic.");
@@ -542,7 +669,7 @@ export async function runLaunch(state: LaunchState, deps: LaunchDeps, onProgress
 
     async "set-rules"() {
       const order = { v: 1, type: "set-rules", rulesJson: state.rules!.json, rulesHash: state.rules!.hash };
-      const message = await signOrder(p, from, state.ordersTopic!, order, randomNonce(), nowS() + ORDER_TTL_SECONDS);
+      const message = await signOrder(p, from, state.ordersTopic!, order, randomNonce(), (await signNow()) + ORDER_TTL_SECONDS);
       const j = await relayJson(deps, "/order", { ordersTopic: state.ordersTopic, message });
       if (typeof j.txId === "string") state.txs["set-rules"] = [j.txId];
     },
@@ -563,7 +690,7 @@ export async function runLaunch(state: LaunchState, deps: LaunchDeps, onProgress
         aiModel: plan.aiModel,
         turnSeconds: plan.turnSeconds,
       };
-      const expiresAt = nowS() + LAUNCH_AUTH_TTL_SECONDS;
+      const expiresAt = (await signNow()) + LAUNCH_AUTH_TTL_SECONDS;
       const signature = await personalSign(p, from, launchAuthMessage(body, host.address, expiresAt));
       const answer = (await sealedCall(deps, host, "/agents", { ...body, auth: { v: 1, scheme: "eip191", host: host.address, expiresAt, signature } })) as { agent?: Partial<BornAgent> } | null;
       const agent = answer?.agent;
@@ -577,12 +704,38 @@ export async function runLaunch(state: LaunchState, deps: LaunchDeps, onProgress
     },
 
     async funded() {
-      const { hash } = await send({ to: state.born!.address, value: BigInt(plan.budget.hbarTinybars) * WEIBARS_PER_TINYBAR });
+      // Revue de la PR n° 130 (PR130-4) : jamais les HBAR à un agent que l'hôte a oublié, jamais deux fois (le hash gardé
+      // avant le reçu : `sendOnce`).
+      const born = state.born!;
+      if (state.pending?.funded === undefined) {
+        const left = Date.parse(born.activateBefore) - now();
+        let phase: string | null = null;
+        if (left >= RELAUNCH_MARGIN_MS) phase = await agentPhase(deps, state.host!, born.address);
+        // Too late to fund it safely: wait until the host forgets it (its slot and its name), then it is born again.
+        else if (left > 0) await sleep(left + 2000);
+        if (phase === "active") return;
+        if (phase !== "born") {
+          // Expiré (ou l'hôte a redémarré) : l'agent naît à nouveau (une signature de plus), et rien n'est envoyé à l'ancien.
+          forgetBorn();
+          return "redo";
+        }
+      }
+      const { hash } = await sendOnce("funded", "funded", { to: born.address, value: BigInt(plan.budget.hbarTinybars) * WEIBARS_PER_TINYBAR });
       state.txs.funded = [hash];
     },
 
     async active() {
-      const answer = (await sealedCall(deps, state.host!, `/agents/${state.born!.address}/activate`)) as { agent?: Record<string, unknown> } | null;
+      let answer: { agent?: Record<string, unknown> } | null;
+      try {
+        answer = (await sealedCall(deps, state.host!, `/agents/${state.born!.address}/activate`)) as typeof answer;
+      } catch (e) {
+        if (e instanceof HostRefusal && (e.code === "unknown-agent" || e.code === "wrong-phase")) {
+          const hbar = (BigInt(plan.budget.hbarTinybars) / 100_000_000n).toString();
+          forgetBorn(["funded"]);
+          throw new LaunchError("active", `This launch expired: the fleet host no longer has this agent (it was not activated within 10 minutes of its birth, or the host restarted). The ${hbar} HBAR sent to it stay on its account. Resume to launch a new agent: one more signature, and ${hbar} HBAR again. Nothing else was sent.`);
+        }
+        throw e;
+      }
       const a = answer?.agent;
       if (!a || typeof a.account !== "string" || typeof a.journalTopic !== "string" || typeof a.ledgerTopic !== "string") throw new Error("The fleet host's activation answer is malformed.");
       state.active = { account: a.account, journalTopic: a.journalTopic, ledgerTopic: a.ledgerTopic, erc8004AgentId: typeof a.erc8004AgentId === "string" ? a.erc8004AgentId : null };
@@ -590,7 +743,7 @@ export async function runLaunch(state: LaunchState, deps: LaunchDeps, onProgress
 
     async registered() {
       const { certificate: c, signature } = state.born!.certificate;
-      const { hash } = await send({
+      const { hash } = await sendOnce("registered", "registered", {
         to: state.vault!.address,
         data: encodeFunctionData({
           abi: VAULT_ABI,
@@ -603,10 +756,26 @@ export async function runLaunch(state: LaunchState, deps: LaunchDeps, onProgress
     },
   };
 
+  // Review of PR #132 (PR132-7): the wallet on Hedera testnet before anything goes through it (the price floors are read by it).
+  const first = nextStep(state);
+  if (first !== null) {
+    try {
+      await ensureHedera(p);
+    } catch (e) {
+      if (isUserRejection(e)) throw new LaunchError(first, "You refused to switch your wallet to Hedera testnet: nothing was signed. You can resume.", true);
+      throw new LaunchError(first, e instanceof Error ? e.message.slice(0, 300) : "Your wallet could not switch to Hedera testnet.");
+    }
+  }
+  let redo = 0;
   for (let step = nextStep(state); step !== null; step = nextStep(state)) {
     onProgress(state, step, "start");
     try {
-      await steps[step]();
+      if ((await steps[step]()) === "redo") {
+        // Une étape a défait ce qui la précède (l'agent né a expiré) : on reprend plus haut, une seule fois.
+        if (++redo > 1) throw new LaunchError(step, "The fleet host's agent expired again before its HBAR could be sent: nothing was sent. Resume to try again.");
+        onProgress(state, step, "done");
+        continue;
+      }
     } catch (e) {
       if (e instanceof LaunchError) throw e;
       if (isUserRejection(e)) throw new LaunchError(step, "You refused in your wallet: nothing more was signed. You can resume.", true);
@@ -633,7 +802,7 @@ export async function sendOrder(
 ): Promise<string | null> {
   const now = deps.now ?? (() => Date.now());
   const nonce = deps.nonce ?? (() => hex(crypto.getRandomValues(new Uint8Array(16))));
-  const message = await signOrder(deps.wallet, from, ordersTopic, order, nonce(), Math.floor(now() / 1000) + ORDER_TTL_SECONDS);
+  const message = await signOrder(deps.wallet, from, ordersTopic, order, nonce(), Math.floor(now() / 1000) + (await serverOffset(deps)) + ORDER_TTL_SECONDS);
   const j = await relayJson(deps as LaunchDeps, "/order", { ordersTopic, message });
   return typeof j.txId === "string" ? j.txId : null;
 }

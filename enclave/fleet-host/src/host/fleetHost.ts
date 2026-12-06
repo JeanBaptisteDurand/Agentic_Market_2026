@@ -60,7 +60,7 @@ import type { AiDecider, AiDecisionResult } from "./ai.ts";
 import { agentIdFromLogs, agentUri, buildAgentCard, encodeRegister, REGISTER_GAS } from "./erc8004.ts";
 import { executeAction, NotAllowedError, UNFILLABLE_MIN_OUT, type ExecutionResult } from "./executor.ts";
 import { createAgentWriters, storedReason, storedText, type AgentWriters } from "./journal.ts";
-import { ecdsaHighS, LAUNCH_AUTH_MAX_VALIDITY_SECONDS, launchAuthMessage, launchMessageId, ownerIsAccount, verifyOwnerEip191, verifyOwnerSignature, type OwnerAccountKey } from "./launchAuth.ts";
+import { ecdsaHighS, ecdsaKeyAddress, LAUNCH_AUTH_MAX_VALIDITY_SECONDS, launchAuthMessage, launchMessageId, ownerIsAccount, verifyOwnerEip191, verifyOwnerSignature, type OwnerAccountKey } from "./launchAuth.ts";
 import { checkRelayedOrder } from "./orderAuth.ts";
 
 export type FleetHostDeployments = {
@@ -101,8 +101,22 @@ export type FleetHostOptions = {
    * that account's. `ownerAllowlist`: only these owner accounts may launch (the demo); null or
    * absent: any. `maxAgentsPerOwner` (default 3): live agents of one owner at once.
    * `keyLookupsPerMinute` (default 30): mirror-node reads of owner keys not in the one-minute cache.
+   *
+   * The open host (review of PR #130, 6/12: browser launches, no allowlist): `maxAgentsPerOpenOwner`
+   * (null: off) caps the live agents and launches under way of an owner that is neither on the
+   * allowlist nor in `teamOwners` (so one account cannot fill the slots, nor hold more than that
+   * many of the in-flight places); `reservedTeamSlots` (default 0) are slots only `teamOwners`
+   * may take, so the team can always launch for the demo.
    */
-  launchAuth?: { required?: boolean; ownerAllowlist?: readonly string[] | null; maxAgentsPerOwner?: number; keyLookupsPerMinute?: number };
+  launchAuth?: {
+    required?: boolean;
+    ownerAllowlist?: readonly string[] | null;
+    maxAgentsPerOwner?: number;
+    keyLookupsPerMinute?: number;
+    teamOwners?: readonly string[] | null;
+    maxAgentsPerOpenOwner?: number | null;
+    reservedTeamSlots?: number;
+  };
   /** Milliseconds since the epoch. */
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -212,7 +226,13 @@ type ThresholdOrderState = {
 /** topic0 of the vault's `Swapped` event: a threshold order is launched only on a vault that never swapped. */
 const SWAPPED_TOPIC0 = encodeEventTopics({ abi: AGENT_VAULT_ABI, eventName: "Swapped" })[0] as Hex;
 
-const UNREGISTERED_GIVE_UP_SECONDS = 2 * 3600;
+/**
+ * An active agent its owner never registered in the vault (or never made a guardian) stops after this
+ * (review of PR #130, 6/12: was 2 hours, a slot held that long by an unregistered agent). The MCP and
+ * the browser register it right after the activation.
+ */
+export const UNREGISTERED_GIVE_UP_SECONDS = 30 * 60;
+const UNREGISTERED_GIVE_UP_TEXT = "30 minutes";
 /**
  * A turn that finds the agent not yet registered in its vault is tried again this soon, not a whole cadence later:
  * `registerAgent` is the launch's last step and the relay reads the mirror node's state, seconds behind (B1, B20), so
@@ -281,7 +301,16 @@ export function createFleetHost(options: FleetHostOptions) {
   const ownerAllowlist = options.launchAuth?.ownerAllowlist ? new Set(options.launchAuth.ownerAllowlist) : null;
   const maxPerOwner = options.launchAuth?.maxAgentsPerOwner ?? 3;
   const keyLookupsPerMinute = options.launchAuth?.keyLookupsPerMinute ?? 30;
-  const perOwnerPerMinute = launchLimits.perOwnerPerMinute ?? maxPerOwner + 2;
+  const teamOwners = options.launchAuth?.teamOwners ? new Set(options.launchAuth.teamOwners) : null;
+  const openCap = options.launchAuth?.maxAgentsPerOpenOwner ?? null;
+  const reservedTeamSlots = Math.max(0, Math.min(maxAgents - 1, options.launchAuth?.reservedTeamSlots ?? 0));
+  /** An owner the open policy applies to: no allowlist on this host, the policy on, and not in the team. */
+  const isOpenOwner = (owner: string): boolean => ownerAllowlist === null && openCap !== null && !(teamOwners?.has(owner) ?? false);
+  /** The live agents (and launches under way) one owner may have. */
+  const capOf = (owner: string): number => (isOpenOwner(owner) ? Math.min(openCap!, maxPerOwner) : maxPerOwner);
+  /** The slots an owner's launch may take: the open ones leave `reservedTeamSlots` to the team. */
+  const slotsFor = (owner: string): number => (isOpenOwner(owner) ? maxAgents - reservedTeamSlots : maxAgents);
+  const perOwnerPerMinuteOf = (owner: string): number => launchLimits.perOwnerPerMinute ?? capOf(owner) + 2;
   /**
    * Owner keys read on the mirror node (and accounts without one), for one minute; a signature that
    * fails against a key read more than 30 s ago reads it again once (review of hardfleet: a key the
@@ -387,6 +416,39 @@ export function createFleetHost(options: FleetHostOptions) {
   }
 
   /**
+   * The allowlist, the slots and the owner's cap (and the name, when given): the refusal, or null.
+   * Live agents and the other launches still under way count (never this launch's own place).
+   */
+  function capRefusal(ownerAccount: string, name: string | null, self: { ownerAccount: string; name: string } | null): HostError | null {
+    if (ownerAllowlist !== null && !ownerAllowlist.has(ownerAccount)) {
+      return new HostError("unauthorized", "this fleet host launches agents for its listed owner accounts only", 403);
+    }
+    expire();
+    const taken = [...liveAgents(), ...[...pendingLaunches].filter((p) => p !== self)];
+    const slots = slotsFor(ownerAccount);
+    if (taken.length >= slots) {
+      return new HostError("slots-full", slots === maxAgents ? `all ${maxAgents} agent slots are taken` : `all ${slots} agent slots open to any owner are taken (${maxAgents - slots} more are kept for the team)`, 409);
+    }
+    const cap = capOf(ownerAccount);
+    if (taken.filter((a) => a.ownerAccount === ownerAccount).length >= cap) {
+      return new HostError("owner-limit", `this owner already has ${cap === 1 ? "a live agent or a launch under way" : `${cap} live agents or launches under way`} on this host (the most one owner may have); stop one first`, 409);
+    }
+    if (name !== null && taken.some((a) => a.ownerAccount === ownerAccount && a.name === name)) {
+      return new HostError("name-taken", `this owner already has a live agent named ${name}`, 409);
+    }
+    return null;
+  }
+
+  /**
+   * Whether this owner may launch now (the allowlist, the slots, its cap), with the reason: public
+   * (`GET /health?owner=0.0.x`), so the browser refuses before any wallet transaction (review of PR #130).
+   */
+  function room(ownerAccount: string): { canLaunch: boolean; code: HostErrorCode | null; reason: string | null } {
+    const refused = capRefusal(ownerAccount, null, null);
+    return refused === null ? { canLaunch: true, code: null, reason: null } : { canLaunch: false, code: refused.code, reason: refused.message };
+  }
+
+  /**
    * The refusals that need no read, run before a launch is counted (review of P5): junk launches
    * that fail here cost nothing and must not fill the in-flight or per-minute budget.
    */
@@ -398,19 +460,8 @@ export function createFleetHost(options: FleetHostOptions) {
     if (recipe.usesAi && req.aiModel !== null && decider !== null && req.aiModel !== decider.model) {
       throw new HostError("bad-request", `this host buys AI decisions from ${decider.model} only, not ${req.aiModel}`, 400);
     }
-    if (ownerAllowlist !== null && !ownerAllowlist.has(req.ownerAccount)) {
-      throw new HostError("unauthorized", "this fleet host launches agents for its listed owner accounts only", 403);
-    }
-    expire();
-    // Live agents and the other launches still under way (never this launch's own place).
-    const taken = [...liveAgents(), ...[...pendingLaunches].filter((p) => p !== self)];
-    if (taken.length >= maxAgents) throw new HostError("slots-full", `all ${maxAgents} agent slots are taken`, 409);
-    if (taken.filter((a) => a.ownerAccount === req.ownerAccount).length >= maxPerOwner) {
-      throw new HostError("owner-limit", `this owner already has ${maxPerOwner} live agents on this host (the most one owner may have); stop one first`, 409);
-    }
-    if (taken.some((a) => a.ownerAccount === req.ownerAccount && a.name === req.name)) {
-      throw new HostError("name-taken", `this owner already has a live agent named ${req.name}`, 409);
-    }
+    const refused = capRefusal(req.ownerAccount, req.name, self);
+    if (refused !== null) throw refused;
     const params = recipe.paramsSchema.safeParse(req.params);
     if (!params.success) throw new HostError("bad-request", `invalid params: ${params.error.issues[0]?.message ?? "invalid"}`, 400);
     if (recipe.id === SENTINEL_ID) {
@@ -441,6 +492,7 @@ export function createFleetHost(options: FleetHostOptions) {
     // One owner's share of the window (L1): its own signed launches, refused after they count, must
     // not use up the minute for everyone. Counted after the signature, so no one spends another's.
     const ownerCount = launchWindow.byOwner.get(parsed.data.ownerAccount) ?? 0;
+    const perOwnerPerMinute = perOwnerPerMinuteOf(parsed.data.ownerAccount);
     if (ownerCount >= perOwnerPerMinute) {
       throw new HostError("busy", `this owner made ${perOwnerPerMinute} launches this minute (the most one owner may); try again in a minute`, 503);
     }
@@ -592,6 +644,11 @@ export function createFleetHost(options: FleetHostOptions) {
         }
       }
       checkSigner(state.owner, req, ownerKey, "this vault");
+      // Relayed orders recover to an EIP-191 signer, never to a long-zero address (review of PR #130, PR130-6):
+      // such a launch could only wait for set-rules in vain, so it is refused now, before any wait.
+      if (ordersSigned && ownerKey !== null && lower(state.owner) !== ecdsaKeyAddress(ownerKey)) {
+        throw new HostError("bad-request", "relayed orders need a vault owned by your wallet's EVM address (the address of the account's single ECDSA key), not by the account's long-zero address: create the vault from that wallet", 400);
+      }
       if (state.agent !== ZERO_ADDRESS) throw new HostError("vault-not-ready", "this vault already has an agent", 409);
       if (state.killed || state.isStopped) throw new HostError("vault-not-ready", "this vault is stopped", 409);
       rulesHash = state.policy;
@@ -1225,7 +1282,7 @@ export function createFleetHost(options: FleetHostOptions) {
     record.registered = gate.agent === record.key.address;
     if (!record.registered) {
       if (nowS() - record.bornAt > UNREGISTERED_GIVE_UP_SECONDS) {
-        await journal(record, { v: 1, type: "error", turn: null, reason: storedReason("The owner did not register this agent in its vault within 2 hours; stopping.") });
+        await journal(record, { v: 1, type: "error", turn: null, reason: storedReason(`The owner did not register this agent in its vault within ${UNREGISTERED_GIVE_UP_TEXT}; stopping.`) });
         await stopAgent(record, null);
         return;
       }
@@ -1404,7 +1461,7 @@ export function createFleetHost(options: FleetHostOptions) {
     record.registered = gate.agent === record.key.address;
     if (!record.registered) {
       if (nowS() - record.bornAt > UNREGISTERED_GIVE_UP_SECONDS) {
-        await journal(record, { v: 1, type: "error", turn: null, reason: storedReason("The owner did not register this agent in its vault within 2 hours; stopping.") });
+        await journal(record, { v: 1, type: "error", turn: null, reason: storedReason(`The owner did not register this agent in its vault within ${UNREGISTERED_GIVE_UP_TEXT}; stopping.`) });
         await closeOrder(record, "Not registered in time: the order closes.");
         return;
       }
@@ -1499,7 +1556,7 @@ export function createFleetHost(options: FleetHostOptions) {
     const params = record.params as SentinelParams;
     const now = nowS();
     if (!(await sentinelGuards(record)) && now - record.bornAt > UNREGISTERED_GIVE_UP_SECONDS) {
-      await journal(record, { v: 1, type: "error", turn: null, reason: storedReason("The owner did not make this Sentinel the guardian of a watched vault within 2 hours; stopping.") });
+      await journal(record, { v: 1, type: "error", turn: null, reason: storedReason(`The owner did not make this Sentinel the guardian of a watched vault within ${UNREGISTERED_GIVE_UP_TEXT}; stopping.`) });
       return stopAgent(record, null);
     }
     const test = record.pendingTest;
@@ -1633,7 +1690,19 @@ export function createFleetHost(options: FleetHostOptions) {
     activate,
     status,
     list: (): AgentStatus[] => [...agents.values()].map(statusOf),
-    slots: () => ({ used: liveAgents().length, max: maxAgents }),
+    /** The slots: used and max, free for any owner, and for an owner of the open policy its slots, what is free and its cap (null: policy off). */
+    slots: () => {
+      expire();
+      const taken = liveAgents().length + pendingLaunches.size;
+      const openSlots = maxAgents - reservedTeamSlots;
+      return {
+        used: liveAgents().length,
+        max: maxAgents,
+        free: Math.max(0, maxAgents - taken),
+        open: ownerAllowlist === null && openCap !== null ? { slots: openSlots, free: Math.max(0, openSlots - taken), perOwner: Math.min(openCap, maxPerOwner) } : null,
+      };
+    },
+    room,
     /** The model this host buys AI decisions from (`AI_MODEL`), or null without a gateway (rule alone). Public. */
     aiModel: (): string | null => options.ai?.model ?? null,
     /** One AI decision's price at most (base units of Circle USDC), or null without a gateway or when the decider does not say. Public. */

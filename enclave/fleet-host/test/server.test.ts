@@ -66,7 +66,10 @@ describe("fleet host HTTP server", () => {
     const { server, base } = await setup();
     close = () => new Promise((r) => server.close(() => r()));
     expect(await (await fetch(`${base}/attestation`)).json()).toMatchObject({ role: "fleet-host" });
-    expect(await (await fetch(`${base}/health`)).json()).toEqual({ v: 1, ok: true, role: "fleet-host", agents: 0, slots: 5, version: "0.0.1-test", aiModel: null, aiPricePerDecision: null });
+    expect(await (await fetch(`${base}/health`)).json()).toEqual({ v: 1, ok: true, role: "fleet-host", agents: 0, slots: 5, free: 5, open: null, version: "0.0.1-test", aiModel: null, aiPricePerDecision: null });
+    // ?owner=: whether that owner may launch now (review of PR #130); a malformed owner is ignored.
+    expect(((await (await fetch(`${base}/health?owner=0.0.7`)).json()) as { owner: unknown }).owner).toEqual({ account: "0.0.7", canLaunch: true, code: null, reason: null });
+    expect("owner" in ((await (await fetch(`${base}/health?owner=x`)).json()) as object)).toBe(false);
     expect((await fetch(`${base}/nothing`)).status).toBe(404);
   });
 

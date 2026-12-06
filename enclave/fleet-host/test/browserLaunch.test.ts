@@ -6,7 +6,7 @@
  * unchanged.
  */
 import { PrivateKey } from "@hiero-ledger/sdk";
-import { canonicalJsonBytes, deriveHpkeKeyPair, rulesHash } from "@am/sdk";
+import { canonicalJsonBytes, deriveHpkeKeyPair, rulesHash, toLongZeroAddress } from "@am/sdk";
 import { bytesToHex, keccak256, toBytes, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -36,7 +36,7 @@ let kit: HostKit;
 let keys: AgentKey[];
 let consensus = 0;
 
-function newHost(): FleetHost {
+function newHost(over: Partial<Parameters<typeof createFleetHost>[0]> = {}): FleetHost {
   return createFleetHost({
     kit,
     reads: world.reads,
@@ -47,6 +47,7 @@ function newHost(): FleetHost {
     sleep: async () => world.advance(2),
     waitMs: { orders: 0, funding: 0 },
     createKey: () => keys.shift()!,
+    ...over,
   });
 }
 
@@ -197,6 +198,8 @@ describe("relayed orders signed by the owner", () => {
     const born = await host.launch(await eip191Launch(browserBody()));
     world.fund(born.agent.address, 25n * HBAR, "0.0.7020101");
     await host.activate(born.agent.address);
+    // The browser registers it right after (an unregistered agent stops after 30 minutes).
+    world.vaults.get(WALLET_VAULT)!.agent = born.agent.address.toLowerCase() as `0x${string}`;
     return born.agent.address.toLowerCase();
   }
   const turn = async (host: FleetHost) => {
@@ -304,5 +307,48 @@ describe("checkRelayedOrder", () => {
   it("pins the signed bytes (the relay and the browser library build the same ones)", () => {
     const bytes = orderAuthMessage("0.0.8500", `0x${"01".repeat(16)}`, 1796320200, { v: 1, type: "pause" });
     expect(new TextDecoder().decode(bytes)).toBe(`{"domain":"${ORDER_AUTH_DOMAIN}","expiresAt":1796320200,"nonce":"0x${"01".repeat(16)}","order":{"type":"pause","v":1},"ordersTopic":"0.0.8500"}`);
+  });
+});
+
+describe("the open host (review of PR #130, 6/12)", () => {
+  it("one live agent per owner outside the team, slots kept for the team, and each owner's room before any wallet step", async () => {
+    post(RELAY_TOPIC, await signedOrder(setRules()));
+    world.publishOrder(world.ordersTopic, setRules() as never);
+    const host = newHost({ maxAgents: 3, launchAuth: { maxAgentsPerOpenOwner: 1, reservedTeamSlots: 1, teamOwners: [OWNER_ACCOUNT] } });
+    expect(host.room(WALLET_ACCOUNT)).toEqual({ canLaunch: true, code: null, reason: null });
+    expect(await code(host.launch(await eip191Launch(browserBody())))).toBe("born");
+    // The visitor's second agent is refused before any read; its room says so first.
+    expect(host.room(WALLET_ACCOUNT)).toMatchObject({ canLaunch: false, code: "owner-limit" });
+    expect(await code(host.launch(await eip191Launch(browserBody({ name: "dca-2" }))))).toBe("owner-limit");
+    expect(host.slots()).toEqual({ used: 1, max: 3, free: 2, open: { slots: 2, free: 1, perOwner: 1 } });
+    // A team account keeps its own cap and may take the reserved slot.
+    const team = { v: 1, name: "dca-9", template: "smart-dca-plus", ownerAccount: OWNER_ACCOUNT, vault: VAULT, vaultId: "0.0.7019502", ordersTopic: world.ordersTopic, rulesJson: world.rulesJson, aiModel: null, turnSeconds: 3600 };
+    expect(await code(host.launch(signedLaunch(team, HOST, nowS())))).toBe("born");
+    // The open slots are taken (2 of 3): any other owner is refused, with the reason; the team still has room.
+    const other = host.room("0.0.9999");
+    expect(other).toMatchObject({ canLaunch: false, code: "slots-full" });
+    expect(other.reason).toMatch(/open to any owner are taken \(1 more are kept for the team\)/);
+    expect(host.room(OWNER_ACCOUNT).canLaunch).toBe(true);
+    expect(host.slots().open).toEqual({ slots: 2, free: 0, perOwner: 1 });
+  });
+
+  it("an unfunded born agent frees its slot after 10 minutes, not 30", async () => {
+    post(RELAY_TOPIC, await signedOrder(setRules()));
+    const host = newHost({ launchAuth: { maxAgentsPerOpenOwner: 1 } });
+    const born = await host.launch(await eip191Launch(browserBody()));
+    expect(Date.parse(born.agent.activateBefore) - world.now()).toBe(10 * 60 * 1000);
+    expect(host.room(WALLET_ACCOUNT).canLaunch).toBe(false);
+    world.advance(10 * 60 + 1);
+    expect(host.room(WALLET_ACCOUNT).canLaunch).toBe(true);
+  });
+
+  it("relayed orders on a vault owned by the account's long-zero address: refused at once (400), not after waiting for set-rules", async () => {
+    const longZero = toLongZeroAddress(WALLET_ACCOUNT).toLowerCase() as `0x${string}`;
+    const vault = "0x000000000000000000000000000000000000b10c" as const;
+    world.newVault(vault, world.rules, longZero);
+    let waits = 0;
+    const host = newHost({ waitMs: { orders: 30_000, funding: 0 }, sleep: async () => { waits++; world.advance(2); } });
+    expect(await code(host.launch(await eip191Launch(browserBody({ vault }))))).toBe("bad-request");
+    expect(waits).toBe(0);
   });
 });
