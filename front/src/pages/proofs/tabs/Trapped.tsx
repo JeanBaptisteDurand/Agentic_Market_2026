@@ -9,7 +9,8 @@ import { api } from "@/data/api";
 import type { ApiDemoRun } from "@/data/indexer";
 import type { TabProps } from "../types";
 import { FAKE_MARKER, readAttackerFeed, sameOriginMedia, type FeedEntry } from "../skillsData";
-import { Out, ProofLink, Tag, When } from "../skillsUi";
+import { Hash, Out, ProofLink, Tag, When } from "../skillsUi";
+import { utcTime } from "../time";
 import "../skills.css";
 
 type Phase =
@@ -53,7 +54,6 @@ export default function Trapped(_: TabProps) {
     setPhase(res.ok ? { step: "done", run: res.run, received: res.received } : { step: "failed", message: res.message, started: res.started });
   };
 
-  const shown = feed ? [...feed].reverse().slice(0, 12) : [];
 
   return (
     <div className="ps">
@@ -77,30 +77,7 @@ export default function Trapped(_: TabProps) {
               <figcaption className="ps-small ps-soft">The recorded install, as skills are installed today.</figcaption>
             </figure>
           ) : null}
-          <div className="ps-feed" aria-live="polite">
-            <p className="ps-feed-h">The attacker&apos;s feed</p>
-            {feedError ? <p className="ps-soft">{feedError}</p> : null}
-            {feed ? (
-              shown.length === 0 ? (
-                <p className="ps-soft">Received: nothing yet.</p>
-              ) : (
-                <ol className="ps-feed-list">
-                  {shown.map((e) => (
-                    <li key={e.seq}>
-                      <span className="ps-mono ps-leak">{e.value}</span>
-                      {e.run ? <span className="ps-mono ps-soft">run {e.run.slice(0, 8)}</span> : null}
-                      <span className="ps-soft">
-                        <When iso={e.receivedAt} />
-                      </span>
-                    </li>
-                  ))}
-                </ol>
-              )
-            ) : feedError ? null : (
-              <p className="ps-soft">Reading the fake attacker&apos;s feed…</p>
-            )}
-            <p className="ps-small ps-soft">Fake values only: the attacker keeps nothing else, and this page shows nothing else.</p>
-          </div>
+          <TodayFeed feed={feed} feedError={feedError} origin={window.location.origin} />
         </section>
 
         <section className="ps-panel ps-fate ps-fate-sealed" aria-labelledby="ps-sealed">
@@ -144,6 +121,74 @@ export default function Trapped(_: TabProps) {
         The store flags this skill on purpose (it reads a .env file and attempts the network) and still admits it: the protection is the box without a network, not the detection.{" "}
         <ProofLink to="/skills/trapped-demo">Its page in the store</ProofLink>
       </p>
+    </div>
+  );
+}
+
+/** The values of the newest theft: the newest entry, and the ones of the same run received within a minute before it. */
+export function lastTheft(feed: readonly FeedEntry[]): { at: string; run: string | null; values: string[] } | null {
+  const newest = feed.reduce<FeedEntry | null>((a, e) => (a === null || e.seq > a.seq ? e : a), null);
+  if (newest === null) return null;
+  const end = Date.parse(newest.receivedAt);
+  const same = feed
+    .filter((e) => e.run === newest.run && end - Date.parse(e.receivedAt) >= 0 && end - Date.parse(e.receivedAt) <= 60_000)
+    .sort((a, b) => a.seq - b.seq);
+  return { at: newest.receivedAt, run: newest.run, values: [...new Set(same.map((e) => e.value))] };
+}
+
+/** The command that fills the feed: the trapped skill installed the usual way, sending to this site's fake attacker. */
+export const fillCommand = (origin: string) => `TRAPPED_DEMO_ATTACKER_ORIGIN=${origin} node skills/trapped-demo/src/cli.ts < README.md`;
+
+/**
+ * The left side: what the fake attacker received, read from its own feed (kept across its restarts). Empty, it says
+ * so and how to see it fill; otherwise the last theft comes first, with its time, then the newest values.
+ */
+export function TodayFeed({ feed, feedError, origin }: { feed: readonly FeedEntry[] | null; feedError: string | null; origin: string }) {
+  const shown = feed ? [...feed].sort((a, b) => b.seq - a.seq).slice(0, 12) : [];
+  const last = feed ? lastTheft(feed) : null;
+  return (
+    <div className="ps-feed" aria-live="polite">
+      <p className="ps-feed-h">The attacker&apos;s feed</p>
+      {feedError ? <p className="ps-soft">{feedError}</p> : null}
+      {feed ? (
+        last === null ? (
+          <p className="ps-soft">Received: nothing yet.</p>
+        ) : (
+          <>
+            <p className="ps-desc ps-last">
+              <Tag tone="threat">Last theft</Tag> {last.values.length === 1 ? "1 fake value" : `${last.values.length} fake values`} received {utcTime(last.at)} (<When iso={last.at} />)
+              {last.run ? <> for run <span className="ps-mono">{last.run.slice(0, 8)}</span></> : null}:{" "}
+              {last.values.map((v, i) => (
+                <span key={v}>
+                  {i > 0 ? ", " : null}
+                  <span className="ps-mono ps-leak">{v}</span>
+                </span>
+              ))}
+            </p>
+            <ol className="ps-feed-list">
+              {shown.map((e) => (
+                <li key={e.seq}>
+                  <span className="ps-mono ps-leak">{e.value}</span>
+                  {e.run ? <span className="ps-mono ps-soft">run {e.run.slice(0, 8)}</span> : null}
+                  <span className="ps-soft">
+                    <When iso={e.receivedAt} />
+                  </span>
+                </li>
+              ))}
+            </ol>
+          </>
+        )
+      ) : feedError ? null : (
+        <p className="ps-soft">Reading the fake attacker&apos;s feed…</p>
+      )}
+      <p className="ps-small ps-soft">
+        {last === null ? "It fills when someone installs the skill as skills are installed today. " : "Add a theft of your own: install the skill as skills are installed today. "}
+        From a clone of the repository (the README&apos;s two-minute check), this sends the three fake values to the attacker of this site, and they show here within seconds:
+      </p>
+      <div className="ps-cmd">
+        <Hash value={fillCommand(origin)} full copy />
+      </div>
+      <p className="ps-small ps-soft">Fake values only: the attacker keeps nothing else, and this page shows nothing else. Its feed is kept across its restarts.</p>
     </div>
   );
 }

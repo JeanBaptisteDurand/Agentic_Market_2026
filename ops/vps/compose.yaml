@@ -79,6 +79,11 @@ services:
       ATTACKER_PORT: "8787"
       ATTACKER_TRUST_PROXY: "1"
       ATTACKER_SITE_ORIGINS: "https://${SITE_DOMAIN:?set SITE_DOMAIN in compose.env}"
+      # the feed (marked fake values only) survives restarts and redeploys: the "as today" side keeps its last theft
+      ATTACKER_STATE_DIR: /app/data/attacker
+    volumes:
+      - ../../deployments:/app/deployments:ro
+      - attacker-state:/app/data/attacker
     ports: ["127.0.0.1:${SEALCELL_ATTACKER_PORT:-18787}:8787"]
 
   faucet:
@@ -140,3 +145,4 @@ networks:
 volumes:
   faucet-state: {}
   demo-runner-state: {}
+  attacker-state: {}

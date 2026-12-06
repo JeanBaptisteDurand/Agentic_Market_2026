@@ -3,6 +3,7 @@
 // states of a read (loading, not deployed, not ready, not found, failed).
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Loaded } from "./skillsData";
+import { relativeTime, utcTime } from "./time";
 
 const HASHSCAN = "https://hashscan.io/testnet";
 export const accountUrl = (id: string) => `${HASHSCAN}/account/${id}`;
@@ -73,15 +74,11 @@ export function Hash({ value, full = false, copy = false }: { value: string; ful
   );
 }
 
-/** A date, said relative to now ("3 min ago", "in 2 d"), with the exact time on hover. */
+/** A date, said relative to now ("3 min ago", "in 2 d"), with the exact time on hover: the page's one rule (time.ts). */
 export function When({ iso }: { iso: string }) {
-  const t = Date.parse(iso);
-  const s = Math.round((t - Date.now()) / 1000);
-  const a = Math.abs(s);
-  const v = a < 60 ? `${Math.max(1, a)} s` : a < 3600 ? `${Math.floor(a / 60)} min` : a < 86400 ? `${Math.floor(a / 3600)} h` : `${Math.floor(a / 86400)} d`;
   return (
-    <time dateTime={iso} title={new Date(t).toUTCString()}>
-      {s > 0 ? `in ${v}` : `${v} ago`}
+    <time dateTime={iso} title={utcTime(iso)}>
+      {relativeTime(iso)}
     </time>
   );
 }

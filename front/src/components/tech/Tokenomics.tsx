@@ -20,10 +20,10 @@ export function Tokenomics() {
           <h3 className="tk-h3">Live</h3>
           <ul className="tk-lines">
             <li>Anyone can publish a sealed skill. Our verifier marks each version verified or flagged on <code>SkillRegistry</code>.</li>
-            <li>Each paid call is split in one HTS transfer by the skill's own sealed machine: 85 % to the creator, 10 % to the operator, 5 % to the platform.</li>
+            <li>Each paid call is split in one HTS transfer by the skill's own sealed machine: 85&nbsp;% to the creator, 10&nbsp;% to the operator, 5&nbsp;% to the platform.</li>
             <li>Votes are bound to paid receipts: only the payer votes, once per receipt the admitted machine signed, rated 1 to 5 and weighted by the amount paid (<code>ReceiptVotes</code>). A fake review costs a real call.</li>
-            <li>The creators' pool: each epoch, half the platform's USDC by default (at most 5 USDC). Under rule v2, 70 % of it goes to the skills that are verified, voted and used in the epoch, in proportion to votes × rating × paid calls. Our own accounts are never paid: their share stays in the pool.</li>
-            <li>The other 30 % goes to the agent templates that are validated (an agent of theirs registered by a fleet host admitted on Hedera) and used, in proportion to the AI decisions their agents paid for in the epoch. Every template today is ours, so no template creator is paid; an outside template comes in through a reviewed pull request and an admitted fleet host image.</li>
+            <li>The creators' pool: each epoch, half the platform's USDC by default (at most 5 USDC). Under rule v2, 70&nbsp;% of it goes to the skills that are verified, voted and used in the epoch, in proportion to votes × rating × paid calls. Our own accounts are never paid: their share stays in the pool.</li>
+            <li>The other 30&nbsp;% goes to the agent templates that are validated (an agent of theirs registered by a fleet host admitted on Hedera) and used, in proportion to the AI decisions their agents paid for in the epoch. Every template today is ours, so no template creator is paid; an outside template comes in through a reviewed pull request and an admitted fleet host image.</li>
           </ul>
         </div>
         <div className="tk-market-col">

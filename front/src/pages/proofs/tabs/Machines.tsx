@@ -3,8 +3,9 @@
 // l'image, la preuve brute d'Intel). Porté de web/src/pages/Proofs.tsx, au dessin de Florent.
 import { useState } from "react";
 import type { TabProps } from "../types";
-import type { Machine, Machines as MachinesData } from "../read";
+import type { Machine, Machines as MachinesData, SkillImage } from "../read";
 import { askRegistry, curlFor, roleName } from "../read";
+import { skillVersionOf, useSkillImages } from "../skillVersions";
 import { loadMachines } from "../machines";
 import { CodeBlock, Ext, Facts, Gate, Hash, Panel, When, usePolled } from "../kit";
 import { DEMO } from "@/data/api";
@@ -20,15 +21,16 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 
 export default function Machines(_props: TabProps) {
   const polled = usePolled(loadMachines, "machines");
+  const images = useSkillImages(polled.data?.machines ?? null);
   return (
     <div className="pf-stack">
-      <Gate polled={polled} what="the machines">{(data) => <MachinesView data={data} />}</Gate>
+      <Gate polled={polled} what="the machines">{(data) => <MachinesView data={data} images={images} />}</Gate>
       <VerifySteps data={polled.data} />
     </div>
   );
 }
 
-export function MachinesView({ data }: { data: MachinesData }) {
+export function MachinesView({ data, images = null }: { data: MachinesData; images?: Map<string, SkillImage> | null }) {
   const verified = data.machines.filter((m) => m.verified);
   const past = data.machines.filter((m) => !m.verified);
   const routeC = data.routes.C > 0 && data.routes.A === 0;
@@ -43,14 +45,14 @@ export function MachinesView({ data }: { data: MachinesData }) {
       </div>
       <Panel title={plural(verified.length, "machine verified now", "machines verified now")} id="pf-machines-now">
         {verified.length === 0 ? <p className="pf-note">No machine is admitted right now.</p> : (
-          <ul className="pf-list">{verified.map((m) => <MachineCard key={`${m.address}-${m.role}`} m={m} />)}</ul>
+          <ul className="pf-list">{verified.map((m) => <MachineCard key={`${m.address}-${m.role}`} m={m} version={skillVersionOf(m, images)} />)}</ul>
         )}
       </Panel>
       {past.length > 0 && (
         <Panel title="No longer verified" id="pf-machines-past">
           <details className="pf-details">
             <summary>{plural(past.length, "earlier admission", "earlier admissions")} (expired, revoked or withdrawn)</summary>
-            <ul className="pf-list">{past.map((m) => <MachineCard key={`${m.address}-${m.role}`} m={m} />)}</ul>
+            <ul className="pf-list">{past.map((m) => <MachineCard key={`${m.address}-${m.role}`} m={m} version={skillVersionOf(m, images)} />)}</ul>
           </details>
         </Panel>
       )}
@@ -58,18 +60,19 @@ export function MachinesView({ data }: { data: MachinesData }) {
   );
 }
 
-function MachineCard({ m }: { m: Machine }) {
+function MachineCard({ m, version }: { m: Machine; version: SkillImage | null }) {
   const s = STATUS[m.status];
   return (
     <li className={`pf-card pf-card-${s.tone}`}>
       <div className="pf-card-top" data-front-free>
-        <h3 className="pf-name">{roleName(m.role)}</h3>
+        <h3 className="pf-name">{roleName(m.role)}{version ? <> <span className="pf-num">{version.version}</span></> : null}</h3>
         <span className={`pf-chip pf-chip-${s.tone}`}>{s.label}</span>
       </div>
       <p className="pf-desc">{m.route === "A" ? "Intel's quote verified by the contract (route A)." : "Intel's quote verified by our verifier, raw proof on HCS (route C)."}</p>
       <Facts
         items={[
           ["Role", <code>{m.role}</code>],
+          version ? ["Skill version", <><span className="pf-num">{version.version}</span>, {version.latest ? "the version SkillRegistry lists now" : "an earlier version"}: its image fingerprint is the one SkillRegistry holds for {version.version}.</>] : null,
           ["Machine key", <Hash value={m.address} />],
           ["Account", m.account ? <Ext href={hashscan("account", m.account)}>{m.account}</Ext> : <span className="pf-soft">not created yet</span>],
           ["Admitted", <><When iso={m.admittedAt} /> <Ext href={m.admissionLink}>on HashScan</Ext></>],

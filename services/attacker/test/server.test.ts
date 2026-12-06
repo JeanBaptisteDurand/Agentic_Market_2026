@@ -73,8 +73,8 @@ describe("the attacker over real HTTP", () => {
 });
 
 describe("settings from the environment", () => {
-  it("has safe defaults: loopback, port 8787, no CORS, no proxy trust", () => {
-    expect(loadConfig({})).toEqual({ host: "127.0.0.1", port: 8787, trustProxy: false, siteOrigins: [] });
+  it("has safe defaults: loopback, port 8787, no CORS, no proxy trust, feed in memory only", () => {
+    expect(loadConfig({})).toEqual({ host: "127.0.0.1", port: 8787, trustProxy: false, stateFile: null, siteOrigins: [] });
   });
 
   it("reads numbers and origins", () => {

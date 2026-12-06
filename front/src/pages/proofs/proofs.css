@@ -14,11 +14,20 @@
 
 /* la barre d'onglets : de vrais liens, qui défilent au téléphone */
 .pf-tabs { position: sticky; top: var(--nav-h); z-index: 20; margin-inline: calc(-1 * var(--margin)); padding-inline: var(--margin); background: color-mix(in oklab, var(--c-ink) 92%, transparent); box-shadow: inset 0 -1px 0 color-mix(in oklab, var(--c-cream) 16%, transparent); }
-.pf-tablist { min-width: 0; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+/* les huit onglets tiennent sur une ligne dès 1280 px (6/12 : « 08 MEASUREME » coupé à 1366) : l'axe de largeur
+   d'Archivo, comme les titres, et des marges un peu plus serrées ; plus étroit, la barre défile et le bord où des
+   onglets se cachent s'estompe (data-more, posé par Proofs.tsx) */
+.pf-tablist { min-width: 0; display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
 .pf-tablist::-webkit-scrollbar { display: none; }
+.pf-tablist[data-more="end"] { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent); }
+.pf-tablist[data-more="start"] { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 56px), transparent); }
+.pf-tablist[data-more="start end"] {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 56px, #000 calc(100% - 56px), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 56px, #000 calc(100% - 56px), transparent);
+}
 .pf-tab {
-  flex: none; display: inline-flex; align-items: baseline; gap: 8px; min-height: 44px; box-sizing: border-box; padding: 12px 12px 10px;
-  color: var(--c-paper-soft); text-decoration: none; font-size: 14px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap;
+  flex: none; display: inline-flex; align-items: baseline; gap: 6px; min-height: 44px; box-sizing: border-box; padding: 12px 10px 10px;
+  color: var(--c-paper-soft); text-decoration: none; font-size: 14px; font-weight: 700; font-variation-settings: "wdth" 80; letter-spacing: 0.02em; text-transform: uppercase; white-space: nowrap;
   border-bottom: 3px solid transparent; transition: color 0.18s var(--e-out), border-color 0.18s var(--e-out);
 }
 .pf-tab-n { font-family: var(--f-mono); font-weight: 400; font-size: 12px; letter-spacing: 0; opacity: 0.7; }
@@ -27,6 +36,8 @@
 .pf-tab:focus-visible { outline: 2px solid var(--c-cream); outline-offset: -2px; }
 
 .pf-body { min-width: 0; }
+/* une ancre (/agents#books) s'arrête sous la navigation et la barre d'onglets collantes */
+.pf-body [id] { scroll-margin-top: calc(var(--nav-h) + 64px); }
 .pf-stack { display: grid; gap: 16px; min-width: 0; }
 .pf-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 @media (max-width: 1100px) { .pf-two { grid-template-columns: minmax(0, 1fr); } }

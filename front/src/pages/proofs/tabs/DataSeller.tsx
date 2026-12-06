@@ -2,9 +2,13 @@
 // a paid service in its own sealed machine. What Hedera says of its machine, the price it asks now, its books (sales by
 // payer class, its AI purchases and its other costs) and its price history, all read from its `ledger-<agent>` topic by
 // our indexer. Everything it wrote is shown as text. Ported from web/src/pages/DataSeller.tsx.
+import { useEffect, useState } from "react";
+import { DEMO } from "@/data/api";
+import type { ApiMachine } from "@/data/indexer";
 import { DATA_SELLER, createAgentsApi, hashscanAccount, type ApiMachines, type BookAgent, type Books } from "../agents-data";
-import { Copy, Facts, Freshness, Gate, Go, Id, Out, Panel, When, usePolled } from "../agents-ui";
+import { Copy, Facts, Freshness, Gate, Go, Id, Out, Panel, When, usePolled, utc } from "../agents-ui";
 import { ChangeText, LedgerLineItem } from "../agents-books";
+import { readRevocation } from "../read";
 
 const api = createAgentsApi();
 /** How many of its lines the tab reads at once (the API serves 500 at most). */
@@ -49,22 +53,49 @@ function SellerMachines({ machines }: { machines: ApiMachines }) {
   if (mine.length === 0) return <div className="mk-state mk-none"><p className="mk-state-h">Not admitted yet.</p><p>No data seller is admitted on Hedera yet.</p></div>;
   return (
     <ul className="pa-rows">
-      {mine.map((m) => (
-        <li key={m.address} className={`pa-row mk-agent ${m.verified ? "mk-agent-verified" : "mk-agent-revoked"}`}>
-          <p className="pa-row-line">
-            {m.verified ? <strong className="pa-proof">Verified now</strong> : <strong className="pa-money">Not verified now ({m.status})</strong>}
-            {m.account ? <span>account <Id value={m.account} href={hashscanAccount(m.account)} /></span> : null}
-          </p>
-          <p className="pa-small">Admission ends <When iso={m.expiresAt} relativeOnly />. <Out href={m.admissionLink}>Its admission on HashScan</Out></p>
-          {m.publicUrl ? (
-            <div className="pa-cmd">
-              <code>GET {m.publicUrl}/v1/snapshot</code>
-              <Copy text={`curl -i ${m.publicUrl}/v1/snapshot`} label="Copy a curl call" />
-            </div>
-          ) : null}
-        </li>
-      ))}
+      {mine.map((m) => <SellerMachine key={m.address} m={m} registry={machines.registry.address} />)}
     </ul>
+  );
+}
+
+/** One admission of the data seller: labelled with its account; a revoked one says when, and offers no call. */
+export function SellerMachine({ m, registry, revocation: given }: { m: ApiMachine; registry: string | null; revocation?: { at: string; link: string } | null }) {
+  const [read, setRead] = useState<{ at: string; link: string } | null>(null);
+  const revoked = m.status === "revoked";
+  useEffect(() => {
+    if (!revoked || given !== undefined || registry === null || DEMO) return;
+    let alive = true;
+    void readRevocation(registry, m.address, m.admittedAt).then((r) => {
+      if (alive) setRead(r);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [revoked, given, registry, m.address, m.admittedAt]);
+  const revocation = given ?? read;
+  const ended = !m.verified && Date.parse(m.expiresAt) <= Date.now();
+  return (
+    <li className={`pa-row mk-agent ${m.verified ? "mk-agent-verified" : "mk-agent-revoked"}`}>
+      <p className="pa-row-line">
+        <strong>{m.account ? <>Account <Id value={m.account} href={hashscanAccount(m.account)} /></> : <>Key <span className="pa-mono">{m.address.slice(0, 10)}…</span></>}</strong>
+        {m.verified ? <strong className="pa-proof">Verified now</strong> : revoked ? <strong className="pa-threat">Revoked{revocation ? <> {utc(revocation.at)}</> : null}</strong> : <strong className="pa-money">Not verified now ({m.status})</strong>}
+      </p>
+      {m.verified ? (
+        <p className="pa-small">Admission ends <When iso={m.expiresAt} relativeOnly />. <Out href={m.admissionLink}>Its admission on HashScan</Out></p>
+      ) : revoked ? (
+        <p className="pa-small">
+          Revoked on EnclaveRegistry{revocation ? <> <When iso={revocation.at} relativeOnly />: <Out href={revocation.link}>the revocation on HashScan</Out></> : null}. A revocation is for good: nobody pays this machine any more. <Out href={m.admissionLink}>Its admission on HashScan</Out>
+        </p>
+      ) : (
+        <p className="pa-small">Admission {ended ? "ended" : "ends"} <When iso={m.expiresAt} relativeOnly />. <Out href={m.admissionLink}>Its admission on HashScan</Out></p>
+      )}
+      {m.verified && m.publicUrl ? (
+        <div className="pa-cmd">
+          <code>GET {m.publicUrl}/v1/snapshot</code>
+          <Copy text={`curl -i ${m.publicUrl}/v1/snapshot`} label="Copy a curl call" />
+        </div>
+      ) : null}
+    </li>
   );
 }
 

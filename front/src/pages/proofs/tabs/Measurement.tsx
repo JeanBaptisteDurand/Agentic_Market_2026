@@ -28,6 +28,7 @@ export default function Measurement(_props: TabProps) {
         {state === null && <Reading what="the results" />}
         {state?.kind === "absent" && (
           <Notice tone="caution" title="Not published yet">
+            <p>It has not run yet. It will count the bytes one coding session sends out of the machine (file contents, secrets, the prompts) for the same task, through the usual provider and then through our bridge.</p>
             <p>The numbers appear here once the runs are done, with the scripts, the repositories and the task, so that anyone can run them again.</p>
           </Notice>
         )}
