@@ -1,0 +1,29 @@
+{
+  "name": "leak-scan",
+  "version": "1.0.0",
+  "summary": "Finds leaked keys, tokens and passwords in code; takes text files, or a JSON map of relative paths to file texts.",
+  "tool": {
+    "name": "findLeaks",
+    "inputs": [
+      {
+        "name": "files",
+        "type": "files",
+        "mediaTypes": ["text/*", "application/json"],
+        "maxCount": 20,
+        "maxTotalBytes": 8000000
+      },
+      {
+        "name": "scope",
+        "type": "text",
+        "maxLength": 300
+      }
+    ],
+    "outputs": [{ "name": "report", "type": "file", "mediaType": "application/json" }]
+  },
+  "runtime": "sealed",
+  "image": "pending.invalid/leak-scan@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "permissions": { "network": "none", "files": "in/out", "maxInputBytes": 8000000 },
+  "price": "0.02",
+  "split": { "creator": 8500, "operator": 1000, "platform": 500 },
+  "creator": { "account": "0.0.11735545", "address": "0x1082686c956d559c41aadb03cc0032240dbe560f" }
+}

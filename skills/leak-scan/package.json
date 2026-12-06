@@ -1,0 +1,21 @@
+{
+  "name": "@am/skill-leak-scan",
+  "version": "0.0.1",
+  "private": true,
+  "description": "The sealed skill leak-scan: finds leaked keys, tokens and passwords in the files of a folder, with no network, and writes a report with masked excerpts. Made from the sealed skill template.",
+  "type": "module",
+  "exports": {
+    ".": "./src/report.ts"
+  },
+  "scripts": {
+    "start": "node src/cli.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --testTimeout=30000"
+  },
+  "devDependencies": {
+    "@am/ops": "workspace:*",
+    "@am/sdk": "workspace:*",
+    "@am/skill-base": "workspace:*",
+    "@am/verifier": "workspace:*"
+  }
+}
