@@ -16,8 +16,8 @@ import { readHedera, type HederaProofs } from "@/data/hedera";
 import { DEMO } from "@/data/api";
 import { INSTALLER_URL } from "@/lib/brand";
 import { sfx } from "@/lib/sound";
-import { arrowsState, clampStep, KEY_OWNERS, stepForKey } from "@/lib/slides";
-import { SlideArrows, setArrows } from "@/components/SlideArrows";
+import { clampStep, KEY_OWNERS, slideControl } from "@/lib/slides";
+import { bubbleFloor, SlideArrows } from "@/components/SlideArrows";
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -100,7 +100,7 @@ function HederaAgent() {
       <g className="hk hs1">
         <path d="M240 152 H456" className="ln-code" />
         <Pill x={348} y={152} text="fleet_plan" role="code" />
-        <g className="pop"><rect x="280" y="184" width="144" height="48" rx="4" className="obj" /><path d="M296 208 l6 6 l12 -12" className="check-cream" /><text x="324" y="213" className="tiny start">you confirm</text></g>
+        <g className="pop"><rect x="272" y="184" width="160" height="48" rx="4" className="obj" /><path d="M288 208 l6 6 l12 -12" className="check-cream" /><text x="316" y="213" className="tiny start">you confirm</text></g>
       </g>
       <Pk i={0} role="code" path={[[240, 152], [456, 152]]} />
       {/* 2. la clé naît dans l'hôte ; Hedera l'a admis */}
@@ -328,8 +328,8 @@ export function HederaScene() {
   const sec = useRef<HTMLElement>(null);
   const [still] = useState(() => prefersReduced());
   const [proofs, setProofs] = useState<HederaProofs | null>(null);
-  // les flèches du schéma, branchées par l'effet de la scène
-  const arrows = useRef({ prev: () => {}, next: () => {} });
+  // le pas du schéma et ses flèches (Back, Next, ← →), branchés par l'effet de la scène
+  const [arrows] = useState(() => slideControl(HEDERA_STEPS.length));
 
   useEffect(() => {
     let alive = true;
@@ -367,7 +367,7 @@ export function HederaScene() {
     gsap.set(q(".hk"), { opacity: 0 });
     gsap.set(q(".pop"), { scale: 0, transformOrigin: "50% 50%" });
     const tl = gsap.timeline({ paused: true, defaults: { ease: "none" } });
-    setArrows(s, false, false);
+    arrows.set(-1);
     HEDERA_STEPS.forEach((_, i) => {
       const t0 = tOfStep(i);
       if (i > 0 && i !== P1) tl.to(q(`.hs${i}`), { opacity: 0.45, duration: 0.15 }, t0);
@@ -403,31 +403,29 @@ export function HederaScene() {
       const back = target < clock.t;
       play = gsap.to(clock, { t: target, duration: back ? 0.35 : Math.min(2.2, Math.max(0.5, target - clock.t)), ease: back ? "power2.out" : "none", onUpdate: apply });
       setStep(cur);
-      const a = arrowsState(cur, HEDERA_STEPS.length);
-      setArrows(s, a.prev, a.next);
+      arrows.set(cur);
     };
-    const step = (d: number) => { if (cur < 0) return; const k = clampStep(cur + d, HEDERA_STEPS.length); if (k !== cur) { sfx.step(); show(k); } };
-    arrows.current = { prev: () => step(-1), next: () => step(1) };
+    arrows.bind((k, byReader) => { if (byReader) sfx.step(); show(k); });
+    // au téléphone, la bulle reste au-dessus des flèches (et de l'indice tant qu'il se montre)
+    const seatFloor = () => { const sp = s.querySelector<HTMLElement>(".seal-spot"); if (sp) sp.dataset.bubbleFloor = String(bubbleFloor(arrows.view())); };
+    const unfloor = arrows.subscribe(seatFloor);
+    seatFloor();
     // le premier pas se joue quand la partie arrive à l'écran
     const enter = ScrollTrigger.create({ trigger: s, start: "top 55%", end: "bottom 45%", onToggle: (self) => { if (self.isActive && cur < 0) show(0); } });
     const onKey = (e: KeyboardEvent) => {
       if (cur < 0 || !enter.isActive || (e.target as Element | null)?.closest?.(KEY_OWNERS)) return;
-      const k = stepForKey(e.key, cur, HEDERA_STEPS.length);
-      if (k === null) return;
-      e.preventDefault();
-      sfx.step();
-      show(k);
+      if (arrows.key(e)) e.preventDefault();
     };
     window.addEventListener("keydown", onKey);
-    return () => { play?.kill(); enter.kill(); tl.kill(); window.removeEventListener("keydown", onKey); arrows.current = { prev: () => {}, next: () => {} }; };
-  }, [still]);
+    return () => { play?.kill(); enter.kill(); tl.kill(); window.removeEventListener("keydown", onKey); unfloor(); arrows.bind(null); arrows.set(-1); };
+  }, [still, arrows]);
 
   return (
     <section ref={sec} id="hedera" className={`planche chapter c-hedera${still ? " is-still" : ""}`} data-chapter="hedera" data-face="welcome" data-phase="proof" data-swell="0.8"
       aria-labelledby="hedera-title" data-say={HEDERA_STEPS[0]!.say} data-stops="0">
       <div className="stage">
         <h2 id="hedera-title" className="lock-title calm">Built for Hedera</h2>
-        <div className="seal-spot" data-side="schema" data-bubble="top" data-bubble-floor="52" aria-hidden="true" />
+        <div className="seal-spot" data-side="schema" data-bubble="top" data-bubble-floor="62" aria-hidden="true" />
         <div className="sol-track">
           <div className="sol-panel hb-panel-1" data-front-free>
             <HederaAgent />
@@ -449,7 +447,7 @@ export function HederaScene() {
         </div>
         <ol className="sr-only">{HEDERA_STEPS.map((st, i) => <li key={i}>{st.say}</li>)}</ol>
         {still && <ol className="hb-says calm">{HEDERA_STEPS.map((st, i) => <li key={i}>{st.say}</li>)}</ol>}
-        {!still && <SlideArrows label="Built for Hedera" onPrev={() => arrows.current.prev()} onNext={() => arrows.current.next()} />}
+        {!still && <SlideArrows label="Built for Hedera" control={arrows} />}
       </div>
     </section>
   );

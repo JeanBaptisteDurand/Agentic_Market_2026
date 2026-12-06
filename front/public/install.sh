@@ -40,6 +40,8 @@ OPENCODE_PKG="opencode-ai@1.18.35"
 OPENCODE_DIR="$HOME/.sealy/opencode"
 BIN="$HOME/.local/bin"
 
+# npm's "new version available" notice is not ours to print in the middle of a quiet install (installer-3, 6/12)
+NPM_CONFIG_UPDATE_NOTIFIER=false; export NPM_CONFIG_UPDATE_NOTIFIER
 say() { printf 'sealy: %s\n' "$*"; }
 die() { printf 'sealy: %s\n' "$*" >&2; exit 1; }
 
@@ -143,7 +145,8 @@ esac
 
 export SEALCELL_API_URL="${SEALCELL_API_URL:-$SITE}"
 say "on $SYSTEM; setting up: two wallets on this computer, test money from our faucet, the AI gateway checked on Hedera"
-node packages/cli/src/cli.ts init </dev/null \
+# init's closing "Next" lines name the launcher as it can be typed here (the full path when ~/.local/bin is not on PATH)
+SEALCELL_LAUNCHER="$SEALY" node packages/cli/src/cli.ts init </dev/null \
   || die "your Hedera account is not ready yet (see above): get HBAR as shown, then run this same line again; nothing is lost"
 
 case "$CLIENT" in

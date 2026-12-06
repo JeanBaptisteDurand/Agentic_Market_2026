@@ -7,9 +7,9 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { arrowsState, clampStep, stepDuration, stepForKey } from "@/lib/slides";
+import { arrowsState, clampStep, slideControl, stepDuration, stepForKey } from "@/lib/slides";
 import { bubbleShown, typedCount, TYPE_CPS } from "@/lib/bubble";
-import { SlideArrows } from "@/components/SlideArrows";
+import { bubbleFloor, SlideArrows } from "@/components/SlideArrows";
 
 const FRONT = join(import.meta.dirname, "..");
 const read = (f: string) => readFileSync(join(FRONT, f), "utf8");
@@ -32,17 +32,77 @@ describe("the schema arrows", () => {
     expect(arrowsState(8, 9)).toEqual({ prev: true, next: false });
   });
 
-  it("are two real buttons, named for screen readers, Back off until the first step is passed", () => {
-    const html = renderToStaticMarkup(createElement(SlideArrows, { label: "The fix", onPrev: () => {}, onNext: () => {} }));
-    expect(html).toContain('role="group" aria-label="The fix, step by step"');
-    expect(html).toMatch(/<button type="button" class="slide-arrow" data-dir="prev" aria-label="Previous step" disabled="">/);
-    expect(html).toMatch(/<button type="button" class="slide-arrow" data-dir="next" aria-label="Next step">/);
+  it("are two real buttons, named for screen readers, off until the schema is on screen, Back off at the first step", () => {
+    const c = slideControl(9);
+    const html = () => renderToStaticMarkup(createElement(SlideArrows, { label: "The fix", control: c }));
+    expect(html()).toContain('role="group" aria-label="The fix, step by step"');
+    // avant l'arrivée : les deux éteintes, pas d'indice
+    expect(html()).toMatch(/<button type="button" class="slide-arrow" data-dir="prev" aria-disabled="true">/);
+    expect(html()).toMatch(/<button type="button" class="slide-arrow" data-dir="next" aria-disabled="true">/);
+    expect(html()).toMatch(/<p class="slide-hint" hidden="">/);
+    c.set(0);
+    expect(html()).toMatch(/data-dir="prev" aria-disabled="true">/);
+    expect(html()).toMatch(/data-dir="next" aria-disabled="false">/);
+    expect(html()).toMatch(/<p class="slide-hint"><span class="hint-wide">Use Next or the/);
+    expect(html()).toContain('<span class="hint-narrow">Tap Next to go step by step</span>');
+    // au téléphone, la bulle de Sealy laisse libres les flèches, et l'indice tant qu'il se montre
+    expect(bubbleFloor(c.view())).toBe(96);
+    expect(bubbleFloor({ step: -1, count: 9, moved: false })).toBe(62);
+    expect(bubbleFloor({ step: 3, count: 9, moved: true })).toBe(62);
+    expect(html()).toContain(">1 / 9</span>");
+  });
+
+  // 6/12, JB et une testeuse : « Back ne fait rien ». Back était écrit `disabled` dans le JSX et rallumé à la main dans
+  // le DOM ; React lit ses props et jetait chaque clic. Maintenant React rend l'état du contrôle : au pas 3, Back est
+  // allumé pour React lui-même (pas d'attribut disabled dans son rendu), et ses clics vont au contrôle.
+  it("Back after two Nexts goes back one step, and so does the left arrow key; React renders Back enabled there", () => {
+    const shown: string[] = [];
+    const c = slideControl(11);
+    c.bind((i, byReader) => { shown.push(`${i}${byReader ? "!" : ""}`); c.set(i); });
+    expect(c.move(1)).toBe(false); // avant l'arrivée du schéma, rien
+    c.set(0); // le schéma arrive
+    expect(c.move(1)).toBe(true);
+    expect(c.move(1)).toBe(true);
+    expect(c.step).toBe(2);
+    const html = renderToStaticMarkup(createElement(SlideArrows, { label: "Built for Hedera", control: c }));
+    expect(html).toMatch(/data-dir="prev" aria-disabled="false">/);
+    expect(html).toContain(">3 / 11</span>");
+    expect(html).toMatch(/<p class="slide-hint" hidden="">/); // le lecteur a avancé : l'indice se tait
+    expect(c.move(-1)).toBe(true);
+    expect(c.step).toBe(1);
+    // RL-3 : avec un modificateur, la touche reste au navigateur (Alt+← est son « précédent »)
+    for (const m of ["altKey", "ctrlKey", "metaKey", "shiftKey"]) expect(c.key({ key: "ArrowLeft", [m]: true }), m).toBe(false);
+    expect(c.step).toBe(1);
+    expect(c.key({ key: "ArrowLeft" })).toBe(true);
+    expect(c.step).toBe(0);
+    expect(c.key("ArrowLeft")).toBe(false);
+    expect(c.move(-1)).toBe(false);
+    expect(shown).toEqual(["1!", "2!", "1!", "0!"]);
+    // au dernier pas, Next s'éteint
+    for (let k = 0; k < 20; k++) c.key("ArrowRight");
+    expect(c.step).toBe(10);
+    expect(renderToStaticMarkup(createElement(SlideArrows, { label: "x", control: c }))).toMatch(/data-dir="next" aria-disabled="true">/);
+    // la scène démontée : plus rien ne joue
+    c.bind(null);
+    expect(c.move(-1)).toBe(false);
+  });
+
+  it("the buttons carry no hard-coded disabled in their source (React would drop their clicks)", () => {
+    const src = read("src/components/SlideArrows.tsx");
+    // éteintes par aria-disabled (RL-2 : le focus du clavier reste sur la flèche), jamais par l'attribut disabled ; leur
+    // nom est leur texte visible (RL-6)
+    for (const m of src.matchAll(/<button[^>]*>/g)) {
+      expect(m[0], m[0]).toMatch(/aria-disabled=\{/);
+      expect(m[0], m[0]).not.toMatch(/\sdisabled[=\s>]|aria-label=/);
+    }
+    expect(read("src/components/DemoScene.tsx")).not.toContain("setArrows");
+    expect(read("src/components/HederaScene.tsx")).not.toContain("setArrows");
   });
 
   it("are on both schemas, which the page now passes in one stop each (no long pin)", () => {
     const demo = read("src/components/DemoScene.tsx"), hedera = read("src/components/HederaScene.tsx"), css = read("src/styles/scene.css");
-    expect(demo).toContain('<SlideArrows label="The fix"');
-    expect(hedera).toContain('<SlideArrows label="Built for Hedera"');
+    expect(demo).toContain('<SlideArrows label="The fix" control={arrows} />');
+    expect(hedera).toContain('<SlideArrows label="Built for Hedera" control={arrows} />');
     // la démo : ses quatre moments, puis un seul arrêt sur le schéma (14 avant) ; Built for Hedera : un seul (11 avant)
     expect(demo).toContain("data-stops={[0, P_PICK, P_EVIL, P_SORRY, FIX_STOP]");
     expect(hedera).toContain('data-stops="0"');

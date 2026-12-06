@@ -245,7 +245,7 @@ function AgentView({ a }: { a: AgentDetail }) {
           {a.nextTurn ? <span className="pa-soft">next turn <When iso={a.nextTurn} relativeOnly /></span> : null}
         </div>
         <Freshness updatedAt={a.updatedAt} source={a.source} />
-        <p className="pa-small">Read-only: public data from Hedera, no wallet. Only the owner can pause, stop or top up this agent, from Claude Code; the vault and the network cap every spend anyway.</p>
+        <p className="pa-small">Read-only: public data from Hedera, no wallet. Only the owner can pause, stop or top up this agent: in the <a href="/chat">Chat</a> with the owner's wallet, or from OpenCode or Claude Code; the vault and the network cap every spend anyway.</p>
         {a.alerts.map((alert, i) => (
           <p key={i} className={`pa-note ${alert.isTest ? "" : "pa-note-threat"}`}>
             <strong>{alert.text}</strong>

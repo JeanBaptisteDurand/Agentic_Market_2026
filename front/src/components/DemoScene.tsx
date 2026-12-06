@@ -17,12 +17,12 @@ import { sfx } from "@/lib/sound";
 import { prefersReduced, isNarrow } from "@/lib/utils";
 import { state, emit } from "@/lib/store";
 import { water } from "@/components/Water";
-import { sealSay, motion as sealMotion } from "@/components/Seal";
+import { sealHush, sealSay, motion as sealMotion } from "@/components/Seal";
 import { Button } from "@/components/ui/button";
 import { Logo } from "@/components/Logo";
 import { BRAND } from "@/lib/brand";
-import { arrowsState, clampStep, KEY_OWNERS, stepForKey } from "@/lib/slides";
-import { SlideArrows, setArrows } from "@/components/SlideArrows";
+import { clampStep, KEY_OWNERS, slideControl } from "@/lib/slides";
+import { bubbleFloor, SlideArrows } from "@/components/SlideArrows";
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -90,8 +90,8 @@ export function DemoScene() {
   const phaseRef = useRef<Phase>("intro");
   const timers = useRef<number[]>([]);
   const onScene = useRef(true);
-  // les flèches du schéma, branchées par l'effet de la scène
-  const arrows = useRef({ prev: () => {}, next: () => {} });
+  // le pas du schéma et ses flèches (Back, Next, ← →), branchés par l'effet de la scène
+  const [arrows] = useState(() => slideControl(STEPS.length));
 
   const go = (p: Phase) => {
     if (p === phaseRef.current) return;
@@ -189,6 +189,8 @@ export function DemoScene() {
       if (i === lastStep) return;
       lastStep = i;
       onScene.current = i === -2;
+      // sur le schéma, Sealy dit le pas : ce qu'il disait de la démo (Gotcha, Sorry) ne déborde plus dessus
+      if (i >= -1) sealHush(SAY.sorry, SAY.evil);
       if (i === -2) { const p = phaseRef.current; s.dataset.face = FACE[p]; s.dataset.say = SAY[p]; }
       else if (i === -1) { s.dataset.face = "welcome"; s.dataset.say = "This is how I fix it."; }
       else { s.dataset.face = STEPS[i].face; s.dataset.say = STEPS[i].say; }
@@ -200,7 +202,8 @@ export function DemoScene() {
         if (inConsole) spot.dataset.bubbleNarrow = "foot"; else delete spot.dataset.bubbleNarrow;
       }
       if (caption) caption.textContent = i < 0 ? `How ${BRAND.displayName} fixes it` : STEPS[i].label;
-      if (counter) counter.textContent = i < 0 ? "Then step through it with the arrows" : `Step ${i + 1} of ${STEPS.length}`;
+      // RL-5 : sans mouvement, pas de flèches : le schéma se lit en faisant défiler
+      if (counter) counter.textContent = i < 0 ? (reduced ? "Scroll, one step at a time" : "Then step through it with the arrows") : `Step ${i + 1} of ${STEPS.length}`;
       s.querySelectorAll<HTMLElement>(".sol-dots span").forEach((d, k) => (d.dataset.on = k <= i ? "1" : "0"));
       s.dataset.step = String(i);
       runLog(s, i);
@@ -322,7 +325,7 @@ export function DemoScene() {
     // trame, 1 s par pas) ou revient vite au précédent
     let fix = -1;
     let play: gsap.core.Tween | null = null;
-    setArrows(s, false, false);
+    arrows.set(-1);
     const show = (i: number) => {
       const from = fix;
       fix = clampStep(i, STEPS.length);
@@ -330,13 +333,15 @@ export function DemoScene() {
       const target = timeOfStep(fix);
       play = target < tl.time() ? tl.tweenTo(target, { duration: 0.35, ease: "power2.out" }) : tl.tweenTo(target);
       setStep(fix);
-      const a = arrowsState(fix, STEPS.length);
-      setArrows(s, a.prev, a.next);
+      arrows.set(fix);
       if (fix === 1 && from === 0) gsap.delayedCall(0.55, sfx.seal);
       if (fix === 4 && from === 3) gsap.delayedCall(0.3, sfx.coin);
     };
-    const step = (d: number) => { if (fix < 0) return; const k = clampStep(fix + d, STEPS.length); if (k !== fix) { sfx.step(); show(k); } };
-    arrows.current = { prev: () => step(-1), next: () => step(1) };
+    arrows.bind((k, byReader) => { if (byReader) sfx.step(); show(k); });
+    // au téléphone, la bulle reste au-dessus des flèches (et de l'indice tant qu'il se montre)
+    const seatFloor = () => { const sp = s.querySelector<HTMLElement>(".seal-spot"); if (sp) sp.dataset.bubbleFloor = String(bubbleFloor(arrows.view())); };
+    const unfloor = arrows.subscribe(seatFloor);
+    seatFloor();
     const st = ScrollTrigger.create({
       trigger: s, start: "top top", end: "bottom bottom", scrub: 0.6,
       // un arrêt par moment de la démo, puis le glissement et un seul arrêt sur le schéma
@@ -349,7 +354,7 @@ export function DemoScene() {
         if (track) track.style.transform = `translate3d(${(-e * 100).toFixed(3)}vw, 0, 0)`;
         if (p < B) {
           // avant le schéma : le glissement fait paraître ses objets ; en revenant, le schéma repart du début
-          if (fix !== -1) { fix = -1; play?.kill(); play = null; setArrows(s, false, false); }
+          if (fix !== -1) { fix = -1; play?.kill(); play = null; arrows.set(-1); }
           tl.time(Math.min(1, slide));
           setStep(slide < 0.5 ? -2 : -1);
         } else if (fix === -1) show(0);
@@ -358,15 +363,11 @@ export function DemoScene() {
     // ← et → quand la page est sur le schéma (sauf dans un champ, des onglets ou sur Sealy)
     const onKey = (e: KeyboardEvent) => {
       if (fix < 0 || !st.isActive || (e.target as Element | null)?.closest?.(KEY_OWNERS)) return;
-      const k = stepForKey(e.key, fix, STEPS.length);
-      if (k === null) return;
-      e.preventDefault();
-      sfx.step();
-      show(k);
+      if (arrows.key(e)) e.preventDefault();
     };
     window.addEventListener("keydown", onKey);
-    return () => { flowTl?.kill(); play?.kill(); st.kill(); tl.kill(); window.removeEventListener("keydown", onKey); timers.current.forEach(clearTimeout); demo.run = () => {}; arrows.current = { prev: () => {}, next: () => {} }; };
-  }, []);
+    return () => { flowTl?.kill(); play?.kill(); st.kill(); tl.kill(); window.removeEventListener("keydown", onKey); timers.current.forEach(clearTimeout); demo.run = () => {}; unfloor(); arrows.bind(null); arrows.set(-1); };
+  }, [arrows]);
 
   /** Un bouton qui avance d'un pas reste « occupé » le temps du pas (aria-busy, trame qui avance sous le libellé). */
   const advance = (e: React.MouseEvent, to: Phase | "schema") => {
@@ -394,7 +395,7 @@ export function DemoScene() {
       aria-labelledby="demo-title" data-state="intro" data-step="-2" data-say={SAY.intro}
       data-stops={[0, P_PICK, P_EVIL, P_SORRY, FIX_STOP].map((v) => v.toFixed(4)).join(",")}>
       <div className="stage">
-        <div className="seal-spot" data-side="center" data-bubble="up" data-bubble-floor="52" aria-hidden="true" />
+        <div className="seal-spot" data-side="center" data-bubble="up" data-bubble-floor="62" aria-hidden="true" />
         <div className="sol-track">
           {/* la scène de démo */}
           <div className="sol-panel demo-panel">
@@ -457,7 +458,7 @@ export function DemoScene() {
             </div>
             <ol className="sr-only">{STEPS.map((st, i) => <li key={i}>{st.say}</li>)}</ol>
             <RunLog />
-            {!still && <SlideArrows label="The fix" onPrev={() => arrows.current.prev()} onNext={() => arrows.current.next()} />}
+            {!still && <SlideArrows label="The fix" control={arrows} />}
           </div>
           {/* 2026-12-05 : la console. Au défilement, posée sur le panneau du schéma ; en mouvement réduit, son propre écran */}
           <div className="sol-panel sol-console" data-front-free>

@@ -1,21 +1,41 @@
-// Les flèches d'un schéma de l'accueil (6/12) : « Back » et « Next », au trait crème de Florent (comme les boutons des
-// reçus). Leur état (éteint aux deux bouts) est posé par la scène, qui pilote aussi ← et → du clavier (src/lib/slides.ts).
-export function SlideArrows({ label, onPrev, onNext }: { label: string; onPrev: () => void; onNext: () => void }) {
-  return (
-    <div className="slide-arrows" role="group" aria-label={`${label}, step by step`} data-front-free>
-      <button type="button" className="slide-arrow" data-dir="prev" aria-label="Previous step" disabled onClick={onPrev}>
-        <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" strokeWidth="2" /></svg>
-        <span>Back</span>
-      </button>
-      <button type="button" className="slide-arrow" data-dir="next" aria-label="Next step" onClick={onNext}>
-        <span>Next</span>
-        <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16"><path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" strokeWidth="2" /></svg>
-      </button>
-    </div>
-  );
+// Les flèches d'un schéma de l'accueil (6/12) : « Back » et « Next », au style de Florent (Back au trait crème, Next
+// plein, comme les boutons crème de la page), le compteur « 3 / 11 » entre les deux, et un indice à l'arrivée du
+// schéma (« Use Next or the ← → keys »), qui se tait dès que le lecteur a avancé.
+// 6/12, bug « Back ne fait rien » (JB, une testeuse) : Back était écrit `disabled` dans le JSX puis rallumé à la main
+// dans le DOM ; React lit ses propres props et jetait donc chaque clic sur Back. L'état vient maintenant du contrôle du
+// schéma (src/lib/slides.ts, slideControl), rendu par React. RL-2 : éteinte, une flèche est `aria-disabled` (pas
+// `disabled`), donc le focus du clavier reste sur elle au bout du schéma au lieu de tomber sur la page ; le contrôle
+// ignore un pas impossible. RL-6 : leur nom est leur texte visible, « Back » et « Next ».
+import { useSyncExternalStore } from "react";
+import { arrowsState, type SlideControl, type SlideView } from "@/lib/slides";
+
+/** Au téléphone, la bulle de Sealy garde libre le bas de l'écran (data-bubble-floor, en px) : les flèches, et l'indice
+ *  tant qu'il se montre. La scène l'applique à sa place de Sealy. */
+export function bubbleFloor(v: SlideView): number {
+  return v.step >= 0 && !v.moved ? 96 : 62;
 }
 
-/** Pose l'état des deux flèches d'une scène (éteintes aux deux bouts). */
-export function setArrows(root: HTMLElement, prev: boolean, next: boolean) {
-  root.querySelectorAll<HTMLButtonElement>(".slide-arrow").forEach((b) => { b.disabled = b.dataset.dir === "prev" ? !prev : !next; });
+export function SlideArrows({ label, control }: { label: string; control: SlideControl }) {
+  const v = useSyncExternalStore(control.subscribe, control.view, control.view);
+  const on = v.step >= 0;
+  const a = arrowsState(Math.max(0, v.step), v.count);
+  return (
+    <div className="slide-arrows" role="group" aria-label={`${label}, step by step`} data-front-free data-on={on ? "1" : "0"}>
+      <p className="slide-hint" hidden={!on || v.moved}>
+        <span className="hint-wide">Use Next or the <kbd aria-label="left arrow">←</kbd> <kbd aria-label="right arrow">→</kbd> keys</span>
+        <span className="hint-narrow">Tap Next to go step by step</span>
+      </p>
+      <div className="slide-row">
+        <button type="button" className="slide-arrow" data-dir="prev" aria-disabled={!on || !a.prev} onClick={() => control.move(-1)}>
+          <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" strokeWidth="2" /></svg>
+          <span>Back</span>
+        </button>
+        <span className="slide-count" aria-live="polite" aria-label={`Step ${Math.max(0, v.step) + 1} of ${v.count}`}>{Math.max(0, v.step) + 1} / {v.count}</span>
+        <button type="button" className="slide-arrow" data-dir="next" aria-disabled={!on || !a.next} onClick={() => control.move(1)}>
+          <span>Next</span>
+          <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16"><path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" strokeWidth="2" /></svg>
+        </button>
+      </div>
+    </div>
+  );
 }

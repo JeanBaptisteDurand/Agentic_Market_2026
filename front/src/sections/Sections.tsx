@@ -132,13 +132,14 @@ function Verify() {
 
 export function End() {
   return (
-    <section id="end" className="planche chapter c-end" data-chapter="end" data-face="end" data-phase="end" data-swell="1" aria-labelledby="end-title"
+    <section id="end" className="planche chapter c-end" data-chapter="end" data-face="end" data-phase="end" data-swell="1" aria-labelledby="end-title" data-flow="keep"
       data-say="That's the tour. Run the line, or try a skill in the Chat.">
       <div className="stage" aria-hidden="true">
         <div className="seal-spot" data-bubble="up" />
       </div>
       <div className="annex">
-        <div className="end-water">
+        {/* 6/12 (F1) : la page s'arrête une fois sur le titre et la commande entiers, sous la navigation, puis au pied de page */}
+        <div className="end-water" data-stop-keep>
           <h2 id="end-title" className="ch-title end-title calm"><span className="end-line">Install it.</span> <span className="end-line">Keep your keys.</span></h2>
           <CommandBand className="end-command calm" />
         </div>

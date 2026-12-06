@@ -101,13 +101,14 @@ export function Receipts() {
       </p>
     )}
     {/* 2026-12-05 : la rangée défile d'elle-même, à la souris (boutons, barre fine) et au clavier ; la page ne s'y arrête plus.
-        6/12 : les boutons sont posés au-dessus de la rangée, dans le flux (ils ne recouvrent plus rien), et s'éteignent au bout */}
+        6/12 : les boutons sont posés au-dessus de la rangée, dans le flux (ils ne recouvrent plus rien), et s'éteignent au bout
+        (RL-2 : par aria-disabled, le focus du clavier reste sur le bouton au lieu de tomber sur la page) */}
     {status === "ready" && ends.overflow && (
       <div className="receipts-nav" data-front-free>
-        <button type="button" className="rc-nav" aria-controls="receipts-row" disabled={!ends.newer} onClick={() => slide(-1)}>
+        <button type="button" className="rc-nav" aria-controls="receipts-row" aria-disabled={!ends.newer} onClick={() => { if (ends.newer) slide(-1); }}>
           <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" strokeWidth="2" /></svg>Newer
         </button>
-        <button type="button" className="rc-nav" aria-controls="receipts-row" disabled={!ends.older} onClick={() => slide(1)}>
+        <button type="button" className="rc-nav" aria-controls="receipts-row" aria-disabled={!ends.older} onClick={() => { if (ends.older) slide(1); }}>
           Older<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16"><path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" strokeWidth="2" /></svg>
         </button>
       </div>

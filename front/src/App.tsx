@@ -51,8 +51,11 @@ export default function App() {
     };
     const perPx = () => { const H = document.documentElement.scrollHeight, h = window.innerHeight; return (H - h) / Math.max(1, h - (bar?.offsetHeight ?? 0)); };
     const onRailDown = (e: PointerEvent) => {
-      if (!rail || !bar || e.button !== 0) return;
+      // RL-4 : un doigt sur le bord d'une tablette n'est pas un clic sur la barre (elle est pour la souris)
+      if (!rail || !bar || e.button !== 0 || e.pointerType === "touch") return;
       e.preventDefault();
+      // RL-1 : un pas en cours s'arrête là (Lenis stoppé ne finit pas son animation, qui seule levait le verrou)
+      steps.release();
       if (e.target !== bar) jump((e.clientY - bar.offsetHeight / 2) * perPx());
       drag = { y0: e.clientY, s0: window.scrollY };
       rail.setPointerCapture(e.pointerId);

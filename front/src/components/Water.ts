@@ -202,8 +202,16 @@ void main() {
 type Ev = { x: number; y: number; t0: number; amp: number; type: number; size: number; seed: number };
 
 /** Ce qui n'est pas l'eau : un texte, un contrôle, une feuille, un panneau. Le curseur n'y fait aucune ride (6/12). */
-const NOT_WATER = "p, h1, h2, h3, h4, h5, li, dt, dd, a, button, input, textarea, select, label, code, pre, svg, img, figure, table, .sheet, .receipt, .bubble, .command, .hero, .live-intro, .verify, .ch-left, .ch-right, .ch-note, [data-seal-hit], [role=dialog], [class*='panel'], [class*='card']";
+const NOT_WATER = "p, h1, h2, h3, h4, h5, li, dt, dd, a, button, input, textarea, select, label, code, pre, svg, img, figure, table, .sheet, .receipt, .bubble, .command, .hero, .live-intro, .verify, .ch-left, .ch-right, .ch-note, [data-seal-hit], [role=dialog], [class*='panel']:not(.sol-panel), [class*='card']";
 export const overText = (t: EventTarget | null) => typeof Element !== "undefined" && t instanceof Element && !!t.closest(NOT_WATER);
+// F7 (6/12) : un texte qui laisse passer le pointeur (« Scroll to continue », la bulle) n'est jamais la cible de
+// l'événement, et elementsFromPoint l'ignore aussi : on regarde sa boîte
+const PASS_THROUGH = ".continue, .bubble";
+export const overTextAt = (t: EventTarget | null, x: number, y: number) =>
+  overText(t) || (typeof document !== "undefined" && Array.from(document.querySelectorAll<HTMLElement>(PASS_THROUGH)).some((el) => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+  }));
 
 export const water = {
   /** anneau rond (r0 : rayon de départ en px) ; au piège, il devient un éclat */
@@ -318,7 +326,7 @@ export function startWater(canvas: HTMLCanvasElement, opts: { reduced: boolean }
   const drop = (x: number, y: number, a: number) =>
     push({ x, y, amp: a, type: DROP, size: 0, seed: 0 });
   const onMove = (e: PointerEvent) => {
-    if (overText(e.target)) { lx = e.clientX; ly = e.clientY; acc = 0; window.clearTimeout(stopTimer); return; }
+    if (overTextAt(e.target, e.clientX, e.clientY)) { lx = e.clientX; ly = e.clientY; acc = 0; window.clearTimeout(stopTimer); return; }
     if (lx >= 0) acc += Math.hypot(e.clientX - lx, e.clientY - ly);
     lx = e.clientX; ly = e.clientY;
     if (acc > 60) { acc = 0; drop(lx, ly, 1); }
@@ -327,7 +335,7 @@ export function startWater(canvas: HTMLCanvasElement, opts: { reduced: boolean }
   };
   // un clic sur l'eau : la même ride, un peu plus forte (plus d'anneau crème qui passait sous le texte)
   const onDown = (e: PointerEvent) => {
-    if (overText(e.target)) return;
+    if (overTextAt(e.target, e.clientX, e.clientY)) return;
     drop(e.clientX, e.clientY, 1.2);
   };
   window.addEventListener("pointermove", onMove, { passive: true });

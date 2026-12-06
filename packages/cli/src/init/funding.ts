@@ -23,6 +23,31 @@ export type DemoCredit = z.infer<typeof DemoCreditResponseSchema>;
 
 export type DemoCreditResult = { ok: true; credit: DemoCredit } | { ok: false; reason: string };
 
+/**
+ * Why the demo credit service said no, in its own words (6/12, installer-1: every 429 printed "already given to this
+ * device or address", even when the cause was the network's limit, a /24 shared after 3 grants), and when it comes
+ * back (Retry-After as a UTC time). The text is the service's JSON `error`, cleaned for a terminal and capped.
+ */
+export function refusalReason(status: number, body: unknown, retryAfter: string | null, host: string, now = Date.now()): string {
+  const raw = body !== null && typeof body === "object" && typeof (body as { error?: unknown }).error === "string" ? (body as { error: string }).error : "";
+  const said = raw.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
+  const reason = said || (status === 429 ? `${host} refused: too many requests` : `${host} answered HTTP ${status}`);
+  const at = retryTime(retryAfter, now);
+  return at ? `${reason} (available again at ${at})` : reason;
+}
+
+/** Retry-After (seconds, or an HTTP date) as "17:32 UTC", "17:32 UTC tomorrow" past today's UTC day; null if absent. */
+export function retryTime(retryAfter: string | null, now = Date.now()): string | null {
+  if (!retryAfter) return null;
+  const v = retryAfter.trim();
+  const at = /^\d{1,9}$/.test(v) ? now + Number(v) * 1000 : Date.parse(v);
+  if (!Number.isFinite(at) || at <= now) return null;
+  const d = new Date(at);
+  const hm = `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")} UTC`;
+  const days = Math.floor(at / 86_400_000) - Math.floor(now / 86_400_000);
+  return days <= 0 ? hm : days === 1 ? `${hm} tomorrow` : `${hm} on ${d.toISOString().slice(0, 10)}`;
+}
+
 export async function requestDemoCredit(fetchFn: typeof globalThis.fetch, faucetUrl: string, address: string): Promise<DemoCreditResult> {
   let host: string;
   try {
@@ -41,8 +66,10 @@ export async function requestDemoCredit(fetchFn: typeof globalThis.fetch, faucet
       body: JSON.stringify({ address }),
       signal: controller.signal,
     });
-    if (response.status === 429) return { ok: false, reason: "the demo credit was already given to this device or address today" };
-    if (!response.ok) return { ok: false, reason: `${host} answered HTTP ${response.status}` };
+    if (!response.ok) {
+      const body = await response.json().catch(() => null);
+      return { ok: false, reason: refusalReason(response.status, body, response.headers.get("retry-after"), host) };
+    }
     const parsed = DemoCreditResponseSchema.safeParse(await response.json().catch(() => ({})));
     return { ok: true, credit: parsed.success ? parsed.data : {} };
   } catch {

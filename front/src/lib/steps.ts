@@ -16,18 +16,20 @@ import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { lenis } from "@/lib/clock";
 import { prefersReduced } from "@/lib/utils";
 import { sfx } from "@/lib/sound";
-import { stepDuration } from "@/lib/slides";
+import { keepStop, mergeStops, stepDuration, stepLock, stopAbove } from "@/lib/slides";
 
 gsap.registerPlugin(Observer, ScrollTrigger);
 
 type Stop = { y: number; part: string };
 let stops: Stop[] = [];
 let index = 0;
-let busy = false;
+// le verrou d'un pas (RL-1 : levé aussi par la barre de défilement, et au plus tard 0,25 s après la durée du pas)
+const lock = stepLock();
 let enabled = false;
 const listeners = new Set<(i: number, s: Stop) => void>();
 
 const maxScroll = () => document.documentElement.scrollHeight - window.innerHeight;
+const navHeight = () => document.querySelector<HTMLElement>("header.nav")?.offsetHeight ?? 0;
 
 function compute() {
   const out: Stop[] = [];
@@ -41,6 +43,15 @@ function compute() {
     if (sticky || range < H * 0.3) {
       const fr = (ch.dataset.stops || "0").split(",").map(Number);
       for (const f of fr) out.push({ y: Math.round(top + f * range), part });
+    } else if (ch.dataset.flow === "keep") {
+      // une partie en flux qui dit quoi montrer (la fin : le titre et la commande entiers, puis le pied de page) ; plus
+      // d'arrêt tous les 80 % d'écran, qui laissait la bande crème de la commande sous la navigation (F1)
+      const navH = navHeight();
+      for (const k of ch.querySelectorAll<HTMLElement>("[data-stop-keep]")) {
+        const r = k.getBoundingClientRect();
+        out.push({ y: Math.round(keepStop(top, r.top + window.scrollY, r.bottom + window.scrollY, H, navH)), part });
+      }
+      out.push({ y: Math.round(top + range), part });
     } else {
       // une partie en flux, plus haute que l'écran : un arrêt tous les 80 % d'écran
       for (let y = top; y < top + range + 1; y += H * 0.8) out.push({ y: Math.round(y), part });
@@ -49,15 +60,13 @@ function compute() {
   }
   out.push({ y: maxScroll(), part: "end" });
   const m = maxScroll();
-  stops = out.map((s) => ({ ...s, y: Math.min(m, Math.max(0, s.y)) }))
-    .filter((s, i, a) => i === 0 || Math.abs(s.y - a[i - 1].y) > 4);
+  stops = mergeStops(out.map((s) => ({ ...s, y: Math.min(m, Math.max(0, s.y)) })), H);
 }
 
-function nearest(y = window.scrollY) {
-  let best = 0;
-  for (let i = 1; i < stops.length; i++) if (Math.abs(stops[i].y - y) < Math.abs(stops[best].y - y)) best = i;
-  return best;
-}
+/** L'index qui suit la position réelle : le dernier arrêt à la position ou au-dessus (F3). */
+const nearest = (y = window.scrollY) => stopAbove(stops, y);
+/** Entre deux arrêts (après la barre ou une ancre), « précédent » est celui du dessus, pas celui d'avant. */
+const back = () => (Math.abs(window.scrollY - (stops[index]?.y ?? 0)) > 4 ? index : index - 1);
 
 function goTo(i: number, opts: { duration?: number; sound?: boolean } = {}) {
   if (!stops.length) return;
@@ -65,24 +74,24 @@ function goTo(i: number, opts: { duration?: number; sound?: boolean } = {}) {
   const from = index;
   index = i;
   const d = opts.duration ?? stepDuration(Math.abs(stops[i].y - window.scrollY));
-  busy = true;
+  const done = lock.take(d);
   if (opts.sound !== false && i !== from) sfx.step();
   listeners.forEach((f) => f(i, stops[i]));
   if (!lenis || prefersReduced()) {
     window.scrollTo(0, stops[i].y);
-    busy = false;
+    done();
     return;
   }
   lenis.scrollTo(stops[i].y, {
     duration: d, force: true, lock: true,
     easing: (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2),
-    onComplete: () => window.setTimeout(() => (busy = false), 60),
+    onComplete: () => window.setTimeout(done, 60),
   });
 }
 
 export const steps = {
-  next: () => { if (enabled && !busy) goTo(index + 1); else if (!enabled) window.scrollBy(0, window.innerHeight * 0.8); },
-  prev: () => { if (enabled && !busy) goTo(index - 1); },
+  next: () => { if (enabled && !lock.busy) goTo(index + 1); else if (!enabled) window.scrollBy(0, window.innerHeight * 0.8); },
+  prev: () => { if (enabled && !lock.busy) goTo(back()); },
   /** premier arrêt d'une partie (navigation, ancres) */
   toPart: (part: string, k = 0) => {
     if (!enabled) { document.getElementById(part)?.scrollIntoView(); return; }
@@ -90,6 +99,8 @@ export const steps = {
     if (first >= 0) goTo(first + k);
   },
   refresh: () => { if (!enabled) return; compute(); index = nearest(); },
+  /** la barre de défilement prend la main : le pas en cours s'arrête là, sans attendre sa fin (RL-1) */
+  release: () => lock.release(),
   current: () => stops[index],
   onChange: (f: (i: number, s: Stop) => void) => { listeners.add(f); return () => listeners.delete(f); },
   get enabled() { return enabled; },
@@ -106,22 +117,22 @@ export function startSteps() {
     // un geste à l'intérieur d'une zone qui défile d'elle-même (la rangée de reçus au téléphone) reste à elle ;
     // sur un écran large, la rangée glisse avec la page : la molette au-dessus d'elle continue le défilement
     ignore: window.innerWidth <= 760 ? ".receipts" : undefined,
-    onUp: () => !busy && goTo(index + 1),
-    onDown: () => !busy && goTo(index - 1),
+    onUp: () => !lock.busy && goTo(index + 1),
+    onDown: () => !lock.busy && goTo(back()),
   });
   const onKey = (e: KeyboardEvent) => {
     const t = e.target as HTMLElement;
     if (t.closest("input, textarea, select, [contenteditable]")) return;
     const k = e.key;
-    if (k === "ArrowDown" || k === "PageDown" || (k === " " && !t.closest("button, a"))) { e.preventDefault(); if (!busy) goTo(index + 1); }
-    else if (k === "ArrowUp" || k === "PageUp") { e.preventDefault(); if (!busy) goTo(index - 1); }
+    if (k === "ArrowDown" || k === "PageDown" || (k === " " && !t.closest("button, a"))) { e.preventDefault(); if (!lock.busy) goTo(index + 1); }
+    else if (k === "ArrowUp" || k === "PageUp") { e.preventDefault(); if (!lock.busy) goTo(back()); }
     else if (k === "Home") { e.preventDefault(); goTo(0); }
     else if (k === "End") { e.preventDefault(); goTo(stops.length - 1); }
   };
   window.addEventListener("keydown", onKey);
   // la barre de défilement, un saut d'ancre ou ?s= : l'index suit la position réelle
   let t = 0;
-  const onScroll = () => { if (busy) return; window.clearTimeout(t); t = window.setTimeout(() => { if (!busy) index = nearest(); }, 160); };
+  const onScroll = () => { if (lock.busy) return; window.clearTimeout(t); t = window.setTimeout(() => { if (!lock.busy) index = nearest(); }, 160); };
   window.addEventListener("scroll", onScroll, { passive: true });
   const onResize = () => { const cur = stops[index]?.part; compute(); index = nearest(); void cur; };
   ScrollTrigger.addEventListener("refresh", onResize);

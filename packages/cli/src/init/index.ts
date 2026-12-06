@@ -149,6 +149,12 @@ async function dryRun(deps: InitDeps, options: InitOptions, tools: { opencode: V
   };
 }
 
+/** La commande à taper pour le lanceur : celle que l'installateur a posée (SEALCELL_LAUNCHER), sinon le nom de la CLI. */
+export function launcherName(env: Record<string, string | undefined>): string {
+  const v = (env[envName("LAUNCHER")] ?? "").trim();
+  return v && v.length <= 300 && !/[\u0000-\u001f]/.test(v) ? v : BRAND.name;
+}
+
 export async function runInit(deps: InitDeps, options: InitOptions = {}): Promise<InitReport> {
   const { log } = deps;
   let config = deps.config;
@@ -287,9 +293,12 @@ export async function runInit(deps: InitDeps, options: InitOptions = {}): Promis
 
   log("");
   log("Next");
-  log(`  ${BRAND.name} opencode  OpenCode through the bridge (private AI); starts the bridge when it is not running`);
-  log(`  ${BRAND.name} claude    Claude Code through the bridge; the same`);
-  log(`  ${BRAND.name} up        only the bridge, to keep it running for OpenCode or other tools`);
+  // installer-4 (6/12) : le lanceur tel qu'on peut le taper ici (l'installateur passe son chemin complet quand
+  // ~/.local/bin n'est pas dans le PATH, le cas d'un macOS neuf) ; sinon le nom de la commande
+  const run = launcherName(deps.env);
+  log(`  ${run} opencode  OpenCode through the bridge (private AI); starts the bridge when it is not running`);
+  log(`  ${run} claude    Claude Code through the bridge; the same`);
+  log(`  ${run} up        only the bridge, to keep it running for OpenCode or other tools`);
   log(`  /${BRAND.name}          in Claude Code: the Online agents panel`);
   log(`  /sealy            in OpenCode: what ${BRAND.displayName} is there, and its commands (/sealy-skills, /sealy-agents, /sealy-run, /sealy-proofs)`);
   return {
