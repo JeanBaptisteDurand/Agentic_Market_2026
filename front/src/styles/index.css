@@ -172,6 +172,9 @@ html[data-phase="evil"] .receipt { background: var(--c-evil-frame); color: var(-
 .scrollbar { position: fixed; right: 0; top: 0; width: 14px; height: 100vh; z-index: 55; pointer-events: auto; cursor: pointer; touch-action: none; }
 .scrollbar span { position: absolute; right: 0; width: 6px; background: var(--c-cream); min-height: 40px; cursor: grab; transition: width 0.15s ease-out; }
 .scrollbar:hover span, .scrollbar[data-drag] span { width: 10px; }
+/* RL-4 (6/12) : sur un écran tactile (une tablette de 761 px et plus), le bord droit reste à la page : la barre ne prend
+   ni les tapes ni les glissements, elle montre seulement la position */
+@media (pointer: coarse) { .scrollbar { pointer-events: none; touch-action: auto; } }
 .scrollbar[data-drag] span { cursor: grabbing; }
 html[data-phase="evil"] .scrollbar span { background: var(--c-evil-ink); }
 @media (min-width: 1024px) { html { scrollbar-width: none; } html::-webkit-scrollbar { display: none; } }
@@ -499,6 +502,13 @@ html[data-phase="evil"] :focus-visible { outline-color: var(--c-evil-ink); box-s
 .nav { transition: color var(--d-nav) var(--e-out); }
 .nav[data-on="paper"] { color: var(--c-ink); text-shadow: 0 0 2px var(--c-cream), 0 0 6px var(--c-cream); }
 .nav[data-on="paper"] svg { filter: drop-shadow(0 0 2px var(--c-cream)); }
+/* chat-9 (6/12) : au téléphone, sur le Chat, la conversation et ses réponses défilaient sous l'en-tête transparent et
+   se mêlaient à SEALY. Là seulement, l'en-tête prend un aplat de l'encre de Florent (rouge sombre pendant le piège) ;
+   partout ailleurs le voile léger reste (dix-huitième retour, point 6). */
+@media (max-width: 760px) {
+  .nav[data-page="chat"]::before { inset: 0; background: var(--c-ink); }
+  html[data-phase="evil"] .nav[data-page="chat"]::before { background: var(--c-evil-ground); }
+}
 
 /* 11. L'accueil tient dans l'écran au bureau (1280 × 720 à 1920 × 1080) : la note sous la commande passait sous le
    bas de l'écran. Le titre suit la hauteur, les textes prennent la largeur de leur colonne, la note s'étale sous la

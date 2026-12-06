@@ -1,3 +1,6 @@
+// chat-6 (6/12) : zod sans ses analyseurs compilés, posé avant tout module qui lit avec zod (la politique du site refuse
+// `new Function`, que zod sondait à chaque question du chat : deux alertes CSP par question)
+import "@/ai/zodJitless";
 import { lazy, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles/index.css";

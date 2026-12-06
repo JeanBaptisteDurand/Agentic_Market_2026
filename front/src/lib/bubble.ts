@@ -17,3 +17,9 @@ export function typedCount(ms: number, length: number, finish: boolean): number 
   if (finish) return length;
   return Math.max(0, Math.min(length, Math.floor((ms / 1000) * TYPE_CPS)));
 }
+
+/** La phrase posée par sealSay, retirée si elle est de celles qu'on tait (6/12 : le « Sorry » de la démo ne déborde
+ *  plus sur le premier pas du schéma), gardée sinon. */
+export function hushed<T extends { text: string }>(o: T | null, texts: readonly string[]): T | null {
+  return o && texts.includes(o.text) ? null : o;
+}

@@ -321,6 +321,8 @@ export type ApiDemoRun = {
   status: "queued" | "running" | "done" | "failed";
   result: { bytesLeaked: number; delivered: boolean; reason: string | null; attempted: boolean | null; markedValues: number | null } | null;
   paymentLink: string | null;
+  /** chat-7 (6/12) : le reçu signé par la machine, que le lanceur a vérifié (null s'il n'y en a pas ou s'il est faux) */
+  receiptHash?: string | null;
   error: string | null;
 };
 export const RUN_ID = /^[0-9a-f]{32}$/;
@@ -348,6 +350,7 @@ export function parseDemoRun(json: unknown): ApiDemoRun {
         }
       : null,
     paymentLink: linkOrNull(o.paymentLink, "paymentLink"),
+    receiptHash: typeof o.receiptHash === "string" && /^0x[0-9a-fA-F]{64}$/.test(o.receiptHash) ? o.receiptHash : null,
     error: error === null ? null : error.slice(0, 200),
   };
 }

@@ -83,7 +83,7 @@ export function SiteNav({ page }: { page: "landing" | "chat" | "technology" | "p
     </a>
   ));
   return (
-    <header ref={ref} className="nav" data-on="ink" data-top="1" data-hide="0" data-menu={menu ? "1" : "0"}>
+    <header ref={ref} className="nav" data-page={page} data-on="ink" data-top="1" data-hide="0" data-menu={menu ? "1" : "0"}>
       <a href="/" className="nav-mark" onClick={page === "landing" ? (e) => { e.preventDefault(); steps.toPart("welcome"); } : undefined}>{BRAND.displayName}</a>
       <nav className="nav-links" aria-label="Main" data-front-free>{links}</nav>
       <SoundToggle />

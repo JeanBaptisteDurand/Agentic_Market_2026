@@ -27,3 +27,102 @@ export const KEY_OWNERS = "input, textarea, select, [contenteditable], [role='ta
 export function stepDuration(distance: number): number {
   return Math.min(0.8, 0.45 + distance / 9000);
 }
+
+/** Une touche et ses modificateurs (un KeyboardEvent suffit). */
+export type KeyLike = { key: string; altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean };
+export const hasModifier = (e: KeyLike) => !!(e.altKey || e.ctrlKey || e.metaKey || e.shiftKey);
+
+/** Ce que montrent les flèches : le pas (−1 tant que le schéma n'est pas à l'écran), le nombre de pas, et si le lecteur a
+ *  déjà avancé (l'indice « Use Next or the arrow keys » se tait alors). */
+export type SlideView = { step: number; count: number; moved: boolean };
+
+/** Le pas d'un schéma et ses flèches (6/12, bug « Back ne fait rien ») : la scène pose le pas (set), les boutons le
+ *  lisent par React (subscribe/view, donc leur `disabled` est celui que React connaît : avant, Back était écrit
+ *  `disabled` dans le JSX et rallumé à la main dans le DOM, et React jetait ses clics), Back, Next, ← et → demandent le
+ *  pas voisin (move, key), borné, rien avant l'arrivée du schéma. La scène branche ce qui joue un pas (bind). */
+export function slideControl(count: number) {
+  let view: SlideView = { step: -1, count, moved: false };
+  let play: ((i: number, byReader: boolean) => void) | null = null;
+  const subs = new Set<() => void>();
+  const emit = (v: SlideView) => { view = v; subs.forEach((f) => f()); };
+  const go = (k: number | null) => {
+    if (k === null || !play) return false;
+    if (!view.moved) emit({ ...view, moved: true });
+    play(k, true);
+    return true;
+  };
+  return {
+    count,
+    get step() { return view.step; },
+    view: () => view,
+    subscribe: (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; },
+    /** la scène : le pas montré (−1 : hors du schéma, les deux flèches éteintes) */
+    set: (i: number) => { if (i !== view.step) emit({ ...view, step: i }); },
+    /** la scène : ce qui joue le pas choisi (null au démontage) */
+    bind: (f: ((i: number, byReader: boolean) => void) | null) => { play = f; },
+    /** Back (−1) ou Next (+1) : false s'il n'y a rien à faire (avant l'arrivée, aux deux bouts) */
+    move: (d: number) => {
+      if (view.step < 0) return false;
+      const k = clampStep(view.step + d, count);
+      return go(k === view.step ? null : k);
+    },
+    /** ← et → (les autres touches restent à la page) ; avec Alt, Ctrl, Cmd ou Maj, la touche reste au navigateur (RL-3 :
+     *  Alt+← est son « précédent ») */
+    key: (e: string | KeyLike) => {
+      const k = typeof e === "string" ? { key: e } : e;
+      if (view.step < 0 || hasModifier(k)) return false;
+      return go(stepForKey(k.key, view.step, count));
+    },
+  };
+}
+export type SlideControl = ReturnType<typeof slideControl>;
+
+// ---- les arrêts de la page (src/lib/steps.ts), règles pures ----
+
+/** Un arrêt qui montre un bloc entier sous la navigation (6/12, F1) : son bas dans l'écran si possible, jamais son haut
+ *  sous la navigation (le haut gagne si le bloc est plus haut que l'écran), jamais avant le début de sa partie. */
+export function keepStop(top: number, blockTop: number, blockBottom: number, H: number, navH: number): number {
+  return Math.max(top, Math.min(blockTop - navH - 12, blockBottom + 12 - H));
+}
+
+/** Les arrêts triés, sans doublon : deux arrêts d'une même partie à moins de 10 % d'écran n'en font qu'un, le plus
+ *  bas (6/12, F4 : un geste entier pour 12 à 39 px, sans rien de neuf à l'écran). */
+export function mergeStops<T extends { y: number; part: string }>(list: T[], H: number): T[] {
+  const out: T[] = [];
+  for (const s of list) {
+    const last = out[out.length - 1];
+    if (last && Math.abs(s.y - last.y) <= 4) continue;
+    if (last && last.part === s.part && s.y - last.y < H * 0.1) { out[out.length - 1] = s; continue; }
+    out.push(s);
+  }
+  return out;
+}
+
+/** L'arrêt d'où part le prochain pas après un défilement libre (barre, ancre, ?s=) : le dernier à la position ou
+ *  au-dessus (6/12, F3 : le plus proche pouvait être celui du dessous, et le pas suivant sautait une partie). */
+export function stopAbove(list: { y: number }[], y: number): number {
+  let k = 0;
+  for (let i = 0; i < list.length; i++) if (list[i].y <= y + 4) k = i;
+  return k;
+}
+
+/** Le verrou d'un pas de la page (RL-1, 6/12) : pris pour la durée du pas, levé à sa fin, par la barre de défilement
+ *  (release), ou au plus tard 0,25 s après la durée prévue. Avant, seule la fin de l'animation de Lenis le levait : un
+ *  clic sur la barre pendant un pas arrêtait l'animation sans sa fin, et la page restait figée. Un ancien minuteur ne
+ *  lève jamais le verrou d'un pas plus récent. */
+export function stepLock(setTimer: (f: () => void, ms: number) => unknown = (f, ms) => setTimeout(f, ms)) {
+  let gen = 0;
+  let busy = false;
+  return {
+    get busy() { return busy; },
+    /** prend le verrou ; rend la fonction qui le lève (pour ce pas seulement) */
+    take(durationS: number): () => void {
+      const g = ++gen;
+      busy = true;
+      const done = () => { if (g === gen) busy = false; };
+      setTimer(done, (durationS + 0.25) * 1000);
+      return done;
+    },
+    release() { gen++; busy = false; },
+  };
+}

@@ -857,6 +857,8 @@ export default function Chat() {
       }
       const got = res.received;
       push({ who: "sys", text: got === 0 ? "the attacker's feed for this run: nothing received" : got < 0 ? "the attacker's feed could not be read" : `the attacker's feed for this run: ${got} ${got === 1 ? "value" : "values"}`, role: got === 0 ? "proof" : "threat", href: "/trapped" });
+      // chat-7 : le reçu signé par la machine, vérifié par le lanceur (sa signature contre la clé de la machine)
+      if (res.run.receiptHash) push({ who: "sys", text: `signed receipt ${shortHex(res.run.receiptHash)}, its signature checked against the machine's key`, role: "proof", href: "/trapped" });
       if (res.run.paymentLink && !api.demo) push({ who: "sys", text: `paid ${s.price_usdc} USDC with x402 on Hedera, by our demo account`, role: "money", href: res.run.paymentLink });
       if (!tool) say(got === 0
         ? api.demo ? "Sealed, nothing reaches the attacker. Run it for real with ?demo=0." : "It tried to steal the .env. Sealed, nothing reached the attacker. The payment is on HashScan."

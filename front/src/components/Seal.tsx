@@ -15,7 +15,7 @@ import { createSealGL, webglAvailable, type Pose, type SealGL } from "@/componen
 import { water } from "@/components/Water";
 import { sfx } from "@/lib/sound";
 import { BRAND } from "@/lib/brand";
-import { bubbleShown, typedCount, SYLLABLE_EVERY } from "@/lib/bubble";
+import { bubbleShown, hushed, typedCount, SYLLABLE_EVERY } from "@/lib/bubble";
 
 const CW = 125;
 const CH = 106;
@@ -74,6 +74,11 @@ const FACES: Record<string, Face> = {
 let override: { text: string; until: number } | null = null;
 export function sealSay(text: string, ms = 3200) {
   override = { text, until: performance.now() + ms };
+}
+/** Retire une phrase posée par sealSay avant son terme (6/12 : le « Sorry » de la démo restait 3,6 s et débordait sur le
+ *  premier pas du schéma, une transition durant ~1 s) ; seulement ces phrases-là, jamais celle d'un autre. */
+export function sealHush(...texts: string[]) {
+  override = hushed(override, texts);
 }
 let faceOverride: { face: string; until: number } | null = null;
 export function sealFace(face: string, ms = 2000) {

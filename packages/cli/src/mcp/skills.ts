@@ -636,6 +636,21 @@ export async function takeKeptCredit(deps: SkillToolDeps, target: Pick<RunTarget
 }
 
 /**
+ * Why the machine sold no credit, with its own words (vc-3, 6/12: a 400 "this machine sells video-cut 1.0.1" was shown
+ * as a bare "HTTP 400"). Its words pass the network filter (networkText). When it sells another version of the skill
+ * than the one installed here, the way out is to install the skill again (`skill_add`), which reads Hedera.
+ */
+export function creditRefusal(status: number, body: unknown, target: { id: string; version: string }): string {
+  const said = body !== null && typeof body === "object" && typeof (body as { error?: unknown }).error === "string" ? networkText((body as { error: string }).error) : "";
+  const base = `the skill's machine did not sell its credit (HTTP ${status}${said ? `: ${said}` : ""})`;
+  const sells = /^this machine sells (\S+) (\S+)$/.exec(said);
+  if (status === 400 && sells && sells[1] === target.id && sells[2] !== target.version) {
+    return `${base}. This computer has ${target.id} ${target.version}: install it again with skill_add ${target.id} (it checks the new version on Hedera), then run it`;
+  }
+  return base;
+}
+
+/**
  * The credit for this run: one kept from an earlier run of the same skill version on the same
  * machine (taken out of the file), or a new one bought now in x402 (I16 and I11 as any payment:
  * the machine's verified key as payee, the price registered on Hedera exactly). `credit` is null
@@ -665,7 +680,7 @@ async function creditFor(deps: SkillToolDeps, handle: PayerHandle, target: RunTa
   if ((paid.response.status === 404 || paid.response.status === 405) && paid.payment === null) return { ok: true, credit: null };
   if (paid.response.status !== 200) {
     if (paid.payment) await handle.payer.releaseUnsettled(paid.payment);
-    return { ok: false, failure: failure("machine-error", `the skill's machine did not sell its credit (HTTP ${paid.response.status})`) };
+    return { ok: false, failure: failure("machine-error", creditRefusal(paid.response.status, await paid.response.json().catch(() => null), target)) };
   }
   const bought = SkillCreditAnswerSchema.safeParse(await paid.response.json().catch(() => null));
   const fields = bought.success ? CreditFieldsSchema.safeParse(decodeTokenFields(bought.data.token)) : null;
