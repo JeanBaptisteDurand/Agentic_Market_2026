@@ -495,8 +495,12 @@ describe("Esc, the plan and the coding tools in a question", () => {
   it("Esc while the gateway answers the first question: nothing shown, no script, said as stopped", async () => {
     const w = await world(undefined, { sealedHangs: true });
     const ctl = new AbortController();
-    setTimeout(() => ctl.abort(), 20);
-    const o = await answerOrScript(() => w.chat.ask(ask("q", { signal: ctl.signal })), () => "script");
+    const pending = answerOrScript(() => w.chat.ask(ask("q", { signal: ctl.signal })), () => "script");
+    // Esc once the credit is asked and the sealed question is on its way, not after a fixed time: a busy CI runner was slower
+    for (let i = 0; i < 400 && w.credits.length < 1; i++) await new Promise((r) => setTimeout(r, 5));
+    await new Promise((r) => setTimeout(r, 20));
+    ctl.abort();
+    const o = await pending;
     // le crédit était donné : la réponse en route peut encore être payée, et la phrase le dit (revue de #128, F7)
     expect(o).toEqual({ kind: "stopped", line: "Stopped by you before any sealed answer came back: nothing is shown. The answer on its way may still be paid by our shared test wallet." });
     const before = new AbortController();
