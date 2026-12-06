@@ -223,7 +223,7 @@ export function RevenueView({ revenue: r }: { revenue: RevenueResponse }) {
       <dl className="tabular mt-4 grid gap-4 sm:grid-cols-3">
         <div>
           <dt className="text-sm font-semibold text-muted">External revenue</dt>
-          <dd className="m-0 text-2xl font-bold">{r.classification.complete && r.totals.external !== null ? `${r.totals.external} USDC` : "Not published"}</dd>
+          <dd className="m-0 text-2xl font-bold">{r.classification.complete && r.totals.external !== null ? `${r.totals.external} USDC` : "On confirmation"}</dd>
           <dd className="m-0 text-sm text-muted">paid by others, with their own USDC</dd>
         </div>
         <div>
@@ -278,7 +278,7 @@ export function LedgerView({ ledger }: { ledger: LedgerResponse }) {
                   </HashscanLink>
                   {!a.machineVerified ? <span className="block text-sm text-caution">machine not verified now</span> : null}
                 </td>
-                <td className="py-2 pr-4">{a.revenue.external ?? <span className="text-muted">not published</span>}</td>
+                <td className="py-2 pr-4">{a.revenue.external ?? <span className="text-muted">on confirmation</span>}</td>
                 <td className="py-2 pr-4">{a.revenue.fundedByUs}</td>
                 <td className="py-2 pr-4">{a.revenue.ours}</td>
                 <td className="py-2 pr-4">{a.costs.usdc}</td>

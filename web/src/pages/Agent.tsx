@@ -265,7 +265,7 @@ export function AgentView({ detail: a }: { detail: AgentDetail }) {
             )}
             {isSentinel ? null : <div className="mt-4 text-sm">
               <p className="font-semibold">Rules hash</p>
-              {a.rulesHash ? <Hash value={a.rulesHash} full copy /> : <span className="text-muted">not published</span>}
+              {a.rulesHash ? <Hash value={a.rulesHash} full copy /> : <span className="text-muted">no hash on chain</span>}
               <p className="mt-1">
                 {rulesMatch === true ? (
                   <Badge tone="seal">The vault's policyOf() returns the same hash</Badge>

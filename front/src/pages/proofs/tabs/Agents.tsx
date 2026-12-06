@@ -353,7 +353,7 @@ function AgentView({ a }: { a: AgentDetail }) {
             {isSentinel ? null : (
               <div className="pa-stack">
                 <p className="pa-label">Rules hash</p>
-                {a.rulesHash ? <p className="pa-mono">{a.rulesHash}</p> : <p className="pa-soft">not published</p>}
+                {a.rulesHash ? <p className="pa-mono">{a.rulesHash}</p> : <p className="pa-soft">no hash on chain</p>}
                 <p>
                   {rulesMatch === true ? <Tag tone="proof">The vault's policyOf() returns the same hash</Tag> : rulesMatch === false ? <Tag tone="threat">Different from the vault's policyOf()</Tag> : <span className="pa-soft">The vault's hash is not read yet.</span>}
                 </p>

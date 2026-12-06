@@ -97,7 +97,7 @@ function MachineEntry({ machine: m }: { machine: Machine }) {
             ["Account", m.account ? <Id value={m.account} href={hashscanAccountUrl(m.account)} /> : <span className="text-muted">not created yet</span>],
             ["Admitted", <><When iso={m.admittedAt} /> <HashscanLink href={m.admissionLink}>on HashScan</HashscanLink></>],
             ["Admission ends", <When iso={m.expiresAt} />],
-            ["System image", m.systemImage ? <span className="font-mono text-[0.92em]">{m.systemImage}</span> : <span className="text-muted">not published with a proof on HCS</span>],
+            ["System image", m.systemImage ? <span className="font-mono text-[0.92em]">{m.systemImage}</span> : <span className="text-muted">no proof on HCS</span>],
             ["Compose hash", m.composeHash ? <Hash value={m.composeHash} full copy /> : <span className="text-muted">unknown</span>],
             ["Image fingerprint", <Hash value={m.imageId} full copy />],
             m.proof ? ["Raw proof on HCS", <><HashscanLink href={m.proof.link}>message {m.proof.sequence}</HashscanLink> of <Id value={m.proof.topic} href={hashscanTopicUrl(m.proof.topic)} /></>] : null,

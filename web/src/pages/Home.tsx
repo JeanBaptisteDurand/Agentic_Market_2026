@@ -57,7 +57,7 @@ export function HomePage() {
           </div>
           {SITE.cliPublished ? null : (
             <p className="mt-2 max-w-[64ch] text-sm text-muted">
-              Not published on npm yet: these lines run from a fresh clone of <a href={SITE.repoUrl}>the repository</a>. Node {NODE_MIN}+; the Claude Code line also
+              These lines run from a fresh clone of <a href={SITE.repoUrl}>the repository</a>. Node {NODE_MIN}+; the Claude Code line also
               installs the panel module when the <code>claude</code> command is there. Step by step: <a href={ONE_SHOT_DOCS_URL}>How to try it</a>.
             </p>
           )}

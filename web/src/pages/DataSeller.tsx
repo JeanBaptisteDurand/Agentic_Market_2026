@@ -189,7 +189,7 @@ function BooksFigures({ agent: a }: { agent: LedgerAgent }) {
           [
             "Revenue",
             <span className="tabular">
-              {a.revenue.total} USDC: {a.revenue.external !== null ? `${a.revenue.external} external` : "external not published"}, {a.revenue.fundedByUs} funded by us, {a.revenue.ours} ours
+              {a.revenue.total} USDC: {a.revenue.external !== null ? `${a.revenue.external} external` : "external on confirmation"}, {a.revenue.fundedByUs} funded by us, {a.revenue.ours} ours
             </span>,
           ],
           ["Paid in USDC on Hedera", <span className="tabular">{a.costs.usdc} USDC (its AI summaries)</span>],

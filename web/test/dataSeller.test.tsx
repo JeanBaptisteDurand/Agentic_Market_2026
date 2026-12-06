@@ -77,7 +77,7 @@ describe("the data seller's page", () => {
     const seller = sellerOnly(demoLedger);
     const ledger = LedgerResponseSchema.parse({ ...seller, agents: seller.agents.map((a) => ({ ...a, revenue: { ...a.revenue, external: null } })) });
     const { container } = page({ ledger: async () => ({ kind: "ok", data: ledger }) });
-    expect(await screen.findByText(/external not published/)).toBeTruthy();
+    expect(await screen.findByText(/external on confirmation/)).toBeTruthy();
     expect(container.textContent).not.toContain("0.045 external");
     expect(container.textContent).not.toContain("null");
   });

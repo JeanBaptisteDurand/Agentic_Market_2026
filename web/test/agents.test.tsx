@@ -61,8 +61,8 @@ describe("the agents page", () => {
         <LedgerView ledger={incompleteLedger} />
       </>,
     );
-    expect(screen.getByText("Not published")).toBeTruthy();
-    expect(screen.getAllByText("not published").length).toBe(incompleteLedger.agents.length);
+    expect(screen.getByText("On confirmation")).toBeTruthy();
+    expect(screen.getAllByText("on confirmation").length).toBe(incompleteLedger.agents.length);
     // "External" appears only as the column's heading, never as a line's badge.
     expect(screen.getAllByText("External").map((e) => e.tagName)).toEqual(["TH"]);
     expect(screen.getAllByText("Not classified yet").length).toBeGreaterThan(0);

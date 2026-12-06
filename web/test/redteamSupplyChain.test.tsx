@@ -28,7 +28,7 @@ async function shown(path: string, waitFor: RegExp): Promise<string> {
 
 describe("S8-2: the site never offers an npm name we do not own", () => {
   it("the inference page's commands and OpenCode snippet run the CLI from a clone", async () => {
-    const text = await shown("/inference", /Not published on npm yet/);
+    const text = await shown("/inference", /Run these from a clone/);
     expect(text).not.toMatch(UNPINNED);
     expect(text).toContain("node packages/cli/src/cli.ts init");
     expect(text).toContain("node packages/cli/src/cli.ts up");

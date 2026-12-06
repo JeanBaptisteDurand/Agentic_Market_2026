@@ -77,7 +77,7 @@ function MachineCard({ m, version }: { m: Machine; version: SkillImage | null })
           ["Account", m.account ? <Ext href={hashscan("account", m.account)}>{m.account}</Ext> : <span className="pf-soft">not created yet</span>],
           ["Admitted", <><When iso={m.admittedAt} /> <Ext href={m.admissionLink}>on HashScan</Ext></>],
           ["Admission ends", <When iso={m.expiresAt} />],
-          ["System image", m.systemImage ? <code>{m.systemImage}</code> : <span className="pf-soft">not published with a proof on HCS</span>],
+          ["System image", m.systemImage ? <code>{m.systemImage}</code> : <span className="pf-soft">no proof on HCS</span>],
           ["Compose hash", m.composeHash ? <Hash value={m.composeHash} /> : <span className="pf-soft">unknown</span>],
           ["Image fingerprint", <Hash value={m.imageId} />],
           m.proof ? ["Raw proof on HCS", <><Ext href={m.proof.link}>message {m.proof.sequence}</Ext> of <Ext href={hashscan("topic", m.proof.topic)}>{m.proof.topic}</Ext></>] : null,

@@ -20,14 +20,14 @@ export function RevenueView({ revenue: r }: { revenue: Revenue }) {
         </div>
       ) : !complete ? (
         <div className="pa-note pa-note-caution">
-          <strong>External revenue is confirmed buyer by buyer; it counts once confirmed.</strong>
-          Our list of our own accounts is incomplete ({r.classification.missing.join(", ")}): until it is, a payment from one of them could look external. We would rather show nothing than a figure that flatters us.
+          <strong>External revenue counts only buyers the team confirmed as outside.</strong>
+          One so far, CoPay. A payment from a team account could look external, so we confirm each buyer before counting it.
         </div>
       ) : null}
       <dl className="pa-figures">
         <div>
           <dt>External revenue</dt>
-          <dd className="pa-big pa-money">{shown ? `${r.totals.external} USDC` : "Not published"}</dd>
+          <dd className="pa-big pa-money">{shown ? `${r.totals.external} USDC` : "On confirmation"}</dd>
           <dd className="pa-small">{complete ? "paid by others, with their own USDC" : "paid by buyers the team confirmed as outside, with their own USDC"}</dd>
         </div>
         <div>
@@ -78,7 +78,7 @@ export function LedgerTable({ books, versions }: { books: Books; versions?: Map<
                   {a.account ? <span className="pa-small pa-soft pa-block">account <span className="pa-mono">{a.account}</span></span> : null}
                   {!a.machineVerified ? <span className="pa-small pa-money pa-block">machine not verified now</span> : null}
                 </td>
-                <td>{a.revenue.external ?? <span className="pa-soft">not published</span>}</td>
+                <td>{a.revenue.external ?? <span className="pa-soft">on confirmation</span>}</td>
                 <td>{a.revenue.fundedByUs}</td>
                 <td>{a.revenue.ours}</td>
                 <td>{a.costs.usdc}</td>
