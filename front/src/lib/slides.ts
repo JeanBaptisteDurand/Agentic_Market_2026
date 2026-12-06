@@ -28,26 +28,69 @@ export function stepDuration(distance: number): number {
   return Math.min(0.8, 0.45 + distance / 9000);
 }
 
+/** 6/12 (retour de testeur : « limite une animation en boucle ») : tant que le visiteur ne touche pas aux flèches, un
+ *  schéma avance seul d'un pas toutes les AUTO_MS ; il s'arrête au dernier pas, dès la première flèche, et en quittant
+ *  la partie. `next` joue le pas suivant et rend false au dernier. */
+export const AUTO_MS = 5000;
+export function autoAdvance(next: () => boolean) {
+  let t = 0;
+  let touched = false;
+  const stop = () => window.clearTimeout(t);
+  const arm = () => {
+    stop();
+    if (touched) return;
+    t = window.setTimeout(() => { if (document.hidden) arm(); else if (next()) arm(); }, AUTO_MS);
+  };
+  return {
+    start: arm,
+    stop,
+    /** le visiteur a pris la main : plus d'avance seule pendant cette visite */
+    touch: () => { touched = true; stop(); },
+  };
+}
+
 /** Une touche et ses modificateurs (un KeyboardEvent suffit). */
 export type KeyLike = { key: string; altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean };
 export const hasModifier = (e: KeyLike) => !!(e.altKey || e.ctrlKey || e.metaKey || e.shiftKey);
 
-/** Ce que montrent les flèches : le pas (−1 tant que le schéma n'est pas à l'écran), le nombre de pas, et si le lecteur a
- *  déjà avancé (l'indice « Use Next or the arrow keys » se tait alors). */
-export type SlideView = { step: number; count: number; moved: boolean };
+/** Ce que montrent les flèches : le pas (−1 tant que le schéma n'est pas à l'écran), le nombre de pas, si le lecteur a
+ *  pris la main (Back, Next, ← ou → : l'indice se tait alors) et si le schéma avance seul (auto, 6/12). */
+export type SlideView = { step: number; count: number; moved: boolean; auto?: boolean };
+
+/** L'indice au-dessus des flèches : « auto » tant que le schéma avance seul (il dit que les flèches prennent la main),
+ *  « keys » s'il attend le lecteur (il dit comment avancer), rien hors du schéma, au dernier pas, ni dès que le lecteur a
+ *  pris la main. */
+export function slideHint(v: SlideView): "auto" | "keys" | null {
+  if (v.step < 0 || v.moved || v.step >= v.count - 1) return null;
+  return v.auto ? "auto" : "keys";
+}
 
 /** Le pas d'un schéma et ses flèches (6/12, bug « Back ne fait rien ») : la scène pose le pas (set), les boutons le
  *  lisent par React (subscribe/view, donc leur `disabled` est celui que React connaît : avant, Back était écrit
  *  `disabled` dans le JSX et rallumé à la main dans le DOM, et React jetait ses clics), Back, Next, ← et → demandent le
- *  pas voisin (move, key), borné, rien avant l'arrivée du schéma. La scène branche ce qui joue un pas (bind). */
+ *  pas voisin (move, key), borné, rien avant l'arrivée du schéma. La scène branche ce qui joue un pas (bind).
+ *  6/12 (Florent, autoAdvance) : à l'écran, le schéma avance seul d'un pas toutes les AUTO_MS (autoplay) ; le compteur
+ *  suit, puisque la scène pose chaque pas ; le premier Back, Next, ← ou → prend la main pour la visite. */
 export function slideControl(count: number) {
-  let view: SlideView = { step: -1, count, moved: false };
+  let view: SlideView = { step: -1, count, moved: false, auto: false };
   let play: ((i: number, byReader: boolean) => void) | null = null;
   const subs = new Set<() => void>();
   const emit = (v: SlideView) => { view = v; subs.forEach((f) => f()); };
+  // un pas joué seul n'est pas « du lecteur » : pas de son de pas, et l'indice reste
+  let armed = false;
+  const auto = autoAdvance(() => {
+    if (!play || view.step < 0 || view.step >= count - 1) return false;
+    play(view.step + 1, false);
+    return view.step < count - 1;
+  });
+  /** le lecteur prend la main : le schéma n'avance plus seul de la visite, l'indice se tait */
+  const take = () => {
+    if (armed) { armed = false; auto.touch(); }
+    if (!view.moved || view.auto) emit({ ...view, moved: true, auto: false });
+  };
   const go = (k: number | null) => {
     if (k === null || !play) return false;
-    if (!view.moved) emit({ ...view, moved: true });
+    take();
     play(k, true);
     return true;
   };
@@ -60,9 +103,18 @@ export function slideControl(count: number) {
     set: (i: number) => { if (i !== view.step) emit({ ...view, step: i }); },
     /** la scène : ce qui joue le pas choisi (null au démontage) */
     bind: (f: ((i: number, byReader: boolean) => void) | null) => { play = f; },
-    /** Back (−1) ou Next (+1) : false s'il n'y a rien à faire (avant l'arrivée, aux deux bouts) */
+    /** la scène : le schéma est à l'écran (true : il avance seul, sauf si le lecteur a déjà pris la main) ou il le quitte
+     *  (false : l'avance s'arrête ; elle reprend au retour). Jamais appelé en mouvement réduit (pas de flèches). */
+    autoplay: (on: boolean) => {
+      const a = on && !view.moved;
+      if (a) { armed = true; auto.start(); } else if (armed) { armed = false; auto.stop(); }
+      if (a !== !!view.auto) emit({ ...view, auto: a });
+    },
+    /** Back (−1) ou Next (+1) : false s'il n'y a rien à faire (avant l'arrivée, aux deux bouts) ; à un bout, le geste
+     *  prend quand même la main (le schéma cesse d'avancer seul) */
     move: (d: number) => {
-      if (view.step < 0) return false;
+      if (view.step < 0 || !play) return false;
+      take();
       const k = clampStep(view.step + d, count);
       return go(k === view.step ? null : k);
     },

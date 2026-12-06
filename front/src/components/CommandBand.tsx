@@ -13,7 +13,7 @@ const SAY: Record<AssistantId, string> = {
   claude: "One line: it installs, takes a test credit, and opens Claude Code on a private model.",
 };
 
-export function CommandBand({ className = "" }: { className?: string }) {
+export function CommandBand({ className = "", shortNote = false }: { className?: string; shortNote?: boolean }) {
   const [assistant, setAssistant] = useState<AssistantId>("opencode");
   const [copied, setCopied] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -67,7 +67,7 @@ export function CommandBand({ className = "" }: { className?: string }) {
           {copied ? "Copied" : "Copy"}
         </Button>
       </div>
-      {CLI_PUBLISHED ? null : <OneShotNote className="note command-note" />}
+      {CLI_PUBLISHED ? null : <OneShotNote className="note command-note" short={shortNote} />}
     </div>
   );
 }

@@ -337,6 +337,8 @@ export function DemoScene() {
       if (fix === 1 && from === 0) gsap.delayedCall(0.55, sfx.seal);
       if (fix === 4 && from === 3) gsap.delayedCall(0.3, sfx.coin);
     };
+    // Back, Next, ← et → passent par le contrôle (un pas du lecteur sonne et arrête l'avance seule) ; 6/12 (Florent) :
+    // à l'arrivée sur le schéma, il avance seul d'un pas toutes les 5 s (arrows.autoplay), le compteur suit
     arrows.bind((k, byReader) => { if (byReader) sfx.step(); show(k); });
     // au téléphone, la bulle reste au-dessus des flèches (et de l'indice tant qu'il se montre)
     const seatFloor = () => { const sp = s.querySelector<HTMLElement>(".seal-spot"); if (sp) sp.dataset.bubbleFloor = String(bubbleFloor(arrows.view())); };
@@ -354,11 +356,12 @@ export function DemoScene() {
         if (track) track.style.transform = `translate3d(${(-e * 100).toFixed(3)}vw, 0, 0)`;
         if (p < B) {
           // avant le schéma : le glissement fait paraître ses objets ; en revenant, le schéma repart du début
-          if (fix !== -1) { fix = -1; play?.kill(); play = null; arrows.set(-1); }
+          if (fix !== -1) { fix = -1; arrows.autoplay(false); play?.kill(); play = null; arrows.set(-1); }
           tl.time(Math.min(1, slide));
           setStep(slide < 0.5 ? -2 : -1);
-        } else if (fix === -1) show(0);
+        } else if (fix === -1) { show(0); arrows.autoplay(true); }
       },
+      onToggle: (self) => { if (!self.isActive) arrows.autoplay(false); },
     });
     // ← et → quand la page est sur le schéma (sauf dans un champ, des onglets ou sur Sealy)
     const onKey = (e: KeyboardEvent) => {
@@ -366,7 +369,7 @@ export function DemoScene() {
       if (arrows.key(e)) e.preventDefault();
     };
     window.addEventListener("keydown", onKey);
-    return () => { flowTl?.kill(); play?.kill(); st.kill(); tl.kill(); window.removeEventListener("keydown", onKey); timers.current.forEach(clearTimeout); demo.run = () => {}; unfloor(); arrows.bind(null); arrows.set(-1); };
+    return () => { arrows.autoplay(false); flowTl?.kill(); play?.kill(); st.kill(); tl.kill(); window.removeEventListener("keydown", onKey); timers.current.forEach(clearTimeout); demo.run = () => {}; unfloor(); arrows.bind(null); arrows.set(-1); };
   }, [arrows]);
 
   /** Un bouton qui avance d'un pas reste « occupé » le temps du pas (aria-busy, trame qui avance sous le libellé). */

@@ -141,7 +141,7 @@ export function End() {
         {/* 6/12 (F1) : la page s'arrête une fois sur le titre et la commande entiers, sous la navigation, puis au pied de page */}
         <div className="end-water" data-stop-keep>
           <h2 id="end-title" className="ch-title end-title calm"><span className="end-line">Install it.</span> <span className="end-line">Keep your keys.</span></h2>
-          <CommandBand className="end-command calm" />
+          <CommandBand className="end-command calm" shortNote />
         </div>
         <div className="sheet end-sheet">
           <p className="wordmark" aria-hidden="true">{BRAND.displayName}</p>
