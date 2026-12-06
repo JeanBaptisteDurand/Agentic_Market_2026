@@ -214,7 +214,7 @@ export function RevenueView({ revenue: r }: { revenue: RevenueResponse }) {
     <div>
       {!r.classification.complete ? (
         <Notice tone="caution">
-          <p className="font-semibold">The external figure is not published yet.</p>
+          <p className="font-semibold">External revenue is confirmed buyer by buyer; it counts once confirmed.</p>
           <p className="mt-1">
             Our list of our own accounts is incomplete ({r.classification.missing.join(", ")}): until it is, a payment from one of them could look external. We would rather show nothing than a figure that flatters us.
           </p>

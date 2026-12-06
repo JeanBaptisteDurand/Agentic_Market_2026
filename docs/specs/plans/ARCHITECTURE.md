@@ -420,11 +420,11 @@ Un JSON en cache, servi par l'indexeur (le contrat des champs, avec leurs noms p
     prior-work.md       ce qui a été écrit avant jeudi 18 h (daté) ; ArcHive, sans code repris ; aucun fichier d'un projet d'avant
                         (chacun des 5 le déclare)
     how-its-made.md     versions exactes, comptes exacts
-    limits.md           ce qu'on ne promet pas (« not investment advice », « EU analysis only, not legal advice »)
+    guarantees.md           ce qu'on ne promet pas (« not investment advice », « EU analysis only, not legal advice »)
 ```
 
 **Qui possède quel dossier** (PLAN § 3.6 ; on ne touche le dossier d'un autre qu'après le lui avoir dit) :
-- **A, JB :** la racine, `.github/`, `.claude/`, `contracts/EnclaveRegistry*`, `deployments/` (sauf `vault-*.json`), `enclave/kit/`, `enclave/gateway/`, `docs/specs/`, `docs/spikes.md`, `docs/status.md`, `docs/decisions.md` ; le README, `docs/how-its-made.md`, `docs/limits.md` ;
+- **A, JB :** la racine, `.github/`, `.claude/`, `contracts/EnclaveRegistry*`, `deployments/` (sauf `vault-*.json`), `enclave/kit/`, `enclave/gateway/`, `docs/specs/`, `docs/spikes.md`, `docs/status.md`, `docs/decisions.md` ; le README, `docs/how-its-made.md`, `docs/guarantees.md` ;
 - **B, Florent :** `web/` (sauf `web/public/.well-known/`), `services/api/` (dont `/api/fleet`), `demo/` ;
 - **C, [prénom 3] :** `contracts/AgentVault*`, `enclave/fleet-host/` (dont `recipes/`), `packages/cli/src/mcp/fleet*` ;
 - **D, [prénom 4] :** `packages/cli/` (sauf `src/mcp/fleet*`), `packages/sdk/`, `packages/claude-plugin/`, `.claude-plugin/marketplace.json` (et `packages/opencode-plugin/` en P2) ;

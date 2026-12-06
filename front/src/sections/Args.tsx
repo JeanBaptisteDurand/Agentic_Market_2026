@@ -98,8 +98,8 @@ export function PrivateAi({ live, failed }: Props) {
         <div className="seal-spot" data-bubble="top" data-bubble-narrow="below" aria-hidden="true" />
         <div className="arg">
           <div className="arg-copy">
-            <p className="ch-para calm">Your coding agent's prompts leave your machine sealed, to an AI machine admitted on Hedera.</p>
-            <p className="arg-body calm">Priced per call in USDC, from {AI_PRICE_FROM}. Not even our servers can read them: they relay only ciphertext. The admitted machine passes them inside pinned TLS to the model provider, RedPill, for its attested GPU.</p>
+            <p className="ch-para calm">Your coding agent's prompts leave your machine sealed, to an AI machine admitted on Hedera: a model nobody can read, not even our servers.</p>
+            <p className="arg-body calm">Priced per call in USDC, from {AI_PRICE_FROM}. Our servers relay only ciphertext; the admitted machine passes it inside pinned TLS to the model provider, RedPill, for its attested GPU.</p>
             <div className="arg-command">
               <p className="arg-kicker">One line installs it</p>
               <code className="arg-line"><span aria-hidden="true">$ </span>{oneShotCommand("opencode")}</code>

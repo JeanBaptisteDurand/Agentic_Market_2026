@@ -230,7 +230,7 @@ describe("the Publish page", () => {
     // SkillRegistry.setStatus refuses an unpublished version: the status comes after the creator's publication
     expect(at("We send you the report and your final manifest.json")).toBeLessThan(at("Put our final manifest.json in skills/<id>/ exactly as sent"));
     expect(at("Put our final manifest.json in skills/<id>/ exactly as sent")).toBeLessThan(at("We write verified or flagged on SkillRegistry with the report's hash"));
-    expect(at("Nothing is on Hedera yet.")).toBeLessThan(at("You publish it on Hedera"));
+    expect(at("You sign its publication yourself on Hedera, below.")).toBeLessThan(at("You publish it on Hedera"));
     expect(t).toContain("send us the HashScan link and the line the script prints");
     expect(t).toContain("in the store, in the Chat and in OpenCode's /sealy-skills");
     expect(t).not.toMatch(/in the Market\b/);
@@ -244,11 +244,11 @@ describe("the Publish page", () => {
   it("says how many skills come from outside creators only when the indexer can tell", () => {
     const store = parseStore(skills);
     expect(store.every((s) => s.external === false)).toBe(true);
-    expect(text(render({ store }))).toContain("No outside creator has published yet.");
+    expect(text(render({ store }))).toContain("The first skills are ours; outside creators publish through the reviewed PR path below.");
     const outside = store.map((s, i) => (i === 0 ? { ...s, external: true } : s));
     const t = text(render({ store: outside }));
     expect(t).toContain("1 of them from outside creators.");
-    expect(t).not.toContain("No outside creator");
+    expect(t).not.toContain("The first skills are ours");
     const unknown = text(render({ store: store.map((s, i) => (i === 0 ? { ...s, external: null } : s)) }));
     // while the indexer cannot classify a creator, the line gives the counts and nothing about outside creators
     expect(unknown).toContain("In the store now: 3 skills, 1 verified and 1 flagged.Epoch 1 on HashScan");
@@ -265,7 +265,7 @@ describe("the Publish page", () => {
     expect(t).toContain(`git clone ${REPO_URL}.git`);
     expect(t).toContain("Our verifier builds your worker from your source");
     expect(t).toContain("85 % to you");
-    expect(t).toContain("In the store now: 3 skills, 1 verified and 1 flagged. No outside creator has published yet.");
+    expect(t).toContain("In the store now: 3 skills, 1 verified and 1 flagged. The first skills are ours; outside creators publish through the reviewed PR path below.");
     expect(html).toContain(`${REPO_URL}/blob/main/docs/creators.md`);
     expect(t).toContain("Open market and tokenomics");
     expect(text(render({ store: null, storeFailed: true }))).toContain("The store cannot be read right now.");

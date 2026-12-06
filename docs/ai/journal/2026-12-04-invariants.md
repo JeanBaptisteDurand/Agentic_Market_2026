@@ -70,7 +70,7 @@ high-s and accepts only 65-byte signatures in the `bytes` form).
    signed payment's reservation (simpler, stricter: an error answer costs the day's budget).
 3. **I10 trusts the machine for the amount.** `ReceiptVotes` does not check the payment on chain;
    the receipt's amount (the vote's weight) is what the admitted machine signed. Say it in
-   `docs/limits.md`?
+   `docs/guarantees.md`?
 4. **I15's panel half is a source scan.** `packages/claude-plugin/unit/module.spec.ts` greps the
    mod's sources; `claude plugin validate` (no `fs.read` listed) is manual. Add it to the testnet
    checklist of `docs/status.md`?

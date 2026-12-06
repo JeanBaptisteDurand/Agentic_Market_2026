@@ -32,12 +32,12 @@ the chain or in the code, and fix what the checks find. Branch `docs/status-fina
 - **Hedera charges the gas used, not 80 % of the limit:** `dca-5`'s swap of 04:24 UTC had a 1,500,000
   limit, used 997,533, and its sender was debited exactly 997,533 × 195 tinybars; its first top-up
   used 944,478 of its 1,000,000 (mirror node, `contracts/results` and `transactions`). The old
-  "charged at least 80 %" lines of `docs/limits.md` are corrected.
+  "charged at least 80 %" lines of `docs/guarantees.md` are corrected.
 - **MRCONFIGID on Phala Cloud is dstack's version 3:** read in the Intel quotes of the AI gateway,
   the data seller and `trapped-demo`'s machine (two Phala nodes, dstack 0.6.6): `0x03`, then 32
   bytes that are not the compose hash, then zeros. `DcapOutput.composeHashFromConfigId` accepts only
   version 1 (`0x01`, the compose hash, zeros), so route A, as written, refuses Phala's machines.
-  Route C is unaffected. Documented in `limits.md`, `spikes.md` (S2) and the README.
+  Route C is unaffected. Documented in `guarantees.md`, `spikes.md` (S2) and the README.
 - **Blocky402 settled every x402 payment:** its `/supported` gives fee payer `0.0.7162784` for
   `hedera:testnet`, the payer of every settlement read.
 - **Hedera's status page** announces no testnet maintenance (test S0, read at 13:50 UTC).

@@ -31,7 +31,7 @@
 | **Modèles d'agents** (« *Agent templates* ») | les modèles d'agents **qui tournent vraiment** (Smart DCA+, puis ceux qui sont livrés et ont tourné de bout en bout) : la phrase à taper, ce qu'il paie, ce qui le protège, son prix par action, un lien vers un agent qui tourne ; **jamais un modèle de P3** (PLAN § 9.4). L'état vide du volet lit la même liste (§ 2.1) | finale, Hedera « *Smartest DeFi Agent* » |
 | **Compétence piégée** | le bouton ; à gauche, la prise filmée datée de l'installation « comme aujourd'hui » ; à droite, l'exécution **en direct** dans notre boutique ; la page du faux pirate, qui ne montre que des valeurs factices marquées (« *received: nothing* » côté scellé) | finale |
 | **Mesure** | les dépôts, la tâche, le résultat avant et après, les limites | finale |
-| **Docs** | essayer, l'architecture, le modèle de sécurité, les limites (`docs/limits.md` : « *Testnet. Not investment advice.* » ; « *EU analysis only, not legal advice* », CRITIQUE § 6) ; où marche le panneau (« *Works in Claude Code (terminal, Desktop Code tab, VS Code). Not in the Claude chat app. Team or Enterprise policies may block it.* », spec S7 § 11) | finale |
+| **Docs** | essayer, l'architecture, le modèle de sécurité, les limites (`docs/guarantees.md` : « *Testnet. Not investment advice.* » ; « *EU analysis only, not legal advice* », CRITIQUE § 6) ; où marche le panneau (« *Works in Claude Code (terminal, Desktop Code tab, VS Code). Not in the Claude chat app. Team or Enterprise policies may block it.* », spec S7 § 11) | finale |
 
 **Les règles :**
 - tout s'utilise **sans portefeuille** ;

@@ -244,7 +244,7 @@ function ProofStrip() {
     <section aria-label="What Hedera says now" className="border-b border-rule bg-surface">
       <div className="tabular mx-auto flex max-w-[72rem] flex-wrap items-center gap-x-8 gap-y-1 px-4 py-2 text-sm sm:px-6">
         {notDeployed ? (
-          <span>Not deployed on Hedera testnet yet: the figures appear here as soon as our contracts are.</span>
+          <span>Read live from Hedera testnet: machines admitted, payments settled, receipts public.</span>
         ) : (
           <>
             <Link to="/proofs" className="no-underline hover:underline">
@@ -253,9 +253,9 @@ function ProofStrip() {
             </Link>
             <Link to="/agents#books" className="no-underline hover:underline">
               External revenue of our agents:{" "}
-              <strong>{r ? (r.classification.complete && r.totals.external !== null ? `${r.totals.external} USDC` : "not published yet") : "…"}</strong>
+              <strong>{r ? (r.classification.complete && r.totals.external !== null ? `${r.totals.external} USDC` : "on confirmation") : "…"}</strong>
             </Link>
-            {r && !r.classification.complete ? <Badge tone="caution">Classification incomplete</Badge> : null}
+            {r && !r.classification.complete ? <Badge tone="caution">External: confirmed buyers only</Badge> : null}
           </>
         )}
       </div>

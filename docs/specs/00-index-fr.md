@@ -53,7 +53,7 @@
 - **avant de payer une machine, on vérifie son `payTo`** : une clé admise pour le rôle, égale à l'`agentWallet` de son identité ERC-8004 (règle I16, P1) ;
 - **les liens HashScan sont écrits sans `@`** : l'identifiant de transaction avec des tirets (`0.0.x-sss-nnn`) ou l'horodatage de consensus ; `https://hashscan.io/testnet/transaction/<repère>`, `/account/0.0.x`, `/topic/0.0.x`, `/contract/0.0.x`, `/token/0.0.x` (VERIFIED, VERIFS-2 § 6.3) ;
 - **les comptes des 5 membres de l'équipe sont « nôtres »** : leurs paiements ne comptent jamais comme des revenus extérieurs. Le créateur extérieur et les testeurs extérieurs ne font pas partie des 5 (spec S4 § 2) ;
-- **le droit** (ESTIMATED : ce n'est pas un avis juridique ; spec S6 § 7) : le réseau de test seulement ; l'agent exécute les règles que l'utilisateur a écrites, **il ne recommande rien** ; « *not investment advice* » ; une page `docs/limits.md` ;
+- **le droit** (ESTIMATED : ce n'est pas un avis juridique ; spec S6 § 7) : le réseau de test seulement ; l'agent exécute les règles que l'utilisateur a écrites, **il ne recommande rien** ; « *not investment advice* » ; une page `docs/guarantees.md` ;
 - **chaque dossier a un propriétaire** (`../ARCHITECTURE.md` § 6 ; PLAN § 3.6) : on ne touche le dossier d'un autre qu'après le lui avoir dit ;
 - aucun fichier d'un projet antérieur, pour aucun des 5 ;
 - les textes à l'écran et le dépôt public sont en anglais ; les specs sont en français ;

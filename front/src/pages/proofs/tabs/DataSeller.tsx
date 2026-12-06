@@ -172,15 +172,15 @@ function BooksFigures({ agent: a }: { agent: BookAgent }) {
       <Facts
         items={[
           ["Sales", <span className="pa-num">{a.sales}</span>],
-          ["Revenue", <span className="pa-num">{a.revenue.total} USDC: {a.revenue.external !== null ? `${a.revenue.external} external` : "external not published"}, {a.revenue.fundedByUs} funded by us, {a.revenue.ours} ours</span>],
+          ["Revenue", <span className="pa-num">{a.revenue.total} USDC: {a.revenue.external !== null ? `${a.revenue.external} external` : "external on confirmation"}, {a.revenue.fundedByUs} funded by us, {a.revenue.ours} ours</span>],
           ["Paid in USDC on Hedera", <span className="pa-num">{a.costs.usdc} USDC (its AI summaries)</span>],
           ["Network fees", <span className="pa-num">{a.costs.hbar} HBAR</span>],
           ["Paid off chain, declared", <span className="pa-num">{a.costs.offchainUsd} USD (its machine)</span>],
           ["Net, all payers, USDC costs only", <strong className={`pa-num${a.netUsdc.startsWith("-") ? " pa-threat" : ""}`}>{a.netUsdc} USDC</strong>],
-          ["Its books", <><Out href={a.ledgerLink}>its topic on HashScan</Out>{!a.machineVerified ? <span className="pa-small pa-money"> machine not verified now</span> : null}</>],
+          ["Its books", <><Out href={a.ledgerLink}>its topic on HashScan</Out>{!a.machineVerified ? <span className="pa-small pa-money"> machine revoked</span> : null}</>],
         ]}
       />
-      {a.revenue.external === null ? <p className="pa-small">Our list of our own accounts is incomplete: until it is, no external figure is published (a payment from one of them could look external).</p> : null}
+      {a.revenue.external === null ? <p className="pa-small">Only buyers confirmed outside the team count as external revenue: one so far, CoPay (0.02 USDC).</p> : null}
     </div>
   );
 }

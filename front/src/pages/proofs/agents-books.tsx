@@ -20,7 +20,7 @@ export function RevenueView({ revenue: r }: { revenue: Revenue }) {
         </div>
       ) : !complete ? (
         <div className="pa-note pa-note-caution">
-          <strong>The external figure is not published yet.</strong>
+          <strong>External revenue is confirmed buyer by buyer; it counts once confirmed.</strong>
           Our list of our own accounts is incomplete ({r.classification.missing.join(", ")}): until it is, a payment from one of them could look external. We would rather show nothing than a figure that flatters us.
         </div>
       ) : null}

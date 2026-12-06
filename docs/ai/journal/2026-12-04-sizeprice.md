@@ -124,7 +124,7 @@ Libraries: none added. Used: `node:async_hooks` `AsyncLocalStorage` (Node 22), w
    `PROVIDER_DAILY_BUDGET_USD` in the compose (a measured setting); without it the image's default
    of 20 $ applies.
 3. Stale sentences to update (not my folders): `packages/cli/README.md` line 35 ("The price stays
-   per call, whatever the size") and I11 row (the cap applies to the size price), `docs/limits.md`
+   per call, whatever the size") and I11 row (the cap applies to the size price), `docs/guarantees.md`
    line 37 (same), `docs/ai/journal/2026-12-04-polish2.md` "Still open" 1 (now closed by this
    branch).
 4. Team task (not code): set a spend limit in RedPill's dashboard; the gateway's budget is a

@@ -94,7 +94,7 @@ node enclave/deploy/src/cli/admit.ts --machine https://<machine> --role inferenc
 # send (route C, the route in use: our verifier checks the quote and signs the admission; the
 # machines topic is read from deployments/hedera-testnet.json). Route A (Automata's DCAP verifier
 # on chain, one jumbo transaction, ≈ 7 M gas) would refuse Phala's machines as written: their
-# MRCONFIGID is dstack's version 3 (docs/limits.md).
+# MRCONFIGID is dstack's version 3 (docs/guarantees.md).
 set -a; . ./.env; set +a     # OPERATOR_ID, OPERATOR_KEY, VERIFIER_KEY
 node enclave/deploy/src/cli/admit.ts --machine https://<machine> --role inference \
   --vm-size tdx.small --route C --wait-identity

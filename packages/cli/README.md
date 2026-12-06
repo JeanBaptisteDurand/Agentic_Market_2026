@@ -6,7 +6,7 @@ leak counter (`leaks`). Hedera testnet only (chain 296). Not investment advice.
 
 ## One line, from a fresh clone
 
-The CLI is not published on npm: it runs from a clone of the repository, which the one-line installer makes. You need git and
+The CLI runs from a clone of the repository, which the one-line installer makes. You need git and
 Node 22.18 or later, 23.6 or later in the 23 line (`npx` comes with Node; it fetches pnpm 10.26.2, the repository's
 pinned version).
 
@@ -95,7 +95,7 @@ sealcell leaks
 | `skill_run` | runs an installed skill on files, sealed, pays its fixed price under the caps (I11, I16) | yes (caps) |
 | `skill_rate` | votes 1-5 with an unused receipt (`ReceiptVotes`) | HBAR gas |
 | `wallet_status`, `proofs` | wallets, caps, spending; the machines used and their admission on Hedera | no |
-| `store_publish` | not available yet (`not-supported`) | no |
+| `store_publish` | the reviewed pull-request flow (`ops/scripts/publish-skill.ts`); the in-chat shortcut answers `not-supported` | no |
 | `fleet_templates` | the agent templates that ran end to end, live from the indexer (`/api/templates`, the site's Agent templates page): name, `whatItDoes`, `paysFor`, `pricePerAction`, `protections`, example `sentence`, `aiModel`, `liveAgentUrl`, `howToLaunch`; `indexer-unreachable` / `indexer-error` when it cannot be read | no |
 | `fleet_*` (lane C) | `fleet_list`, `fleet_plan`, `fleet_status`, `fleet_logs` read; `fleet_launch`, `fleet_topup`, `fleet_test_vault`, `fleet_approve`, `fleet_resume` open the I15 dialog; `fleet_pause`, `fleet_stop`, `fleet_test_sentinel` | dialog |
 

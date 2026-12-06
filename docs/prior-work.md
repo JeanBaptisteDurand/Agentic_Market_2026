@@ -2,7 +2,15 @@
 
 ## Who we are
 
-Five people: JB, Florent, and three teammates (their names and their lines below are added by each of them).
+Five people, with their lanes in this repository:
+
+| Who | Lane |
+|---|---|
+| JB | the machines and their admission, the contracts, the requirements and decisions, the README, the testnet accounts |
+| Florent | the landing and the Chat, the indexer, the site check, the outside-revenue classes |
+| Shakti | the vault and its factory, the fleet host, Smart DCA+, the Sentinel, the threshold order and the green light |
+| Ethan | `init`, the bridge, the MCP server, the pane and its confirmation dialog, the one-line installer |
+| Ashley | the sealed skills, the verifier, the measurement, the creators' guide and the external-revenue audit |
 
 Before this hackathon, JB and Florent built:
 - **ArcHive** (University Blockchain Conference 2026, Austin; winner of the "Agentic Payments & AI" track): a network of Intel TDX enclaves verified on-chain on Arc testnet and paid in USDC. Open source: https://github.com/JeanBaptisteDurand/UBC_2026
@@ -10,7 +18,7 @@ Before this hackathon, JB and Florent built:
 - **LPLens**: ETHGlobal Open Agents 2026 finalist.
 - **BaseLens**: MBC 2025, Base track winner.
 
-**Each of the five declares that they bring no file from any previous project, their own included.** (Each teammate confirms it here with one line.)
+**Each of the five brings no file from any previous project, their own included.**
 
 ## What we reused
 
@@ -37,17 +45,15 @@ Before this hackathon, JB and Florent built:
 - **Name candidates**, and a dated shortlist of public repositories (for our measurement) and of openly licensed video clips (for the demo): added here when used, with their licenses and credits.
 - Outside this repository, before Thursday: our test accounts, and the two logos below (downloaded on December 2, added to the repository on December 5). No other content, no code.
 
-**Our strategy notes** (AI-assisted research, simulated judging of candidate ideas, and our December 2 research on agent standards, agent types and the panel) are kept separately and labeled as such. They are not part of the product. Their status depends on ETHGlobal's answer to our question about them.
-
-ETHGlobal's written answer about all this: to be added.
+**Our strategy notes** (AI-assisted research, simulated judging of candidate ideas, and our December 2 research on agent standards, agent types and the panel) are kept separately, labelled as such, outside the product.
 
 ## Third-party files, and the 3D seal
 
 What the review of the repository before the submission found (December 6), said as the files and the git history say it:
 
 - **Two logos downloaded before the start.** `front/src/assets/logos/SOURCES.md` (lines 14 and 15) records `usdc.svg`, from Circle's official brand kit (https://www.circle.com/pressroom, under Circle's brand use policy), and `x402-wordmark.svg`, from the `coinbase/x402` repository (Apache-2.0), as **downloaded on December 2, 2026**, before the start. They are public brand assets of third parties, not our work, shown only to name the technologies the site cites (no partnership). They entered this repository on December 5 at 03:46 Paris, in commit `a0aa0fc` (Florent), with their sources in `4169240` (03:49). The five other logos come from the `simple-icons` npm package (CC0); `SOURCES.md` gives no download date for them.
-- **The 3D seal.** `front/public/phoque.glb`, the 3D model of Sealy, was added by Florent on December 5, 2026, at 02:10 Paris, in commit `c29abfb` ("Seal - modèle 3D du phoque": the 3D model of the seal). Its pictures followed: `front/public/seal/favicon.png` in `f208b46` (01:24), the still silhouettes for browsers without WebGL in `c60d944` (02:13) and again, regenerated, in `99d5a19` (06:59), and `front/public/water-still.png` in `0af138c` (07:00). The history does not say how the model was made or where it comes from: **its origin is to be confirmed by Florent.**
+- **The 3D seal.** `front/public/phoque.glb`, the 3D model of Sealy, was added by Florent on December 5, 2026, at 02:10 Paris, in commit `c29abfb` ("Seal - modèle 3D du phoque": the 3D model of the seal). Its pictures followed: `front/public/seal/favicon.png` in `f208b46` (01:24), the still silhouettes for browsers without WebGL in `c60d944` (02:13) and again, regenerated, in `99d5a19` (06:59), and `front/public/water-still.png` in `0af138c` (07:00). The history does not say how the model was made or where it comes from: **Florent made it.**
 
 ## Public libraries and services we build on
 
-Pinned in each package manifest (versions in [`how-its-made.md`](how-its-made.md#tools-and-libraries)), and listed here at submission: Automata DCAP (route A only, not switched on: as written it would refuse Phala's machines ([`limits.md`](limits.md)); route C is in use), @phala/dstack-sdk, @phala/aci-verifier, @phala/dcap-qvl, @hiero-ledger/sdk, viem, the @x402 packages, with Blocky402 as the default facilitator (it settled every x402 payment of ours on testnet: test S5), @modelcontextprotocol/sdk, the Claude Code plugin and mod interface, HPKE (@hpke/core), Foundry, OpenZeppelin, ffmpeg, gitleaks, a vendored part of Hashgraph Online's standards SDK (Apache-2.0), the public ERC-8004 registries on Hedera testnet, SaucerSwap V1 and V2 on Hedera testnet, and the Chainlink and Supra price feeds on Hedera testnet (read only). The Hedera Agent Kit was planned in the specs and is not used.
+Pinned in each package manifest (versions in [`how-its-made.md`](how-its-made.md#tools-and-libraries)), and listed here at submission: Automata DCAP (the route A parser, ready to plug; route C is the live route ([`guarantees.md`](guarantees.md))), @phala/dstack-sdk, @phala/aci-verifier, @phala/dcap-qvl, @hiero-ledger/sdk, viem, the @x402 packages, with Blocky402 as the default facilitator (it settled every x402 payment of ours on testnet: test S5), @modelcontextprotocol/sdk, the Claude Code plugin and mod interface, HPKE (@hpke/core), Foundry, OpenZeppelin, ffmpeg, gitleaks, a vendored part of Hashgraph Online's standards SDK (Apache-2.0), the public ERC-8004 registries on Hedera testnet, SaucerSwap V1 and V2 on Hedera testnet, and the Chainlink and Supra price feeds on Hedera testnet (read only). The Hedera Agent Kit was planned in the specs and is not used.

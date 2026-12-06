@@ -1,7 +1,7 @@
 # 2026-12-06, coding agent "creditproof" (the site chat's credit proof becomes single use)
 
 - **Asked:** JB (6/12, 00:10), "as fast as possible": close the gap open since the review of 5/12
-  (`services/demo-runner/README.md`, "Known gap"; `docs/limits.md`): the chat's credit proof named
+  (`services/demo-runner/README.md`, "Known gap"; `docs/guarantees.md`): the chat's credit proof named
   the pack and the body hash only, so a visitor could seal the same body again (a new `enc`) and
   spend the rest of the shared demo payer's pack straight at the gateway's public `/sealed/v1`.
   The fix is the README's own plan: a **proof v2** bound to the sealed message's `enc` and units,
@@ -75,7 +75,7 @@
 
 `docs/contracts/enclave-api.md` (the option, the token field, the proof v2, the two refusals),
 `docs/contracts/services.md` (`/ai/credit` with `enc`, the proof v2), `services/demo-runner/README.md`
-(the gap closed, `enc`, packs v2 only, the older-image refusal), `docs/limits.md` (the chat's bullet),
+(the gap closed, `enc`, packs v2 only, the older-image refusal), `docs/guarantees.md` (the chat's bullet),
 `docs/status.md` item 4 (last sentence; `#138` to be replaced by the PR number),
 `enclave/gateway/README.md` (one line).
 
@@ -90,7 +90,7 @@ fake gateway, which speaks v1 only and is not this lane's; 4 new tests, the othe
 `services/demo-runner/README.md`;
 `front/src/ai/sealed.ts`, `front/src/ai/chat.ts`, `front/test/fakeGateway.ts` (v2 check, replay guard,
 `hpke` exposed; `front/check/check-front.ts` unchanged and compatible), `front/test/chat.test.ts` (3 new tests);
-`docs/contracts/enclave-api.md`, `docs/contracts/services.md`, `docs/limits.md`, `docs/status.md`, this journal.
+`docs/contracts/enclave-api.md`, `docs/contracts/services.md`, `docs/guarantees.md`, `docs/status.md`, this journal.
 
 ## Tests (offline, no key)
 
@@ -142,7 +142,7 @@ fake gateway, which speaks v1 only and is not this lane's; 4 new tests, the othe
 
 ## Requests to the lead
 
-1. Replace `#138` with the PR number in `docs/limits.md` and `docs/status.md` (item 4).
+1. Replace `#138` with the PR number in `docs/guarantees.md` and `docs/status.md` (item 4).
 2. Deploy as below (nothing done here).
 
 ## Deploy order and live checks (for the lead)

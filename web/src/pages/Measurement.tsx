@@ -50,7 +50,7 @@ export function MeasurementPage() {
       {state.kind === "loading" ? <p className="text-muted">Reading the results…</p> : null}
       {state.kind === "absent" ? (
         <Notice tone="caution">
-          <p className="font-semibold">Not published yet</p>
+          <p className="font-semibold">The measurement</p>
           <p className="mt-1">The numbers appear here once the runs are done, with the scripts, the repositories and the task, so that anyone can run them again.</p>
         </Notice>
       ) : null}

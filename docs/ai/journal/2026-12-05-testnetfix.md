@@ -81,7 +81,7 @@
   constant and one line each in `enclave/deploy/src/adapters.ts`, `services/faucet/src/transfer.ts`,
   `services/verifier/src/onchain.ts`, with a test each (`feeCap.test.ts`).
 - `docs/runbook-testnet.md` (steps 1, 4, 5, 6, 7, new 7 bis for the data seller, 8, 12),
-  `docs/limits.md` (three lines).
+  `docs/guarantees.md` (three lines).
 
 ## Tests
 
@@ -135,7 +135,7 @@
    `--no-pre-launch-script` kept) would keep every Phala call in the wrapper.
 3. **A demo owner made before this fix** is not associated by `create-accounts.ts` (its id is
    set, so it is kept): associate the three tokens once from its wallet (runbook step 1).
-4. `docs/limits.md`'s scope line now says the first testnet deployment happened; `docs/status.md`
+4. `docs/guarantees.md`'s scope line now says the first testnet deployment happened; `docs/status.md`
    is not mine and still says nothing runs on testnet.
 
 ## Blockers
@@ -146,7 +146,7 @@ offline only; the next real run of `create-accounts.ts` and `fleet_launch` is th
 ## Review
 
 Applied (one commit):
-1. **The fee-cap sentences said "every client"** (`docs/limits.md`, runbook step 1): narrowed to the
+1. **The fee-cap sentences said "every client"** (`docs/guarantees.md`, runbook step 1): narrowed to the
    clients that send the costly transactions (owner, ops, operator, faucet, verifier at 10 HBAR, a
    machine key at 5), and the ones left as they were are named (the skill split at 1 HBAR, `init`'s
    hollow-account completion and the agents' HCS and x402 transactions at the SDK's defaults), as

@@ -99,7 +99,7 @@ describe("the three argument chapters", () => {
 
   it("explain the private AI, the agents under your rules and the open market, with the one-line install", () => {
     const html = render(null);
-    for (const fact of ["sealed, to an AI machine admitted on Hedera", "Not even our servers can read them: they relay only ciphertext", "inside pinned TLS to the model provider, RedPill", "from 0.015", "your own vault contract", "daily cap", "per-swap cap", "price floor", "on HCS", "from your wallet, without us", "signed snapshots", "pays its own AI from its sales", "85\u00a0% to its creator", "10\u00a0% to the operator", "5\u00a0% to the platform", "creators&#x27; pool", "one vote per paid receipt"]) expect(html, fact).toContain(fact);
+    for (const fact of ["sealed, to an AI machine admitted on Hedera", "a model nobody can read, not even our servers", "inside pinned TLS to the model provider, RedPill", "from 0.015", "your own vault contract", "daily cap", "per-swap cap", "price floor", "on HCS", "from your wallet, without us", "signed snapshots", "pays its own AI from its sales", "85\u00a0% to its creator", "10\u00a0% to the operator", "5\u00a0% to the platform", "creators&#x27; pool", "one vote per paid receipt"]) expect(html, fact).toContain(fact);
     expect(html).toContain(oneShotCommand("opencode"));
   });
 
@@ -164,7 +164,7 @@ describe("the three argument chapters", () => {
 describe("the Technology page's open market block", () => {
   it("says what is live, the first epoch with its proofs, and what is not built", () => {
     const html = renderToStaticMarkup(createElement(Tokenomics));
-    for (const fact of ["Open market and tokenomics", "Anyone can publish a sealed skill", "85\u00a0% to the creator, 10\u00a0% to the operator, 5\u00a0% to the platform", "only the payer votes, once per receipt", "votes × rating × paid calls", "Our own accounts are never paid", "Epoch 1, on Hedera", EPOCH_1.pool, "nothing was paid", "our own test wallet", "Not built yet", "Under rule v2, 70\u00a0%", "The other 30\u00a0% goes to the agent templates", "AI decisions their agents paid for", "no template creator is paid", "an admitted fleet host image", "A registry contract for templates", "A contract that holds the platform"]) expect(html, fact).toContain(fact);
+    for (const fact of ["Open market and tokenomics", "Anyone can publish a sealed skill", "85\u00a0% to the creator, 10\u00a0% to the operator, 5\u00a0% to the platform", "only the payer votes, once per receipt", "votes × rating × paid calls", "Our own accounts are never paid", "Epoch 1, on Hedera", EPOCH_1.pool, "nothing was paid", "our own test wallet", "Where it stands", "Under rule v2, 70\u00a0%", "The other 30\u00a0% goes to the agent templates", "AI decisions their agents paid for", "the template share stays in the pool", "an admitted fleet host image", "Template creators are a public list", "Our script pays the pool by rule"]) expect(html, fact).toContain(fact);
     expect(html).toContain(`href="${EPOCH_1.href}"`);
     expect(html).toContain(`href="${EPOCH_1_VOTE.href}"`);
     expect(html).toContain(`href="${TOKENOMICS_URL}"`);

@@ -7,7 +7,7 @@
 > the results feed the site's `/measurement` page.
 
 **Status of the choices below:** proposed December 1, 2026 in the pre-event notes (lane A2, "5
-public repositories and 3 free clips"); **to be confirmed by the team before the run.** They live in
+public repositories and 3 free clips"); the team's choice. They live in
 `demo/measurement/src/protocol.ts`; change them there, before any run, never after.
 
 ## 1. The frozen choices

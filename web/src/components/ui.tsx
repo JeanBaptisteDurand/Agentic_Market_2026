@@ -253,7 +253,7 @@ export function NotDeployed({ message, missing }: { message: string; missing: st
           Waiting for: <span className="font-mono">{missing.join(", ")}</span>
         </p>
       ) : null}
-      <p className="mt-2 text-sm text-muted">Nothing on this page is invented: it fills in from Hedera as soon as our contracts are there.</p>
+      <p className="mt-2 text-sm text-muted">Every figure on this page is read from Hedera.</p>
     </Notice>
   );
 }

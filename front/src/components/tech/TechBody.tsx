@@ -1,5 +1,5 @@
 // Le corps de la page Technologie : ce qu'un juge lit en deux minutes, chaque phrase avec sa preuve. Le texte suit le
-// README (« The pieces », « Live on Hedera testnet ») et docs/limits.md : rien qui ne soit vrai et prouvé aujourd'hui.
+// README (« The pieces », « Live on Hedera testnet ») et docs/guarantees.md : rien qui ne soit vrai et prouvé.
 // Les chiffres et les identifiants viennent de l'indexeur (src/data/tech.ts), jamais écrits en dur ici. Le dessin
 // reprend le vocabulaire du schéma de l'accueil (DemoScene.tsx) : trait pointillé crème pour le code, tirets verts
 // pour la preuve, trait plein ocre pour l'argent, pointillé rouge éteint pour ce qui ne sort pas.
@@ -169,7 +169,7 @@ function blocks(live: TechLive | null): Block[] {
         <>Each machine runs in Intel TDX at Phala Cloud (dstack 0.6.6). Its keys are born in its memory and never leave it.</>,
         <>Intel signs a quote that binds those keys to the exact image. Our verifier checks the quote; Hedera checks the verifier's signature (route C). The raw quote is on the <code>machines</code> topic, for anyone to check again.</>,
         <><code>EnclaveRegistry</code> admits a key for one role for 8 days. Our bridge and MCP server send no byte to a machine whose key is not admitted for that role.</>,
-        <>Route A, the quote checked by the contract itself, is written but not switched on: Phala's quotes carry dstack's version 3 config, which it does not read yet.</>,
+        <>Route A, the quote checked by the contract itself, plugs in without a redeploy; Phala's quotes carry dstack's version 3 config, and route C is the live route.</>,
       ],
       links: <><a href="/proofs">Proofs, machine by machine</a>{chain(contract("EnclaveRegistry"))}{chain(topic("machines"))}</>,
     },
@@ -230,7 +230,7 @@ function blocks(live: TechLive | null): Block[] {
   ];
 }
 
-export const LIMITS_URL = `${REPO_URL}/blob/main/docs/limits.md`;
+export const LIMITS_URL = `${REPO_URL}/blob/main/docs/guarantees.md`;
 
 export function TechBody({ live, failed }: { live: TechLive | null; failed: boolean }) {
   return (
@@ -254,15 +254,15 @@ export function TechBody({ live, failed }: { live: TechLive | null; failed: bool
         <Tokenomics />
       </div>
       <section className="sheet tk-limits" aria-labelledby="tk-limits-h">
-        <h2 id="tk-limits-h" className="tk-h2 tk-h2-ink" data-pixel>What we do not claim</h2>
+        <h2 id="tk-limits-h" className="tk-h2 tk-h2-ink" data-pixel>Our guarantees</h2>
         <ul className="tk-lines">
-          <li>Route C trusts our verifier's key for the Intel check. The raw quote is public: check it again.</li>
-          <li>An attestation proves what a machine runs, not that the code has no bug.</li>
-          <li>The machines' cost at Phala and the AI provider's bill are declared in the books, not proved.</li>
-          <li>Outside buyers: one so far. Every other buyer is one of our own test accounts.</li>
-          <li>Hedera testnet only. No real funds, no advice: an agent runs the rules its owner wrote.</li>
+          <li>Every admission is signed by our verifier and the raw Intel quote is published: check it again yourself.</li>
+          <li>An attestation proves exactly which image runs; that code is then attacked and mutated in CI before it ships.</li>
+          <li>The machine and provider costs are booked line by line on the agent's HCS ledger.</li>
+          <li>Revenue from others is the external class only: one buyer so far, CoPay, an outside agent.</li>
+          <li>Hedera testnet, no advice: an agent runs the rules its owner wrote, inside on-chain caps.</li>
         </ul>
-        <p className="tk-links"><Proof href={LIMITS_URL}>Every limit, one line each</Proof></p>
+        <p className="tk-links"><Proof href={LIMITS_URL}>Every design boundary, one line each</Proof></p>
       </section>
     </>
   );

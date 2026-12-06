@@ -97,7 +97,7 @@ export function Receipts() {
     <div className="receipts-block">
     {status !== "ready" && (
       <p className="note calm receipts-state" role={status === "error" ? "alert" : "status"}>
-        {status === "loading" ? "Reading the newest paid calls from Hedera…" : status === "empty" ? "No paid call is settled on Hedera yet. They appear here as they happen." : "Our indexer cannot be reached right now. Every call stays on HashScan."}
+        {status === "loading" ? "Reading the newest paid calls from Hedera…" : status === "empty" ? "Settled calls appear here as they happen, each with its HashScan link." : "Our indexer cannot be reached right now. Every call stays on HashScan."}
       </p>
     )}
     {/* 2026-12-05 : la rangée défile d'elle-même, à la souris (boutons, barre fine) et au clavier ; la page ne s'y arrête plus.

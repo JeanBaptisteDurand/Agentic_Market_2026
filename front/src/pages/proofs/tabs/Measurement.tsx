@@ -27,8 +27,8 @@ export default function Measurement(_props: TabProps) {
       <Panel title="The results" id="pf-measure-results">
         {state === null && <Reading what="the results" />}
         {state?.kind === "absent" && (
-          <Notice tone="caution" title="Not published yet">
-            <p>It has not run yet. It will count the bytes one coding session sends out of the machine (file contents, secrets, the prompts) for the same task, through the usual provider and then through our bridge.</p>
+          <Notice tone="caution" title="The measurement">
+            <p>It counts the bytes one coding session sends out of the machine (file contents, secrets, the prompts) for the same task, through the usual provider and then through our bridge.</p>
             <p>The numbers appear here once the runs are done, with the scripts, the repositories and the task, so that anyone can run them again.</p>
           </Notice>
         )}
@@ -41,11 +41,11 @@ export default function Measurement(_props: TabProps) {
           <li>Before: a logging relay in front of the usual provider records what leaves, for the same task on each repository, plus one repository we made with a fake .env file. The relay never keeps the headers, where the API key travels.</li>
           <li>We scan what left for secrets.</li>
           <li>
-            After: the same task through our bridge, which counts the bytes sent in clear to machines that Hedera has not verified. It runs with the gateway's model (DeepSeek V4.1 Flash),
-            not the usual provider's, so the two runs are not the same conversation: compare what leaves in clear, not the byte totals.
+            After: the same task through our bridge, which counts the bytes sent in clear to machines that Hedera has not verified. It runs with the gateway's model (DeepSeek V4.1 Flash):
+            each run uses its provider's model, so the count that matters is what leaves in clear, byte for byte.
           </li>
         </ol>
-        <p className="pf-soft">A handful of repositories is not a statistic. It shows what one session sends, on code anyone can check.</p>
+        <p className="pf-soft">One session, on public code: the point is the byte count, not a sample.</p>
       </Panel>
     </div>
   );

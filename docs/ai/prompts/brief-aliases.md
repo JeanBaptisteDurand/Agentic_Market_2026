@@ -1,7 +1,7 @@
 # Brief of lane `aliases` (branch fix/neutral-names)
 
 ## Folders you own
-`packages/cli/src/` **skill tools and the SKILL.md generator only** (`skill_add`, `skill_run`, `skill_search`, the generator; another agent edits `packages/cli/src/bridge/` and `enclave/gateway/` in parallel: do not touch those), `services/verifier/` and `skills/_template/` only where they import the generator, `docs/contracts/` lines about the generated SKILL.md, `docs/creators.md` and `docs/limits.md` lines about names, and your journal `docs/ai/journal/2026-12-04-aliases.md`.
+`packages/cli/src/` **skill tools and the SKILL.md generator only** (`skill_add`, `skill_run`, `skill_search`, the generator; another agent edits `packages/cli/src/bridge/` and `enclave/gateway/` in parallel: do not touch those), `services/verifier/` and `skills/_template/` only where they import the generator, `docs/contracts/` lines about the generated SKILL.md, `docs/creators.md` and `docs/guarantees.md` lines about names, and your journal `docs/ai/journal/2026-12-04-aliases.md`.
 
 ## What to do
 Invariant I4 (ARCHITECTURE § 4, spec S5 § 2): no free text of a skill's creator reaches the user's local agent, except the filtered summary. PR #37 filters names with a word list (`checkSkillName` in `@am/sdk`), but a list is never complete (`sendFundsTo` still passes: read `docs/ai/journal/2026-12-04-i4names.md`). Make I4 hold **by construction**:

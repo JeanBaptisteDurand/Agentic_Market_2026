@@ -62,7 +62,7 @@
 - `docs/runbook-testnet.md` step 8: the template and `--expected-compose` come from the app-compose
   the deployed machine serves. The runbook's commands give byte-identical files to tonight's.
   `video-cut` on `tdx.medium`; the build limit.
-- `docs/limits.md`, `README.md`.
+- `docs/guarantees.md`, `README.md`.
 
 ## 3 a.m.: the model's reasoning ate its whole answer
 

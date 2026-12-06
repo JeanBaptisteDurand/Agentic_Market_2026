@@ -28,7 +28,7 @@ A skill an AI agent can call (Claude Code, OpenCode) **without trusting its code
 
 ## 2. What you earn
 
-- You set a **price per call** (above 0, at most 1 USDC for now) in Circle USDC on Hedera testnet.
+- You set a **price per call** (above 0, at most 1 USDC a call) in Circle USDC on Hedera testnet.
 - The caller pays the **machine's own account** (x402). Right after each settled payment, the
   **machine itself** pays the parts, in **one Hedera transfer** to three accounts at once:
 

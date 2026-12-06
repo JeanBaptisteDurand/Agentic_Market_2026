@@ -3,7 +3,7 @@
 One module for Claude Code (spec S7, `docs/specs/S7-panneau-agents.md`). It carries:
 
 - **the mod**: the "Online agents" pane beside the chat, a line in the band above the prompt, toasts and notifications, an alert in the status line, and the `/sealcell` command (`/agents` is taken by Claude Code);
-- **the MCP server declaration**: `node ${CLAUDE_PLUGIN_ROOT}/mcp/start.mjs`, which runs the server of `packages/cli` that `sealcell init` configured (it replaces `claude mcp add`, so the tools are not listed twice). The launcher runs only the command `init` wrote in the config folder (`mcp-command.json`, 0600: this CLI by absolute paths, or `npx --yes sealcell@x.y.z mcp` when `SEALCELL_PUBLISHED_VERSION` is set to an exact version); with no such file it stops and says to run `init`. It never asks npm for a name: the npm name `sealcell` is not ours yet (red team goal 8, C1). Reserve the name before anyone sets a published version;
+- **the MCP server declaration**: `node ${CLAUDE_PLUGIN_ROOT}/mcp/start.mjs`, which runs the server of `packages/cli` that `sealcell init` configured (it replaces `claude mcp add`, so the tools are not listed twice). The launcher runs only the command `init` wrote in the config folder (`mcp-command.json`, 0600: this CLI by absolute paths, or `npx --yes sealcell@x.y.z mcp` when `SEALCELL_PUBLISHED_VERSION` is set to an exact version); with no such file it stops and says to run `init`. It never asks npm for a name: the launcher runs the CLI's own path (red team goal 8, C1). A package name can later be pinned, never assumed;
 - **two skills**: `launch-online-agent` (one sentence, `fleet_plan`, a draft card, then `fleet_launch`) and `manage-online-agents` (status, journal, pause, resume, stop, top up, the vault test, approve).
 
 **The pane shows public data and signs nothing.** It holds no key and reads no file: its buttons call the module's MCP server, which signs with the owner's wallet. Every fleet spend (launch, top up, try the vault, approve) opens the MCP's confirmation dialog with a mandatory field (rule I15). A human confirms in a dialog, and the vault and the network cap the spend anyway.
@@ -18,11 +18,11 @@ In a terminal session of Claude Code 2.1.292 or newer (tested on 2.1.335; the ty
 /plugin install sealcell --marketplace JeanBaptisteDurand/Agentic_Market_2026
 ```
 
-From a shell: `claude plugin install sealcell --marketplace JeanBaptisteDurand/Agentic_Market_2026`. In the desktop app: + next to the prompt, Plugins, Add marketplace with `JeanBaptisteDurand/Agentic_Market_2026`, then Add plugin. `sealcell init` (from a clone: `node packages/cli/src/cli.ts init`) runs the same install, and writes the command the module's MCP server runs; install the module after `init`, or its MCP server says to run it. At the freeze, the install line names a git tag (`#v0.x`), not `main`.
+From a shell: `claude plugin install sealcell --marketplace JeanBaptisteDurand/Agentic_Market_2026`. In the desktop app: + next to the prompt, Plugins, Add marketplace with `JeanBaptisteDurand/Agentic_Market_2026`, then Add plugin. `sealcell init` (from a clone: `node packages/cli/src/cli.ts init`) runs the same install, and writes the command the module's MCP server runs; install the module after `init`, or its MCP server says to run it. An install line names a git tag (`#v1.0.0`), not `main`.
 
 Then type `/reload-plugins` in an open session (or start a new one), and `/sealcell`. For the pane beside the chat, type `/tui fullscreen` once.
 
-Works in Claude Code (terminal, Desktop Code tab, VS Code). Not in the Claude chat app. Team or Enterprise policies may block it.
+Works in Claude Code (terminal, Desktop Code tab, VS Code). Team or Enterprise policies apply.
 
 | Where | What you get |
 |---|---|

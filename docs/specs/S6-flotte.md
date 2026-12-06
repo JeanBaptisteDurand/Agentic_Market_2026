@@ -360,7 +360,7 @@ Le budget total est montré pour accord. **Pour la démo, c'est le compte propri
 - **l'IA de l'agent choisit seulement le moment et la taille**, dans les bornes fixées par l'utilisateur ;
 - **un feu vert** pour les gros montants (§ 2 quinquies) ;
 - **un prix par action**, payé en x402 ; **jamais un pourcentage de l'argent géré** (R-TYPES § 2.8) ;
-- « *not investment advice* » ; une page `docs/limits.md` ; « *EU analysis only, not legal advice* » dans le README (CRITIQUE M9).
+- « *not investment advice* » ; une page `docs/guarantees.md` ; « *EU analysis only, not legal advice* » dans le README (CRITIQUE M9).
 
 **Pourquoi** (VERIFIED, CRITIQUE § 6) :
 - **MiCA** (le règlement européen sur les crypto-actifs) range « l'exécution d'ordres pour le compte de clients » (« *execution of orders for crypto-assets on behalf of clients* ») parmi les services réglementés (article 3, § 1, point 21). Sur le réseau principal, en Europe, un agent hébergé qui achète pour son propriétaire y ressemblerait (ESTIMATED). « *Your rule* » ne l'évite pas ;

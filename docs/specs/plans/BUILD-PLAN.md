@@ -200,14 +200,14 @@
 - **MiCA** (le règlement européen sur les crypto-actifs) range « *l'exécution d'ordres pour le compte de clients* » parmi les services réglementés (article 3, § 1, point 21, VERIFIED le 2/12 sur le site de l'ESMA). Un agent hébergé qui achète pour son propriétaire y ressemble. Sur le réseau principal, en Europe, il demanderait un agrément de prestataire (ESTIMATED).
 - **La politique d'usage d'Anthropic** (l'« AUP », en vigueur depuis le 12/11/2026) classe en « haut risque » toute recommandation personnalisée d'achat d'actifs numériques (VERIFIED, https://www.anthropic.com/legal/aup). Elle exclut le fait d'**appliquer une règle fixe** décidée par la personne.
 
-**Notre position, à écrire partout** (README, page de l'agent, `docs/limits.md`, vidéo, 2e tour) :
+**Notre position, à écrire partout** (README, page de l'agent, `docs/guarantees.md`, vidéo, 2e tour) :
 - **le réseau de test seulement** ; `init` et le MCP refusent le réseau principal ;
 - **l'argent et les règles sont ceux de l'utilisateur** ; aucune garde : le coffre ne détient jamais l'argent ;
 - **l'agent exécute les règles que l'utilisateur a écrites ; il ne recommande rien** ;
 - **l'IA de l'agent choisit seulement le moment et la taille**, dans les bornes fixées par l'utilisateur ;
 - **un feu vert** pour les gros montants (l'accord humain au-delà d'un seuil) ;
 - **un prix par action, jamais un pourcentage de l'argent géré** (PLAN § 2.4) ;
-- « *Testnet. Not investment advice. Your funds stay in your account: the vault can only pull what the rules allow, and the network refuses the rest.* » ; une page **`docs/limits.md`** ; une ligne « *EU analysis only, not legal advice* » dans le README (CRITIQUE I8, M9).
+- « *Testnet. Not investment advice. Your funds stay in your account: the vault can only pull what the rules allow, and the network refuses the rest.* » ; une page **`docs/guarantees.md`** ; une ligne « *EU analysis only, not legal advice* » dans le README (CRITIQUE I8, M9).
 
 **Dans le produit :**
 - l'outil `fleet_plan` **transcrit** la phrase de la personne en règles ; si elle demande « *what should I buy?* », il répond que nous ne recommandons rien (CRITIQUE § 6.2) ;
@@ -611,7 +611,7 @@ La capacité est de ≈ 200 à 290 h, soit ≈ 245 h au milieu de la fourchette 
 |---|---|---|---|---|---|
 | 7 h 30 – 8 h | journaux de nuit | idem | idem | idem | idem |
 | **8 h** | **sync n° 6** | | | | |
-| 8 h 15 – 13 h | README (modèle économique, « comment l'agent décide »), « *how it's made* », `docs/ai/`, texte pour Hedera | **la vidéo** (montage, deux voix) | surveille l'agent ; texte « *how the agent decides* » pour JB ; liens de l'acte 3 | `init` sur machines propres ; section « installer » du README ; sortie de `claude plugin validate` ; vers 9 h, test du module sur la stable et sur la dernière de Claude Code (CRITIQUE I6) | registres et payeurs externes ; `docs/measurement.md`, `docs/limits.md`, `docs/prior-work.md` ; `gitleaks` sur tout l'historique ; étiquettes « [agent] » |
+| 8 h 15 – 13 h | README (modèle économique, « comment l'agent décide »), « *how it's made* », `docs/ai/`, texte pour Hedera | **la vidéo** (montage, deux voix) | surveille l'agent ; texte « *how the agent decides* » pour JB ; liens de l'acte 3 | `init` sur machines propres ; section « installer » du README ; sortie de `claude plugin validate` ; vers 9 h, test du module sur la stable et sur la dernière de Claude Code (CRITIQUE I6) | registres et payeurs externes ; `docs/measurement.md`, `docs/guarantees.md`, `docs/prior-work.md` ; `gitleaks` sur tout l'historique ; étiquettes « [agent] » |
 | **13 h** | **revue du montage** | | | | |
 | 13 h 20 – 16 h | relit tout ; valide logo et captures | version finale ; **dépôt de la vidéo** sur ethglobal.com | relit le README et la fiche, sa partie | idem | idem ; URL en fenêtre privée, sur téléphone |
 | **16 h** | **liste de contrôle** (`SUBMISSION.md` § 7) | | | | |

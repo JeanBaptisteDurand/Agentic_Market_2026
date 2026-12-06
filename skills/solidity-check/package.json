@@ -2,7 +2,7 @@
   "name": "@am/skill-solidity-check",
   "version": "0.0.1",
   "private": true,
-  "description": "The sealed skill solidity-check: a deterministic security pre-audit of Solidity sources (not a professional audit). Its worker reads /in and writes /out/report.json, with no network.",
+  "description": "The sealed skill solidity-check: a deterministic security pre-audit of Solidity sources, as a first pass before an audit. Its worker reads /in and writes /out/report.json, with no network.",
   "type": "module",
   "exports": {
     ".": "./src/audit.ts"

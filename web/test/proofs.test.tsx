@@ -54,7 +54,7 @@ describe("the proofs page", () => {
     );
     expect(await screen.findByText("Not deployed yet")).toBeTruthy();
     expect(screen.getByText("deployments/hedera-testnet.json")).toBeTruthy();
-    expect(screen.getByText(/Nothing on this page is invented/)).toBeTruthy();
+    expect(screen.getByText(/Every figure on this page is read from Hedera/)).toBeTruthy();
   });
 
   it("asks the contract with eth_call through the public relay", async () => {

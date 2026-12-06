@@ -191,7 +191,7 @@ export const MY_AGENT: RecipeInfo<MyParams> = {
 function outside(store: readonly StoreSkill[]): string {
   if (store.length === 0 || store.some((s) => s.external === null)) return "";
   const n = store.filter((s) => s.external === true).length;
-  return n === 0 ? " No outside creator has published yet." : ` ${n} of them from outside creators.`;
+  return n === 0 ? " The first skills are ours; outside creators publish through the reviewed PR path below." : ` ${n} of them from outside creators.`;
 }
 
 function SkillTab({ store, storeFailed }: Pick<PublishProps, "store" | "storeFailed">) {
@@ -201,7 +201,7 @@ function SkillTab({ store, storeFailed }: Pick<PublishProps, "store" | "storeFai
     { title: "Start from the template", who: "you", body: <>A sealed skill is a worker with no network: it reads its inputs in <code>/in</code> and writes its outputs in <code>/out</code>. Copy our template under your own skill id.</>, code: { text: CLONE, label: "the template" } },
     { title: "Write it and test it", who: "you", body: <>Change the logic, the manifest's one-line summary and your price (at most 1 USDC a call). The package test runs the same checks as our verifier and must print <code>verified</code>.</>, code: { text: TEST, label: "the tests" } },
     { title: "Send it to us", who: "you", body: <>A pull request that adds only <code>skills/&lt;id&gt;/</code>, with your Hedera account and its EVM address in the manifest: the address of the wallet you connect above. <Out href={PULLS_URL}>Pull requests</Out></> },
-    { title: "We build and check it", who: "we", body: <>Our verifier builds your worker from your source, never from an image you send, pins its image by digest, runs it with no network on our own test inputs, and checks the rules and the fingerprints. We send you the report and your final <code>manifest.json</code>, with the image we pinned. Nothing is on Hedera yet.</> },
+    { title: "We build and check it", who: "we", body: <>Our verifier builds your worker from your source, never from an image you send, pins its image by digest, runs it with no network on our own test inputs, and checks the rules and the fingerprints. We send you the report and your final <code>manifest.json</code>, with the image we pinned. You sign its publication yourself on Hedera, below.</> },
     { title: "You publish it on Hedera", who: "you", body: <>Put our final <code>manifest.json</code> in <code>skills/&lt;id&gt;/</code> exactly as sent: Hedera records its exact bytes. Publish with your own account (only the account that publishes is paid): the dry run first, which sends nothing. Then send us the HashScan link and the line the script prints. Your key never leaves your machine; we never ask for it.</>, code: { text: PUBLISH, label: "the publication" } },
     { title: "We set its status and run its machine", who: "we", body: <>We write <code>verified</code> or <code>flagged</code> on <code>SkillRegistry</code> with the report's hash and allow your image; an operator starts your skill's sealed machine, admitted on Hedera before anyone pays it. Your skill then shows in the store, in the Chat and in OpenCode's <code>/sealy-skills</code>.</> },
   ];

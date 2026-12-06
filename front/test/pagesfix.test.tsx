@@ -262,12 +262,12 @@ describe("words of the pages (P8, P13, P14)", () => {
     expect(t).toContain("85 % to you");
   });
 
-  it("Measurement, before any run: what it will measure, and that it has not run yet", async () => {
+  it("Measurement, before any run: what it will measure", async () => {
     const { default: Measurement } = await import("@/pages/proofs/tabs/Measurement");
     expect(typeof Measurement).toBe("function");
     expect(typeof MeasurementView).toBe("function");
     const src = (await import("node:fs")).readFileSync(new URL("../src/pages/proofs/tabs/Measurement.tsx", import.meta.url), "utf8");
-    expect(src).toContain("It has not run yet. It will count the bytes one coding session sends out of the machine");
-    expect(src).toContain('title="Not published yet"');
+    expect(src).toContain("It counts the bytes one coding session sends out of the machine");
+    expect(src).toContain('title="The measurement"');
   });
 });

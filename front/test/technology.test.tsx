@@ -69,11 +69,11 @@ describe("the Technology page", () => {
 
   it("covers each piece with its proof page", () => {
     const html = render(null);
-    for (const h of ["Verified machines", "Paid in USDC, with a receipt", "Sealed skills", "Online agents under your rules", "Private AI for your coding agent", "Identity and discovery", "Open market and tokenomics", "What we do not claim"]) expect(html).toContain(h);
+    for (const h of ["Verified machines", "Paid in USDC, with a receipt", "Sealed skills", "Online agents under your rules", "Private AI for your coding agent", "Identity and discovery", "Open market and tokenomics", "Our guarantees"]) expect(html).toContain(h);
     for (const href of ["/proofs", "/skills", "/trapped", "/agents", "/templates", "/inference", "/data-seller", "/.well-known/ucp"]) expect(html).toContain(`href="${href}"`);
     for (const fact of ["dstack 0.6.6", "route C", "8 days", "Blocky402", "85/10/5", "HIP-336", "Chainlink and Supra", "SaucerSwap V1 and V2", "HPKE", "pinned TLS", "ERC-8004", "tdx-dcap-verifier", "Bazaar"]) expect(html, fact).toContain(fact);
     expect(html).toContain(`href="${LIMITS_URL}"`);
-    expect(LIMITS_URL).toBe(`${REPO_URL}/blob/main/docs/limits.md`);
+    expect(LIMITS_URL).toBe(`${REPO_URL}/blob/main/docs/guarantees.md`);
   });
 
   it("says when the indexer cannot be read, and shows no figure it did not read", () => {
