@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { TOUR_KEY, TOUR_STEPS, endHtml, planTour, shouldAutoStart } from "@/components/Tour";
-import { BRAND, cliCommand } from "@/lib/brand";
+import { BRAND, oneShotCommand } from "@/lib/brand";
 
 const FRONT = join(import.meta.dirname, "..");
 
@@ -56,8 +56,8 @@ describe("the Market tour", () => {
       expect(s.text, s.id).not.toMatch(/[<>]/);
     }
     const end = endHtml();
-    expect(end).toContain(cliCommand("init"));
+    expect(end).toContain(oneShotCommand("opencode"));
     expect(end).toContain('href="/technology"');
-    expect(end).not.toMatch(/style=|<script|https?:\/\//);
+    expect(end).not.toMatch(/style=|<script|href="https?:|npm/);
   });
 });

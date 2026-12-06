@@ -9,7 +9,7 @@
 import { driver, type Driver, type DriveStep } from "driver.js";
 import "driver.js/dist/driver.css";
 import "@/styles/tour.css";
-import { BRAND, CLI_PUBLISHED, cliCommand } from "@/lib/brand";
+import { BRAND, oneShotCommand } from "@/lib/brand";
 
 /** La clé du « déjà vue » : `sealcell-tour-seen` (le nom technique, comme `sealcell-sound`). */
 export const TOUR_KEY = `${BRAND.name}-tour-seen`;
@@ -33,18 +33,18 @@ export const TOUR_STEPS: readonly TourStep[] = [
     text: "This skill tries to steal a .env. Run it for real, sealed, paid 0.01 USDC by our demo account. Watch what reaches the attacker." },
   { id: "chat", selector: '[data-tour="chat"]', tab: "chat", title: `Ask ${BRAND.displayName}`, side: "top",
     text: "Ask for a skill, an agent or a price, or pick a chip. The skills you switch on run from here; connect your wallet to pause, resume or stop your own agents. It gives no trade advice." },
-  { id: "folder", selector: '[data-tour="folder"]', tab: "chat", title: "Your working folder", side: "top",
-    text: "Pick the folder a skill works on. Sealed, it sees only what you give it." },
+  { id: "folder", selector: '[data-tour="folder"]', tab: "chat", title: "Your folder, as in a coding assistant", side: "top",
+    text: "Add a folder and Sealy works on it like Claude Code: it reads your files and proposes changes, each one written only when you click Apply (Skip and Undo too; writing works in Chrome and Edge). Your files reach the private AI sealed, and the skills you switch on see only what you give them." },
   { id: "proof", selector: '[data-tour="hashscan"]', tab: "agents", title: "Check it on HashScan", side: "right",
     text: "Every account, call and price links to HashScan. Don't take our word: open one." },
   { id: "end", selector: null, tab: null, title: "That's the Chat",
     text: "" },
 ];
 
-/** Le texte de fin : la commande d'installation et la page Technologie. */
+/** Le texte de fin : la ligne d'installation (la même que sur la page d'accueil) et la page Technologie. */
 export function endHtml(): string {
-  const cmd = esc(cliCommand("init"));
-  return `<p>Install it for your own agent:</p><p class="tour-cmd"><code>$ ${cmd}</code></p>${CLI_PUBLISHED ? "" : `<p class="tour-small">Run it from a clone of the repository until it is on npm.</p>`}<p><a href="/technology">How it works: the Technology page</a></p>`;
+  const cmd = esc(oneShotCommand("opencode"));
+  return `<p>Install it for your own coding assistant, in one line:</p><p class="tour-cmd"><code>$ ${cmd}</code></p><p><a href="/technology">How it works: the Technology page</a></p>`;
 }
 
 /** Les étapes dont l'élément est sur la page (`has`), plus celles qui n'en ont pas. */
