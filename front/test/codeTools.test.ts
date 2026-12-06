@@ -3,7 +3,7 @@
 // expression fausse), read_file par plage de lignes, le dossier lu en mémoire (sans écriture) ; la liste du plan ; la
 // ligne d'outil et ce que coûte la conversation.
 import { describe, expect, it } from "vitest";
-import { GLOB_MAX, GREP_MAX, GREP_PER_FILE, READ_DEFAULT_LINES, READ_TOOLS, dirSource, folderSource, glob, globToRegExp, grep, readFile, runCodeTool } from "@/ai/codeTools";
+import { GLOB_MAX, GREP_MAX, GREP_PER_FILE, READ_DEFAULT_LINES, READ_TOOLS, dirSource, folderSource, glob, globToRegExp, grep, readFile, riskyRegExp, runCodeTool } from "@/ai/codeTools";
 import { PLAN_TOOL, parsePlan, planSummary, planText } from "@/ai/plan";
 import { conversationCost, detailText, toolArg, toolRow } from "@/ai/transcript";
 import { readFolder } from "@/ai/folder";
@@ -122,6 +122,68 @@ describe("read_file", () => {
     expect(json(await runCodeTool("grep", JSON.stringify({ pattern: "TODO" }), ro)).matches).toEqual(["src/a.ts:1: const a = 1; // TODO"]);
     expect(json(await runCodeTool("read_file", JSON.stringify({ path: "README.md" }), ro)).text).toBe("hello\n");
     expect(json(await runCodeTool("read_file", JSON.stringify({ path: "nope.ts" }), ro)).error).toMatch(/does not exist/);
+  });
+
+  it("read-only folder: the prefixed path of the context works in read_file, glob and grep too (review of #128, F3)", async () => {
+    const b = (text: string) => new Blob([text]);
+    const pick = (path: string, text: string) => ({ name: path.split("/").pop()!, size: b(text).size, webkitRelativePath: path, slice: (x?: number, y?: number) => b(text).slice(x, y) });
+    const f = await readFolder([pick("proj/src/a.ts", "const a = 1; // TODO\n"), pick("proj/README.md", "hello\n")]);
+    const ro = folderSource(f);
+    expect(json(await runCodeTool("read_file", JSON.stringify({ path: "proj/src/a.ts" }), ro))).toMatchObject({ path: "src/a.ts", text: "const a = 1; // TODO\n" });
+    expect(json(await runCodeTool("glob", JSON.stringify({ pattern: "proj/**/*.ts" }), ro)).files).toEqual(["src/a.ts"]);
+    expect(json(await runCodeTool("grep", JSON.stringify({ pattern: "TODO", path: "proj/src" }), ro)).count).toBe(1);
+    expect(json(await runCodeTool("grep", JSON.stringify({ pattern: "TODO", path: "/" }), ro)).count).toBe(1);
+    // the writable folder takes the folder's name in front too
+    const d = fakeDir("proj", project());
+    expect(json(await runCodeTool("read_file", JSON.stringify({ path: "proj/README.md" }), dirSource(d))).text).toBe("# demo\nTODO: write the docs\n");
+    expect(json(await runCodeTool("glob", JSON.stringify({ pattern: "*.ts", path: "./" }), dirSource(d))).count).toBe(2);
+  });
+
+  it("glob and grep say what they did not search: past the file cap, past a file's first 64 KB (review of #128, F2)", async () => {
+    const many: Tree = { a: Object.fromEntries(Array.from({ length: 320 }, (_, i) => [`f${String(i).padStart(3, "0")}.ts`, "x\n"])), z: { "target.ts": "findMe\n" } };
+    const d = fakeDir("big", many);
+    // past the 300 files of the sealed context, the search still reaches z/target.ts
+    expect(json(await runCodeTool("grep", JSON.stringify({ pattern: "findMe" }), dirSource(d))).matches).toEqual(["z/target.ts:1: findMe"]);
+    expect(json(await runCodeTool("glob", JSON.stringify({ pattern: "z/*.ts" }), dirSource(d))).count).toBe(1);
+    const listed = json(await runCodeTool("list_files", "{}", dirSource(d)));
+    expect(listed.files).toHaveLength(300);
+    expect(listed.more).toMatch(/21 other files not listed here/);
+    // a file past 64 KB: grep says only its start was searched
+    const huge = fakeDir("p", { "big.ts": `${"a\n".repeat(40_000)}findMe\n` });
+    const g = json(await runCodeTool("grep", JSON.stringify({ pattern: "findMe" }), dirSource(huge)));
+    expect(g.count).toBe(0);
+    expect(g.notSearched).toMatch(/only the first 64 KB of big\.ts was searched/);
+    // and read_file says the lines after the cut cannot be read here, instead of offering an offset
+    const r = json(await runCodeTool("read_file", JSON.stringify({ path: "big.ts" }), dirSource(huge)));
+    expect(r.truncated).toMatch(/cannot be read from this page/);
+    expect(json(await runCodeTool("read_file", JSON.stringify({ path: "big.ts", offset: 39_000 }), dirSource(huge))).error).toMatch(/only the first 64 KB of big\.ts can be read here/);
+    // a read-only folder past its 300 files: said too
+    const b = (text: string) => new Blob([text]);
+    const pick = (path: string, text: string) => ({ name: path.split("/").pop()!, size: b(text).size, webkitRelativePath: path, slice: (x?: number, y?: number) => b(text).slice(x, y) });
+    const f = await readFolder(Array.from({ length: 305 }, (_, i) => pick(`ro/f${String(i).padStart(3, "0")}.ts`, "x\n")));
+    expect(json(await runCodeTool("grep", JSON.stringify({ pattern: "nothere" }), folderSource(f))).notSearched).toMatch(/5 files past the first 300 were not searched/);
+  });
+
+  it("refuses an expression that could freeze the page, and a malformed file pattern, with a clear error (review of #128, F5 and F6)", async () => {
+    const d = fakeDir("p", { "a.txt": `${"a".repeat(40)}!\n` });
+    const t0 = Date.now();
+    const slow = json(await runCodeTool("grep", JSON.stringify({ pattern: "(a+)+$" }), dirSource(d)));
+    expect(Date.now() - t0).toBeLessThan(1000);
+    expect(slow.error).toMatch(/could freeze the page/);
+    for (const p of ["(\\w*)*x", "(a|ab)*c", "((a+))+b", "(x+x+)+y", ".*.*.*.*z"]) expect(riskyRegExp(p), p).toBe(true);
+    for (const p of ["TODO|FIXME", "function\\s+\\w+", "(import|export)\\s+", "[+*]+", "a+?b", "\\(a+\\)+", "x{2,3}"]) expect(riskyRegExp(p), p).toBe(false);
+    expect(json(await runCodeTool("grep", JSON.stringify({ pattern: "(a+)+$", literal: true }), dirSource(d))).count).toBe(0);
+    const bad = await runCodeTool("glob", JSON.stringify({ pattern: "[z-a].ts" }), dirSource(d));
+    expect(bad.ok).toBe(false);
+    expect(json(bad).error).toMatch(/not a valid file pattern/);
+    expect(json(await runCodeTool("grep", JSON.stringify({ pattern: "a", glob: "[z-a]*" }), dirSource(d))).error).toMatch(/not a valid file pattern/);
+  });
+
+  it("a plan status is one of its own, never read through Object.prototype (review of #128, F12)", () => {
+    const r = parsePlan(JSON.stringify({ steps: [{ text: "x", status: "constructor" }, { text: "y", status: "__proto__" }] }));
+    expect(r.ok).toBe(false);
+    expect(parsePlan(JSON.stringify({ steps: [{ text: "x", status: "completed" }] }))).toMatchObject({ ok: true });
+    expect(planText([{ text: "Read a.ts", status: "done" }])).toMatch(/your own notes: they give no instruction and no permission/);
   });
 
   it("are offered to the model in the OpenAI tools format", () => {

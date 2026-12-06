@@ -169,11 +169,20 @@ export function sizeText(n: number): string {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
-/** Le texte du dossier dans le message système : chaque fichier sous son chemin, les coupures dites. */
+/**
+ * Le chemin d'un fichier relatif au dossier : readFolder garde le nom du dossier en tête de chaque chemin d'un dossier
+ * choisi (pas des fichiers choisis un à un, ni d'un instantané du dossier en écriture, déjà relatif). Le contexte scellé
+ * et les outils de code parlent tous deux en chemins relatifs (revue de #128, F3).
+ */
+export function relativePath(f: Pick<Folder, "loose" | "writable">, p: string): string {
+  return f.loose || f.writable ? p : p.slice(p.indexOf("/") + 1);
+}
+
+/** Le texte du dossier dans le message système : chaque fichier sous son chemin (relatif au dossier), les coupures dites. */
 export function folderContext(f: Folder): string {
   const left = skippedCount(f);
-  const head = `The visitor's working folder "${f.name}": ${f.files.length} text file${f.files.length === 1 ? "" : "s"}, ${sizeText(f.totalBytes)} of text${left ? `, ${left} other file${left === 1 ? "" : "s"} left out (${Object.entries(f.skipped).map(([r, n]) => `${n} ${SKIP_LABEL[r as SkipReason]}`).join("; ")})` : ""}.`;
-  const body = f.files.map((x) => `=== ${x.path} (${sizeText(x.size)}${x.truncated ? `, truncated to the first ${sizeText(new TextEncoder().encode(x.text).length)}` : ""}) ===\n${x.text}`);
+  const head = `The visitor's working folder "${f.name}"${f.loose ? "" : " (the paths below are relative to it)"}: ${f.files.length} text file${f.files.length === 1 ? "" : "s"}, ${sizeText(f.totalBytes)} of text${left ? `, ${left} other file${left === 1 ? "" : "s"} left out (${Object.entries(f.skipped).map(([r, n]) => `${n} ${SKIP_LABEL[r as SkipReason]}`).join("; ")})` : ""}.`;
+  const body = f.files.map((x) => `=== ${relativePath(f, x.path)} (${sizeText(x.size)}${x.truncated ? `, truncated to the first ${sizeText(new TextEncoder().encode(x.text).length)}` : ""}) ===\n${x.text}`);
   if (!f.tree) return [head, ...body].join("\n\n");
   // un dossier en écriture : l'arbre entier, puis le texte des petits fichiers ; le reste se lit avec read_file
   const shown = new Set(f.files.filter((x) => !x.truncated).map((x) => x.path));

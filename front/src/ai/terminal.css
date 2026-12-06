@@ -50,8 +50,9 @@
 /* la réponse d'une commande « / » */
 .tr-cmd { padding: 8px 12px; box-shadow: inset 2px 0 0 var(--c-paper-soft), inset 0 0 0 1px color-mix(in oklab, var(--c-cream) 11%, transparent); font-family: var(--f-mono); font-size: 13.5px; line-height: 1.5; color: var(--c-paper-soft); min-width: 0; }
 .mk .tr-cmd .tr-cmd-h { margin: 0 0 4px; font-family: var(--f-mono); font-size: 13.5px; font-weight: 700; color: var(--c-cream); }
-.tr-cmd ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
-.tr-cmd li { overflow-wrap: anywhere; }
+/* une colonne qui ne grandit jamais au-delà du bloc : la ligne d'installation défile dans sa boîte, pas tout le fil (chat-2) */
+.tr-cmd ul { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; }
+.tr-cmd li { overflow-wrap: anywhere; min-width: 0; }
 .tr-cmd a { color: inherit; text-underline-offset: 3px; }
 .tr-cmd .tone-proof { color: var(--c-proof); }
 .tr-cmd .tone-threat { color: var(--c-threat-text); }
@@ -79,9 +80,9 @@
 }
 .tr-menu li { display: flex; align-items: baseline; gap: 14px; padding: 6px 12px; cursor: pointer; color: var(--c-paper-soft); }
 .tr-menu li.is-active { color: var(--c-cream); box-shadow: inset 2px 0 0 var(--c-cream); background: color-mix(in oklab, var(--c-cream) 8%, transparent); }
-.tr-menu-name { flex: none; color: var(--c-cream); font-weight: 700; }
+.tr-menu-name { flex: 0 1 auto; min-width: 0; max-width: 62%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--c-cream); font-weight: 700; }
 .tr-menu-args { font-weight: 400; color: var(--c-paper-soft); }
-.tr-menu-desc { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-menu-desc { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* la ligne d'état */
 .tr-status { margin: -2px 0 0; display: flex; flex-wrap: wrap; gap: 4px 0; font-family: var(--f-mono); font-size: 12.5px; line-height: 1.5; color: var(--c-paper-soft); }
@@ -95,8 +96,16 @@
 @media (max-width: 760px) {
   .tr-sum { max-width: 40%; }
   .tr-menu-desc { display: none; }
+  .tr-menu-name { max-width: none; }
   .tr-status .tr-keys { display: none; }
+  /* le menu des commandes ouvert : la tête du phoque (fixe, au-dessus du fil) s'efface et laisse passer les touchers (chat-3) */
+  html[data-slash-menu] .seal-canvas, html[data-slash-menu] .seal-z, html[data-slash-menu] .seal-hit { opacity: 0; pointer-events: none; transition: opacity 0.12s; }
 }
+/* au bureau, il ne prend jamais les clics destinés au menu */
+html[data-slash-menu] .seal-canvas, html[data-slash-menu] .seal-hit { pointer-events: none; }
+
+/* le wallet dans la tête du chat : une plaque d'un bloc, ses deux lignes alignées au téléphone (chat-11) */
+.mk-wallet .mk-sim { display: inline-block; }
 
 /* le fil se fait défiler au clavier (il reçoit le focus) : le même anneau que les autres régions */
 .mk-log:focus-visible { outline: 2px solid var(--c-cream); outline-offset: 2px; }

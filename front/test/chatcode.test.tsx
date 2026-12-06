@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AI_UNIT_PRICES } from "@am/sdk";
-import { GATEWAY_UNIT_PRICES, SLASH_COMMANDS, matchSlash, parseSlash, parseTemplates, runSlash, type SlashHost } from "@/ai/slash";
+import { GATEWAY_UNIT_PRICES, SLASH_COMMANDS, isSlashInput, matchSlash, parseSlash, parseTemplates, runSlash, type SlashHost } from "@/ai/slash";
 import { PlanView, PromptBox, SlashBlock, StatusLine, ToolRowView, promptKey } from "@/ai/Terminal";
 import { SELECTOR, approveZero, controlCard, longZero, parseChatFleet, runAgentTool, vaultEvmAddress, type AgentHost, type ChatAgent, type ControlCard } from "@/ai/agents";
 import { chatBody, systemPrompt } from "@/ai/context";
@@ -130,6 +130,48 @@ describe("each slash command", () => {
     expect(texts(await run("/agents", { wallet: () => ({ address: MY_ADDR, account: null, accountFailed: true }) }))).toMatch(/could not be read now/);
   });
 
+  it("/agents tells the truth: /launch launches Smart DCA+ and Threshold order; the data seller is a machine of its own (chat-4)", async () => {
+    const templates = async () => parseTemplates({ templates: [
+      { id: "smart-dca-plus", name: "Smart DCA+", sentence: "Launch an agent that buys HBAR every hour when it's cheap", pricePerAction: "0.015", aiModel: "DeepSeek V4.1 Flash" },
+      { id: "data-seller", name: "Hedera DeFi snapshot", sentence: "Launch an agent that sells a Hedera price snapshot to other agents for 0.02 USDC a call", pricePerAction: "0.02" },
+    ] });
+    const t = texts(await run("/agents", { templates }));
+    expect(t).toContain("Templates you can launch here with /launch (2):");
+    expect(t).toContain("Smart DCA+ (/launch dca): “Launch an agent that buys HBAR every hour when it's cheap”, 0.015 USDC an action, DeepSeek V4.1 Flash");
+    expect(t).toMatch(/Threshold order \(\/launch threshold\): buys HBAR once/);
+    expect(t).toContain("Also on the network, not launched from this chat (1):");
+    expect(t).toMatch(/Hedera DeFi snapshot: “Launch an agent that sells a Hedera price snapshot[^\n]*”, 0\.02 USDC an action\. A machine of its own that agents buy from over x402, not launched with a sentence\./);
+    expect(t).not.toMatch(/Templates you can launch \(2\):/);
+    // the templates unread: what /launch can do is still said
+    expect(texts(await run("/agents", { templates: async () => { throw new Error("down"); } }))).toMatch(/Smart DCA\+ \(\/launch dca\)[\s\S]*could not be read now/);
+  });
+
+  it("without a wallet extension, no Connect wallet button is promised (chat-5)", async () => {
+    const none = { hasWallet: () => false };
+    expect(texts(await run("/agents", none))).toMatch(/^This browser has no wallet extension/);
+    expect(texts(await run("/agents", none))).not.toMatch(/Connect wallet button above/);
+    expect(texts(await run("/launch", none))).toMatch(/no wallet extension .*: a launch needs one/);
+    expect(texts(await run("/launch", none))).not.toMatch(/Connect a wallet first/);
+    // a wallet present but not connected: the button is there and named
+    expect(texts(await run("/launch", { hasWallet: () => true }))).toMatch(/Connect a wallet first \(Connect wallet above the chat\)/);
+  });
+
+  it("any '/word' is a command, never a paid question; '/src/a.ts …' is a question (review of #128, F9)", async () => {
+    for (const t of ["/", "/ help", "/help!", "/héllo"]) {
+      expect(isSlashInput(t), t).toBe(true);
+      const p = parseSlash(t);
+      expect(p, t).not.toBeNull();
+      expect(p?.command, t).toBeNull();
+      expect(texts(await runSlash(p!, slashHost()))).toMatch(/Nothing was sent to the model/);
+    }
+    expect(isSlashInput("/src/main.ts crashes, why?")).toBe(false);
+    expect(parseSlash("/src/main.ts crashes, why?")).toBeNull();
+    expect(parseSlash("/help")?.command?.name).toBe("help");
+    // the menu shows /launch's short arguments, /help the long ones
+    expect(SLASH_COMMANDS.find((c) => c.name === "launch")?.hint).toBe("[dca | threshold | resume …]");
+    expect(texts(await run("/help"))).toContain("/launch [resume | dca <name> <usdc> … | threshold <name> <usdc> <%> …]");
+  });
+
   it("/proofs lists the admitted machines with their HashScan links", async () => {
     const o = await run("/sealy-proofs");
     expect(o.title).toMatch(/^Machines admitted on Hedera: \d+$/);
@@ -219,9 +261,13 @@ describe("the terminal parts, rendered", () => {
     const st = html(createElement(StatusLine, { model: "DeepSeek V4.1 Flash", gateway: "0x1234567890abcdef1234567890abcdef12345678", sealed: 3, usdc: "0.045", folder: { name: "proj", writable: true }, busy: true, demo: false }));
     expect(st).toContain("DeepSeek V4.1 Flash");
     expect(st).toContain("sealed to 0x1234…5678");
-    expect(st).toContain("3 sealed answers, 0.045 USDC paid by the shared wallet");
+    // one name for the one account that pays (chat-12)
+    expect(st).toContain("3 sealed answers, 0.045 USDC paid by our shared test wallet");
     expect(st).toContain("proj (edit)");
     expect(st).toContain("esc to stop");
+    // the hourly allowance of sealed answers, as this page counted them (review of #128, F4)
+    const hour = html(createElement(StatusLine, { model: "m", gateway: null, sealed: 8, usdc: "0.12", folder: null, busy: false, demo: false, hour: { used: 8, max: 8 } }));
+    expect(hour).toContain("8 of 8 sealed answers this hour from this page: the next ones wait");
   });
 });
 

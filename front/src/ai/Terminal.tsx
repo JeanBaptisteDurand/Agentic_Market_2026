@@ -65,12 +65,13 @@ export function SlashBlock({ out, copied, onCopy }: { out: SlashOut; copied: str
 }
 
 /** La ligne d'état sous la saisie : le modèle, la passerelle scellée, ce que la conversation a coûté, le dossier. */
-export function StatusLine(p: { model: string | null; gateway: string | null; sealed: number; usdc: string; folder: { name: string; writable: boolean } | null; busy: boolean; demo: boolean }) {
+export function StatusLine(p: { model: string | null; gateway: string | null; sealed: number; usdc: string; folder: { name: string; writable: boolean } | null; busy: boolean; demo: boolean; /** les réponses scellées de cette page dans l'heure, et le plafond horaire du relais (revue de #128, F4) */ hour?: { used: number; max: number } | null }) {
   const parts: string[] = [];
   if (p.demo) parts.push("example data, no model");
   else parts.push(p.model ?? "script only");
   if (p.gateway) parts.push(`sealed to ${p.gateway.slice(0, 6)}…${p.gateway.slice(-4)}`);
-  parts.push(`${p.sealed} sealed answer${p.sealed === 1 ? "" : "s"}, ${p.usdc} USDC paid by the shared wallet`);
+  parts.push(`${p.sealed} sealed answer${p.sealed === 1 ? "" : "s"}, ${p.usdc} USDC paid by our shared test wallet`);
+  if (p.hour && !p.demo) parts.push(`${Math.min(p.hour.used, p.hour.max)} of ${p.hour.max} sealed answers this hour from this page${p.hour.used >= p.hour.max ? ": the next ones wait" : ""}`);
   parts.push(p.folder ? `${p.folder.name} (${p.folder.writable ? "edit" : "read"})` : "no folder");
   return (
     <p className="tr-status" data-front-free data-chat-status>
@@ -111,7 +112,7 @@ export function SlashMenu({ items, active, onPick }: { items: SlashCommand[]; ac
       {items.map((c, k) => (
         <li key={c.name} id={`mk-slash-${c.name}`} role="option" aria-selected={k === active} className={k === active ? "is-active" : undefined}
           onMouseDown={(e) => { e.preventDefault(); onPick(c); }}>
-          <span className="tr-menu-name">/{c.name}{c.args ? <span className="tr-menu-args"> {c.args}</span> : null}</span>
+          <span className="tr-menu-name">/{c.name}{c.hint ?? c.args ? <span className="tr-menu-args"> {c.hint ?? c.args}</span> : null}</span>
           <span className="tr-menu-desc">{c.description}</span>
         </li>
       ))}
@@ -133,6 +134,13 @@ export function PromptBox(p: { value: string; onChange: (v: string) => void; onS
   const menu = items.length;
   const at = Math.min(active, Math.max(0, menu - 1));
   useEffect(() => { setActive(0); }, [p.value]);
+  // le menu ouvert : le phoque s'écarte (au téléphone, sa tête couvrait le menu et prenait ses touchers : chat-3)
+  const menuOpen = menu > 0;
+  useEffect(() => {
+    if (!menuOpen) return;
+    document.documentElement.setAttribute("data-slash-menu", "");
+    return () => document.documentElement.removeAttribute("data-slash-menu");
+  }, [menuOpen]);
   // la hauteur suit le texte, jusqu'à 8 lignes
   useEffect(() => {
     const el = ref.current;
@@ -152,8 +160,10 @@ export function PromptBox(p: { value: string; onChange: (v: string) => void; onS
     if (back.current === -1) { if (dir === 1) return false; draft.current = p.value; back.current = list.length; }
     const next = back.current + dir;
     if (next < 0) return true;
-    if (next >= list.length) { back.current = -1; p.onChange(draft.current); return true; }
+    // une commande rappelée n'ouvre pas le menu : ↑ continue de remonter (revue de #128, F10)
+    if (next >= list.length) { back.current = -1; setClosedFor(draft.current); p.onChange(draft.current); return true; }
     back.current = next;
+    setClosedFor(list[next]);
     p.onChange(list[next]);
     return true;
   };

@@ -40,7 +40,7 @@ import { ChatsDrawer, FolderDrawer } from "@/components/ChatDrawers";
 import { readFolder, folderMemo, type Folder, type FolderMemo } from "@/ai/folder";
 import { answerOrScript, answersLeftToday, createAiChat, exampleAnswer, failureLine, AiError, type AiHealth, type Outcome, type Proof } from "@/ai/chat";
 import { PlanView, PromptBox, SlashBlock, StatusLine, ToolRowView } from "@/ai/Terminal";
-import { parseSlash, parseTemplates, runSlash, type SlashAction, type SlashHost, type SlashOut } from "@/ai/slash";
+import { isSlashInput, parseSlash, parseTemplates, runSlash, type SlashAction, type SlashHost, type SlashOut } from "@/ai/slash";
 import { conversationCost, type ToolRow } from "@/ai/transcript";
 import type { PlanItem } from "@/ai/plan";
 import { modelLabel } from "@/ai/context";
@@ -106,6 +106,9 @@ const chatHistory = createHistory(browserStore());
 /** Les demandes du script (les puces, « Try again ») ; tout autre texte tapé va à l'IA privée quand elle répond. */
 const SCRIPTED = new Set([...PROMPTS, "try again"].map((p) => p.toLowerCase()));
 const shortHex = (h: string) => `${h.slice(0, 6)}…${h.slice(-4)}`;
+/** Une lecture d'une commande « / » s'arrête après 15 s (comme src/data/api.ts). */
+const SLASH_READ_MS = 15_000;
+const HOUR_MS = 3_600_000;
 type AiState = { health: AiHealth | null; payer: string | null; state: "reading" | "on" | "off" };
 
 function Status({ a }: { a: Attestation }) {
@@ -170,7 +173,7 @@ function ProofLine({ p }: { p: Proof }) {
     <p className="mk-proof">
       <span className="mk-sys-mark" aria-hidden="true" />
       <span>
-        Sealed to the gateway <a href="/inference">{shortHex(p.gateway)}</a> admitted on Hedera. {p.receipts > 1 ? `${p.receipts} sealed answers, each signed receipt checked` : "Signed receipt checked"} <code title={p.receiptHash}>{shortHex(p.receiptHash)}</code>. Paid by our demo account: {p.units} unit{p.units === 1 ? "" : "s"}, {p.amountUsdc} USDC
+        Sealed to the gateway <a href="/inference">{shortHex(p.gateway)}</a> admitted on Hedera. {p.receipts > 1 ? `${p.receipts} sealed answers, each signed receipt checked` : "Signed receipt checked"} <code title={p.receiptHash}>{shortHex(p.receiptHash)}</code>. Paid by our shared test wallet: {p.units} unit{p.units === 1 ? "" : "s"}, {p.amountUsdc} USDC
         {p.ledgerTopic && <>. <a href={`${HASHSCAN}/topic/${p.ledgerTopic}`} target="_blank" rel="noreferrer">Its books on HashScan</a></>}
         {p.example && <span className="mk-simtag">example</span>}
       </span>
@@ -264,6 +267,8 @@ export default function Chat() {
   const [, setBookVersion] = useState(0);
   const book = useRef(createChangeBook({ root: () => rootRef.current, onChange: () => setBookVersion((v) => v + 1) })).current;
   const [aiRound, setAiRound] = useState(0);
+  /** L'heure de chaque réponse scellée demandée depuis cette page : le plafond horaire du relais en compte autant (F4). */
+  const roundTimes = useRef<number[]>([]);
   const [awaitingChoice, setAwaitingChoice] = useState(false);
   const linesRef = useRef<Line[]>([]);
   linesRef.current = lines;
@@ -312,11 +317,13 @@ export default function Chat() {
   /** Échap ou Stop : plus aucun tour d'outils ni réponse payée pour cette question ; les cartes ouvertes valent « Skip ». */
   const stop = () => {
     const c = abortRef.current;
-    if (!c || c.signal.aborted) return;
+    if (!c) return;
+    // un deuxième Esc ou Stop : les cartes ouvertes depuis le premier valent « Skip » aussi (revue de #128, F1)
+    const first = !c.signal.aborted;
     c.abort();
     dropConfirms();
     book.cancelPending();
-    push({ who: "sys", role: "threat", text: "stopping: no more sealed answers or tool rounds for this question" });
+    if (first) push({ who: "sys", role: "threat", text: "stopping: no more sealed answers or tool rounds for this question" });
   };
   const stopRef = useRef(stop);
   stopRef.current = stop;
@@ -540,7 +547,7 @@ export default function Chat() {
   };
   /** Les échanges montrés (questions et réponses de Sealy, sans l'accueil ni les lignes du système), pour le modèle. */
   // une commande « / » (aussi relue de l'historique, où elle n'a plus sa marque) n'est jamais une question pour le modèle
-  const turnsOf = (ls: readonly Line[]): Turn[] => ls.filter((l) => (l.who === "you" || l.who === "sealy") && !l.slash && !(l.who === "you" && /^\/[a-z?]/i.test(l.text)) && l.text !== HELLO).map((l) => ({ who: l.who as Turn["who"], text: l.text }));
+  const turnsOf = (ls: readonly Line[]): Turn[] => ls.filter((l) => (l.who === "you" || l.who === "sealy") && !l.slash && !(l.who === "you" && isSlashInput(l.text)) && l.text !== HELLO).map((l) => ({ who: l.who as Turn["who"], text: l.text }));
 
   /** Les agents du visiteur : lus dans l'indexeur, commandés par son wallet après une carte (src/ai/agents.ts). */
   const agentControl: AgentHost = {
@@ -664,7 +671,7 @@ export default function Chat() {
           tools: toolHost,
           toolState: toolState.current,
           files,
-          onRound: setAiRound,
+          onRound: (n) => { roundTimes.current = [...roundTimes.current.filter((t) => Date.now() - t < HOUR_MS), Date.now()]; setAiRound(n); },
           onTool: (row) => push({ who: "tool", text: row.shown, row }),
           onText: (text) => push({ who: "sealy", text, ai: true }),
           plan: { get: () => planRef.current, set: (items) => { planRef.current = items; push({ who: "plan", text: "", plan: items }); } },
@@ -687,10 +694,12 @@ export default function Chat() {
     switches: () => switchesRef.current,
     machines: () => api.machines(),
     wallet: wallet.current,
-    fleet: (owner) => readChatFleet(owner, (u, i) => fetch(u, i)),
+    hasWallet: () => wallet.provider() !== null,
+    // les lectures des commandes s'arrêtent après 15 s, comme les autres lectures de la page (revue de #128, F8)
+    fleet: (owner) => readChatFleet(owner, (u, i) => fetch(u, { ...i, signal: AbortSignal.timeout(SLASH_READ_MS) })),
     templates: async () => {
       if (api.demo) return [];
-      const r = await fetch("/api/templates", { headers: { accept: "application/json" } });
+      const r = await fetch("/api/templates", { headers: { accept: "application/json" }, signal: AbortSignal.timeout(SLASH_READ_MS) });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       return parseTemplates(await r.json());
     },
@@ -965,6 +974,8 @@ export default function Chat() {
     rootRef.current = null;
     folderRef.current = null;
     setFolder(null);
+    // le plan écrit par le modèle pour ce dossier ne suit pas les questions d'après (revue de #128, F11)
+    planRef.current = [];
   };
 
   const shownServices = useMemo(() => services.filter((s) => (!sealedOnly || s.sealed) && (!query || (s.name + " " + s.description).toLowerCase().includes(query.toLowerCase().trim()))), [query, sealedOnly, services]);
@@ -1154,7 +1165,8 @@ export default function Chat() {
           <PromptBox value={input} onChange={setInput} onSubmit={(t) => ask(t, true)} onStop={stop} busy={isBusy} stoppable={aiWaiting} recall={recall}
             placeholder={folder ? `Ask about ${folder.loose ? "your files" : folder.name}, or type / for commands` : "Ask anything, or type / for commands"} />
           <StatusLine model={ai.health?.model ? modelLabel(ai.health.model) : null} gateway={ai.health?.gateway?.address ?? null} sealed={cost.sealed} usdc={cost.usdc}
-            folder={folder ? { name: folder.loose ? "picked files" : folder.name, writable: rootRef.current !== null && !!folder.writable } : null} busy={isBusy && aiWaiting} demo={api.demo} />
+            folder={folder ? { name: folder.loose ? "picked files" : folder.name, writable: rootRef.current !== null && !!folder.writable } : null} busy={isBusy && aiWaiting} demo={api.demo}
+            hour={ai.health && ai.state === "on" && roundTimes.current.length ? { used: roundTimes.current.filter((t) => Date.now() - t < (ai.health?.perClient.windowSeconds ?? 3600) * 1000).length, max: ai.health.perClient.max } : null} />
           <FreeLine ai={ai} />
           <SkillsLine skills={servicesState === "ready" ? chatSkills(services, switches) : null} onOpen={() => openCol("services")} />
         </section>

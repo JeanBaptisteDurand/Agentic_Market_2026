@@ -73,8 +73,11 @@ const isNotFound = (e: unknown) => e instanceof Error && (e.name === "NotFoundEr
 export type TreeEntry = { path: string; size: number };
 export type Tree = { files: TreeEntry[]; skipped: Partial<Record<SkipReason, number>>; cut: boolean };
 
-/** L'arbre du dossier : les fichiers texte possibles, par ordre de chemin, sans descendre dans les dossiers ignorés. */
-export async function listTree(root: WsDir): Promise<Tree> {
+/**
+ * L'arbre du dossier : les fichiers texte possibles, par ordre de chemin, sans descendre dans les dossiers ignorés.
+ * `max` fichiers au plus (300 pour le contexte scellé ; glob et grep cherchent plus loin, `SEARCH_FILES_MAX`).
+ */
+export async function listTree(root: WsDir, max: number = FILES_MAX): Promise<Tree> {
   const files: TreeEntry[] = [];
   const skipped: Tree["skipped"] = {};
   let seen = 0;
@@ -94,7 +97,7 @@ export async function listTree(root: WsDir): Promise<Tree> {
       }
       const reason = skipByPath(`root/${path}`);
       if (reason) { skipped[reason] = (skipped[reason] ?? 0) + 1; continue; }
-      if (files.length >= FILES_MAX) { skipped["too-many"] = (skipped["too-many"] ?? 0) + 1; continue; }
+      if (files.length >= max) { skipped["too-many"] = (skipped["too-many"] ?? 0) + 1; continue; }
       let size = 0;
       try { size = (await e.getFile()).size; } catch { skipped.unreadable = (skipped.unreadable ?? 0) + 1; continue; }
       files.push({ path, size });
