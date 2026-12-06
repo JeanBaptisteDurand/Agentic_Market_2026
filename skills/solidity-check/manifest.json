@@ -21,7 +21,7 @@
     "outputs": [{ "name": "report", "type": "file", "mediaType": "application/json" }]
   },
   "runtime": "sealed",
-  "image": "pending.invalid/solidity-check@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "image": "ghcr.io/jeanbaptistedurand/sealcell-workers@sha256:e140b940d48261d9621576fae74c4297d2ae7c5e806d8b7ca08035e9be389dbb",
   "permissions": { "network": "none", "files": "in/out", "maxInputBytes": 4194304 },
   "price": "0.03",
   "split": { "creator": 8500, "operator": 1000, "platform": 500 },

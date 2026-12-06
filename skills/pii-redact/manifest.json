@@ -24,7 +24,7 @@
     ]
   },
   "runtime": "sealed",
-  "image": "pending.invalid/pii-redact@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "image": "ghcr.io/jeanbaptistedurand/sealcell-workers@sha256:0fb83ce8b0dcac1712fdd7bf2e3a2eb615e91cc13ad6613a369fd0278973abf7",
   "permissions": { "network": "none", "files": "in/out", "maxInputBytes": 4194304 },
   "price": "0.02",
   "split": { "creator": 8500, "operator": 1000, "platform": 500 },
