@@ -742,6 +742,19 @@ export async function runLaunch(state: LaunchState, deps: LaunchDeps, onProgress
     },
 
     async registered() {
+      // The launch lane's follow-up (6/12), as before the HBAR: never register an agent its host no longer runs. The
+      // host stops an agent that is not registered 30 minutes after its birth, and forgets its agents when it
+      // restarts; registered, such an agent would hold the vault for good (the host refuses a vault that has an
+      // agent). A registration already sent is judged by its receipt instead (`sendOnce`).
+      if (state.pending?.registered === undefined) {
+        const phase = await agentPhase(deps, state.host!, state.born!.address);
+        if (phase !== "active") {
+          const hbar = (BigInt(plan.budget.hbarTinybars) / 100_000_000n).toString();
+          forgetBorn(["funded", "active"]);
+          delete state.active;
+          throw new LaunchError("registered", `The fleet host no longer runs this agent (${phase === null ? "it does not know it any more: the host restarted" : `it is ${phase}`}); it stops an agent that is not registered within 30 minutes of its birth. Registering it now would tie your vault to an agent that does not run, so nothing was sent. The ${hbar} HBAR sent to it stay on its account. Resume to launch a new agent: one more signature, and ${hbar} HBAR again.`);
+        }
+      }
       const { certificate: c, signature } = state.born!.certificate;
       const { hash } = await sendOnce("registered", "registered", {
         to: state.vault!.address,

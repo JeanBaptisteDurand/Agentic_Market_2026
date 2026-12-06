@@ -45,6 +45,8 @@ export type WorldOptions = {
   serverSkew?: number;
   /** The born agent as the host sees it (`GET /agents/<address>`): its phase, or "unknown" (forgotten). Default born. */
   phase?: string | (() => string);
+  /** The agent once activated, as the host sees it before `registerAgent`: its phase, or "unknown" (the host restarted). Default active. */
+  phaseAfterActivation?: string | (() => string);
   /** The host's activation refuses: the agent expired. */
   activateExpired?: boolean;
   /** The agent's `activateBefore` (default: two days after NOW). */
@@ -66,6 +68,9 @@ export async function world(options: WorldOptions = {}) {
   const hostCalls: Array<{ path: string; body: Record<string, unknown> | undefined }> = [];
   const healthCalls: string[] = [];
   let signCount = 0;
+  /** Whether the agent of the last birth was activated (a new birth is not). */
+  let activated = false;
+  const pick = (o: string | (() => string) | undefined, fallback: string) => (typeof o === "function" ? o() : (o ?? fallback));
 
   const wallet: Eip1193 = {
     async request({ method, params }) {
@@ -163,7 +168,7 @@ export async function world(options: WorldOptions = {}) {
       hostCalls.push({ path: inner.path, body: inner.body });
       let answer: unknown;
       if (inner.method === "GET" && /^\/agents\/0x[0-9a-f]{40}$/.test(inner.path)) {
-        const phase = typeof options.phase === "function" ? options.phase() : (options.phase ?? "born");
+        const phase = activated ? pick(options.phaseAfterActivation, "active") : pick(options.phase, "born");
         answer = phase === "unknown"
           ? { v: 1, status: 404, headers: {}, body: { v: 1, error: { code: "unknown-agent", message: "no agent with this address on this host" } }, receipt: null }
           : { v: 1, status: 200, headers: {}, body: { v: 1, name: "dca-1", address: AGENT, phase }, receipt: null };
@@ -179,9 +184,11 @@ export async function world(options: WorldOptions = {}) {
             buildBirthCertificate({ agent: AGENT, owner: OWNER, templateId: String(body.template), rulesHash: keccak256(toBytes(String(body.rulesJson))), vault: VAULT, bornAt: NOW / 1000 }),
             hostKey,
           );
+          activated = false;
           answer = { v: 1, status: 201, headers: {}, body: { v: 1, agent: { name: body.name, address: AGENT, phase: "born", certificate, activateBefore: options.activateBefore ?? "2026-12-05T23:30:00Z" } }, receipt: null };
         }
       } else {
+        if (inner.path.endsWith("/activate")) activated = true;
         answer = { v: 1, status: 200, headers: {}, body: { v: 1, agent: { name: "dca-1", address: AGENT, account: "0.0.7020300", journalTopic: "0.0.9001", ledgerTopic: "0.0.9002", erc8004AgentId: "212" } }, receipt: null };
       }
       return new Response(await opened.sealResponse(canonicalJsonBytes(answer as never)) as Uint8Array<ArrayBuffer>, { status: 200 });

@@ -508,8 +508,23 @@ async function walkFolder(rootReal: string, rootShown: string, configReal: strin
   return found;
 }
 
-/** The note on what a folder input left out, for the person (local paths only). */
-export function leftOutNote(left: LeftOut, limits: { maxCount: number; maxTotalBytes: number }): string | null {
+/**
+ * The skills whose README documents a bundle form, one file that carries more files than the files input's
+ * `maxCount` (the sdk caps it at 20): our words, keyed by skill id, so no creator text reaches the agent (I4).
+ * A test checks that this table and the READMEs of `skills/` say the same.
+ */
+const BUNDLE_FORMS: Readonly<Record<string, string>> = {
+  "leak-scan":
+    "leak-scan also takes the whole folder as one bundle, up to 200 files, as its README says: save what `tail -n +1 <files>` prints (each file after `==> <path> <==`) to a .txt file, or a JSON object of relative paths to texts to a .json file, and pass that one file.",
+  "solidity-check":
+    "solidity-check also takes one text bundle for more files, as its README says: each source after a line `// File: <path>.sol` (for example `for f in $(git ls-files '*.sol'); do echo \"// File: $f\"; cat \"$f\"; done > sources.txt`), passed as one .txt file; it checks 50 sources per call.",
+};
+
+/** How to send more files than the input takes in one call, when the skill's README documents a bundle form; null otherwise. */
+export const bundleHint = (id: string): string | null => (Object.hasOwn(BUNDLE_FORMS, id) ? BUNDLE_FORMS[id]! : null);
+
+/** The note on what a folder input left out, for the person (local paths only), with the skill's bundle form when files were over the count. */
+export function leftOutNote(left: LeftOut, limits: { maxCount: number; maxTotalBytes: number }, bundle: string | null = null): string | null {
   const parts: string[] = [];
   const n = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
   if (left.overCount > 0) parts.push(`${n(left.overCount, "file", "files")} over the skill's limit of ${limits.maxCount} files`);
@@ -523,7 +538,7 @@ export function leftOutNote(left: LeftOut, limits: { maxCount: number; maxTotalB
   if (left.truncated) parts.push(`everything after the first ${FOLDER_LIMITS.maxEntries} entries (give a smaller folder)`);
   if (parts.length === 0) return null;
   const examples = left.examples.length > 0 ? ` Left out by the limits: ${left.examples.join(", ")}${left.overCount + left.overSize > left.examples.length ? ", …" : ""}.` : "";
-  return `Left out: ${parts.join("; ")}.${examples}`;
+  return `Left out: ${parts.join("; ")}.${examples}${left.overCount > 0 && bundle !== null ? ` ${bundle}` : ""}`;
 }
 
 /**
@@ -730,7 +745,7 @@ async function collectRunInputs(
       // The local mapping: the gate names the n-th file of this input `<input>-<n><ext>`.
       const shownInput = PLAIN_INPUT_NAMES.has(entry.real) ? entry.real : "<input>";
       encoded.forEach((file, i) => sent.push({ input: label, name: `${shownInput}-${i + 1}${skillFileExtension(file.mediaType) ?? ""}`, path: shownPaths[i]!, bytes: file.size }));
-      const note = leftOutNote(left, spec);
+      const note = leftOutNote(left, spec, bundleHint(id));
       if (note !== null) notes[label] = note;
       continue;
     }

@@ -89,8 +89,8 @@ describe("runLaunch (a fake wallet, a fake relay, a fake fleet host)", () => {
     expect(w.orders).toHaveLength(1);
     expect(w.orders[0]).toMatchObject({ type: "set-rules", rulesHash: done.rules!.hash, ownerSig: { v: 1 } });
     // The sealed launch: our relay's topic, ordersSigned, the EIP-191 auth for the admitted host; then the activation.
-    // Before the HBAR, the agent's phase on the host (review of PR #130, PR130-4).
-    expect(w.hostCalls.map((c) => c.path)).toEqual(["/agents", `/agents/${AGENT}`, `/agents/${AGENT}/activate`]);
+    // Before the HBAR, the agent's phase on the host (review of PR #130, PR130-4); again before registering it (6/12).
+    expect(w.hostCalls.map((c) => c.path)).toEqual(["/agents", `/agents/${AGENT}`, `/agents/${AGENT}/activate`, `/agents/${AGENT}`]);
     expect(w.hostCalls[0]!.body).toMatchObject({ ordersTopic: TOPIC, ordersSigned: true, vault: VAULT, ownerAccount: ACCOUNT, auth: { scheme: "eip191", host: HOST } });
     expect(done.active).toEqual({ account: "0.0.7020300", journalTopic: "0.0.9001", ledgerTopic: "0.0.9002", erc8004AgentId: "212" });
   });
@@ -180,7 +180,7 @@ describe("review of PR #130 and the launch check (6/12)", () => {
     const state = newLaunch(dca(), await ownerOf(w.deps));
     const done = await runLaunch(state, w.deps);
     expect(done.done).toEqual([...STEPS]);
-    expect(w.hostCalls.map((c) => c.path)).toEqual(["/agents", `/agents/${AGENT}`, "/agents", `/agents/${AGENT}`, `/agents/${AGENT}/activate`]);
+    expect(w.hostCalls.map((c) => c.path)).toEqual(["/agents", `/agents/${AGENT}`, "/agents", `/agents/${AGENT}`, `/agents/${AGENT}/activate`, `/agents/${AGENT}`]);
     expect(hbarSends(w)).toBe(1);
     expect(w.signed).toHaveLength(4); // one more launch signature
   });
@@ -227,6 +227,36 @@ describe("review of PR #130 and the launch check (6/12)", () => {
     expect(state.done).not.toContain("born");
     expect(state.done).not.toContain("funded");
     expect(state.born).toBeUndefined();
+  });
+
+  it("the last step: an agent its host stopped after the activation is never registered; the resume launches a new one", async () => {
+    let looks = 0;
+    const w = await world({ phaseAfterActivation: () => (looks++ === 0 ? "stopped" : "active") });
+    const state = newLaunch(dca(), await ownerOf(w.deps));
+    const error = await runLaunch(state, w.deps).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(LaunchError);
+    expect(error).toMatchObject({ step: "registered", rejected: false });
+    expect(String((error as Error).message)).toMatch(/no longer runs this agent \(it is stopped\).*nothing was sent\. The 25 HBAR sent to it stay on its account\. Resume to launch a new agent: one more signature, and 25 HBAR again/);
+    // No registerAgent: the vault got its associateTokens only.
+    expect(w.sent.filter((t) => t.to === VAULT)).toHaveLength(1);
+    expect(state.done).toEqual(["host", "rules", "tokens", "vault", "associate", "allowances", "topic", "set-rules"]);
+    expect(state.born).toBeUndefined();
+    expect(state.active).toBeUndefined();
+    // The resume: a new birth, its HBAR, its activation, then the registration of a running agent.
+    const done = await runLaunch(state, w.deps);
+    expect(done.done).toEqual([...STEPS]);
+    expect(hbarSends(w)).toBe(2);
+    expect(w.sent.filter((t) => t.to === VAULT)).toHaveLength(2);
+    expect(w.hostCalls.map((c) => c.path)).toEqual(["/agents", `/agents/${AGENT}`, `/agents/${AGENT}/activate`, `/agents/${AGENT}`, "/agents", `/agents/${AGENT}`, `/agents/${AGENT}/activate`, `/agents/${AGENT}`]);
+  });
+
+  it("the last step: a host that no longer knows the agent (it restarted) gets no registration either", async () => {
+    const w = await world({ phaseAfterActivation: "unknown" });
+    const state = newLaunch(dca(), await ownerOf(w.deps));
+    const error = await runLaunch(state, w.deps).catch((e: unknown) => e);
+    expect(error).toMatchObject({ step: "registered" });
+    expect(String((error as Error).message)).toMatch(/no longer runs this agent \(it does not know it any more: the host restarted\)/);
+    expect(w.sent.filter((t) => t.to === VAULT)).toHaveLength(1);
   });
 
   it("PR130-7: signatures are dated by the relay's clock, not the browser's", async () => {

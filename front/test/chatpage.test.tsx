@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { toFunctionSelector } from "viem";
+import { hexToBytes, toFunctionSelector } from "viem";
 import { pageOf } from "@/lib/route";
 import { oneShotCommand } from "@/lib/brand";
 import { createApi } from "@/data/api";
@@ -190,13 +190,31 @@ const myFleet = {
 const EVM: Record<string, string> = { "0.0.900200": "0x18aa052d7063bd0c18b3b4abad4667f5ed59a3b9", "0.0.900300": "0x9d97000000000000000000000000000000001794", "0.0.900400": "0xe7790000000000000000000000000000000e5d80", "0.0.11738299": "0x18aa052d7063bd0c18b3b4abad4667f5ed59a3b9" };
 const VAULT7 = EVM["0.0.900200"];
 
-function fakeIndexer(o: { mirrorDown?: boolean } = {}) {
+/** dca-7's orders topic (the fixture's), and the memo our launch relay gives the topics it creates for an owner. */
+const TOPIC7 = "0.0.11738305";
+const RELAY_MEMO = `sealcell orders ${ME}`;
+
+function fakeIndexer(o: { mirrorDown?: boolean; topicMemo?: string; relayRefuses?: boolean } = {}) {
   const seen: string[] = [];
-  const f = async (url: string) => {
+  const orders: Array<{ ordersTopic: string; message: Record<string, unknown> }> = [];
+  const f = async (url: string, init?: RequestInit) => {
     if (url.startsWith("https://testnet.mirrornode.hedera.com/api/v1/contracts/")) {
       const id = url.split("/").pop()!;
       if (o.mirrorDown || !EVM[id]) return new Response("{}", { status: 503 });
       return new Response(JSON.stringify({ contract_id: id, evm_address: EVM[id] }));
+    }
+    // the orders topic on the mirror node: the relay's memo, or another one (a topic the MCP made)
+    if (url.startsWith("https://testnet.mirrornode.hedera.com/api/v1/topics/")) {
+      const id = url.split("/").pop()!;
+      return new Response(JSON.stringify({ topic_id: id, memo: o.topicMemo ?? `${id} orders`, deleted: false }));
+    }
+    // our launch relay: its clock, and the owner-signed orders it posts
+    if (url === "/demo-runner/launch/health") return new Response(JSON.stringify({ ok: true, now: 1_796_440_000 }));
+    if (url === "/demo-runner/launch/order") {
+      if (o.relayRefuses) return new Response(JSON.stringify({ error: "this relay did not create that orders topic" }), { status: 404 });
+      const body = JSON.parse(String(init?.body)) as { ordersTopic: string; message: Record<string, unknown> };
+      orders.push(body);
+      return new Response(JSON.stringify({ ordersTopic: body.ordersTopic, txId: "0.0.6001-1796440000-000000009" }));
     }
     seen.push(url);
     const owner = new URL(url, "http://x").searchParams.get("owner");
@@ -204,11 +222,11 @@ function fakeIndexer(o: { mirrorDown?: boolean } = {}) {
     if (owner === fleet.owner) return new Response(JSON.stringify(fleet));
     return new Response(JSON.stringify({ ...myFleet, owner, agents: [] }));
   };
-  return { f, seen };
+  return { f, seen, orders };
 }
 
 /** A fake browser wallet on a chain: answers eth_call (the vault's owner), eth_sendTransaction and its receipt. */
-function fakeWallet(o: { chain?: string; vaultOwner?: string; reject?: boolean; revert?: boolean } = {}) {
+function fakeWallet(o: { chain?: string; vaultOwner?: string; reject?: boolean; revert?: boolean; rejectSign?: boolean } = {}) {
   let chain = o.chain ?? "0x128";
   const calls: { method: string; params?: unknown[] }[] = [];
   let n = 0;
@@ -216,6 +234,7 @@ function fakeWallet(o: { chain?: string; vaultOwner?: string; reject?: boolean; 
     async request({ method, params }) {
       calls.push({ method, params });
       if (method === "eth_chainId") return chain;
+      if (method === "personal_sign") { if (o.rejectSign) throw Object.assign(new Error("User rejected"), { code: 4001 }); return `0x${"11".repeat(65)}`; }
       if (method === "wallet_switchEthereumChain") { chain = "0x128"; return null; }
       if (method === "eth_call") return `0x${(o.vaultOwner ?? MY_ADDR).slice(2).padStart(64, "0")}`;
       if (method === "eth_sendTransaction") { if (o.reject) throw Object.assign(new Error("User rejected"), { code: 4001 }); n++; return `0x${n.toString(16).padStart(64, "0")}`; }
@@ -223,11 +242,17 @@ function fakeWallet(o: { chain?: string; vaultOwner?: string; reject?: boolean; 
       throw Object.assign(new Error(`no ${method}`), { code: 4200 });
     },
   };
-  return { p, calls, sent: () => calls.filter((c) => c.method === "eth_sendTransaction").map((c) => c.params![0] as { from: string; to: string; data: string; chainId: string; value: string }) };
+  return {
+    p,
+    calls,
+    sent: () => calls.filter((c) => c.method === "eth_sendTransaction").map((c) => c.params![0] as { from: string; to: string; data: string; chainId: string; value: string }),
+    /** The messages signed with personal_sign (EIP-191), decoded. */
+    signed: () => calls.filter((c) => c.method === "personal_sign").map((c) => new TextDecoder().decode(hexToBytes(c.params![0] as `0x${string}`))),
+  };
 }
 
-function agentHost(o: { wallet?: { address: string; account: string | null; reading?: boolean; accountFailed?: boolean; wrongChain?: boolean } | null; provider?: Eip1193 | null; yes?: boolean; mirrorDown?: boolean } = {}) {
-  const ix = fakeIndexer({ mirrorDown: o.mirrorDown });
+function agentHost(o: { wallet?: { address: string; account: string | null; reading?: boolean; accountFailed?: boolean; wrongChain?: boolean } | null; provider?: Eip1193 | null; yes?: boolean; mirrorDown?: boolean; topicMemo?: string; relayRefuses?: boolean } = {}) {
+  const ix = fakeIndexer({ mirrorDown: o.mirrorDown, topicMemo: o.topicMemo, relayRefuses: o.relayRefuses });
   const cards: ControlCard[] = [];
   const shown: string[] = [];
   const h: AgentHost = {
@@ -302,12 +327,55 @@ describe("the visitor's agents in the chat", () => {
 
   it("stops: kill() on the vault, then approve(vault, 0) on each token, each in the wallet", async () => {
     const w = fakeWallet();
-    const { h, cards } = agentHost({ provider: w.p });
+    const { h, cards, ix } = agentHost({ provider: w.p });
     const r = await runAgentTool("stop_agent", '{"agent":"dca-7"}', h);
     expect(cards[0].sign).toBe("Sign 3 in your wallet");
     expect(w.sent().map((t) => [t.to, t.data])).toEqual([[VAULT7, "0x41c0e1b5"], [longZero("0.0.5449"), approveZero(VAULT7)], [longZero("0.0.429274"), approveZero(VAULT7)]]);
     expect(w.sent().every((t) => t.chainId === "0x128" && t.from === MY_ADDR)).toBe(true);
-    expect(JSON.parse(r.content).note).toMatch(/cannot post the HCS stop order/);
+    // its orders topic is not one our launch relay made (an agent launched from OpenCode): no signature, said so
+    const c = JSON.parse(r.content);
+    expect(c.note).not.toMatch(/browser cannot post/);
+    expect(c.note).toMatch(/launched from OpenCode or Claude Code.*its HCS stop order is posted from there/);
+    expect(c.stopOrder).toMatchObject({ posted: false, topic: TOPIC7 });
+    expect(w.signed()).toEqual([]);
+    expect(ix.orders).toEqual([]);
+  });
+
+  it("LAUNCH-4: an agent launched from the browser: after kill(), the owner signs the HCS stop order and our relay posts it", async () => {
+    const w = fakeWallet();
+    const { h, cards, shown, ix } = agentHost({ provider: w.p, topicMemo: RELAY_MEMO });
+    const r = await runAgentTool("stop_agent", '{"agent":"dca-7"}', h);
+    // the card counts the signature and says what it is
+    expect(cards[0].sign).toBe("Sign 4 in your wallet");
+    expect(cards[0].lines.join(" ")).toMatch(new RegExp(`one signed message, not a transaction \\(no fee\\): the stop order on its orders topic ${TOPIC7}`));
+    // the three transactions first, then the one EIP-191 signature
+    expect(w.sent()).toHaveLength(3);
+    const lastTx = w.calls.map((x) => x.method).lastIndexOf("eth_sendTransaction");
+    expect(w.calls.findIndex((x) => x.method === "personal_sign")).toBeGreaterThan(lastTx);
+    expect(w.signed()).toHaveLength(1);
+    const msg = JSON.parse(w.signed()[0]!) as { domain: string; ordersTopic: string; order: Record<string, unknown> };
+    expect(msg).toMatchObject({ domain: "fleet-order/v1", ordersTopic: TOPIC7, order: { v: 1, type: "stop", zeroAllowances: true } });
+    expect(ix.orders).toHaveLength(1);
+    expect(ix.orders[0]).toMatchObject({ ordersTopic: TOPIC7, message: { v: 1, type: "stop", zeroAllowances: true, ownerSig: { v: 1, signature: `0x${"11".repeat(65)}` } } });
+    const c = JSON.parse(r.content);
+    expect(c).toMatchObject({ ok: true, stopOrder: { posted: true, topic: TOPIC7, txId: "0.0.6001-1796440000-000000009" } });
+    expect(c.note).toMatch(/stop order, signed in the visitor's wallet, was posted by our launch relay on the agent's orders topic 0\.0\.11738305: its host stops the agent at once/);
+    expect(r.shown).toMatch(/stop order posted/);
+    expect(shown.at(-1)).toMatch(/stop order.*success https:\/\/hashscan\.io\/testnet\/transaction\/0\.0\.6001-1796440000-000000009/);
+  });
+
+  it("LAUNCH-4: a declined stop-order signature, or a relay that refuses, still leaves the agent stopped, and says so", async () => {
+    const no = fakeWallet({ rejectSign: true });
+    const d = await runAgentTool("stop_agent", '{"agent":"dca-7"}', agentHost({ provider: no.p, topicMemo: RELAY_MEMO }).h);
+    expect(no.sent()).toHaveLength(3);
+    const dc = JSON.parse(d.content);
+    expect(dc).toMatchObject({ ok: true, stopOrder: { posted: false, declined: true } });
+    expect(dc.note).toMatch(/declined to sign the stop order: the killed vault already refuses every spend/);
+    const w = fakeWallet();
+    const k = await runAgentTool("stop_agent", '{"agent":"dca-7"}', agentHost({ provider: w.p, topicMemo: RELAY_MEMO, relayRefuses: true }).h);
+    const kc = JSON.parse(k.content);
+    expect(kc).toMatchObject({ ok: true, stopOrder: { posted: false } });
+    expect(kc.note).toMatch(/Our launch relay did not post the stop order \(.*did not create that orders topic.*\).*OpenCode or Claude Code/);
   });
 
   it("sends nothing on Skip, on a declined wallet window, and stops at a refused transaction", async () => {
