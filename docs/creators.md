@@ -197,6 +197,40 @@ last splits and any split it kept (`failedSplits`).
   verifier, `skill_add` and the publish script all refuse a manifest that fails; two inputs or
   two outputs with the same name are refused too. **Media types** come from a fixed table (for
   example `text/plain`, `text/markdown`, `video/mp4`, `application/json`); any other is refused.
+  The table is `SKILL_FILE_MEDIA_TYPES` in `packages/sdk/src/contracts/skillManifest.ts`:
+  - media: `.mp4 .mov .m4v .webm .mkv` (video), `.mp3 .wav` (audio), `.png .jpg .jpeg .gif`
+    (image), `.pdf` (`application/pdf`), `.json` (`application/json`), `.srt`
+    (`application/x-subrip`), `.vtt .txt .md` (`text/vtt`, `text/plain`, `text/markdown`);
+  - data, code and config (6/12), **all in the `text/` family**: `.csv` `text/csv`, `.tsv`
+    `text/tab-separated-values`, `.ts .tsx .mts .cts` `text/x-typescript`, `.js .jsx .mjs .cjs`
+    `text/javascript`, `.py` `text/x-python`, `.sol` `text/x-solidity`, `.rs` `text/x-rust`, `.go`
+    `text/x-go`, `.java` `text/x-java`, `.kt` `text/x-kotlin`, `.swift` `text/x-swift`, `.rb`
+    `text/x-ruby`, `.php` `text/x-php`, `.c .h` `text/x-c`, `.cpp .cc .hpp` `text/x-c++`, `.cs`
+    `text/x-csharp`, `.sh .bash .zsh` `text/x-shellscript`, `.sql` `text/x-sql`, `.graphql`
+    `text/x-graphql`, `.proto` `text/x-protobuf`, `.yaml .yml` `text/yaml`, `.toml` `text/x-toml`,
+    `.ini .cfg .conf` `text/x-ini`, `.properties` `text/x-java-properties`, `.xml` `text/xml`,
+    `.html .htm` `text/html`, `.css` `text/css`, `.log` `text/x-log`;
+  - files known by their name: `.env`, `.env.*` and `*.env` (`text/x-dotenv`), `Dockerfile`,
+    `Dockerfile.*` and `*.dockerfile` (`text/x-dockerfile`), `Makefile` and `*.mk`
+    (`text/x-makefile`).
+
+  A manifest accepts a whole family with `text/*` (or `video/*`, `audio/*`, `image/*`,
+  `application/*`). **`application/json` is not in `text/*`**: name it too if you take JSON. In
+  `/in`, every file is `<input>-<n><ext>`, the extension being **the first one listed for its media
+  type** (a `.tsx` arrives as `files-1.ts`, a `.yml` as `files-1.yaml`, a `.env.local` as
+  `files-1.env`, a `Dockerfile` as `files-1.dockerfile`, a `Makefile` as `files-1.mk`): read the type
+  from that extension. Name your files input `files` (or `code`, `data`, `documents`…): the person
+  then reads `files-3.ts:12` in your report as their own path, through the mapping `skill_run`
+  returns to them (any other input name is shown to their assistant as `<input>`, I4).
+- **A folder as input** (6/12): the person may give `skill_run` a folder. It is expanded on their
+  workstation, depth first in a stable sorted order, without `.git`, `node_modules`, `dist`,
+  `build`, `.next`, `vendor`, virtual environments and caches, without links, binary files (a NUL
+  byte in the first 8 KB of a text file) and files of a type your manifest does not accept; it stops
+  at the input's `maxCount` and `maxTotalBytes` (a file too large is left out, a smaller one after
+  it still goes). **`.env` files of a folder go only to a skill whose manifest names
+  `text/x-dotenv` itself** (`text/*` is not enough: they hold secrets); a `.env` given by its own
+  path goes to any skill that accepts its type. Your skill never sees a path or a file name of the
+  person, only the gate's names.
 - **Outputs are data for the person who paid**, returned as files. Never write text meant to
   steer the user's agent into them: we revoke a skill that does (`SkillRegistry` status `revoked`
   stops its machines at once).

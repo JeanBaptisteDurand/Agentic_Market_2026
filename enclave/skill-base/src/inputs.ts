@@ -17,7 +17,12 @@
 import type { SkillManifest } from "@am/sdk";
 import { z } from "zod";
 
-/** Media types the gate knows, and the extension it gives their files. */
+/**
+ * Media types the gate knows, and the extension it gives their files. For a media type with
+ * several extensions in the sdk's `SKILL_FILE_MEDIA_TYPES`, it is the first one listed there
+ * (`skillFileExtension`): a `.tsx` reaches the skill as `<input>-<n>.ts`. Code, data and config
+ * files are all `text/...`, so a manifest accepts them with `text/*`.
+ */
 export const EXTENSIONS: Readonly<Record<string, string>> = {
   "video/mp4": ".mp4",
   "video/quicktime": ".mov",
@@ -35,6 +40,41 @@ export const EXTENSIONS: Readonly<Record<string, string>> = {
   "text/markdown": ".md",
   "application/json": ".json",
   "application/pdf": ".pdf",
+  // data
+  "text/csv": ".csv",
+  "text/tab-separated-values": ".tsv",
+  // code
+  "text/x-typescript": ".ts",
+  "text/javascript": ".js",
+  "text/x-python": ".py",
+  "text/x-solidity": ".sol",
+  "text/x-rust": ".rs",
+  "text/x-go": ".go",
+  "text/x-java": ".java",
+  "text/x-kotlin": ".kt",
+  "text/x-swift": ".swift",
+  "text/x-ruby": ".rb",
+  "text/x-php": ".php",
+  "text/x-c": ".c",
+  "text/x-c++": ".cpp",
+  "text/x-csharp": ".cs",
+  "text/x-shellscript": ".sh",
+  "text/x-sql": ".sql",
+  "text/x-graphql": ".graphql",
+  "text/x-protobuf": ".proto",
+  // config and markup
+  "text/yaml": ".yaml",
+  "text/x-toml": ".toml",
+  "text/x-ini": ".ini",
+  "text/x-java-properties": ".properties",
+  "text/xml": ".xml",
+  "text/html": ".html",
+  "text/css": ".css",
+  "text/x-log": ".log",
+  // files known by their name on the workstation (`.env`, `.env.local`, `Dockerfile`, `Makefile`)
+  "text/x-dotenv": ".env",
+  "text/x-dockerfile": ".dockerfile",
+  "text/x-makefile": ".mk",
 };
 
 export type SealedManifest = Extract<SkillManifest, { runtime: "sealed" }>;
@@ -131,7 +171,7 @@ export function parseRunInputs(body: unknown, manifest: SealedManifest): RunInpu
       if (!entry.success) throw new InputError(`${input.name}[${index}] is malformed`);
       const { mediaType, size, data } = entry.data;
       if (!mediaTypeAllowed(mediaType, input.mediaTypes)) throw new InputError(`${input.name}[${index}] is not one of ${input.mediaTypes.join(", ")}`);
-      const extension = EXTENSIONS[mediaType];
+      const extension = Object.hasOwn(EXTENSIONS, mediaType) ? EXTENSIONS[mediaType] : undefined;
       if (extension === undefined) throw new InputError(`${input.name}[${index}]: media type ${mediaType} is not supported by the gate`);
       // sizes first, from the declared size and the text length, before decoding anything
       inputBytes += size;

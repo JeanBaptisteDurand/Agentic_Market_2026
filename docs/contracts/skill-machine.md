@@ -65,7 +65,16 @@ up, its entry point is the **supervisor** (`enclave/skill-base/worker/supervisor
 only), and the two talk through files only.
 
 1. The gate empties `/in`, writes the call's files under **its own names** (`<input>-<n><ext>`, the
-   extension from the media type: the caller's names never reach a disk) and `/in/job.json`.
+   extension from the media type: the caller's names never reach a disk) and `/in/job.json`. The
+   extension comes from the gate's table (`EXTENSIONS`, `enclave/skill-base/src/inputs.ts`): for a
+   media type with several extensions in the sdk's `SKILL_FILE_MEDIA_TYPES`, the first one listed
+   there (`text/x-typescript` → `.ts`, `text/yaml` → `.yaml`, `image/jpeg` → `.jpg`). Since 6/12 it
+   knows the data, code and config types too, all `text/...` (`text/csv` → `.csv`,
+   `text/x-solidity` → `.sol`, `text/x-python` → `.py`, …, `text/x-dotenv` → `.env`,
+   `text/x-dockerfile` → `.dockerfile`, `text/x-makefile` → `.mk`; the full list is in
+   [docs/creators.md](../creators.md) § 5). A media type the manifest does not accept is still
+   refused (`text/plain` alone refuses `text/x-python`), and so is a `text/...` type the table does
+   not know, even under `text/*`.
 2. It writes `/in/.skill-base/run.json` (atomically): `{ "v": 1, "id": "<32 hex>", "mode": "<mode>" }`.
 3. The supervisor (polling every 100 ms) has the **cleaner** (the same file, `--clean`, run as
    10001) empty `/out`, `/tmp`, `/dev/shm`, `/dev/mqueue` and remove 10001's System V IPC objects;
@@ -173,7 +182,15 @@ Inner request (COMMON.md sealed format), body as `skill_run` sends it:
   for response headers; a gate must answer within it, and a machine whose caller has gone settles
   nothing).
 - `inputs` keys are the manifest's input names; a files input is a list of
-  `{ name, mediaType, size, data }`, a text input a string. Counts, media types, the declared size
+  `{ name, mediaType, size, data }`, a text input a string. `skill_run` picks `mediaType` from the
+  file's extension, or from its whole name for `.env`, `.env.*`, `Dockerfile` and `Makefile`
+  (`skillFileMediaType` of the sdk). A **folder** given to `skill_run` is expanded on the
+  workstation (sorted, without `.git`, `node_modules`, builds, caches, links, binary files and
+  types the manifest does not take; `.env` files only when the manifest names `text/x-dotenv`;
+  within `maxCount` and `maxTotalBytes`, a note says what was left out); the `name` of a file from
+  a folder is the gate's own (`<input>-<n><ext>`), so no path or file name of the person is sent.
+  The result returns, on the workstation only, `sent`: each gate name (`files-3.ts`; an input name
+  that is not a plain word of ours shows as `<input>`, I4) and the local path it stands for. Counts, media types, the declared size
   (= the decoded size), the per-input `maxTotalBytes` and the manifest's `permissions.maxInputBytes`
   are checked **before any payment** (inner `400`, not charged), as are the driver's own checks
   (video-cut: at least one clip, `seconds` 5 to 60, UTF-8 subtitles, its `validateJob`).
