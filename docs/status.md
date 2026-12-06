@@ -14,7 +14,7 @@ What is built, and where its proof is. The product runs on Hedera testnet; the l
 
 ## Built and tested offline
 
-4,223 automated tests pass in CI on main at PR #160: 3,959 Vitest, 264 Foundry with invariant fuzzing. Before testnet, the real code ran on a local Hedera network (runs of 57, 162 and 170 steps), with the real Claude Code and OpenCode clients.
+4,230 automated tests pass in CI on main: 3,966 Vitest, 264 Foundry with invariant fuzzing. Before testnet, the real code ran on a local Hedera network (runs of 57, 162 and 170 steps), with the real Claude Code and OpenCode clients.
 
 ## Hardened
 

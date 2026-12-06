@@ -181,14 +181,14 @@ Smart contracts on Hedera's EVM (`EnclaveRegistry`, `SkillRegistry`, `ReceiptVot
 | `skills/solidity-check` | 93 | 0 |
 | `skills/trade-pnl` | 85 | 0 |
 | `skills/_template` | 51 | 0 |
-| `front` | 422 | 0 |
+| `front` | 424 | 0 |
 | `web` | 144 | 1 |
 | `ops` | 296 | 1 |
 | `ops/load` (the harness's own checks) | 3 | 0 |
-| `demo/measurement` | 38 | 0 |
-| **Total** | **3,961 Vitest + 264 Foundry** | **15** |
+| `demo/measurement` | 41 | 0 |
+| **Total** | **3,966 Vitest + 264 Foundry** | **15** |
 
-In total: 3,961 Vitest tests passed in 27 packages, none failed, and 264 Foundry tests in 23 suites, among them 20 invariant fuzzing campaigns of 12,800 calls each (128 runs of 100 calls). The front joined in PR #95 and the four skills of December 6 followed. 15 tests are opt-in because they need a network or Docker: the sdk's read-only checks against Hedera testnet (6, `SDK_LIVE_TESTS=1`), the container tests of the skill base (5, `SKILL_BASE_DOCKER_TESTS=1`) and of the verifier (2, `VERIFIER_DOCKER_TESTS=1`), the local server's parity with the edge's Caddy (1) and one VPS check in `ops`; CI runs the container tests in their own job, and with Docker the skill base's 137 of 137 passed on December 4, its control case included. The `ops` checks of the VPS files run when Docker, its `compose` plugin and the pinned Caddy image are present. The load, abuse and soak tests of `ops/load` run on demand (`pnpm --filter @am/load load`, [`docs/load.md`](docs/load.md)). ffmpeg adds 24 real-clip renders to `video-cut` and one skill-base test. The pane's 52 engine checks (`claude plugin validate`, `claude plugin test`) use a Claude Code binary, so they run outside CI. A nightly workflow runs the contract fuzzing deeper (10,000 fuzz runs, invariants at 1,000 × 150 calls).
+In total: 3,966 Vitest tests passed in 27 packages, none failed, and 264 Foundry tests in 23 suites, among them 20 invariant fuzzing campaigns of 12,800 calls each (128 runs of 100 calls). The front joined in PR #95 and the four skills of December 6 followed. 15 tests are opt-in because they need a network or Docker: the sdk's read-only checks against Hedera testnet (6, `SDK_LIVE_TESTS=1`), the container tests of the skill base (5, `SKILL_BASE_DOCKER_TESTS=1`) and of the verifier (2, `VERIFIER_DOCKER_TESTS=1`), the local server's parity with the edge's Caddy (1) and one VPS check in `ops`; CI runs the container tests in their own job, and with Docker the skill base's 137 of 137 passed on December 4, its control case included. The `ops` checks of the VPS files run when Docker, its `compose` plugin and the pinned Caddy image are present. The load, abuse and soak tests of `ops/load` run on demand (`pnpm --filter @am/load load`, [`docs/load.md`](docs/load.md)). ffmpeg adds 24 real-clip renders to `video-cut` and one skill-base test. The pane's 52 engine checks (`claude plugin validate`, `claude plugin test`) use a Claude Code binary, so they run outside CI. A nightly workflow runs the contract fuzzing deeper (10,000 fuzz runs, invariants at 1,000 × 150 calls).
 
 What these tests use: fake chains, fake relays, a fake facilitator, a mock Intel quote and a mock model provider. They prove the logic and the invariants; the same code then ran on a real local Hedera network (below) and on testnet, with the real machines, contracts and provider settling every step.
 
