@@ -29,7 +29,7 @@ export function cliCommand(args: string, version: string | null = cliRelease()):
 }
 
 /** La phrase qui accompagne une commande du CLI tant qu'il n'est pas publié (le Market, les compétences). */
-export const UNPUBLISHED_NOTE = "Not published on npm yet: until it is, run it from a clone of the repository (Node 22.18+). The one-line install is in its README.";
+export const UNPUBLISHED_NOTE = "Runs from a clone of the repository (git and Node 22.18+): the one-line install makes it for you, and its README has every step.";
 
 /**
  * L'installation en une ligne (5/12, JB : « depuis le site, la commande d'installation en one shot, OpenCode et Claude

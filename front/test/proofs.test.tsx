@@ -127,7 +127,8 @@ describe("the Private AI tab", () => {
     const html = render(createElement(PrivateAi, { path: "/inference", query: new URLSearchParams() }));
     expect(html).toContain(cliCommand("init"));
     expect(html).toContain(cliCommand("up"));
-    expect(html).toContain("Not published on npm yet");
+    expect(html).toContain("Runs from a clone of");
+    expect(html).not.toContain("npm");
     expect(html).toContain("Reading the gateway");
     expect(OPENCODE).toContain('"command": ["node", "<your clone>/packages/cli/src/cli.ts", "mcp"]');
     expect(JSON.parse(OPENCODE.replace("<your clone>", "x"))).toBeTruthy();
