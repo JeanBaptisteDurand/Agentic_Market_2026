@@ -1,0 +1,21 @@
+{
+  "name": "@am/skill-pii-redact",
+  "version": "0.0.1",
+  "private": true,
+  "description": "The sealed skill pii-redact, made from the sealed skill template: its worker reads /in and writes /out, with no network.",
+  "type": "module",
+  "exports": {
+    ".": "./src/redact.ts"
+  },
+  "scripts": {
+    "start": "node src/cli.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --testTimeout=30000"
+  },
+  "devDependencies": {
+    "@am/ops": "workspace:*",
+    "@am/sdk": "workspace:*",
+    "@am/skill-base": "workspace:*",
+    "@am/verifier": "workspace:*"
+  }
+}

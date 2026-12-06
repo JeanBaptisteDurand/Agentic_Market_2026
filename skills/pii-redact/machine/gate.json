@@ -1,0 +1,13 @@
+{
+  "skill": "pii-redact",
+  "version": "1.0.0",
+  "driver": "single",
+  "outputs": {
+    "redacted": { "file": "redacted.json", "maxBytes": 16777216 },
+    "report": { "file": "report.json", "maxBytes": 65536 }
+  },
+  "worker": { "timeoutMs": 30000, "mode": "run" },
+  "requestTimeoutMs": 120000,
+  "maxWaiting": 4,
+  "split": { "base": "net" }
+}
