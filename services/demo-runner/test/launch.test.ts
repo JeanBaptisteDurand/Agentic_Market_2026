@@ -22,6 +22,7 @@ const stranger = privateKeyToAccount(keccak256(toBytes("relay: stranger")));
 const OWNER_PUBLIC = PrivateKey.fromStringECDSA(OWNER_KEY.slice(2)).publicKey.toStringRaw().toLowerCase();
 const HOST = "0x00000000000000000000000000000000000f1ee7";
 const HOST_URL = "https://fleet.example";
+const FULL_OWNER = "0.0.7020999";
 const RULES = canonicalRulesJson(buildVaultRules({ template: "smart-dca-plus", tokens: [{ token: "0.0.5449", dailyCap: 1_000_000, maxPerOp: 500_000 }], topUpToken: "0.0.5449", topUpDailyCap: 0, recipients: [], endsAt: 1_796_400_000 }));
 
 let clock = T0;
@@ -54,8 +55,20 @@ function deps(over: Partial<LaunchRelayDeps> = {}): LaunchRelayDeps {
       if (hostDown) throw new TypeError("fetch failed");
       hostCalls.push({ url, body: init?.body instanceof Uint8Array ? init.body : null });
       if (url.endsWith("/attestation")) return Response.json({ v: 1, role: "fleet-host", address: HOST });
-      if (url.endsWith("/health")) return Response.json({ v: 1, ok: true, role: "fleet-host", aiModel: "deepseek/deepseek-v4.1-flash-1017" });
-      if (url.endsWith("/sealed/v1")) return new Response(new Uint8Array([9, 9, 9]), { status: 200, headers: { "content-type": "application/octet-stream" } });
+      const u = new URL(url);
+      if (u.pathname === "/health") {
+        const owner = u.searchParams.get("owner");
+        return Response.json({
+          v: 1, ok: true, role: "fleet-host", aiModel: "deepseek/deepseek-v4.1-flash-1017", agents: 4, slots: 30, free: 26, open: { slots: 27, free: 23, perOwner: 1 },
+          ...(owner !== null ? { owner: { account: owner, canLaunch: owner !== FULL_OWNER, code: owner === FULL_OWNER ? "owner-limit" : null, reason: owner === FULL_OWNER ? "this owner already has a live agent or a launch under way on this host" : null } } : {}),
+        });
+      }
+      if (url.endsWith("/sealed/v1")) {
+        const bytes = init?.body instanceof Uint8Array ? init.body : new Uint8Array();
+        // Junk the host cannot open: its outer 400.
+        if (bytes[0] === 0xff) return Response.json({ v: 1, error: { code: "bad-request", message: "cannot open" } }, { status: 400 });
+        return new Response(new Uint8Array([9, 9, 9]), { status: 200, headers: { "content-type": "application/octet-stream" } });
+      }
       return new Response("no", { status: 404 });
     }) as typeof fetch,
     clientKey: () => "203.0.113.7",
@@ -260,7 +273,7 @@ describe("the relay's formats and real parts", () => {
   it("reads its settings: the fleet host's URL (https) and the caps", () => {
     const c = loadConfig({ DEMO_RUNNER_FLEET_HOST_URL: "https://fleet.example/", DEMO_RUNNER_LAUNCH_TOPICS_PER_OWNER: "2" });
     expect(c.fleetHostUrl).toBe("https://fleet.example");
-    expect(c.launchCaps).toMatchObject({ topicsPerOwnerHour: 2, topicsPerHour: 20 });
+    expect(c.launchCaps).toMatchObject({ topicsPerOwnerHour: 2, topicsPerHour: 60, sealedPerHour: 5000 });
     expect(loadConfig({}).fleetHostUrl).toBeNull();
     expect(() => loadConfig({ DEMO_RUNNER_FLEET_HOST_URL: "http://fleet.example" })).toThrow();
   });
@@ -276,5 +289,93 @@ describe("the relay's formats and real parts", () => {
     });
     const r = await app.request("/launch/health");
     expect(r.status).toBe(200);
+  });
+});
+
+describe("review of PR #130 (6/12): every count claimed before any await, junk given back", () => {
+  const sealed = (app: ReturnType<typeof createLaunchRoutes>, bytes = new Uint8Array(64).fill(7)) =>
+    app.request("/sealed", { method: "POST", headers: { "content-type": "application/octet-stream" }, body: bytes });
+
+  it("PR130-1: a concurrent burst from one client is held to its cap; another visitor still launches; junk the host cannot open does not count", async () => {
+    const app = createLaunchRoutes(deps());
+    const burst = await Promise.all(Array.from({ length: 60 }, () => sealed(app)));
+    expect(burst.filter((r) => r.status === 200)).toHaveLength(30);
+    expect(burst.filter((r) => r.status === 429)).toHaveLength(30);
+    const other = createLaunchRoutes(deps({ clientKey: () => "198.51.100.9" }));
+    expect((await sealed(other)).status).toBe(200);
+    // The global bound is high (5000 an hour): forwarding costs no HBAR.
+    expect((await (await app.request("/health")).json()) as { caps: { sealedPerHour: number } }).toMatchObject({ caps: { sealedPerHour: 5000 } });
+    // Junk (the host's outer 400) and too few bytes are given back.
+    const tight = createLaunchRoutes(deps({ caps: { sealedPerClientHour: 2 } }));
+    for (let i = 0; i < 5; i++) expect((await sealed(tight, new Uint8Array(64).fill(0xff))).status).toBe(400);
+    for (let i = 0; i < 5; i++) expect((await sealed(tight, new Uint8Array(8))).status).toBe(400);
+    expect((await sealed(tight)).status).toBe(200);
+    expect((await sealed(tight)).status).toBe(200);
+    expect((await sealed(tight)).status).toBe(429);
+  });
+
+  it("PR130-3: concurrent topic requests create at most the owner's cap; concurrent orders at most the topic's cap", async () => {
+    const app = createLaunchRoutes(deps({ caps: { topicRequestsPerClientHour: 100 } }));
+    const requests = await Promise.all(Array.from({ length: 25 }, (_, i) => topicRequest({ validFor: 300 + i })));
+    const statuses = await Promise.all(requests.map((r) => json(app, "/topic", r)));
+    expect(created).toHaveLength(3);
+    expect(statuses.filter((r) => r.status === 201)).toHaveLength(3);
+    expect(statuses.filter((r) => r.status === 429)).toHaveLength(22);
+    const topic = ((await statuses.find((r) => r.status === 201)!.json()) as { topicId: string }).topicId;
+    const orders = await Promise.all(Array.from({ length: 40 }, () => signedOrder(topic, { v: 1, type: "pause" })));
+    const posted = await Promise.all(orders.map((o) => json(app, "/order", o)));
+    expect(posted.filter((r) => r.status === 200)).toHaveLength(30);
+    expect(topics.get(topic)).toHaveLength(30);
+  });
+
+  it("PR130-3: the demo account's HCS spending has a daily budget (topics and orders)", async () => {
+    const app = createLaunchRoutes(deps({ caps: { hcsUsdPerDay: 0.0201 } }));
+    expect((await json(app, "/topic", await topicRequest({ validFor: 300 }))).status).toBe(201);
+    expect((await json(app, "/topic", await topicRequest({ validFor: 301 }))).status).toBe(201);
+    const third = await json(app, "/topic", await topicRequest({ validFor: 302 }));
+    expect(third.status).toBe(429);
+    expect(((await third.json()) as { error: string }).error).toMatch(/budget for today/);
+    clock += 86_400_000;
+    expect((await json(app, "/topic", await topicRequest({ validFor: 303 }))).status).toBe(201);
+  });
+
+  it("PR130-5: each client's topic and order requests count before any read; a key and a missing topic are read once a minute", async () => {
+    let keyReads = 0;
+    let topicReads = 0;
+    const app = createLaunchRoutes(deps({
+      caps: { topicRequestsPerClientHour: 2, ordersPerClientHour: 3 },
+      ownerKey: async (id) => {
+        keyReads++;
+        return keys.get(id) ?? null;
+      },
+      topicOwner: async () => {
+        topicReads++;
+        return null;
+      },
+    }));
+    const bad = await Promise.all([0, 1, 2, 3].map((i) => topicRequest({ signer: stranger, validFor: 300 + i })));
+    const st: number[] = [];
+    for (const b of bad) st.push((await json(app, "/topic", b)).status);
+    expect(st).toEqual([401, 401, 429, 429]);
+    expect(keyReads).toBe(1);
+    const ost: number[] = [];
+    for (let i = 0; i < 4; i++) ost.push((await json(app, "/order", await signedOrder("0.0.4242", { v: 1, type: "pause" }))).status);
+    expect(ost).toEqual([404, 404, 404, 429]);
+    expect(topicReads).toBe(1);
+  });
+
+  it("PR130-2 and PR130-7: /health gives the host's slots, an owner's room, and this server's clock", async () => {
+    const app = createLaunchRoutes(deps());
+    const h = (await (await app.request("/health")).json()) as { now: number; host: { slots: unknown; owner?: unknown } };
+    expect(h.now).toBe(nowS());
+    expect(h.host.slots).toEqual({ used: 4, max: 30, free: 26, open: { slots: 27, free: 23, perOwner: 1 } });
+    expect("owner" in h.host).toBe(false);
+    const full = (await (await app.request(`/health?owner=${FULL_OWNER}`)).json()) as { host: { owner: unknown } };
+    expect(full.host.owner).toMatchObject({ account: FULL_OWNER, canLaunch: false, code: "owner-limit" });
+    const ok = (await (await app.request(`/health?owner=${OWNER_ACCOUNT}`)).json()) as { host: { owner: unknown } };
+    expect(ok.host.owner).toMatchObject({ canLaunch: true });
+    // An expired signature says to look at the clock, with the server's time.
+    const r = await json(app, "/topic", await topicRequest({ validFor: -1 }));
+    expect(((await r.json()) as { error: string }).error).toMatch(/check your computer's clock \(it is 20\d\d-/);
   });
 });

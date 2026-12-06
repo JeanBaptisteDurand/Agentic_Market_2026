@@ -181,9 +181,14 @@ export function planBuy(input: DcaPlanInput, params: SmartDcaPlusParams): DcaPla
   // 2. Cheap: the Chainlink price against its own 7-day average.
   const samples = [...input.history.filter((s) => s.at >= now - WEEK && s.at <= now), { price: chainlink.price, at: chainlink.updatedAt }];
   const twap = timeWeightedAverage(samples, now - WEEK, now);
-  if (twap === null || samples.length < params.minSamples7d || twap.coveredSeconds < params.minHistorySeconds) {
+  // Each condition says its own reason (launch check of 6/12, LAUNCH-1: "Only 150.6 h of price history (need
+  // 72.0 h)" was the sample count failing, printed as the hours).
+  if (twap === null || twap.coveredSeconds < params.minHistorySeconds) {
     const covered = twap?.coveredSeconds ?? 0;
     return skip(`Only ${hours(covered)} of price history (need ${hours(params.minHistorySeconds)}); nothing done in doubt.`, data);
+  }
+  if (samples.length < params.minSamples7d) {
+    return skip(`Only ${samples.length} price samples in 7 days (need ${params.minSamples7d}); nothing done in doubt.`, data);
   }
   const average = twap.average;
   data.avg7d = formatPrice(average);

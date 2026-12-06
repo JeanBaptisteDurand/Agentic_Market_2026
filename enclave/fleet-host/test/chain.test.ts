@@ -194,3 +194,24 @@ describe("vault reads", () => {
     expect(await readTokenWindow(ethCall, VAULT, USDC)).toEqual({ listed: true, dailyCap: 2_000_000n, maxPerOp: 500_000n, spent: 500_000n, remaining: 1_500_000n });
   });
 });
+
+describe("Chainlink round history: the stride (launch check of 6/12, LAUNCH-1)", () => {
+  it("estimates the time between rounds over many rounds: a 90 s last gap does not thin 7 days to 10 samples", async () => {
+    // Rounds about 850 s apart, as on testnet, but the last one came 90 s after the one before.
+    const count = 800;
+    const phase = 1n << 64n;
+    const at = (n: number) => (n === count ? NOW : NOW - 90 - (count - 1 - n) * 850);
+    const round = (n: bigint) => {
+      if (n < 1n || n > BigInt(count)) throw new FakeRevert("no such round");
+      const t = BigInt(at(Number(n)));
+      return [phase | n, 5_000_000n, t, t, phase | n] as const;
+    };
+    const ethCall = fakeEthCall({ [CHAINLINK]: { abi: CHAINLINK_AGGREGATOR_ABI, functions: { decimals: () => 8, latestRoundData: () => round(BigInt(count)), getRoundData: (id: bigint) => round(id & ((1n << 64n) - 1n)) } } });
+    const history = createChainlinkHistory({ ethCall, aggregator: CHAINLINK });
+    const first = await history.refresh(NOW);
+    // Smart DCA+ needs 12 samples and 72 h: the first refresh after a restart has both.
+    expect(first.samples.length).toBeGreaterThanOrEqual(12);
+    expect(first.samples.at(-1)!.at - first.samples[0]!.at).toBeGreaterThanOrEqual(72 * 3600);
+    expect(first.reads).toBeLessThanOrEqual(48);
+  });
+});

@@ -102,7 +102,16 @@ export async function bootFleetHost(options: BootFleetHostOptions): Promise<Boot
     agentPageBaseUrl: env.AGENT_PAGE_BASE_URL ?? null,
     maxAgents: env.MAX_AGENTS,
     // Launches are always signed by the vault's owner here (no setting turns it off).
-    launchAuth: { required: true, ownerAllowlist: env.OWNER_ALLOWLIST ?? null, maxAgentsPerOwner: env.MAX_AGENTS_PER_OWNER },
+    launchAuth: {
+      required: true,
+      ownerAllowlist: env.OWNER_ALLOWLIST ?? null,
+      maxAgentsPerOwner: env.MAX_AGENTS_PER_OWNER,
+      // The open host (no allowlist): one live agent per owner outside the team, the reserved slots for the team.
+      teamOwners: env.TEAM_OWNERS ?? null,
+      maxAgentsPerOpenOwner: env.MAX_AGENTS_PER_OPEN_OWNER,
+      reservedTeamSlots: env.RESERVED_TEAM_SLOTS,
+    },
+    launchLimits: { inFlight: env.LAUNCH_IN_FLIGHT, perMinute: 20 },
     pollMs: env.POLL_MS,
     log: (event, fields) => log.info(`fleet.${event}`, fields),
     replays: new ReplayGuard(),

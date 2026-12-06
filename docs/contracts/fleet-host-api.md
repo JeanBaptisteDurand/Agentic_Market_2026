@@ -12,7 +12,7 @@ fields (`hostClient.ts`); `enclave/fleet-host/test/e2e.test.ts` runs both ends t
 | Route | Where | What |
 |---|---|---|
 | `GET /attestation` | clear | the kit's attestation document, role `fleet-host` (COMMON.md format) |
-| `GET /health` | clear | `{ "v": 1, "ok": true, "role": "fleet-host", "agents": 1, "slots": 5, "version": "…" }` |
+| `GET /health[?owner=0.0.x]` | clear | `{ "v": 1, "ok": true, "role": "fleet-host", "agents": 1, "slots": 5, "free": 4, "open": { "slots": 3, "free": 2, "perOwner": 1 } \| null, "version": "…", "aiModel": …, "aiPricePerDecision": … }`; `free`: slots left for any owner; `open`: on an open host (no `OWNER_ALLOWLIST`), the slots an owner outside `TEAM_OWNERS` may take, what is left of them and that owner's cap (null otherwise). With `?owner=0.0.x`, also `"owner": { "account", "canLaunch", "code", "reason" }`: whether that owner may launch now (allowlist, slots, its cap), so the browser refuses before any wallet transaction (review of PR #130, 6/12) |
 | `GET /agents/<address>` | clear (also sealed) | the public status of one agent (below) |
 | `POST /agents` | **sealed** | launch: draw the agent key, sign its birth certificate citing the vault |
 | `POST /agents/<address>/activate` | **sealed** | after the owner funded the agent: journal, ledger, ERC-8004 identity, `born` |
@@ -112,8 +112,11 @@ signature that fails against a key read more than 30 s ago reads it once more, s
 just rotated is seen at once):
 1. the template has a recipe; the params pass its schema; the owner is on the host's allowlist when
    it has one (`OWNER_ALLOWLIST`, `403 unauthorized` otherwise);
-2. a free slot (5 at most), a free name for this owner, and fewer than 3 live agents for this owner
-   (`MAX_AGENTS_PER_OWNER`, `409 owner-limit`); the launches still under way count with the live
+2. a free slot (`MAX_AGENTS`, 5 by default), a free name for this owner, and fewer than 3 live agents for this owner
+   (`MAX_AGENTS_PER_OWNER`, `409 owner-limit`). On an open host (no `OWNER_ALLOWLIST`; review of PR #130,
+   6/12), an owner outside `TEAM_OWNERS` has at most `MAX_AGENTS_PER_OPEN_OWNER` (1 by default) live
+   agents and launches under way, and may not take the `RESERVED_TEAM_SLOTS` (`409 slots-full`, the
+   reason says how many are kept for the team); its launches a minute are its cap + 2. The launches still under way count with the live
    agents (each holds its slot, its name and its place in the owner's cap from the moment it is
    counted until it is born or refused), so concurrent launches cannot pass the caps together;
 3. `auth` is there, for this host, not expired, valid 10 minutes at most, not used before
@@ -157,7 +160,10 @@ the Sentinel: `vault` = the zero address and `rulesHash` = keccak256 of the cano
 
 The MCP checks the certificate with `verifyBirthCertificate(signed, { expectedHost, expectedVault,
 expectedRulesHash })` before sending any HBAR; the vault checks it again in `registerAgent` (I6).
-A birth not activated within 30 minutes is dropped and its slot freed.
+A birth not activated within 10 minutes is dropped and its slot freed (review of PR #130, 6/12: was 30
+minutes). A launch whose orders are relayed (`ordersSigned`) on a vault owned by the account's long-zero
+address is refused at once with `400 bad-request`: relayed orders recover to the wallet's EVM address,
+never to the long-zero one, so it could only wait for `set-rules` in vain.
 
 ## Relayed orders (a launch from a browser wallet, since 5/12)
 
@@ -188,10 +194,15 @@ The browser never calls the fleet host's own URL (the site's policy): it goes th
 
 | Route | What |
 |---|---|
-| `GET /launch/health` | `{ ok, configured: { topics, host }, host: { address, role: "fleet-host", aiModel } \| null, caps }`: the host's address as its attestation says it (the browser checks it on `EnclaveRegistry` itself) |
-| `POST /launch/topic` `{ ownerAccount, expiresAt, signature }` | `201 { topicId, txId, memo, ownerAccount }`: a topic with the demo account's submit key and the memo `<name> orders <ownerAccount>`. Signed by the owner: `personal_sign` of the canonical JSON of `{ "domain": "fleet-relay-topic/v1", ownerAccount, expiresAt }` (10 minutes at most, used once), recovered to the EVM address of the account's current ECDSA key. `401` bad or expired signature, `404` unknown account, `409` used twice, `429` caps (3 per owner per hour, 20 per hour in all), `503` not configured |
-| `POST /launch/order` `{ ordersTopic, message }` | `200 { ordersTopic, txId }`: posts an owner-signed order (above) on a topic this relay created (known in memory, or after a restart by its memo and submit key on the mirror node). Checked first here (schema, expiry, new nonce, the owner's signature), and again by the host. `400` unsigned or not an order, `401`, `404` not our topic, `409` posted already, `429` (30 per topic per hour) |
-| `POST /launch/sealed` (octet-stream, 64 KB at most) | the sealed launch or activation, forwarded as it is to `<fleet host>/sealed/v1`; the answer returned as it is. The relay reads nothing and cannot forge a launch (the owner's signature is inside). `429` (30 per client, 200 in all, per hour), `503` no host or unreachable, `504` after 150 s |
+| `GET /launch/health[?owner=0.0.x]` | `{ ok, now, configured: { topics, host }, host: { address, role: "fleet-host", aiModel, slots: { used, max, free, open } \| null, owner?: { account, canLaunch, code, reason } \| null } \| null, caps }`: the host's address as its attestation says it (the browser checks it on `EnclaveRegistry` itself); its slots (its `/health`, kept 10 s) and, with `owner`, that owner's room (kept 5 s; 120 host reads a minute at most); `now`: the relay's clock in seconds, from which the browser dates its signatures (a skewed laptop clock no longer fails every signature) |
+| `POST /launch/topic` `{ ownerAccount, expiresAt, signature }` | `201 { topicId, txId, memo, ownerAccount }`: a topic with the demo account's submit key and the memo `<name> orders <ownerAccount>`. Signed by the owner: `personal_sign` of the canonical JSON of `{ "domain": "fleet-relay-topic/v1", ownerAccount, expiresAt }` (10 minutes at most, used once), recovered to the EVM address of the account's current ECDSA key. `401` bad or expired signature (the text gives the relay's time), `404` unknown account, `409` used twice, `429` caps (12 requests per client, 3 topics per owner and 60 in all, per hour; the demo account's HCS budget, 2 USD a UTC day), `503` not configured |
+| `POST /launch/order` `{ ordersTopic, message }` | `200 { ordersTopic, txId }`: posts an owner-signed order (above) on a topic this relay created (known in memory, or after a restart by its memo and submit key on the mirror node). Checked first here (schema, expiry, new nonce, the owner's signature), and again by the host. `400` unsigned or not an order, `401`, `404` not our topic (a miss is remembered a minute), `409` posted already, `429` (120 requests per client and 30 orders per topic, per hour; the daily HCS budget) |
+| `POST /launch/sealed` (octet-stream, 64 KB at most) | the sealed launch or activation, forwarded as it is to `<fleet host>/sealed/v1`; the answer returned as it is. The relay reads nothing and cannot forge a launch (the owner's signature is inside). `429` (30 per client, 5000 in all, per hour; an envelope the host cannot open, `400`/`413`, does not count), `503` no host or unreachable, `504` after 150 s |
+
+Every count is claimed with no await between its check and its claim, and given back on a refusal or
+a failure (review of PR #130, 6/12: concurrent requests all passed the checks before any count went up).
+`/topic` and `/order` count every request of a client before any mirror-node read; an account's key is
+kept a minute.
 
 The browser's side is `front/src/lib/launch.ts` (`runLaunch`): the wallet signs and sends the EVM
 steps itself (`createVault`, `associateTokens`, ERC-20 `approve(vault, amount)` on each token's EVM
@@ -236,7 +247,7 @@ Idempotent: a second call returns the same answer.
 ```
 
 The agent then waits, without acting, until its vault registers it (`agent()` = its address, step 7
-of `fleet_launch`); it gives up after 2 hours.
+of `fleet_launch`); it gives up after 30 minutes (review of PR #130, 6/12: was 2 hours).
 
 ## `GET /agents/<address>`: public status
 

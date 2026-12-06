@@ -15,6 +15,10 @@
  * | `MAX_AGENTS` | 5 | agent slots |
  * | `MAX_AGENTS_PER_OWNER` | 3 | live agents of one owner account at once |
  * | `OWNER_ALLOWLIST` | none | comma-separated owner accounts (`0.0.x`) allowed to launch (the demo); none: any owner whose signature checks |
+ * | `TEAM_OWNERS` | none | without `OWNER_ALLOWLIST`: comma-separated owner accounts that keep `MAX_AGENTS_PER_OWNER` and may take the reserved slots |
+ * | `MAX_AGENTS_PER_OPEN_OWNER` | 1 | without `OWNER_ALLOWLIST`: live agents (and launches under way) of any other owner at once |
+ * | `RESERVED_TEAM_SLOTS` | 0 | without `OWNER_ALLOWLIST`: slots only `TEAM_OWNERS` may take |
+ * | `LAUNCH_IN_FLIGHT` | 4 | launches reading the chain at once (beyond: `busy`) |
  * | `POLL_MS` | 5000 | the host's tick |
  *
  * An empty value means unset (the kit's `parseMachineEnv`), except the settings whose absence
@@ -42,6 +46,14 @@ export const FleetHostEnvSchema = z.object({
     .regex(/^\s*0\.0\.\d{1,12}(\s*,\s*0\.0\.\d{1,12})*\s*$/)
     .transform((v) => v.split(",").map((a) => a.trim()))
     .optional(),
+  TEAM_OWNERS: z
+    .string()
+    .regex(/^\s*0\.0\.\d{1,12}(\s*,\s*0\.0\.\d{1,12})*\s*$/)
+    .transform((v) => v.split(",").map((a) => a.trim()))
+    .optional(),
+  MAX_AGENTS_PER_OPEN_OWNER: z.coerce.number().int().min(1).max(50).default(1),
+  RESERVED_TEAM_SLOTS: z.coerce.number().int().min(0).max(49).default(0),
+  LAUNCH_IN_FLIGHT: z.coerce.number().int().min(1).max(32).default(4),
   POLL_MS: z.coerce.number().int().min(500).max(600_000).default(5000),
 });
 export type FleetHostEnv = z.infer<typeof FleetHostEnvSchema>;

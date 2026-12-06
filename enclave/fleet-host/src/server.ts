@@ -112,6 +112,10 @@ export function createFleetHostServer(options: FleetHostServerOptions): Server {
     void (async () => {
       if (req.method === "GET" && path === "/health") {
         const slots = host.slots();
+        // ?owner=0.0.x: whether that owner may launch now (the slots, its cap), so the browser refuses before
+        // any wallet transaction (review of PR #130). Public: the owner's live agents are public on Hedera.
+        const ownerParam = url.searchParams.get("owner");
+        const owner = ownerParam !== null && /^0\.0\.\d{1,12}$/.test(ownerParam) ? { account: ownerParam, ...host.room(ownerParam) } : null;
         // aiModel: the one model whose decisions this host buys (a launch naming another is refused), so the
         // MCP drafts it before any vault exists; null = no gateway, the agents decide by their rule alone.
         // aiPricePerDecision: one decision at most (USDC, "0.05"), so the MCP prices the AI cap for that model.
@@ -122,6 +126,9 @@ export function createFleetHostServer(options: FleetHostServerOptions): Server {
           role: "fleet-host",
           agents: slots.used,
           slots: slots.max,
+          free: slots.free,
+          open: slots.open,
+          ...(owner !== null ? { owner } : {}),
           version: kit.version ?? null,
           aiModel: host.aiModel(),
           aiPricePerDecision: price === null ? null : formatUsdc(price, { minFractionDigits: 2 }),

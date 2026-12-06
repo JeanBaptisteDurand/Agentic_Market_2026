@@ -53,6 +53,8 @@ export type FleetHostServiceConfig = {
   maxAgents?: number;
   /** Who may launch (`FleetHostOptions.launchAuth`); default: the owner's signature required, 3 live agents per owner, any owner. */
   launchAuth?: FleetHostOptions["launchAuth"];
+  /** Launches reading the chain at once, and a minute (`FleetHostOptions.launchLimits`). */
+  launchLimits?: FleetHostOptions["launchLimits"];
   pollMs?: number;
   log?: (event: string, fields?: Record<string, string | number | boolean | null>) => void;
   /** The kit's replay guard on the sealed endpoint (`new ReplayGuard()` of `@am/enclave-kit`). */
@@ -79,6 +81,7 @@ export async function startFleetHostService(kit: HostKit, config: FleetHostServi
     agentPageBaseUrl: config.agentPageBaseUrl ?? null,
     ...(config.maxAgents !== undefined ? { maxAgents: config.maxAgents } : {}),
     ...(config.launchAuth !== undefined ? { launchAuth: config.launchAuth } : {}),
+    ...(config.launchLimits !== undefined ? { launchLimits: config.launchLimits } : {}),
     ...(config.log !== undefined ? { log: config.log } : {}),
   });
   const server = createFleetHostServer({

@@ -102,10 +102,11 @@ export function loadConfig(env: Env): DemoRunnerConfig {
     fleetHostUrl: httpsOrLocal("DEMO_RUNNER_FLEET_HOST_URL", env.DEMO_RUNNER_FLEET_HOST_URL),
     launchCaps: {
       topicsPerOwnerHour: int(env, "DEMO_RUNNER_LAUNCH_TOPICS_PER_OWNER", 3, 1, 50),
-      topicsPerHour: int(env, "DEMO_RUNNER_LAUNCH_TOPICS_PER_HOUR", 20, 1, 500),
+      topicsPerHour: int(env, "DEMO_RUNNER_LAUNCH_TOPICS_PER_HOUR", 60, 1, 500),
       ordersPerTopicHour: int(env, "DEMO_RUNNER_LAUNCH_ORDERS_PER_TOPIC", 30, 1, 500),
       sealedPerClientHour: int(env, "DEMO_RUNNER_LAUNCH_SEALED_PER_CLIENT", 30, 1, 1000),
-      sealedPerHour: int(env, "DEMO_RUNNER_LAUNCH_SEALED_PER_HOUR", 200, 1, 10_000),
+      // Review of PR #130 (6/12): forwarding costs no HBAR and the host has its own limits; 200 let a few clients shut it.
+      sealedPerHour: int(env, "DEMO_RUNNER_LAUNCH_SEALED_PER_HOUR", 5000, 1, 10_000),
     },
     account: accountId && key ? { accountId, privateKey: (key.startsWith("0x") ? key : `0x${key}`).toLowerCase() as `0x${string}` } : null,
   };

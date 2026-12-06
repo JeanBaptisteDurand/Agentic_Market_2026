@@ -39,15 +39,32 @@ export type WorldOptions = {
   noHost?: boolean;
   /** The owner's balances on the mirror node: tinybars and token units; absent: 100 HBAR and no token. */
   balances?: { hbar: number; tokens?: Record<string, number> };
+  /** The host has no room for this owner (`/health?owner=`): its reason. */
+  full?: string;
+  /** The relay's clock minus the test's, in seconds. */
+  serverSkew?: number;
+  /** The born agent as the host sees it (`GET /agents/<address>`): its phase, or "unknown" (forgotten). Default born. */
+  phase?: string | (() => string);
+  /** The host's activation refuses: the agent expired. */
+  activateExpired?: boolean;
+  /** The agent's `activateBefore` (default: two days after NOW). */
+  activateBefore?: string;
+  /** No receipt yet for a transaction to this address (mutable: a test clears it, then resumes). */
+  pendingTo?: string;
+  /** Tokens (0.0.x) the owner's account is not associated with: the mirror node's token relationship is empty until `associate()`. */
+  unassociated?: string[];
 };
 
 export async function world(options: WorldOptions = {}) {
   const hpke = await deriveHpkeKeyPair(toBytes(keccak256(toBytes("browser launch test: hpke"))));
   const sent: Sent[] = [];
   const receipts = new Map<string, unknown>();
+  const notAssociated = new Set(options.unassociated ?? []);
+  const txOf = new Map<string, Sent>();
   const signed: string[] = [];
   const orders: Array<Record<string, unknown>> = [];
   const hostCalls: Array<{ path: string; body: Record<string, unknown> | undefined }> = [];
+  const healthCalls: string[] = [];
   let signCount = 0;
 
   const wallet: Eip1193 = {
@@ -74,10 +91,18 @@ export async function world(options: WorldOptions = {}) {
               ? [{ address: FACTORY, topics: encodeEventTopics({ abi: FACTORY_ABI, eventName: "VaultCreated", args: { owner: OWNER, vault: VAULT } }), data: encodeAbiParameters([{ type: "bytes32" }], [`0x${"00".repeat(32)}`]) }]
               : [];
           receipts.set(hash, { status: tx.to === options.revertTo ? "0x0" : "0x1", logs });
+          // HIP-719 associate() on a token's EVM address: the account now holds the token; an approval of a token it does not hold reverts.
+          const token = Object.values(HEDERA_TESTNET_EXTERNAL).find((t) => typeof t === "object" && t !== null && "address" in t && (t as { address: string }).address === tx.to) as { tokenId: string } | undefined;
+          if (token && tx.data === "0x0a754de6") notAssociated.delete(token.tokenId);
+          else if (token && notAssociated.has(token.tokenId)) receipts.set(hash, { status: "0x0", logs: [] });
+          txOf.set(hash, tx);
           return hash;
         }
-        case "eth_getTransactionReceipt":
-          return receipts.get((params as [string])[0]) ?? null;
+        case "eth_getTransactionReceipt": {
+          const hash = (params as [string])[0];
+          if (options.pendingTo !== undefined && txOf.get(hash)?.to === options.pendingTo) return null;
+          return receipts.get(hash) ?? null;
+        }
         case "eth_call": {
           const [call] = params as [{ to: string; data: Hex }];
           if (call.to === HEDERA_TESTNET_EXTERNAL.saucerswap.quoterV2.address) {
@@ -104,9 +129,18 @@ export async function world(options: WorldOptions = {}) {
       const b = options.balances ?? { hbar: 10_000_000_000 };
       return json({ account: ACCOUNT, balance: { balance: b.hbar, tokens: Object.entries(b.tokens ?? {}).map(([token_id, balance]) => ({ token_id, balance })) } });
     }
-    if (url === "/demo-runner/launch/health") {
-      if (options.noHost) return json({ ok: true, configured: { topics: true, host: false }, host: null });
-      return json({ ok: true, configured: { topics: true, host: true }, host: { address: HOST, role: "fleet-host", aiModel: options.hostModel ?? "deepseek/deepseek-v4.1-flash-1017" } });
+    const rel = /^https:\/\/[^/]+\/api\/v1\/accounts\/(0\.0\.\d+)\/tokens\?token\.id=(0\.0\.\d+)$/.exec(url);
+    if (rel && url.startsWith(MIRROR_NODE)) {
+      const token = rel[2]!;
+      return json({ tokens: notAssociated.has(token) ? [] : [{ token_id: token, balance: 0 }] });
+    }
+    if (url === "/demo-runner/launch/health" || url.startsWith("/demo-runner/launch/health?")) {
+      healthCalls.push(url);
+      const now = NOW / 1000 + (options.serverSkew ?? 0);
+      if (options.noHost) return json({ ok: true, now, configured: { topics: true, host: false }, host: null });
+      const owner = new URL(url, "https://site.example").searchParams.get("owner");
+      const room = owner === null ? {} : { owner: { account: owner, canLaunch: options.full === undefined, code: options.full === undefined ? null : "owner-limit", reason: options.full ?? null } };
+      return json({ ok: true, now, configured: { topics: true, host: true }, host: { address: HOST, role: "fleet-host", aiModel: options.hostModel ?? "deepseek/deepseek-v4.1-flash-1017", ...room } });
     }
     if (url === "/demo-runner/launch/topic") {
       const b = JSON.parse(String(init!.body)) as { ownerAccount: string; expiresAt: number; signature: Hex };
@@ -125,10 +159,17 @@ export async function world(options: WorldOptions = {}) {
     if (url === "/demo-runner/launch/sealed") {
       // The fleet host, behind the relay: opens the envelope, checks the owner's signature, answers sealed.
       const opened = await openRequest(hpke, new Uint8Array(init!.body as Uint8Array), { info: DEFAULT_HPKE_INFO, aad: new TextEncoder().encode("POST /sealed/v1") });
-      const inner = JSON.parse(new TextDecoder().decode(opened.plaintext)) as { path: string; body?: Record<string, unknown> };
+      const inner = JSON.parse(new TextDecoder().decode(opened.plaintext)) as { method?: string; path: string; body?: Record<string, unknown> };
       hostCalls.push({ path: inner.path, body: inner.body });
       let answer: unknown;
-      if (inner.path === "/agents") {
+      if (inner.method === "GET" && /^\/agents\/0x[0-9a-f]{40}$/.test(inner.path)) {
+        const phase = typeof options.phase === "function" ? options.phase() : (options.phase ?? "born");
+        answer = phase === "unknown"
+          ? { v: 1, status: 404, headers: {}, body: { v: 1, error: { code: "unknown-agent", message: "no agent with this address on this host" } }, receipt: null }
+          : { v: 1, status: 200, headers: {}, body: { v: 1, name: "dca-1", address: AGENT, phase }, receipt: null };
+      } else if (inner.path.endsWith("/activate") && options.activateExpired) {
+        answer = { v: 1, status: 409, headers: {}, body: { v: 1, error: { code: "wrong-phase", message: "the agent was not activated in time; launch it again" } }, receipt: null };
+      } else if (inner.path === "/agents") {
         const { auth, ...body } = inner.body as { auth: { scheme: string; host: string; expiresAt: number; signature: Hex } } & Record<string, unknown>;
         const who = await recoverMessageAddress({ message: { raw: launchAuthMessage(body, auth.host, auth.expiresAt) }, signature: auth.signature });
         if (auth.scheme !== "eip191" || who.toLowerCase() !== OWNER || auth.host !== HOST || body.ordersSigned !== true) {
@@ -138,7 +179,7 @@ export async function world(options: WorldOptions = {}) {
             buildBirthCertificate({ agent: AGENT, owner: OWNER, templateId: String(body.template), rulesHash: keccak256(toBytes(String(body.rulesJson))), vault: VAULT, bornAt: NOW / 1000 }),
             hostKey,
           );
-          answer = { v: 1, status: 201, headers: {}, body: { v: 1, agent: { name: body.name, address: AGENT, phase: "born", certificate, activateBefore: "2026-12-05T23:30:00Z" } }, receipt: null };
+          answer = { v: 1, status: 201, headers: {}, body: { v: 1, agent: { name: body.name, address: AGENT, phase: "born", certificate, activateBefore: options.activateBefore ?? "2026-12-05T23:30:00Z" } }, receipt: null };
         }
       } else {
         answer = { v: 1, status: 200, headers: {}, body: { v: 1, agent: { name: "dca-1", address: AGENT, account: "0.0.7020300", journalTopic: "0.0.9001", ledgerTopic: "0.0.9002", erc8004AgentId: "212" } }, receipt: null };
@@ -153,7 +194,7 @@ export async function world(options: WorldOptions = {}) {
     fetch: fetchFn,
     readAdmission: async (registry, address, role) => {
       expect([registry, address, role]).toEqual([REGISTRY, HOST, "fleet-host"]);
-      return { admitted: true, hpkeKey: bytesToHex(hpke.publicKey), expiresAt: NOW / 1000 + 86_400 };
+      return { admitted: true, hpkeKey: bytesToHex(hpke.publicKey), expiresAt: NOW / 1000 + 30 * 86_400 };
     },
     registry: REGISTRY,
     factory: FACTORY,
@@ -165,5 +206,5 @@ export async function world(options: WorldOptions = {}) {
     })(),
     receiptTries: 2,
   };
-  return { deps, sent, signed, orders, hostCalls };
+  return { deps, sent, signed, orders, hostCalls, healthCalls };
 }

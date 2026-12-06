@@ -14,6 +14,8 @@ import type { Address, EthCall } from "./evm.ts";
 export type PriceSample = { price: bigint; at: number };
 
 const ROUND_MASK = (1n << 64n) - 1n;
+/** The rounds the time between two rounds is averaged over, once per host process. */
+export const STRIDE_SPAN = 64n;
 
 export type ChainlinkHistoryOptions = {
   ethCall: EthCall;
@@ -81,9 +83,13 @@ export function createChainlinkHistory(options: ChainlinkHistoryOptions) {
     const aggregatorRound = latest.roundId & ROUND_MASK;
 
     if (stride === null) {
-      // Estimate the time between rounds from the previous one (at least 1 s), once.
-      const previous = aggregatorRound > 1n ? await round(latest.roundId - 1n, budget) : null;
-      const secondsPerRound = previous && previous !== "budget" ? Math.max(1, latest.updatedAt - previous.updatedAt) : 600;
+      // Estimate the time between rounds once, over the last STRIDE_SPAN rounds (at least 1 s a round). One
+      // gap was not enough (launch check of 6/12, LAUNCH-1): the last two testnet rounds were 90 s apart, the
+      // feed's average about 850 s, so the stride was 80 rounds and 7 days held 10 samples, under the 12
+      // that Smart DCA+ needs, on every turn after a restart.
+      const span = aggregatorRound > STRIDE_SPAN ? STRIDE_SPAN : aggregatorRound - 1n;
+      const back = span >= 1n ? await round(latest.roundId - span, budget) : null;
+      const secondsPerRound = back && back !== "budget" ? Math.max(1, Math.floor((latest.updatedAt - back.updatedAt) / Number(span))) : 600;
       stride = BigInt(Math.max(1, Math.floor(spacing / secondsPerRound)));
     }
 

@@ -199,5 +199,8 @@ export type InnerResponse = z.infer<typeof InnerResponseSchema>;
 export const SEALED_PATH = "/sealed/v1";
 export const SEALED_AAD = new TextEncoder().encode(`POST ${SEALED_PATH}`);
 
-/** The host refuses an agent that is not activated within this time after its birth. */
-export const ACTIVATE_WITHIN_SECONDS = 30 * 60;
+/**
+ * The host refuses an agent that is not activated within this time after its birth (review of PR #130,
+ * 6/12: was 30 minutes, a slot held that long by an unfunded agent; the browser relaunches when it is near).
+ */
+export const ACTIVATE_WITHIN_SECONDS = 10 * 60;
