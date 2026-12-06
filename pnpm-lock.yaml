@@ -601,6 +601,21 @@ importers:
         specifier: workspace:*
         version: link:../../services/verifier
 
+  skills/solidity-check:
+    devDependencies:
+      '@am/ops':
+        specifier: workspace:*
+        version: link:../../ops
+      '@am/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+      '@am/skill-base':
+        specifier: workspace:*
+        version: link:../../enclave/skill-base
+      '@am/verifier':
+        specifier: workspace:*
+        version: link:../../services/verifier
+
   skills/trade-pnl:
     devDependencies:
       '@am/ops':

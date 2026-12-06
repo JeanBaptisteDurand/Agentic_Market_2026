@@ -1,0 +1,21 @@
+{
+  "name": "@am/skill-solidity-check",
+  "version": "0.0.1",
+  "private": true,
+  "description": "The sealed skill solidity-check: a deterministic security pre-audit of Solidity sources (not a professional audit). Its worker reads /in and writes /out/report.json, with no network.",
+  "type": "module",
+  "exports": {
+    ".": "./src/audit.ts"
+  },
+  "scripts": {
+    "start": "node src/cli.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run --testTimeout=30000"
+  },
+  "devDependencies": {
+    "@am/ops": "workspace:*",
+    "@am/sdk": "workspace:*",
+    "@am/skill-base": "workspace:*",
+    "@am/verifier": "workspace:*"
+  }
+}

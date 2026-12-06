@@ -1,0 +1,29 @@
+{
+  "name": "solidity-check",
+  "version": "1.0.0",
+  "summary": "Pre-audits Solidity source files for common security flaws, each finding by file and line. Not a professional audit.",
+  "tool": {
+    "name": "check_solidity",
+    "inputs": [
+      {
+        "name": "files",
+        "type": "files",
+        "mediaTypes": ["text/*"],
+        "maxCount": 20,
+        "maxTotalBytes": 4194304
+      },
+      {
+        "name": "focus",
+        "type": "text",
+        "maxLength": 500
+      }
+    ],
+    "outputs": [{ "name": "report", "type": "file", "mediaType": "application/json" }]
+  },
+  "runtime": "sealed",
+  "image": "pending.invalid/solidity-check@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "permissions": { "network": "none", "files": "in/out", "maxInputBytes": 4194304 },
+  "price": "0.03",
+  "split": { "creator": 8500, "operator": 1000, "platform": 500 },
+  "creator": { "account": "0.0.11735545", "address": "0x1082686c956d559c41aadb03cc0032240dbe560f" }
+}
