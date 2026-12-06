@@ -1,0 +1,6 @@
+# The image gets the worker's files only: package.json and src/ (no tests, no manifest, no machine/).
+*
+!package.json
+!src
+!src/**
+src/**/*.test.ts

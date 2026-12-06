@@ -1,0 +1,10 @@
+{
+  "name": "sealcell-leak-scan",
+  "imageVersion": "1.0.0",
+  "enclaveRegistry": "TODO: EnclaveRegistry address from deployments/hedera-testnet.json",
+  "skillRegistry": "TODO: SkillRegistry address from deployments/hedera-testnet.json",
+  "gateImage": "TODO: <registry>/sealcell-skill-gate@sha256:<digest>",
+  "workerImage": "TODO: the worker image the verifier built (I13), <registry>/leak-scan-worker@sha256:<digest>",
+  "manifest": "skills/leak-scan/manifest.json",
+  "limits": { "memory": "512m", "cpus": 0.5, "pids": 64, "inSize": "16m", "outSize": "8m" }
+}
