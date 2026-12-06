@@ -82,6 +82,10 @@ type Options = {
   listed?: unknown[];
   /** The whole body of `GET /api/skills` (replaces the default listings), e.g. the API-shaped fixture. */
   store?: unknown;
+  /** Where the skill's machine answers (default `SKILL_URL`). */
+  skillUrl?: string;
+  /** The body of `GET /api/machines` (default: 404). */
+  machines?: unknown;
 };
 
 async function setup(options: Options = {}) {
@@ -97,7 +101,7 @@ async function setup(options: Options = {}) {
   const served = options.served ? options.served(bytes) : bytes;
   const payerAddress = testAccount("payer").address.toLowerCase() as `0x${string}`;
 
-  const gate = sealedMachine(machine, SKILL_URL, {
+  const gate = sealedMachine(machine, options.skillUrl ?? SKILL_URL, {
     payer: payerAddress,
     amount: String(parseUsdc(price)),
     skillVersion: version,
@@ -120,11 +124,12 @@ async function setup(options: Options = {}) {
       });
     }
     if (url.pathname === `/api/skills/${id}/manifest`) return new Response(served);
+    if (url.pathname === "/api/machines" && options.machines !== undefined) return Response.json(options.machines);
     return new Response("not found", { status: 404 });
   }) as typeof globalThis.fetch;
   const fetchFn = router([
     [API, store],
-    [SKILL_URL, gate.fetchFn],
+    [options.skillUrl ?? SKILL_URL, gate.fetchFn],
   ]);
   const { signer, sign } = fakeSigner();
   const reads = fakeChain(world);
@@ -534,6 +539,69 @@ describe("skill_run", () => {
     const guess = createHash("sha256").update(JSON.stringify({ v: 1, method: "POST", path: "/run", headers: {}, body: a?.body })).digest("hex");
     expect(hashes).not.toContain(`0x${guess}`);
     await t.session.close();
+  });
+});
+
+describe("skill_run: the machine's URL when the configuration predates the machine (6/12)", () => {
+  // A CLI set up before a skill's machine was admitted has no skillMachines entry for it, and discovery
+  // does not run again while the gateway is admitted: the store's machine.url, then the machine listing.
+  const PUBLIC_SKILL_URL = "https://video-cut.machines.example.org";
+  // The API-shaped fixture, video-cut only (its look-alike "videocut" would ask for a confirmation first).
+  const apiStore = async () => {
+    const store = JSON.parse(await readFile(resolve(import.meta.dirname, "fixtures/api-skills.json"), "utf8")) as { skills: Array<{ id: string; machine: Record<string, unknown> | null }> };
+    return { ...store, skills: store.skills.filter((s) => s.id === "video-cut") };
+  };
+  const withoutUrl = async () => {
+    const store = await apiStore();
+    for (const s of store.skills) if (s.machine) delete s.machine.url;
+    return store;
+  };
+  const listing = (publicUrl: string) => ({
+    machines: [
+      { role: "skill:video-cut", verified: true, status: "verified", publicUrl: "https://older.machines.example.org", admittedAt: "2026-12-05T10:00:00.000Z" },
+      { role: "skill:video-cut", verified: true, status: "verified", publicUrl, admittedAt: "2026-12-06T01:24:00.000Z" },
+      { role: "skill:video-cut", verified: false, status: "expired", publicUrl: "https://expired.machines.example.org", admittedAt: "2026-12-06T02:00:00.000Z" },
+    ],
+  });
+
+  it("takes it from the store's machine.url (the API's shape) and still checks the machine on Hedera", async () => {
+    const t = await installed({ store: await apiStore(), skillUrl: PUBLIC_SKILL_URL });
+    expect(t.config.skillMachines).toEqual({});
+    const result = await call(t.session.client, "skill_run", { id: "video-cut", files: [t.clip] });
+    expect(result.structured.ok).toBe(true);
+    expect(t.gate.log.requests[0]).toMatchObject({ method: "GET", path: "/attestation" });
+    expect(t.storeCalls).not.toContain("/api/machines");
+    await t.session.close();
+  });
+
+  it("falls back to the machine listing (the newest verified skill:<id>) when the store gives no URL", async () => {
+    const t = await installed({ store: await withoutUrl(), skillUrl: PUBLIC_SKILL_URL, machines: listing(PUBLIC_SKILL_URL) });
+    const result = await call(t.session.client, "skill_run", { id: "video-cut", files: [t.clip] });
+    expect(result.structured.ok).toBe(true);
+    expect(t.storeCalls).toContain("/api/machines");
+    expect(t.sign).toHaveBeenCalledTimes(1);
+    await t.session.close();
+  });
+
+  it("the listing's machine is only an address: one not admitted on Hedera gets nothing (I1)", async () => {
+    const t = await installed({ store: await withoutUrl(), skillUrl: PUBLIC_SKILL_URL, machines: listing(PUBLIC_SKILL_URL), admitted: false });
+    const result = await call(t.session.client, "skill_run", { id: "video-cut", files: [t.clip] });
+    expect(result.structured.error?.code).toBe("not-admitted");
+    expect(t.gate.log.requests.map((r) => `${r.method} ${r.path}`)).toEqual(["GET /attestation"]);
+    expect(t.sign).not.toHaveBeenCalled();
+    await t.session.close();
+  });
+
+  it("says no-machine, sending nothing, when neither the store nor the listing gives one", async () => {
+    const httpOnly = { machines: [{ role: "skill:video-cut", verified: true, status: "verified", publicUrl: "http://video-cut.machines.example.org", admittedAt: "2026-12-06T01:24:00.000Z" }] };
+    for (const machines of [undefined, { machines: [] }, httpOnly]) {
+      const t = await installed({ store: await withoutUrl(), skillUrl: PUBLIC_SKILL_URL, machines });
+      const result = await call(t.session.client, "skill_run", { id: "video-cut", files: [t.clip] });
+      expect(result.structured.error?.code).toBe("no-machine");
+      expect(t.gate.log.requests).toEqual([]);
+      expect(t.sign).not.toHaveBeenCalled();
+      await t.session.close();
+    }
   });
 });
 

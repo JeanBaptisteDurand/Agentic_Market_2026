@@ -13,7 +13,7 @@
 import { constants } from "node:fs";
 import { access } from "node:fs/promises";
 import { delimiter, isAbsolute, join } from "node:path";
-import { BRAND } from "@am/sdk";
+import { launcherName } from "../init/index.ts";
 import type { Env, ResolvedConfig } from "../config.ts";
 import { BRIDGE_PROOF_TIMEOUT_MS, contactBridge } from "../bridge/client.ts";
 import { BridgeTokenFileError, readBridgeToken } from "../wallets.ts";
@@ -105,7 +105,7 @@ export async function runAssistant(config: ResolvedConfig, spec: AssistantSpec, 
     throw error;
   }
   if (token === null) {
-    deps.log(`No local token yet: run "${BRAND.name} init" first.`);
+    deps.log(`No local token yet: run "${launcherName(deps.env)} init" first.`);
     return 1;
   }
   if (deps.isInstalled !== undefined && !(await deps.isInstalled(spec.command))) {
@@ -113,7 +113,7 @@ export async function runAssistant(config: ResolvedConfig, spec: AssistantSpec, 
     return 1;
   }
   const port = config.bridgePort;
-  const notTheBridge = `Something answers on 127.0.0.1:${port} but it is not your bridge (it cannot prove it knows your local token): nothing was started. Stop it, then run "${BRAND.name} up".`;
+  const notTheBridge = `Something answers on 127.0.0.1:${port} but it is not your bridge (it cannot prove it knows your local token): nothing was started. Stop it, then run "${launcherName(deps.env)} up".`;
   const contact = await contactBridge(deps.fetch, port, token);
   let owned: LocalBridge | null = null;
   if (!contact.ok && contact.reason === "not-the-bridge") {
@@ -122,7 +122,7 @@ export async function runAssistant(config: ResolvedConfig, spec: AssistantSpec, 
   }
   if (!contact.ok) {
     if (deps.startBridge === undefined) {
-      deps.log(`The bridge is not running on 127.0.0.1:${port}: start it with "${BRAND.name} up" in another terminal.`);
+      deps.log(`The bridge is not running on 127.0.0.1:${port}: start it with "${launcherName(deps.env)} up" in another terminal.`);
       return 1;
     }
     deps.log(`No bridge on 127.0.0.1:${port}: starting it in this process (it stops when ${spec.label} exits).`);
@@ -166,7 +166,8 @@ export async function runAssistant(config: ResolvedConfig, spec: AssistantSpec, 
       clearInterval(watch);
     }
     if (watched.lost !== null) {
-      const again = owned === null ? `Start "${BRAND.name} up" again, then "${BRAND.name} ${spec.subcommand} -- --continue".` : `Run "${BRAND.name} ${spec.subcommand} -- --continue" to start again.`;
+      const run = launcherName(deps.env);
+      const again = owned === null ? `Start "${run} up" again, then "${run} ${spec.subcommand} -- --continue".` : `Run "${run} ${spec.subcommand} -- --continue" to start again.`;
       deps.log(
         watched.lost === "down"
           ? `The bridge on 127.0.0.1:${port} stopped: ${spec.label} was stopped too, so that no other process on that port gets its requests or your local token. ${again}`

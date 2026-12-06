@@ -19,6 +19,8 @@ describe("the CLI's store fixture is a real /api/skills answer", () => {
     expect(skills.map((s) => s.id)).toEqual(["video-cut", "videocut"]);
     expect(skills[1]?.summary).toBeNull();
     expect(skills[1]?.machine).toBeNull();
+    // 6/12: the machine's public URL, which skill_run reads when the configuration has none.
+    expect(skills[0]?.machine?.url).toBe("https://video-cut.machines.example.org");
     expect(typeof skills[0]?.votes).toBe("object");
   });
 });

@@ -3,15 +3,17 @@
 // Claude Code for a judge without Claude Code: its state, the day's spend against the caps, its journal with its
 // filtered reasons, its refusals, its vault's rules and their hash, its verified host, its accounts on Hedera.
 // Read-only, no wallet, refreshed every 15 s. Ported from web/src/pages/Agents.tsx and Agent.tsx.
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { filterReason } from "../../../../../packages/sdk/src/textFilter";
 import type { TabProps } from "../types";
 import {
   addressName,
+  agentFastPoll,
   agentGroup,
   agentPath,
   capText,
   createAgentsApi,
+  freshAgentRead,
   fromLongZero,
   hashscanAccount,
   isEntity,
@@ -199,10 +201,25 @@ function Books() {
 
 function AgentPage({ name, owner }: { name: string; owner: string | null }) {
   const valid = owner !== null && isEntity(owner);
+  // LAUNCH2-1 (6/12): opened from a launch's last line, before the indexer has read the new agent.
+  const openedAt = useMemo(() => Date.now(), [name, owner]);
   const polled = usePolled<AgentDetail>(
-    () => (valid ? api.agent(name, owner!) : Promise.resolve<Loaded<AgentDetail>>({ kind: "failed", message: "Give the owner's account in the address: ?owner=0.0.1234." })),
+    async () =>
+      valid
+        ? freshAgentRead(await api.agent(name, owner!), openedAt, Date.now())
+        : { kind: "failed", message: "Give the owner's account in the address: ?owner=0.0.1234." },
     `agent-${name}-${owner}`,
   );
+  const { refresh } = polled;
+  const fast = valid ? agentFastPoll(openedAt, Date.now(), polled.data !== null) : null;
+  useEffect(() => {
+    if (fast === null) return;
+    const timer = window.setInterval(() => {
+      if (agentFastPoll(openedAt, Date.now(), false) === null) window.clearInterval(timer);
+      else if (document.visibilityState === "visible") refresh();
+    }, fast);
+    return () => window.clearInterval(timer);
+  }, [fast, openedAt, refresh]);
   return (
     <div className="pa">
       <p className="pa-small"><Go to={valid ? `/agents?owner=${owner}` : "/agents"}>← {valid ? "The owner's agents" : "Online agents"}</Go></p>

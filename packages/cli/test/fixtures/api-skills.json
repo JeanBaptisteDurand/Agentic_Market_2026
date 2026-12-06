@@ -16,7 +16,7 @@
       "updatedAt": "2026-12-04T09:10:00.000Z",
       "publishLink": "https://hashscan.io/testnet/transaction/1796900000.000000001",
       "statusLink": "https://hashscan.io/testnet/transaction/1796900600.000000001",
-      "machine": { "address": "0x00000000000000000000000000000000006b1b01", "account": "0.0.7019265", "verified": true, "expiresAt": "2026-12-11T09:00:00.000Z", "admissionLink": "https://hashscan.io/testnet/transaction/1796900300.000000001" },
+      "machine": { "address": "0x00000000000000000000000000000000006b1b01", "account": "0.0.7019265", "verified": true, "expiresAt": "2026-12-11T09:00:00.000Z", "admissionLink": "https://hashscan.io/testnet/transaction/1796900300.000000001", "url": "https://video-cut.machines.example.org" },
       "report": null,
       "receipts": { "count": 3, "revenue": "0.15" },
       "creatorEarnings": "0.1275",

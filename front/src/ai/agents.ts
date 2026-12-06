@@ -151,10 +151,11 @@ export async function vaultEvmAddress(a: Pick<ChatAgent, "vault" | "vaultId">, f
 /**
  * Les transactions d'une commande, dans l'ordre : le coffre d'abord (la vraie barrière), puis les autorisations.
  * `a.vault` doit être l'adresse EVM propre du coffre (`vaultEvmAddress`) : c'est le `spender` des autorisations.
- * `killed` : le coffre est déjà arrêté ; l'arrêt ne remet alors que les autorisations à 0.
+ * `killed` : le coffre est déjà arrêté ; l'arrêt ne remet alors que les autorisations à 0 (aucune si `allowancesZero`).
  */
-export function controlCalls(action: Control, a: ChatAgent, killed = false): PlannedCall[] {
+export function controlCalls(action: Control, a: ChatAgent, killed = false, allowancesZero = false): PlannedCall[] {
   if (!a.vault) return [];
+  if (action === "stop" && killed && allowancesZero) return [];
   if (action === "pause") return [{ to: a.vault, data: SELECTOR.pause, what: `pause() on the vault of ${a.name}` }];
   if (action === "resume") return [{ to: a.vault, data: SELECTOR.unpause, what: `unpause() on the vault of ${a.name}` }];
   const tokens = a.tokens.length ? a.tokens.map((t) => ({ tokenId: t.tokenId, symbol: t.symbol })) : DEFAULT_TOKENS.map((t) => ({ ...t }));
@@ -183,13 +184,41 @@ export async function isRelayTopic(topic: string, owner: string, f: FetchLike): 
   }
 }
 
+/**
+ * Un ordre `stop` est-il déjà sur ce sujet d'ordres (ses 25 messages les plus récents, sur le mirror node public) ?
+ * LAUNCH2-3 : un coffre tué sans ordre (signature refusée, ou arrêt d'avant #153) laisse l'hôte garder sa place
+ * jusqu'à son prochain tour ; on offre alors l'ordre, une fois. null : la lecture a échoué.
+ */
+export async function stopOrderOnTopic(topic: string, f: FetchLike): Promise<boolean | null> {
+  if (!ENTITY.test(topic)) return false;
+  try {
+    const r = await f(`${MIRROR_NODE}/api/v1/topics/${topic}/messages?order=desc&limit=25`, { headers: { accept: "application/json" } });
+    if (!r.ok) return null;
+    const j = (await r.json()) as unknown;
+    if (!isObj(j) || !Array.isArray(j.messages)) return null;
+    return j.messages.some((m) => {
+      try {
+        const o = isObj(m) && typeof m.message === "string" ? (JSON.parse(atob(m.message)) as unknown) : null;
+        return isObj(o) && o.type === "stop";
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return null;
+  }
+}
+
 /** La carte montrée avant la fenêtre du wallet. */
 export type ControlCard = { action: Control; agent: string; title: string; lines: string[]; sign: string };
 
-/** `orderTopic` : l'arrêt signe aussi l'ordre `stop` posté par notre relais sur ce sujet (une signature de plus, sans frais). */
-export function controlCard(action: Control, a: ChatAgent, killed = false, orderTopic: string | null = null): ControlCard {
-  const calls = controlCalls(action, a, killed);
-  const order = action === "stop" && !killed && orderTopic !== null;
+/**
+ * `orderTopic` : l'arrêt signe aussi l'ordre `stop` posté par notre relais sur ce sujet (une signature de plus, sans
+ * frais), y compris pour un coffre déjà tué (LAUNCH2-3) ; `allowancesZero` : ses autorisations sont déjà à 0.
+ */
+export function controlCard(action: Control, a: ChatAgent, killed = false, orderTopic: string | null = null, allowancesZero = false): ControlCard {
+  const calls = controlCalls(action, a, killed, allowancesZero);
+  const order = action === "stop" && orderTopic !== null;
   const windows = calls.length + (order ? 1 : 0);
   const verb = { pause: "Pause", resume: "Resume", stop: "Stop" }[action];
   const what =
@@ -198,7 +227,10 @@ export function controlCard(action: Control, a: ChatAgent, killed = false, order
       : action === "resume"
         ? `${a.name} may spend again, within the rules and daily caps you accepted at launch.${a.pausedBy === "sentinel" ? " Its Sentinel paused it: look at why first." : ""}`
         : killed
-          ? `The vault of ${a.name} is already stopped for good. Left to do: your allowances to the vault, on your own account, set to 0. The vault holds none of your money.`
+          ? `The vault of ${a.name} is already stopped for good. Left to do: ${[
+              ...(calls.length ? ["your allowances to the vault, on your own account, set to 0"] : []),
+              ...(order ? ["the stop order, so its host frees the agent now instead of at its next turn (up to an hour)"] : []),
+            ].join("; then ")}. The vault holds none of your money.`
           : `${a.name} is stopped for good: its vault is killed (no spend ever again), then your allowances to the vault, on your own account, are set to 0. The vault holds none of your money: it never left your account. A new agent is a new launch.`;
   return {
     action,
@@ -206,8 +238,8 @@ export function controlCard(action: Control, a: ChatAgent, killed = false, order
     title: `${verb} ${a.name} (${a.template})`,
     lines: [
       what,
-      `${calls.length} transaction${calls.length === 1 ? "" : "s"} on Hedera testnet, signed by your wallet, paid in HBAR by you: ${calls.map((c) => c.what).join("; ")}.`,
-      ...(order ? [`Then one signed message, not a transaction (no fee): the stop order on its orders topic ${orderTopic}, which our launch relay posts on Hedera, so its host stops it at once.`] : []),
+      ...(calls.length ? [`${calls.length} transaction${calls.length === 1 ? "" : "s"} on Hedera testnet, signed by your wallet, paid in HBAR by you: ${calls.map((c) => c.what).join("; ")}.`] : []),
+      ...(order ? [`${calls.length ? "Then one" : "One"} signed message, not a transaction (no fee): the stop order on its orders topic ${orderTopic}, which our launch relay posts on Hedera, so its host stops it at once.`] : []),
     ],
     sign: windows === 1 ? "Sign in your wallet" : `Sign ${windows} in your wallet`,
   };
@@ -314,7 +346,7 @@ const accountProblem = (w: ChatWallet): { shown: string; message: string } | nul
     : w.accountFailed ? { shown: "your Hedera account could not be read now", message: UNREAD }
       : !w.account ? { shown: "the connected address has no Hedera account", message: `The wallet ${w.address} has no Hedera account yet, so it owns no agent.` }
         : null;
-const LAUNCH = "A new agent can be launched here with the visitor's own wallet (/launch, or ask Sealy): a plan card, the agent's name typed to confirm, then the wallet signs each step. Or in OpenCode or Claude Code: type /sealy-agents, then the assistant plans it (fleet_plan) and launches it (fleet_launch) with its own confirmation.";
+const LAUNCH = "A new agent can be launched here with the visitor's own wallet (/launch, or ask Sealy): a plan card, the total budget, typed to confirm, then the wallet signs each step. Or in OpenCode or Claude Code: type /sealy-agents, then the assistant plans it (fleet_plan) and launches it (fleet_launch) with its own confirmation.";
 const argsOf = (raw: string): Record<string, unknown> => {
   try {
     const j = JSON.parse(raw || "{}") as unknown;
@@ -382,15 +414,25 @@ export async function runAgentTool(name: AgentToolName, rawArgs: string, host: A
   // « stopped » dans l'indexeur : le coffre est tué ou fini, ou bien l'hôte a seulement arrêté l'agent (un ordre exécuté
   // une fois) et le coffre vit encore. On demande au coffre lui-même quand l'indexeur ne le dit pas.
   let vaultStopped = a.vaultStopped;
+  let allowancesZero = false;
+  let lateOrderTopic: string | null = null;
   if (a.state === "stopped" && vaultStopped === null) {
     const r = await walletRead(p, evm, SELECTOR.isStopped);
     vaultStopped = r && r.length >= 66 ? BigInt(r.slice(0, 66)) !== 0n : null;
   }
   if (a.state === "stopped" && vaultStopped !== false) {
     if (action !== "stop") return fail(`did not ${action} ${agent}: its vault is stopped for good`, `${agent} is stopped for good: ${vaultStopped ? "its vault is killed or past its end date" : "its vault could not be read now"}. ${LAUNCH}`);
-    const zero = a.tokens.length > 0 && a.tokens.every((t) => t.allowanceLeft !== null && Number(t.allowanceLeft) === 0);
+    allowancesZero = a.tokens.length > 0 && a.tokens.every((t) => t.allowanceLeft !== null && Number(t.allowanceLeft) === 0);
     if (vaultStopped === null) return fail(`did not stop ${agent}: its vault could not be read`, `${agent} shows as stopped, and its vault could not be read now to tell whether it is killed. Ask again in a moment. Nothing was sent.`);
-    if (zero) return fail(`did not stop ${agent}: already stopped, allowances at 0`, `${agent} is already stopped for good and your allowances to its vault are 0, as our indexer reads them: nothing is left to do. ${LAUNCH}`);
+    // LAUNCH2-3 : un coffre tué sans ordre `stop` sur le sujet de notre relais (signature refusée, ou arrêt d'avant #153) :
+    // l'hôte garde la place de l'agent jusqu'à son prochain tour (jusqu'à une heure) ; l'ordre reste à offrir. Une
+    // lecture du mirror node qui échoue n'empêche pas de l'offrir : le relais refuse un sujet qui n'est pas à lui.
+    let orderThere: boolean | null = null;
+    if (a.ordersTopic !== null && (await isRelayTopic(a.ordersTopic, w.account, host.fetch)) !== false) {
+      orderThere = await stopOrderOnTopic(a.ordersTopic, host.fetch);
+      if (orderThere !== true) lateOrderTopic = a.ordersTopic;
+    }
+    if (allowancesZero && lateOrderTopic === null) return fail(`did not stop ${agent}: already stopped, allowances at 0`, `${agent} is already stopped for good and your allowances to its vault are 0, as our indexer reads them${orderThere === true ? ", and its stop order is on its orders topic" : ""}: nothing is left to do. ${LAUNCH}`);
   }
   if (action === "pause" && a.state === "paused") return fail(`did not pause ${agent}: already paused`, `${agent} is already paused${a.pausedBy ? ` (by its ${a.pausedBy})` : ""}. Nothing was sent.`);
   if (action === "resume" && a.state !== "paused") return fail(`did not resume ${agent}: it is not paused`, `${agent} is ${a.state}, not paused.${a.state === "stopped" ? " Its host stopped it; its vault is still live, and resuming the vault would not restart the host." : ""} Nothing was sent.`);
@@ -404,13 +446,14 @@ export async function runAgentTool(name: AgentToolName, rawArgs: string, host: A
   // LAUNCH-4 : l'arrêt d'un agent lancé depuis le navigateur poste aussi l'ordre `stop` sur son sujet (celui de notre
   // relais) ; une lecture du mirror node qui échoue n'empêche pas d'essayer, le relais refuse un sujet qui n'est pas à lui.
   const relayTopic = action === "stop" && !killed && a.ordersTopic !== null ? await isRelayTopic(a.ordersTopic, w.account, host.fetch) : false;
-  const orderTopic = relayTopic !== false ? a.ordersTopic : null;
-  const card = controlCard(action, live, killed, orderTopic);
+  const orderTopic = killed ? lateOrderTopic : relayTopic !== false ? a.ordersTopic : null;
+  const zeroed = killed && allowancesZero;
+  const card = controlCard(action, live, killed, orderTopic, zeroed);
   if (a.state === "stopped" && !killed) card.lines.unshift(`Its host stopped ${agent} (it no longer acts), but its vault is still live: its key could still spend within the caps until its end date.`);
   const yes = await host.confirm(card).catch(() => false);
   if (!yes) return { shown: `${action} ${agent}: skipped by you, nothing signed`, content: out({ ok: false, skipped: true, message: "The visitor chose Skip on the confirm card: nothing was signed or sent." }) };
   const sent: Array<SentCall & { what: string }> = [];
-  for (const c of controlCalls(action, live, killed)) {
+  for (const c of controlCalls(action, live, killed, zeroed)) {
     let s: SentCall;
     try {
       s = await sendCall(p, w.address, c, host.sendOptions);
@@ -426,9 +469,16 @@ export async function runAgentTool(name: AgentToolName, rawArgs: string, host: A
   }
   // After kill() (LAUNCH-4): the owner signs the stop order, our relay posts it on the agent's orders topic.
   let stopOrder: StopOrder | null = null;
-  if (action === "stop" && !killed) {
+  if (action === "stop" && (!killed || orderTopic !== null)) {
     stopOrder = orderTopic !== null ? await postStopOrder(host, p, w.address, orderTopic) : { posted: false, topic: a.ordersTopic, why: "not a relay topic" };
     if (stopOrder.posted) host.onSent?.({ hash: stopOrder.txId ?? stopOrder.topic, status: "success", link: stopOrder.hashscan }, `the stop order on the orders topic ${stopOrder.topic}`);
+  }
+  // a killed vault whose allowances were already 0: the stop order was the whole command
+  if (sent.length === 0 && stopOrder !== null) {
+    const o = stopOrder;
+    return o.posted
+      ? { shown: `posted the stop order of ${agent} to its host, signed in your wallet`, href: o.hashscan, content: out({ ok: true, action, agent, sent: [], stopOrder: o, note: stopOrderNote(o) }) }
+      : { shown: `the stop order of ${agent}: ${o.declined ? "declined in your wallet" : "not posted"}`, content: out({ ok: false, action, agent, sent: [], stopOrder: o, message: `${o.declined ? "The visitor declined to sign the stop order" : `Our launch relay did not post the stop order (${o.why.replace(/\.$/, "")})`}: nothing was sent. The killed vault already refuses every spend, and the host reads it on its next turn.` }) };
   }
   const withOrder = stopOrder ? { stopOrder } : {};
   const orderNote = stopOrder ? ` ${stopOrderNote(stopOrder)}` : "";

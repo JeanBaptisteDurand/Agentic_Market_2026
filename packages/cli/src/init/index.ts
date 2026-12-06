@@ -157,6 +157,9 @@ export function launcherName(env: Record<string, string | undefined>): string {
 
 export async function runInit(deps: InitDeps, options: InitOptions = {}): Promise<InitReport> {
   const { log } = deps;
+  // installer-4 and installer-5 (6/12) : le lanceur tel qu'on peut le taper ici (l'installateur passe son chemin complet
+  // quand ~/.local/bin n'est pas dans le PATH, le cas d'un macOS neuf), dans chaque conseil ; sinon le nom de la commande
+  const run = launcherName(deps.env);
   let config = deps.config;
   const now = deps.now ?? (() => new Date());
   log(`${BRAND.name} init · Hedera testnet only`);
@@ -215,7 +218,7 @@ export async function runInit(deps: InitDeps, options: InitOptions = {}): Promis
     }
   }
   if (state === null) {
-    if (demoCredit !== "received") log(`  Get HBAR for the fees at ${HEDERA_FAUCET_URL} with ${init.wallet.address} (captcha), then run init again.`);
+    if (demoCredit !== "received") log(`  Get HBAR for the fees at ${HEDERA_FAUCET_URL} with ${init.wallet.address} (captcha), then run "${run} init" again.`);
     state = await waitForAccount(read, { timeoutMs: demoCredit === "received" ? (options.waitMs ?? 60_000) : 0, ...(deps.sleep ? { sleep: deps.sleep } : {}) });
   }
 
@@ -230,7 +233,7 @@ export async function runInit(deps: InitDeps, options: InitOptions = {}): Promis
       const to = funder ?? (await funderOf(deps.mirrorGetJson, state.account).catch(() => null));
       if (to === null) {
         account = { state: "hollow", transactionId: null };
-        log("  The account is hollow and its funder is not known yet: run init again in a minute to complete it");
+        log(`  The account is hollow and its funder is not known yet: run "${run} init" again in a minute to complete it`);
       } else {
         try {
           const secret = await loadInitWallet(config.configDir);
@@ -239,7 +242,7 @@ export async function runInit(deps: InitDeps, options: InitOptions = {}): Promis
           log(`  Account completed by its first transaction (1 tinybar)${isTransactionId(transactionId) ? `: ${hashscanTransactionUrl(transactionId)}` : ""}`);
         } catch (error) {
           account = { state: "hollow", transactionId: null };
-          log(`  Could not complete the account yet (${error instanceof Error ? error.message.split("\n")[0] : "error"}): run init again`);
+          log(`  Could not complete the account yet (${error instanceof Error ? error.message.split("\n")[0] : "error"}): run "${run} init" again`);
         }
       }
     }
@@ -251,11 +254,11 @@ export async function runInit(deps: InitDeps, options: InitOptions = {}): Promis
   }
   const ownerState = await readAccountState(deps.mirrorGetJson, owner.wallet.address, USDC).catch(() => null);
   if (ownerState !== null) await setWalletAccountId(config.configDir, "owner", ownerState.account);
-  else log(`  Owner wallet: fund ${owner.wallet.address} at ${HEDERA_FAUCET_URL} when you launch online agents (or import your owner account with "${BRAND.name} wallet import-owner").`);
+  else log(`  Owner wallet: fund ${owner.wallet.address} at ${HEDERA_FAUCET_URL} when you launch online agents (or import your owner account with "${run} wallet import-owner").`);
 
   log("");
   log(`Caps of the init wallet: ${formatUsdc(config.caps.perCall, { minFractionDigits: 2 })} USDC per call (a credit pack counts as one call), ${formatUsdc(config.caps.daily)} USDC per day.`);
-  log(`  To buy a GLM-5.3 pack (0.50 USDC), raise the per-call cap yourself: ${BRAND.name} wallet caps --per-call 0.50`);
+  log(`  To buy a GLM-5.3 pack (0.50 USDC), raise the per-call cap yourself: ${run} wallet caps --per-call 0.50`);
 
   // OpenCode.
   let opencodeAction: InitReport["opencode"]["action"] = "skipped";
@@ -293,9 +296,6 @@ export async function runInit(deps: InitDeps, options: InitOptions = {}): Promis
 
   log("");
   log("Next");
-  // installer-4 (6/12) : le lanceur tel qu'on peut le taper ici (l'installateur passe son chemin complet quand
-  // ~/.local/bin n'est pas dans le PATH, le cas d'un macOS neuf) ; sinon le nom de la commande
-  const run = launcherName(deps.env);
   log(`  ${run} opencode  OpenCode through the bridge (private AI); starts the bridge when it is not running`);
   log(`  ${run} claude    Claude Code through the bridge; the same`);
   log(`  ${run} up        only the bridge, to keep it running for OpenCode or other tools`);
