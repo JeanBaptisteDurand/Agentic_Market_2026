@@ -20,7 +20,8 @@ describe("the schema arrows", () => {
     expect(stepForKey("ArrowLeft", 3, 9)).toBe(2);
     expect(stepForKey("ArrowLeft", 0, 9)).toBeNull();
     expect(stepForKey("ArrowRight", 8, 9)).toBeNull();
-    // les autres touches restent à la page (↑ ↓ Page Espace font avancer la page, pas le schéma)
+    // les autres touches ne sont pas des flèches du schéma (↑ ↓ Page Espace passent par les pas de la page, qui les
+    // donnent au schéma quand il tient l'écran : test/scroll-steps.test.ts)
     for (const k of ["ArrowUp", "ArrowDown", "PageDown", " ", "Home", "End", "Enter"]) expect(stepForKey(k, 4, 9), k).toBeNull();
   });
 
@@ -43,8 +44,9 @@ describe("the schema arrows", () => {
     c.set(0);
     expect(html()).toMatch(/data-dir="prev" aria-disabled="true">/);
     expect(html()).toMatch(/data-dir="next" aria-disabled="false">/);
-    expect(html()).toMatch(/<p class="slide-hint"><span class="hint-wide">Use Next or the/);
-    expect(html()).toContain('<span class="hint-narrow">Tap Next to go step by step</span>');
+    // 6/12 (JB) : la molette et le glissement font aussi les pas
+    expect(html()).toMatch(/<p class="slide-hint"><span class="hint-wide">Scroll, Next or the arrows to step<\/span>/);
+    expect(html()).toContain('<span class="hint-narrow">Swipe or Next to step</span>');
     // au téléphone, la bulle de Sealy laisse libres les flèches, et l'indice tant qu'il se montre
     expect(bubbleFloor(c.view())).toBe(96);
     expect(bubbleFloor({ step: -1, count: 9, moved: false })).toBe(62);

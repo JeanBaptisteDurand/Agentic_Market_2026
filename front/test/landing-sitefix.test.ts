@@ -132,7 +132,7 @@ describe("the review of #136 and #137 (RL-1, RL-4, RL-5, RL-7)", () => {
   });
 
   it("with reduced motion the demo's caption says to scroll (there are no arrows then)", () => {
-    expect(read("src/components/DemoScene.tsx")).toContain('reduced ? "Scroll, one step at a time" : "Then step through it with the arrows"');
+    expect(read("src/components/DemoScene.tsx")).toContain('reduced ? "Scroll, one step at a time" : "Then scroll through it, step by step"');
   });
 
   it("the full-screen schema panels are water for the cursor ripple; their text is not", () => {

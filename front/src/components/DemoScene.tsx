@@ -215,7 +215,7 @@ export function DemoScene() {
       }
       if (caption) caption.textContent = i < 0 ? `How ${BRAND.displayName} fixes it` : STEPS[i].label;
       // RL-5 : sans mouvement, pas de flèches : le schéma se lit en faisant défiler
-      if (counter) counter.textContent = i < 0 ? (reduced ? "Scroll, one step at a time" : "Then step through it with the arrows") : `Step ${i + 1} of ${STEPS.length}`;
+      if (counter) counter.textContent = i < 0 ? (reduced ? "Scroll, one step at a time" : "Then scroll through it, step by step") : `Step ${i + 1} of ${STEPS.length}`;
       s.querySelectorAll<HTMLElement>(".sol-dots span").forEach((d, k) => (d.dataset.on = k <= i ? "1" : "0"));
       s.dataset.step = String(i);
       runLog(s, i);
@@ -381,7 +381,10 @@ export function DemoScene() {
       if (arrows.key(e)) e.preventDefault();
     };
     window.addEventListener("keydown", onKey);
-    return () => { arrows.autoplay(false); flowTl?.kill(); play?.kill(); st.kill(); tl.kill(); window.removeEventListener("keydown", onKey); timers.current.forEach(clearTimeout); demo.run = () => {}; unfloor(); arrows.bind(null); arrows.set(-1); };
+    // 6/12 (JB) : sur le schéma, un geste de molette, un glissement, ↓ ↑ Page ou Espace joue Next ou Back (le même que
+    // les boutons) ; à ses deux bouts, la page passe à l'arrêt voisin (src/lib/steps.ts)
+    const unhold = steps.hold({ active: () => fix >= 0 && st.isActive, move: (d) => arrows.move(d) });
+    return () => { unhold(); arrows.autoplay(false); flowTl?.kill(); play?.kill(); st.kill(); tl.kill(); window.removeEventListener("keydown", onKey); timers.current.forEach(clearTimeout); demo.run = () => {}; unfloor(); arrows.bind(null); arrows.set(-1); };
   }, [arrows]);
 
   /** Un bouton qui avance d'un pas reste « occupé » le temps du pas (aria-busy, trame qui avance sous le libellé). */
