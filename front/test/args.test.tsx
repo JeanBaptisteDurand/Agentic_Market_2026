@@ -111,7 +111,7 @@ describe("the three argument chapters", () => {
       expect(text).not.toMatch(/nobody in between/i);
       expect(text).not.toMatch(/Hedera verified|verified on Hedera first/);
     }
-    expect(sections).toContain("every prompt is sealed on your machine for an AI machine admitted on Hedera, and our servers relay only ciphertext");
+    expect(sections).toContain("every prompt is sealed on your machine for an AI machine admitted on Hedera: a model nobody can read, not even our servers");
     expect(sections).toContain("unless the machine was verified and its proof made public on Hedera first");
     for (const prop of ["description", "og:description"]) {
       const m = page.match(new RegExp(`(?:name|property)="${prop}" content="([^"]+)"`));

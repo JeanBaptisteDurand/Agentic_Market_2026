@@ -176,7 +176,7 @@ from script, which the policy allows); the browser check walks the tour under th
 
 ## The install command
 
-The CLI ships with the repository: the landing and the Technology page show the hosted installer's line, `curl -fsSL https://sealy-ia-harness.xyz/install.sh | sh` (OpenCode) or `| sh -s -- claude` (Claude Code), with a Copy button and a note; the Chat shows the CLI's other commands as `node packages/cli/src/cli.ts …` (run from a clone of the
+The CLI ships with the repository, through our own one-line installer (no npm package): the landing and the Technology page show the hosted installer's line, `curl -fsSL https://sealy-ia-harness.xyz/install.sh | sh` (OpenCode) or `| sh -s -- claude` (Claude Code), with a Copy button and a note; the Chat shows the CLI's other commands as `node packages/cli/src/cli.ts …` (run from a clone of the
 repository, the README says how), with no Copy button and a note that says so. When it is published, set
 `CLI_PUBLISHED = true` and `CLI_VERSION` to the exact version in `src/lib/brand.ts`: every command becomes
 `npx sealcell@x.y.z …` and the Copy button comes back. Never a bare `npx sealcell`; the installer's clone is the path.

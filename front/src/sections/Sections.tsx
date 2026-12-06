@@ -51,7 +51,7 @@ export function Welcome() {
             <span className="h1-line">Claude Code</span>
           </h1>
           <div className="hero-body">
-            <p className="lead calm">Or in OpenCode. One line, one click: every prompt is sealed on your machine for an AI machine admitted on Hedera, and our servers relay only ciphertext.</p>
+            <p className="lead calm">Or in OpenCode. One line, one click: every prompt is sealed on your machine for an AI machine admitted on Hedera: a model nobody can read, not even our servers.</p>
             <p className="body rule calm">Then agent skills that run sealed, with no network: nothing touches your code, your files or your money unless the machine was verified and its proof made public on Hedera first.</p>
             <CommandBand className="welcome-command calm" />
           </div>

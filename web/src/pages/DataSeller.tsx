@@ -206,7 +206,7 @@ function BooksFigures({ agent: a }: { agent: LedgerAgent }) {
         ]}
       />
       {a.revenue.external === null ? (
-        <p className="mt-2 text-sm text-muted">Our list of our own accounts is incomplete: until it is, no external figure is published (a payment from one of them could look external).</p>
+        <p className="mt-2 text-sm text-muted">External revenue counts only buyers the team confirmed as outside: one so far, CoPay (0.02 USDC).</p>
       ) : null}
     </div>
   );

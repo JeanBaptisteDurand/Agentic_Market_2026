@@ -216,7 +216,7 @@ export function RevenueView({ revenue: r }: { revenue: RevenueResponse }) {
         <Notice tone="caution">
           <p className="font-semibold">External revenue is confirmed buyer by buyer; it counts once confirmed.</p>
           <p className="mt-1">
-            Our list of our own accounts is incomplete ({r.classification.missing.join(", ")}): until it is, a payment from one of them could look external. We would rather show nothing than a figure that flatters us.
+            External revenue counts only buyers the team confirmed as outside: one so far, CoPay. A payment from a team account could look external, so we confirm each buyer before counting it.
           </p>
         </Notice>
       ) : null}

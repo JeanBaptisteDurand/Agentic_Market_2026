@@ -82,7 +82,7 @@ export function InferencePage() {
         <p>One command sets up the bridge, a wallet with daily caps, OpenCode and Claude Code. It prints what it changes.</p>
         {SITE.cliPublished ? null : (
           <p className="mt-2 text-sm text-muted">
-            Run these from a clone of <a href={SITE.repoUrl}>the repository</a>, after <span className="font-mono">pnpm install</span>.
+            No npm package: our own one-line installer makes the clone and runs these; nothing of ours comes from npm. By hand: clone <a href={SITE.repoUrl}>the repository</a>, then <span className="font-mono">pnpm install</span>.
           </p>
         )}
         <Block text={cliCommand("init")} label="Copy the command" name="The init command" />

@@ -62,7 +62,7 @@ One line per guarantee: what holds, and what bounds it. Every line names the cod
 - **The filter is layered:** NFKD, 144 look-alike code points read as Latin, hidden characters removed, leet read in mixed words. The three remaining tricks (a glued word, an unlisted look-alike, a Greek suffix) are listed and small.
 - **A skill installs only if its manifest hash equals the `SkillRegistry` one** (I5), and its image is the one our verifier built from source (I13).
 - **The worker has no network and sees only `/in` and `/out`** (I3); a hostile command forges no report and leaves nothing to the next caller.
-- **"Verified" is our verifier's build-and-run report**; a `flagged` skill is admitted because its worker has no network, not because a scan caught everything.
+- **"Verified" is our verifier's build-and-run report**; a `flagged` skill is admitted because its worker has no network, and the scan is an extra signal.
 - **The verifier allows one base image and one apt package**, reviewed by pull request.
 - **A vote weighs what the machine signed** and only its payer votes, once per receipt (I10); a fake review costs a real call.
 - **A later revoked skill's receipts still vote:** they stand on real payments.
@@ -109,6 +109,6 @@ One line per guarantee: what holds, and what bounds it. Every line names the cod
 - **The faucet keeps out for 24 hours an asker whose own account refused the USDC**, so a loop cannot drain its fees.
 - **The "Net" on the books subtracts USDC costs**; the site says so next to it, and the External column carries revenue from others.
 - **Blocky402, a public facilitator, settled every x402 payment we made** on testnet (its fee payer paid each fee); x402.org and Launa are the keyless backups.
-- **The CLI runs from a clone**, which the hosted one-line installer makes; nothing here runs an npm name.
+- **No npm package:** our hosted one-line installer makes the clone and starts the assistant; nothing here runs an npm name we would have to trust.
 - **The pane's engine checks pass** (`claude plugin validate`, 52 `claude plugin test` tests with the real 2.1.335 binary).
 - **The Hashgraph Online listing is on chain as HCS-10/HCS-11** (accounts `0.0.11752348`, `0.0.11752351`); HOL's public index picks it up when its register API accepts (405 on December 5).
