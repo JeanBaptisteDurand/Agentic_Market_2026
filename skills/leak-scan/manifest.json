@@ -21,7 +21,7 @@
     "outputs": [{ "name": "report", "type": "file", "mediaType": "application/json" }]
   },
   "runtime": "sealed",
-  "image": "pending.invalid/leak-scan@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "image": "ghcr.io/jeanbaptistedurand/sealcell-workers@sha256:8656de9d7a52480ce43f8382fbdacc91033271696ad3ec6829d3fc23b6ec3d4c",
   "permissions": { "network": "none", "files": "in/out", "maxInputBytes": 8000000 },
   "price": "0.02",
   "split": { "creator": 8500, "operator": 1000, "platform": 500 },
