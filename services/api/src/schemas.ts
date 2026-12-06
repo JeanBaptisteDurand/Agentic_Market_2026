@@ -376,6 +376,13 @@ export const SkillMachineSchema = z.object({
   verified: z.boolean(),
   expiresAt: IsoDateTimeSchema,
   admissionLink: HashscanUrlSchema,
+  /**
+   * The machine's public https URL (its `publicUrl` in `/api/machines`), so that a CLI whose
+   * configuration predates this machine reaches it (`skill_run` reads `machine.url`; it still checks
+   * the key on Hedera, I1). Absent, never null, when the machine's proof gives none: an older CLI
+   * drops a listing whose `url` is null.
+   */
+  url: PublicMachineUrlSchema.optional(),
 });
 
 export const SkillReportSchema = z.object({

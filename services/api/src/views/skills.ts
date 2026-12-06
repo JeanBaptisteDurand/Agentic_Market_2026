@@ -12,6 +12,7 @@ import {
   hashscanContractUrl,
   hashscanTransactionUrl,
   isDashTransactionId,
+  publicMachineUrl,
   type SkillStatus,
 } from "@am/sdk";
 import { tsIso, type TopicMessage } from "../chain.ts";
@@ -170,9 +171,7 @@ export function buildSkills(input: SkillsInput): SkillsBuild {
       updatedAt: tsIso((latest.statusEvent ?? latest.published).timestamp),
       publishLink: hashscanTransactionUrl(latest.published.timestamp),
       statusLink: latest.statusEvent ? hashscanTransactionUrl(latest.statusEvent.timestamp) : null,
-      machine: machine
-        ? { address: machine.address, account: machine.account, verified: machine.verified, expiresAt: machine.expiresAt, admissionLink: machine.admissionLink }
-        : null,
+      machine: machine ? skillMachine(machine) : null,
       report: report
         ? {
             status: report.report.status,
@@ -240,6 +239,16 @@ export function buildSkills(input: SkillsInput): SkillsBuild {
 function units(decimal: string): bigint {
   const [w = "0", f = ""] = decimal.split(".");
   return BigInt(w) * 1_000_000n + BigInt((f + "000000").slice(0, 6));
+}
+
+/**
+ * A skill's machine as the store lists it, with its public URL (6/12: a CLI configured before the
+ * machine was admitted takes it from `machine.url`, then checks its key on Hedera, I1). https only,
+ * and omitted rather than null when its proof gives none: an older CLI drops a listing whose `url` is null.
+ */
+function skillMachine(m: Machine): NonNullable<SkillListItem["machine"]> {
+  const url = publicMachineUrl(m.publicUrl ?? null);
+  return { address: m.address, account: m.account, verified: m.verified, expiresAt: m.expiresAt, admissionLink: m.admissionLink, ...(url === null ? {} : { url }) };
 }
 
 function pickMachine(machines: readonly Machine[], skillId: string): Machine | null {

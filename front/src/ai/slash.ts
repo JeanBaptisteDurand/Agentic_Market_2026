@@ -26,7 +26,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { name: "skills", aliases: [`${D}-skills`], args: "[on|off <skill>]", description: "The sealed skills and their Use in chat switches" },
   { name: "run", aliases: [`${D}-run`], args: "<skill>", description: "Run a skill: trapped-demo for real here, the others the way to run them" },
   { name: "agents", aliases: [`${D}-agents`], description: "Your own agents (with your wallet) and the templates" },
-  { name: "launch", aliases: [], args: "[resume | dca <name> <usdc> … | threshold <name> <usdc> <%> …]", hint: "[dca | threshold | resume …]", description: "Launch an agent with your own wallet: a plan card, its name typed to confirm, then your wallet signs" },
+  { name: "launch", aliases: [], args: "[resume | dca <name> <usdc> … | threshold <name> <usdc> <%> …]", hint: "[dca | threshold | resume …]", description: "Launch an agent with your own wallet: a plan card, the total budget, typed to confirm, then your wallet signs" },
   { name: "proofs", aliases: [`${D}-proofs`], description: "The machines admitted on Hedera now, with their links" },
   { name: "model", aliases: ["models"], description: "The model that answers and the gateway's prices" },
   { name: "cost", aliases: [], description: "What this conversation cost our shared test wallet" },
@@ -266,7 +266,7 @@ async function agents(host: SlashHost): Promise<SlashOut> {
     rows.push({ text: `${x.name}: “${x.sentence}”${detail(x)}. ${what.charAt(0).toUpperCase()}${what.slice(1)}.`, ...(x.liveAgentUrl ? { href: x.liveAgentUrl } : {}) });
   }
   if (unread) rows.push({ text: "Our indexer's list of templates could not be read now: their prices and live agents are not shown." });
-  rows.push({ text: "Launch one here with /launch: a plan card, the agent's name typed to confirm, then your own wallet signs each step.", tone: "code" });
+  rows.push({ text: "Launch one here with /launch: a plan card, the total budget, typed to confirm, then your own wallet signs each step.", tone: "code" });
   rows.push({ text: `Or in OpenCode or Claude Code: type /${D}-agents there, the assistant plans it and launches it with its own confirmation.`, code: oneShotCommand("opencode") });
   return { title: "Agents", rows };
 }
@@ -292,7 +292,7 @@ function launch(arg: string, host: SlashHost): SlashOut {
   if (host.demo) return { title: "Launch", rows: [{ text: "Example data: nothing is launched here. Run it with ?demo=0." }] };
   const p = parseLaunchCommand(arg);
   if (p && "error" in p) return { title: "Launch", rows: [{ text: p.error, tone: "threat" }] };
-  if (p) return { title: p.args.resume ? "Resume a launch" : `Launch ${p.args.name}`, rows: [{ text: p.args.resume ? "Reading the stopped launch kept in this browser…" : "Checking our launch relay, then the plan card: nothing is signed before you type the name and click.", tone: "code" }], action: { kind: "launch", args: p.args } };
+  if (p) return { title: p.args.resume ? "Resume a launch" : `Launch ${p.args.name}`, rows: [{ text: p.args.resume ? "Reading the stopped launch kept in this browser…" : "Checking our launch relay, then the plan card: nothing is signed before you type the total budget to confirm and click.", tone: "code" }], action: { kind: "launch", args: p.args } };
   const w = host.wallet();
   return {
     title: "Launch an agent",

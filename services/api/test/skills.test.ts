@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { keccak256 } from "viem";
-import { SkillDetailSchema, SkillsResponseSchema } from "../src/schemas.ts";
+import { keccak256, toBytes } from "viem";
+import { SkillDetailSchema, SkillMachineSchema, SkillsResponseSchema } from "../src/schemas.ts";
 import { hashscanLinksOk, start } from "./helpers.ts";
-import { ID, IMAGE, VIDEO_CUT_MANIFEST_BYTES } from "./world.ts";
+import { COMPOSE, ID, IMAGE, KEYS, VIDEO_CUT_MANIFEST_BYTES, ts } from "./world.ts";
 
 describe("GET /api/skills", () => {
   it("lists each skill's status (flagged included), price, split, receipts, votes and creator", async () => {
@@ -32,6 +32,48 @@ describe("GET /api/skills", () => {
     expect(trapped.creator.external).toBe(false); // published by our platform
     expect(trapped.manifestAvailable).toBe(false);
     expect(hashscanLinksOk(r.json).ok).toBe(true);
+  });
+});
+
+describe("a skill's machine URL (6/12: a CLI configured before the machine was admitted)", () => {
+  const PUBLIC = "https://video-cut.machines.example.org";
+  const proof = (publicUrl: unknown) => ({
+    v: 1,
+    type: "machine-proof",
+    role: "skill:video-cut",
+    address: KEYS.videoCut.address.toLowerCase(),
+    hpkePublicKey: keccak256(toBytes("video-cut hpke")),
+    composeHash: COMPOSE.videoCut,
+    quote: "AAAA",
+    osImage: "dstack-0.6.6",
+    vmSize: "tdx.small",
+    ...(publicUrl === undefined ? {} : { publicUrl }),
+  });
+  const withProof = (publicUrl: unknown) => start({ prepare: (w) => w.mirror.addMessage(ID.machinesTopic, proof(publicUrl), ts(1796375000), ID.platform) });
+
+  it("gives the machine's public https URL in /api/skills and /api/skills/<id>", async () => {
+    const s = await withProof(PUBLIC);
+    const listed = SkillsResponseSchema.parse((await s.get("/api/skills")).json).skills.find((x) => x.id === "video-cut")!;
+    expect(listed.machine).toMatchObject({ account: ID.videoCut, verified: true, url: PUBLIC });
+    expect(SkillDetailSchema.parse((await s.get("/api/skills/video-cut")).json).machine?.url).toBe(PUBLIC);
+  });
+
+  it("leaves the field out, never null, when the proof gives no URL or one that is not plain https", async () => {
+    for (const given of [undefined, "http://video-cut.machines.example.org", "https://127.0.0.1", "https://user@video-cut.example.org"]) {
+      const s = await withProof(given);
+      const raw = (await s.get("/api/skills")).json as { skills: Array<{ id: string; machine: Record<string, unknown> | null }> };
+      const machine = raw.skills.find((x) => x.id === "video-cut")!.machine!;
+      expect("url" in machine, String(given)).toBe(false);
+      expect(SkillsResponseSchema.safeParse(raw).success).toBe(true);
+    }
+  });
+
+  it("is optional in the schema, and https only", () => {
+    const base = { address: KEYS.videoCut.address.toLowerCase(), account: ID.videoCut, verified: true, expiresAt: "2026-12-12T00:00:00.000Z", admissionLink: "https://hashscan.io/testnet/transaction/1796374900.000000000" };
+    expect(SkillMachineSchema.safeParse(base).success).toBe(true);
+    expect(SkillMachineSchema.safeParse({ ...base, url: PUBLIC }).success).toBe(true);
+    expect(SkillMachineSchema.safeParse({ ...base, url: "http://video-cut.machines.example.org" }).success).toBe(false);
+    expect(SkillMachineSchema.safeParse({ ...base, url: null }).success).toBe(false);
   });
 });
 

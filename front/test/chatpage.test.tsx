@@ -16,7 +16,7 @@ import { createApi } from "@/data/api";
 import type { Service } from "@/data/market";
 import { SKILLS_KEY, chatSkills, defaultOn, isOn, readSwitches, writeSwitches, type SwitchStore } from "@/ai/skills";
 import { runTool, toolsFor, type ToolHost, type TrapSummary } from "@/ai/tools";
-import { SELECTOR, approveZero, controlCalls, longZero, parseChatFleet, runAgentTool, type AgentHost, type ControlCard } from "@/ai/agents";
+import { SELECTOR, approveZero, controlCalls, longZero, parseChatFleet, runAgentTool, stopOrderOnTopic, type AgentHost, type ControlCard } from "@/ai/agents";
 import { chatBody, systemPrompt } from "@/ai/context";
 import { sendCall, type Eip1193 } from "@/lib/wallet";
 import { ConfirmCard, SkillSwitch, SkillsLine, WalletChip } from "@/ai/ChatParts";
@@ -194,10 +194,14 @@ const VAULT7 = EVM["0.0.900200"];
 const TOPIC7 = "0.0.11738305";
 const RELAY_MEMO = `sealcell orders ${ME}`;
 
-function fakeIndexer(o: { mirrorDown?: boolean; topicMemo?: string; relayRefuses?: boolean } = {}) {
+function fakeIndexer(o: { mirrorDown?: boolean; topicMemo?: string; relayRefuses?: boolean; agents?: unknown[]; topicMessages?: unknown[] } = {}) {
   const seen: string[] = [];
   const orders: Array<{ ordersTopic: string; message: Record<string, unknown> }> = [];
   const f = async (url: string, init?: RequestInit) => {
+    // the messages of an orders topic (newest first), as the mirror node gives them: base64 JSON
+    if (url.startsWith("https://testnet.mirrornode.hedera.com/api/v1/topics/") && url.includes("/messages")) {
+      return new Response(JSON.stringify({ messages: (o.topicMessages ?? []).map((m, i) => ({ sequence_number: i + 1, message: Buffer.from(JSON.stringify(m)).toString("base64") })) }));
+    }
     if (url.startsWith("https://testnet.mirrornode.hedera.com/api/v1/contracts/")) {
       const id = url.split("/").pop()!;
       if (o.mirrorDown || !EVM[id]) return new Response("{}", { status: 503 });
@@ -218,7 +222,7 @@ function fakeIndexer(o: { mirrorDown?: boolean; topicMemo?: string; relayRefuses
     }
     seen.push(url);
     const owner = new URL(url, "http://x").searchParams.get("owner");
-    if (owner === ME) return new Response(JSON.stringify(myFleet));
+    if (owner === ME) return new Response(JSON.stringify(o.agents ? { ...myFleet, agents: [...myFleet.agents, ...o.agents] } : myFleet));
     if (owner === fleet.owner) return new Response(JSON.stringify(fleet));
     return new Response(JSON.stringify({ ...myFleet, owner, agents: [] }));
   };
@@ -251,8 +255,8 @@ function fakeWallet(o: { chain?: string; vaultOwner?: string; reject?: boolean; 
   };
 }
 
-function agentHost(o: { wallet?: { address: string; account: string | null; reading?: boolean; accountFailed?: boolean; wrongChain?: boolean } | null; provider?: Eip1193 | null; yes?: boolean; mirrorDown?: boolean; topicMemo?: string; relayRefuses?: boolean } = {}) {
-  const ix = fakeIndexer({ mirrorDown: o.mirrorDown, topicMemo: o.topicMemo, relayRefuses: o.relayRefuses });
+function agentHost(o: { wallet?: { address: string; account: string | null; reading?: boolean; accountFailed?: boolean; wrongChain?: boolean } | null; provider?: Eip1193 | null; yes?: boolean; mirrorDown?: boolean; topicMemo?: string; relayRefuses?: boolean; agents?: unknown[]; topicMessages?: unknown[] } = {}) {
+  const ix = fakeIndexer({ mirrorDown: o.mirrorDown, topicMemo: o.topicMemo, relayRefuses: o.relayRefuses, agents: o.agents, topicMessages: o.topicMessages });
   const cards: ControlCard[] = [];
   const shown: string[] = [];
   const h: AgentHost = {
@@ -376,6 +380,57 @@ describe("the visitor's agents in the chat", () => {
     const kc = JSON.parse(k.content);
     expect(kc).toMatchObject({ ok: true, stopOrder: { posted: false } });
     expect(kc.note).toMatch(/Our launch relay did not post the stop order \(.*did not create that orders topic.*\).*OpenCode or Claude Code/);
+  });
+
+  it("LAUNCH2-3: a killed vault without a stop order on its relay topic: the stop order is offered, one signature, no fee", async () => {
+    // killed (the visitor declined the stop order's signature, or a stop before #153), allowances at 0
+    const killed = (allowanceLeft: string) => ({ ...fleet.agents[0], name: "dca-k", state: "stopped", vault: "0.0.11738299", isStopped: true, ordersTopic: TOPIC7, budget: { tokens: [{ tokenId: "0.0.5449", symbol: "USDC", spentToday: "0", dailyCap: "1", maxPerOperation: "0.5", allowanceLeft }], aiSpentToday: null, topUpDailyCap: null, hbarBalance: "1" } });
+    const w = fakeWallet();
+    const { h, cards, ix, shown } = agentHost({ provider: w.p, topicMemo: RELAY_MEMO, agents: [killed("0")] });
+    const r = await runAgentTool("stop_agent", '{"agent":"dca-k"}', h);
+    expect(cards).toHaveLength(1);
+    expect(cards[0].sign).toBe("Sign in your wallet");
+    expect(cards[0].lines.join(" ")).toMatch(/already stopped for good\. Left to do: the stop order, so its host frees the agent now/);
+    expect(cards[0].lines.join(" ")).toMatch(new RegExp(`^.*One signed message, not a transaction \\(no fee\\): the stop order on its orders topic ${TOPIC7}`));
+    expect(cards[0].lines.join(" ")).not.toMatch(/transactions? on Hedera testnet/);
+    expect(w.sent()).toEqual([]);
+    expect(w.signed()).toHaveLength(1);
+    expect(ix.orders).toHaveLength(1);
+    expect(ix.orders[0]).toMatchObject({ ordersTopic: TOPIC7, message: { v: 1, type: "stop", zeroAllowances: true } });
+    const c = JSON.parse(r.content);
+    expect(c).toMatchObject({ ok: true, sent: [], stopOrder: { posted: true, topic: TOPIC7 } });
+    expect(r.shown).toMatch(/posted the stop order of dca-k to its host/);
+    expect(r.href).toBe("https://hashscan.io/testnet/transaction/0.0.6001-1796440000-000000009");
+    expect(shown.at(-1)).toMatch(/stop order.*success/);
+
+    // an allowance still open: approve(vault, 0), then the stop order
+    const w2 = fakeWallet();
+    const two = agentHost({ provider: w2.p, topicMemo: RELAY_MEMO, agents: [killed("4.5")] });
+    expect(JSON.parse((await runAgentTool("stop_agent", '{"agent":"dca-k"}', two.h)).content)).toMatchObject({ ok: true, stopOrder: { posted: true } });
+    expect(two.cards[0].sign).toBe("Sign 2 in your wallet");
+    expect(w2.sent().map((t) => t.data.slice(0, 10))).toEqual([SELECTOR.approve]);
+    expect(two.ix.orders).toHaveLength(1);
+
+    // declined: nothing sent, said so, the killed vault still refuses every spend
+    const no = fakeWallet({ rejectSign: true });
+    const d = JSON.parse((await runAgentTool("stop_agent", '{"agent":"dca-k"}', agentHost({ provider: no.p, topicMemo: RELAY_MEMO, agents: [killed("0")] }).h)).content);
+    expect(d).toMatchObject({ ok: false, stopOrder: { posted: false, declined: true } });
+    expect(d.message).toMatch(/declined to sign the stop order: nothing was sent\. The killed vault already refuses every spend/);
+  });
+
+  it("LAUNCH2-3: once the stop order is on the topic, or the topic is not our relay's, nothing more is offered", async () => {
+    const killed = { ...fleet.agents[0], name: "dca-k", state: "stopped", vault: "0.0.11738299", isStopped: true, ordersTopic: TOPIC7, budget: { tokens: [{ tokenId: "0.0.5449", symbol: "USDC", spentToday: "0", dailyCap: "1", maxPerOperation: "0.5", allowanceLeft: "0" }], aiSpentToday: null, topUpDailyCap: null, hbarBalance: "1" } };
+    const w = fakeWallet();
+    const posted = agentHost({ provider: w.p, topicMemo: RELAY_MEMO, agents: [killed], topicMessages: [{ v: 1, type: "stop", zeroAllowances: true, ownerSig: { v: 1 } }, { v: 1, type: "set-rules" }] });
+    const r = JSON.parse((await runAgentTool("stop_agent", '{"agent":"dca-k"}', posted.h)).content);
+    expect(r.message).toMatch(/already stopped for good and your allowances to its vault are 0, as our indexer reads them, and its stop order is on its orders topic: nothing is left to do/);
+    expect(posted.cards).toEqual([]);
+    const mcp = agentHost({ provider: w.p, agents: [killed] }); // a topic the MCP made (OpenCode or Claude Code)
+    expect(JSON.parse((await runAgentTool("stop_agent", '{"agent":"dca-k"}', mcp.h)).content).message).toMatch(/already stopped for good.*: nothing is left to do/);
+    expect(mcp.cards).toEqual([]);
+    expect(w.sent()).toEqual([]);
+    expect(w.signed()).toEqual([]);
+    await expect(stopOrderOnTopic("not-a-topic", async () => { throw new Error("must not read"); })).resolves.toBe(false);
   });
 
   it("sends nothing on Skip, on a declined wallet window, and stops at a refused transaction", async () => {

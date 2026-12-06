@@ -49,6 +49,7 @@ import { BaseError, ContractFunctionRevertedError, keccak256, type Hex } from "v
 import { z } from "zod";
 import type { ChainReads, SkillOnChain } from "../chain.ts";
 import { configPath, type ResolvedConfig } from "../config.ts";
+import { readMachineListing } from "../discovery.ts";
 import type { LeakCounter, ReceiptStore } from "../ledger.ts";
 import { MachineRefusedError, verifyMachine, type VerifiedMachine } from "../machine.ts";
 import { networkText } from "../networkText.ts";
@@ -1101,7 +1102,14 @@ export async function skillRun(deps: SkillToolDeps, input: SkillRunInput): Promi
       machineUrl = null;
     }
   }
-  if (machineUrl === null) return failure("no-machine", `no machine URL is known for ${id.data} (the store does not list one; set skillMachines in config.json)`);
+  // A configuration written before this skill's machine was admitted, and a store that gives no URL
+  // (6/12): the machine listing, as discovery reads it (the newest verified `skill:<id>` with a public
+  // https URL). Only an address: its key is checked on Hedera below, before anything is sent (I1).
+  if (machineUrl === null) {
+    const listing = await readMachineListing(deps.fetch, deps.config.apiBaseUrl);
+    machineUrl = listing.ok ? (listing.found.skillMachines[id.data] ?? null) : null;
+  }
+  if (machineUrl === null) return failure("no-machine", `no machine URL is known for ${id.data} (neither the store nor the machine listing gives one; set skillMachines in config.json)`);
   machineUrl = machineUrl.replace(/\/+$/, "");
   const role = `skill:${id.data}`;
   let machine;

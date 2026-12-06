@@ -98,8 +98,9 @@
   .tr-menu-desc { display: none; }
   .tr-menu-name { max-width: none; }
   .tr-status .tr-keys { display: none; }
-  /* le menu des commandes ouvert : la tête du phoque (fixe, au-dessus du fil) s'efface et laisse passer les touchers (chat-3) */
-  html[data-slash-menu] .seal-canvas, html[data-slash-menu] .seal-z, html[data-slash-menu] .seal-hit { opacity: 0; pointer-events: none; transition: opacity 0.12s; }
+  /* le menu des commandes ouvert : la tête du phoque (fixe, au-dessus du fil) et ses anneaux pointillés (.mk-rings, z 15,
+     peints par-dessus le menu au téléphone : site-1, 6/12) s'effacent et laissent passer les touchers (chat-3) */
+  html[data-slash-menu] .seal-canvas, html[data-slash-menu] .seal-z, html[data-slash-menu] .seal-hit, html[data-slash-menu] .mk-rings { opacity: 0; pointer-events: none; transition: opacity 0.12s; }
 }
 /* au bureau, il ne prend jamais les clics destinés au menu */
 html[data-slash-menu] .seal-canvas, html[data-slash-menu] .seal-hit { pointer-events: none; }

@@ -13,6 +13,7 @@ import { prefersReduced } from "@/lib/utils";
 import { Logo } from "@/components/Logo";
 import { Chip, Legend, Pill, Rack } from "@/components/schema/kit";
 import { readHedera, type HederaProofs } from "@/data/hedera";
+import { Proofs } from "@/components/HederaProofs";
 import { DEMO } from "@/data/api";
 import { INSTALLER_URL } from "@/lib/brand";
 import { sfx } from "@/lib/sound";
@@ -113,7 +114,8 @@ function HederaAgent() {
       <Pk i={1} role="proof" path={[[696, 88], [972, 88]]} />
       {/* 3. il dépense depuis ton compte, par ton coffre : deux autorisations HIP-336 */}
       <g className="hk hs3">
-        <path d="M576 280 V376" className="ln-code" />
+        {/* below the rack's two labels (site-3, 6/12: the line ran through "Fleet host" and "Intel TDX machine") */}
+        <path d="M576 336 V376" className="ln-code" />
         <path d="M240 384 H456" className="ln-money h-allow" />
         <path d="M240 448 H456" className="ln-money h-allow" />
         <Pill x={348} y={384} text="USDC, HIP-336" role="money" />
@@ -256,7 +258,7 @@ function HederaAgentPhone() {
       <Pk i={0} role="code" path={[[136, 76], [216, 76]]} />
       <g className="hk hs2"><path d="M216 168 H160 V236 H96" className="ln-proof" /><Pill x={160} y={200} text="admitted" role="proof" /><g className="pop"><circle cx="280" cy="128" r="10" className="key" /><path d="M290 128 H322 M312 128 v8" className="key" /></g></g>
       <Pk i={1} role="proof" path={[[216, 168], [160, 168], [160, 236], [96, 236]]} />
-      <g className="hk hs3"><path d="M296 184 V300" className="ln-code" /><path d="M136 336 H216" className="ln-money h-allow" /><path d="M136 372 H216" className="ln-money h-allow" /><Pill x={176} y={354} text="HIP-336" role="money" /></g>
+      <g className="hk hs3"><path d="M296 216 V300" className="ln-code" /><path d="M136 336 H216" className="ln-money h-allow" /><path d="M136 372 H216" className="ln-money h-allow" /><Pill x={176} y={354} text="HIP-336" role="money" /></g>
       <Pk i={2} role="money" path={[[136, 336], [216, 336]]} />
       <g className="hk hs4"><path d="M256 388 V424 H100 V456" className="ln-money" /><Pill x={178} y={424} text="floor" role="money" /></g>
       <Pk i={3} role="money" path={[[256, 388], [256, 424], [100, 424], [100, 456]]} />
@@ -305,22 +307,6 @@ function HederaSitePhone() {
       <g className="hk hs11"><path d="M340 176 H392 V488 H254 V504 M338 488 V504" className="ln-proof" /></g>
       <Pk i={10} role="proof" path={[[340, 176], [392, 176], [392, 488], [338, 488], [338, 504]]} />
     </svg>
-  );
-}
-
-/** Les preuves du panneau, lues dans l'indexeur : chaque identifiant est un lien HashScan. */
-function Proofs({ p, panel }: { p: HederaProofs | null; panel: 0 | 1 }) {
-  const link = (l: { label: string; id: string; href: string } | null) => (l ? (p?.demo ? <span>{l.label} {l.id} (example)</span> : <a href={l.href} target="_blank" rel="noreferrer">{l.label} {l.id}</a>) : null);
-  if (panel === 1) return (
-    <p className="note hb-proofs">See it: <a href="/proofs">the machines, one by one</a>, <a href="/agents">the agents' books</a>, <a href="/install.sh">the installer</a>.</p>
-  );
-  const a = p?.agent;
-  return (
-    <p className="note hb-proofs">
-      {a ? <>Live: <a href={a.page}>{a.name}</a>, {link(a.vault)}{a.journal ? <>, {link(a.journal)}</> : null}{a.hostAdmission && !p?.demo ? <>, <a href={a.hostAdmission} target="_blank" rel="noreferrer">its host's admission</a></> : null}. </> : null}
-      {p?.factory ? <>{link(p.factory)}. </> : null}
-      <a href="/agents">Every agent</a>
-    </p>
   );
 }
 

@@ -432,7 +432,7 @@ html[data-phase="evil"] .nav::before {
 .hb-panel { margin: 0; font-size: var(--fs-small); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--c-cream); }
 .hb-caption .sol-dots { flex-wrap: wrap; }
 .hb-caption .sol-dots span { width: 16px; }
-.hb-proofs { position: absolute; left: var(--margin); bottom: 1.5vh; margin: 0; max-width: min(68vw, 1100px); font-size: 14px; }
+.hb-proofs { position: absolute; left: var(--margin); bottom: 2.5vh; margin: 0; max-width: min(68vw, 1100px); font-size: 14px; }
 .hb-proofs a { color: var(--c-cream); }
 .hb-sub, .hb-says { display: none; }
 

@@ -5,6 +5,7 @@
 // (the explorer's rule, web/src/api/client.ts). Only the fields the tabs show are kept.
 import { ShapeError } from "@/data/indexer";
 import { BRAND } from "@/lib/brand";
+import { sortSkills } from "@/lib/skillOrder";
 
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 const defaultFetch: FetchLike = (u, i) => fetch(u, i);
@@ -266,7 +267,7 @@ export function parseSkillsList(json: unknown): SkillsList {
   return {
     updatedAt: iso(o.updatedAt, "updatedAt"),
     registry: { contractId: entity(reg.contractId, "registry.contractId"), link: link(reg.link, "registry.link") },
-    skills: arr(o.skills, "skills").map((s, i) => parseItem(obj(s, `skills[${i}]`), `skills[${i}]`)),
+    skills: sortSkills(arr(o.skills, "skills").map((s, i) => parseItem(obj(s, `skills[${i}]`), `skills[${i}]`))),
   };
 }
 

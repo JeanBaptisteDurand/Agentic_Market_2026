@@ -84,6 +84,22 @@ async function scenario(options: Scenario = {}) {
 const readJson = async (path: string) => JSON.parse(await readFile(path, "utf8"));
 
 describe("init", () => {
+  it("installer-5 (6/12): every hint names the launcher as it can be typed (the installer's full path off PATH)", async () => {
+    const s = await scenario({ opencode: "1.19.6" });
+    const launcher = "/Users/a/.local/bin/sealy";
+    await runInit({ ...s.deps, env: { ...s.deps.env, [envName("LAUNCHER")]: launcher } }, { waitMs: 1000 });
+    expect(s.lines.some((l) => l.includes(`yourself: ${launcher} wallet caps --per-call 0.50`))).toBe(true);
+    expect(s.lines.some((l) => l.includes(`"${launcher} wallet import-owner"`))).toBe(true);
+    expect(s.lines.some((l) => l.includes(`${launcher} opencode`))).toBe(true);
+    // no line asks to type the bare command (the title line is a heading, /sealcell a Claude Code command)
+    const bare = s.lines.filter((l) => /(^|[\s"`])sealcell (init|wallet|up|opencode|claude)\b/.test(l) && !l.startsWith("sealcell init · "));
+    expect(bare).toEqual([]);
+    // and the hints of the other paths (no demo credit, a hollow account) name it too, never a bare "init"
+    const source = await readFile(new URL("../src/init/index.ts", import.meta.url), "utf8");
+    expect(source).not.toMatch(/run init again/);
+    expect(source.match(/run "\$\{run\} init" again/g)?.length).toBe(3);
+  });
+
   it("creates both wallets, completes the account, writes the OpenCode 1.x format and installs the module", async () => {
     const s = await scenario({ opencode: "1.19.6" });
     const report = await runInit(s.deps, { waitMs: 1000 });

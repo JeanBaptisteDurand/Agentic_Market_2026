@@ -63,7 +63,7 @@ export const LAUNCH_TOOL: ToolSpec = {
   function: {
     name: "launch_agent",
     description:
-      "Launch a new online agent for the visitor, with their own wallet, on Hedera testnet. Only when they ask, and only once they gave the name and the amounts (ask for what is missing first). The page first checks our launch relay, then shows a plan card (the budget the vault may spend, the wallet windows, the signatures, their balances); the visitor types the agent's name to confirm, then signs each step in their own wallet. With resume=true, continues a launch that stopped (name optional: the last one). The agent executes the visitor's rule; it recommends nothing.",
+      "Launch a new online agent for the visitor, with their own wallet, on Hedera testnet. Only when they ask, and only once they gave the name and the amounts (ask for what is missing first). The page first checks our launch relay, then shows a plan card (the budget the vault may spend, the wallet windows, the signatures, their balances); the visitor types the total budget the vault may spend, to confirm, then signs each step in their own wallet. With resume=true, continues a launch that stopped (name optional: the last one). The agent executes the visitor's rule; it recommends nothing.",
     parameters: {
       type: "object",
       properties: {

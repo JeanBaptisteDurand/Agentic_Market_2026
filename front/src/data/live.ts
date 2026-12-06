@@ -5,6 +5,7 @@ import type { Agent, Attestation, Service } from "@/data/market";
 import type { Receipt } from "@/data/feed";
 import type { ApiFleet, ApiLedger, ApiLedgerAgent, ApiMachine, ApiMachines, ApiSkill } from "@/data/indexer";
 import { cliCommand } from "@/lib/brand";
+import { bySkillOrder } from "@/lib/skillOrder";
 
 export const HASHSCAN = "https://hashscan.io/testnet";
 export const accountUrl = (id: string) => `${HASHSCAN}/account/${id}`;
@@ -153,7 +154,7 @@ export function skillCommands(id: string, flagged: boolean): { install: string; 
 export function toServices(skills: ApiSkill[], machines: ApiMachines | null, ledger: ApiLedger | null): Service[] {
   const out: Service[] = skills
     .filter((s) => s.status in ORDER)
-    .sort((a, b) => (ORDER[a.status] ?? 9) - (ORDER[b.status] ?? 9) || a.id.localeCompare(b.id))
+    .sort(bySkillOrder)
     .map((s) => {
       const flagged = s.status === "flagged";
       const account = s.machine?.account ?? null;

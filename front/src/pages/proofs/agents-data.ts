@@ -574,6 +574,25 @@ export function createAgentsApi(fetchFn?: FetchLike) {
 export type AgentsApi = ReturnType<typeof createAgentsApi>;
 export type { ApiMachines };
 
+/**
+ * Right after a launch, the link of its last line opens a page the indexer cannot fill yet: it has not read the
+ * agent's birth on Hedera (LAUNCH2-1, 6/12: "Not found." for about 15 s). For the first two minutes after the page
+ * opened, a missing agent is "still reading", read again every 3 s; then the normal reads, and "Not found." if so.
+ */
+export const AGENT_FRESH_MS = 120_000;
+export const AGENT_FAST_MS = 3_000;
+
+/** An agent read as the page shows it: "not found" in the first two minutes is "the indexer is still reading". */
+export function freshAgentRead<T>(read: Loaded<T>, openedAtMs: number, nowMs: number): Loaded<T> {
+  if (read.kind !== "not-found" || nowMs - openedAtMs >= AGENT_FRESH_MS) return read;
+  return { kind: "pending", message: "A new agent appears here once our indexer has read its birth on Hedera, usually within a minute of its launch; this page reads again every 3 s. If it was not just launched, check its name and its owner." };
+}
+
+/** How often the agent page reads again on top of its 15 s: every 3 s in its first two minutes while it has nothing to show. */
+export function agentFastPoll(openedAtMs: number, nowMs: number, hasData: boolean): number | null {
+  return !hasData && nowMs - openedAtMs < AGENT_FRESH_MS ? AGENT_FAST_MS : null;
+}
+
 // ---------------------------------------------------------------- words and numbers
 
 /** Hedera's long-zero address of `0.0.n` back to its id; null for any other address. */

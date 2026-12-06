@@ -67,12 +67,13 @@ describe("the skills read", () => {
   it("reads the store: status, price, split, creator, votes", () => {
     const list = parseSkillsList(skills);
     expect(list.registry.contractId).toBe("0.0.11735602");
+    // site-4 (6/12): the page's own order, not the indexer's: video-cut first, then by name, trapped-demo last
     expect(list.skills.map((s) => [s.id, s.status])).toEqual([
-      ["trapped-demo", "flagged"],
       ["video-cut", "verified"],
       ["old-cut", "rejected"],
+      ["trapped-demo", "flagged"],
     ]);
-    const cut = list.skills[1]!;
+    const cut = list.skills[0]!;
     expect(cut.split).toEqual({ creator: 8500, operator: 1000, platform: 500 });
     expect(cut.creator.account).toBe("0.0.11735545");
     expect(cut.votes.replacedDeployments).toBe(0);

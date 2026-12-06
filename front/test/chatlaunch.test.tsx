@@ -16,6 +16,7 @@ import {
   CIRCLE_USDC,
   FACTORY_ADDRESS,
   LAUNCH_RELAY,
+  LAUNCH_TOOL,
   REGISTRY_ADDRESS,
   SAUCER_USDC,
   launchCard,
@@ -254,10 +255,28 @@ describe("the words and the commands", () => {
     }
     const t = systemPrompt({ model: "m", catalog: { services: [], agents: [], ok: true }, folder: null, tools: true, page: { skills: [], wallet: { address: OWNER, account: ACCOUNT } } });
     expect(t).toContain("launch a new agent with the visitor's own wallet (launch_agent)");
-    expect(t).toContain("types the agent's name to confirm before anything is signed");
+    expect(t).toContain("types the total budget the vault may spend, to confirm, before anything is signed");
     expect(t).toContain("every spend stays inside the vault's rules");
     expect(t).toContain("you still never recommend a trade or an asset");
     expect(t).toContain("/sealy-agents");
+  });
+
+  it("LAUNCH2-2 (6/12): no text asks to type the agent's name; the card's gate is the total budget, and every text says so", async () => {
+    // the card asks for the total budget (PR132-R4); the menu, /agents, /launch, the model's instructions and the tool said "the name"
+    const typedName = /typ(?:e|es|ed|ing)\b[^.;:]{0,40}\bname\b|\bname\b[^.;:]{0,12}\btyped\b/i;
+    for (const f of ["front/src/ai/agents.ts", "front/src/ai/slash.ts", "front/src/ai/context.ts", "front/src/ai/launchChat.ts"]) {
+      // the texts only: every "…" and `…` literal of the file (its comments and code are not shown to anyone)
+      const texts = read(f).match(/"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`/g) ?? [];
+      expect(texts.length, f).toBeGreaterThan(10);
+      expect(texts.filter((t) => typedName.test(t)), f).toEqual([]);
+    }
+    const menu = SLASH_COMMANDS.find((c) => c.name === "launch")!.description;
+    expect(menu).toContain("the total budget, typed to confirm");
+    expect(LAUNCH_TOOL.function.description).toContain("types the total budget the vault may spend, to confirm");
+    const launching = await runSlash(parseSlash("/launch dca dca-9 0.5")!, slashHost());
+    expect(launching.rows.map((r) => r.text).join("\n")).toContain("nothing is signed before you type the total budget to confirm and click");
+    const agentsHelp = (await runSlash(parseSlash("/agents")!, slashHost())).rows.map((r) => r.text).join("\n");
+    expect(agentsHelp).not.toMatch(typedName);
   });
 
   it("/help names /launch; /launch alone shows the templates and the questions; its forms parse", async () => {

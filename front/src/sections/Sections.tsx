@@ -16,7 +16,7 @@ import { prefersReduced } from "@/lib/utils";
 import { BackToTop, goToTop } from "@/components/BackToTop";
 import { api } from "@/data/api";
 import type { Reading } from "@/data/live";
-import { BRAND, REPO_URL, cliCommand } from "@/lib/brand";
+import { BRAND, REPO_URL, oneShotCommand } from "@/lib/brand";
 
 const go = (id: string) => (e: React.MouseEvent) => {
   e.preventDefault();
@@ -166,7 +166,8 @@ export function End() {
                 <li><a href="/templates">Agent templates</a></li>
                 <li><a href="/measurement">The measurement</a></li>
                 <li><a href={REPO_URL} target="_blank" rel="noreferrer">Docs: the repository</a></li>
-                <li><a href="#welcome" onClick={go("welcome")}>Install: <code>{cliCommand("init")}</code></a></li>
+                {/* the one-line installer, as everywhere else (site-5, 6/12: it showed the CLI's "node … init" from a clone) */}
+                <li><a href="#welcome" onClick={go("welcome")}>Install: <code>{oneShotCommand("opencode")}</code></a></li>
               </ul>
               {/* 6/12 : le bouton remplit la place vide sous « Verify » */}
               <div className="footer-top"><BackToTop onClick={toTop} /></div>
