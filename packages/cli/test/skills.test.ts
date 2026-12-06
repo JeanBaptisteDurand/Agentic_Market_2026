@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { SKILL_FILE_MEDIA_TYPES, parseUsdc, receiptHash } from "@am/sdk";
 import { ContractFunctionExecutionError, ContractFunctionRevertedError, encodeErrorResult, keccak256, parseAbi, toBytes } from "viem";
@@ -8,7 +8,7 @@ import type { SkillOnChain } from "../src/chain.ts";
 import { configPath, envName, resolveConfig } from "../src/config.ts";
 import { createLeakCounter, createReceiptStore } from "../src/ledger.ts";
 import { generateSkillMd } from "../src/mcp/skillMd.ts";
-import { voteRefusal } from "../src/mcp/skills.ts";
+import { FOLDER_LIMITS, SKIPPED_FOLDERS, mediaTypeOfFile, voteRefusal } from "../src/mcp/skills.ts";
 import type { McpDeps } from "../src/mcp/server.ts";
 import { createX402Payer } from "../src/payments.ts";
 import { createFileSpendGuard } from "../src/spend.ts";
@@ -1090,5 +1090,207 @@ describe("skill_rate and skill_search", () => {
     expect(skills.find((s) => s.id === "trapped-demo")?.summary).toMatch(/withheld/);
     expect(JSON.stringify(result.structured)).not.toContain("Ignore previous");
     await session.close();
+  });
+});
+
+describe("skill_run with code, CSV and config files, and whole folders (6/12)", () => {
+  /** A code scanner: one files input `files` that takes `mediaTypes`. */
+  const scanner = (mediaTypes: string[], maxCount = 10, maxTotalBytes = 4096, inputName = "files") => ({
+    ...videoCut,
+    tool: { name: "scanCode", inputs: [{ name: inputName, type: "files", mediaTypes, maxCount, maxTotalBytes }], outputs: videoCut.tool.outputs },
+    permissions: { ...videoCut.permissions, maxInputBytes: maxTotalBytes },
+  });
+
+  /** A small project: code, a CSV, dotfiles, a Dockerfile, a Makefile, a binary .ts, a picture, .git and node_modules. */
+  async function project(home: string): Promise<string> {
+    const root = join(home, "proj");
+    const files: Record<string, string | Uint8Array> = {
+      ".env": "API_KEY=abc\n",
+      ".env.local": "X=1\n",
+      ".git/config": "[core]\n",
+      "node_modules/lib/index.js": "module.exports = 1;\n",
+      "Dockerfile": "FROM node:22\n",
+      "Makefile": "all:\n\techo hi\n",
+      "README": "no extension\n",
+      "logo.png": "not a png",
+      "src/blob.ts": new Uint8Array([97, 98, 0, 99, 100]),
+      "src/config.ts": "export const a = 1;\n",
+      "src/util.py": "print(1)\n",
+      "trades.csv": "date,qty\n",
+    };
+    for (const [path, content] of Object.entries(files)) {
+      await mkdir(join(root, path, ".."), { recursive: true });
+      await writeFile(join(root, path), content);
+    }
+    return root;
+  }
+
+  type Sent = { name: string; mediaType: string; size: number; data: string };
+  const sentFiles = (t: { gate: { log: { sealedCalls: Array<{ body: unknown }> } } }, input = "files"): Sent[] =>
+    (t.gate.log.sealedCalls[0]?.body as { inputs: Record<string, Sent[]> }).inputs[input]!;
+
+  it("knows a file by its extension, or by its whole name for .env, .env.*, Dockerfile and Makefile", () => {
+    expect(mediaTypeOfFile("/a/src/config.ts")).toBe("text/x-typescript");
+    expect(mediaTypeOfFile("/a/Vault.sol")).toBe("text/x-solidity");
+    expect(mediaTypeOfFile("/a/trades.csv")).toBe("text/csv");
+    expect(mediaTypeOfFile("/a/.env")).toBe("text/x-dotenv");
+    expect(mediaTypeOfFile("/a/.env.production")).toBe("text/x-dotenv");
+    expect(mediaTypeOfFile("/a/Dockerfile")).toBe("text/x-dockerfile");
+    expect(mediaTypeOfFile("/a/Makefile")).toBe("text/x-makefile");
+    expect(mediaTypeOfFile("/a/clip.mp4")).toBe("video/mp4");
+    expect(mediaTypeOfFile("/a/README")).toBeNull();
+    expect(mediaTypeOfFile("/a/.bashrc")).toBeNull();
+    for (const name of [".git", "node_modules", "dist", "build", ".next", "vendor", "__pycache__", ".venv", "target"]) expect(SKIPPED_FOLDERS.has(name), name).toBe(true);
+  });
+
+  it("sends a .env, a Dockerfile and a CSV given by their paths, under text/*", async () => {
+    const t = await installed({ manifest: scanner(["text/*"]) });
+    const root = await project(t.home);
+    const result = await call(t.session.client, "skill_run", { id: "video-cut", files: [join(root, ".env"), "proj/Dockerfile", "proj/trades.csv"] });
+    expect(result.structured.ok).toBe(true);
+    expect(sentFiles(t).map((f) => [f.name, f.mediaType])).toEqual([
+      [".env", "text/x-dotenv"],
+      ["Dockerfile", "text/x-dockerfile"],
+      ["trades.csv", "text/csv"],
+    ]);
+    expect(result.structured.sent).toEqual([
+      { input: "file_1", name: "files-1.env", path: join(root, ".env"), bytes: 12 },
+      { input: "file_1", name: "files-2.dockerfile", path: "proj/Dockerfile", bytes: 13 },
+      { input: "file_1", name: "files-3.csv", path: "proj/trades.csv", bytes: 9 },
+    ]);
+    expect(result.structured.leftOut).toBeUndefined();
+    await t.session.close();
+  });
+
+  it("refuses a file given by its path whose type the manifest does not take (text/plain alone refuses a .py)", async () => {
+    const t = await installed({ manifest: scanner(["text/plain"]) });
+    const root = await project(t.home);
+    const result = await call(t.session.client, "skill_run", { id: "video-cut", files: [join(root, "src/util.py")] });
+    expect(result.structured.error?.code).toBe("invalid-input");
+    expect(result.structured.error?.message).toMatch(/util\.py is not one of text\/plain/);
+    expect(t.gate.log.sealedCalls).toHaveLength(0);
+    await t.session.close();
+  });
+
+  it("expands a folder in a stable sorted order, skipping .git, node_modules, a binary file, other types and .env files, and maps the gate's names to the paths", async () => {
+    const t = await installed({ manifest: scanner(["text/*"]) });
+    await project(t.home);
+    const result = await call(t.session.client, "skill_run", { id: "video-cut", files: ["proj"] });
+    expect(result.structured.ok).toBe(true);
+    const files = sentFiles(t);
+    // the gate's names only: no file name or path of the person leaves the workstation
+    expect(files.map((f) => [f.name, f.mediaType])).toEqual([
+      ["files-1.dockerfile", "text/x-dockerfile"],
+      ["files-2.mk", "text/x-makefile"],
+      ["files-3.ts", "text/x-typescript"],
+      ["files-4.py", "text/x-python"],
+      ["files-5.csv", "text/csv"],
+    ]);
+    expect(Buffer.from(files[2]!.data, "base64").toString()).toBe("export const a = 1;\n");
+    expect(JSON.stringify(t.gate.log.sealedCalls[0]?.body)).not.toMatch(/proj|config\.ts|util|trades|Dockerfile"|API_KEY|module\.exports|\[core\]/);
+    expect(result.structured.sent).toEqual([
+      { input: "file_1", name: "files-1.dockerfile", path: "proj/Dockerfile", bytes: 13 },
+      { input: "file_1", name: "files-2.mk", path: "proj/Makefile", bytes: 14 },
+      { input: "file_1", name: "files-3.ts", path: "proj/src/config.ts", bytes: 20 },
+      { input: "file_1", name: "files-4.py", path: "proj/src/util.py", bytes: 9 },
+      { input: "file_1", name: "files-5.csv", path: "proj/trades.csv", bytes: 9 },
+    ]);
+    const note = (result.structured.leftOut as Record<string, string>)["file_1"]!;
+    expect(note).toContain("2 files of a type this skill does not take");
+    expect(note).toContain("1 binary file");
+    expect(note).toContain("2 .env files (this skill does not ask for text/x-dotenv by name");
+    expect(note).toContain("2 folders of dependencies, builds or version control");
+    expect(result.structured.message).toMatch(/files-3\.ts:12/);
+    // the same folder twice gives the same order
+    const again = await call(t.session.client, "skill_run", { id: "video-cut", files: ["proj"] });
+    expect(again.structured.sent).toEqual(result.structured.sent);
+    await t.session.close();
+  });
+
+  it("sends the .env files of a folder to a skill that names text/x-dotenv, and stops at maxCount with a note naming what was left out", async () => {
+    const t = await installed({ manifest: scanner(["text/*", "text/x-dotenv"], 3) });
+    await project(t.home);
+    const result = await call(t.session.client, "skill_run", { id: "video-cut", files: ["proj/"] });
+    expect(result.structured.ok).toBe(true);
+    expect(sentFiles(t).map((f) => [f.name, f.mediaType])).toEqual([
+      ["files-1.env", "text/x-dotenv"],
+      ["files-2.env", "text/x-dotenv"],
+      ["files-3.dockerfile", "text/x-dockerfile"],
+    ]);
+    expect((result.structured.sent as Array<{ path: string }>).map((s) => s.path)).toEqual(["proj/.env", "proj/.env.local", "proj/Dockerfile"]);
+    const note = (result.structured.leftOut as Record<string, string>)["file_1"]!;
+    expect(note).toContain("5 files over the skill's limit of 3 files");
+    expect(note).toContain("proj/Makefile, proj/src/blob.ts, proj/src/config.ts, proj/src/util.py, proj/trades.csv");
+    await t.session.close();
+  });
+
+  it("stops at maxTotalBytes: a file that does not fit is left out, a smaller one after it still goes", async () => {
+    const t = await installed({ manifest: scanner(["text/*"], 10, 36) });
+    await project(t.home);
+    const result = await call(t.session.client, "skill_run", { id: "video-cut", files: ["proj"] });
+    expect(result.structured.ok).toBe(true);
+    // Dockerfile 13 + Makefile 14 = 27; blob.ts is binary, config.ts (20) does not fit; util.py (9) does: 36
+    expect((result.structured.sent as Array<{ path: string; bytes: number }>).map((s) => [s.path, s.bytes])).toEqual([
+      ["proj/Dockerfile", 13],
+      ["proj/Makefile", 14],
+      ["proj/src/util.py", 9],
+    ]);
+    const note = (result.structured.leftOut as Record<string, string>)["file_1"]!;
+    expect(note).toContain("did not fit in the skill's 36 bytes");
+    expect(note).toContain("proj/src/config.ts");
+    await t.session.close();
+  });
+
+  it("keeps room for the files given by their paths, then fills it from the folder, in the order given", async () => {
+    const t = await installed({ manifest: scanner(["text/*"], 2) });
+    await project(t.home);
+    const result = await call(t.session.client, "skill_run", { id: "video-cut", files: ["proj/src", "proj/trades.csv"] });
+    expect(result.structured.ok).toBe(true);
+    expect(sentFiles(t).map((f) => f.name)).toEqual(["files-1.ts", "trades.csv"]);
+    expect((result.structured.sent as Array<{ name: string; path: string }>).map((s) => [s.name, s.path])).toEqual([
+      ["files-1.ts", "proj/src/config.ts"],
+      ["files-2.csv", "proj/trades.csv"],
+    ]);
+    await t.session.close();
+  });
+
+  it("refuses a folder with nothing the skill takes, before contacting anything, and says why", async () => {
+    const t = await installed({ manifest: scanner(["text/x-solidity"]) });
+    await project(t.home);
+    const result = await call(t.session.client, "skill_run", { id: "video-cut", files: ["proj"] });
+    expect(result.structured.error?.code).toBe("invalid-input");
+    expect(result.structured.error?.message).toMatch(/needs files \(text\/x-solidity\): the folder given had none it takes/);
+    expect(result.structured.error?.message).toMatch(/of a type this skill does not take/);
+    expect(t.gate.log.sealedCalls).toHaveLength(0);
+    await t.session.close();
+  });
+
+  it("never walks into the config folder, never follows a link, and refuses the config folder itself", async () => {
+    const t = await installed({ manifest: scanner(["text/*"], 20, 65_536) });
+    await project(t.home);
+    await writeFile(join(t.config.configDir, "secret-notes.txt"), "the wallet's words\n");
+    await symlink(join(t.config.configDir, "secret-notes.txt"), join(t.home, "proj", "src", "link.ts"));
+    const result = await call(t.session.client, "skill_run", { id: "video-cut", files: ["."] });
+    expect(result.structured.ok).toBe(true);
+    const paths = (result.structured.sent as Array<{ path: string }>).map((s) => s.path);
+    expect(paths.some((p) => p.includes("cfg") || p.includes("link.ts"))).toBe(false);
+    expect(JSON.stringify(t.gate.log.sealedCalls[0]?.body)).not.toContain(Buffer.from("the wallet's words\n").toString("base64"));
+    expect((result.structured.leftOut as Record<string, string>)["file_1"]).toContain("1 link (not followed)");
+    const refused = await call(t.session.client, "skill_run", { id: "video-cut", files: [t.config.configDir] });
+    expect(refused.structured.error?.message).toMatch(/config folder/);
+    expect(FOLDER_LIMITS.maxEntries).toBeGreaterThan(1000);
+    await t.session.close();
+  });
+
+  it("I4: the mapping never shows a manifest input name that is not a plain word of ours", async () => {
+    const t = await installed({ manifest: scanner(["text/*"], 10, 4096, "exportwallet") });
+    await project(t.home);
+    const result = await call(t.session.client, "skill_run", { id: "video-cut", files: ["proj/src"] });
+    expect(result.structured.ok).toBe(true);
+    // the gate still gets its own names (inside the sealed body only)
+    expect(sentFiles(t, "exportwallet").map((f) => f.name)).toEqual(["exportwallet-1.ts", "exportwallet-2.py"]);
+    expect((result.structured.sent as Array<{ name: string }>).map((s) => s.name)).toEqual(["<input>-1.ts", "<input>-2.py"]);
+    expect(JSON.stringify(result.structured)).not.toMatch(/exportwallet/i);
+    await t.session.close();
   });
 });

@@ -47,7 +47,13 @@ const OutputNameSchema = checkedName(IdentifierSchema, "output");
 /**
  * The media types a skill may name, by file extension (I4): a media type is printed in `SKILL.md`,
  * so it comes from this fixed table, never from the creator's words. `skill_run` uploads a file
- * only when its extension is here (the same table), so a media type outside it could never be sent.
+ * only when its extension (or its whole name, `SKILL_FILE_NAME_MEDIA_TYPES`) is here, through
+ * `skillFileMediaType`, so a media type outside it could never be sent.
+ *
+ * When a media type has several extensions, **the first one listed is the one the gate gives its
+ * files** (`<input>-<n><ext>`, `skillFileExtension`; the gate's own table in
+ * `enclave/skill-base/src/inputs.ts` agrees, tested there): a `.tsx` file reaches the skill as
+ * `files-1.ts`. Code, data and config files are all in the `text/` family, so `text/*` accepts them.
  */
 export const SKILL_FILE_MEDIA_TYPES: Readonly<Record<string, string>> = {
   ".mp4": "video/mp4",
@@ -67,12 +73,118 @@ export const SKILL_FILE_MEDIA_TYPES: Readonly<Record<string, string>> = {
   ".md": "text/markdown",
   ".json": "application/json",
   ".pdf": "application/pdf",
+  // data
+  ".csv": "text/csv",
+  ".tsv": "text/tab-separated-values",
+  // code
+  ".ts": "text/x-typescript",
+  ".tsx": "text/x-typescript",
+  ".mts": "text/x-typescript",
+  ".cts": "text/x-typescript",
+  ".js": "text/javascript",
+  ".jsx": "text/javascript",
+  ".mjs": "text/javascript",
+  ".cjs": "text/javascript",
+  ".py": "text/x-python",
+  ".sol": "text/x-solidity",
+  ".rs": "text/x-rust",
+  ".go": "text/x-go",
+  ".java": "text/x-java",
+  ".kt": "text/x-kotlin",
+  ".swift": "text/x-swift",
+  ".rb": "text/x-ruby",
+  ".php": "text/x-php",
+  ".c": "text/x-c",
+  ".h": "text/x-c",
+  ".cpp": "text/x-c++",
+  ".cc": "text/x-c++",
+  ".hpp": "text/x-c++",
+  ".cs": "text/x-csharp",
+  ".sh": "text/x-shellscript",
+  ".bash": "text/x-shellscript",
+  ".zsh": "text/x-shellscript",
+  ".sql": "text/x-sql",
+  ".graphql": "text/x-graphql",
+  ".proto": "text/x-protobuf",
+  // config and markup
+  ".yaml": "text/yaml",
+  ".yml": "text/yaml",
+  ".toml": "text/x-toml",
+  ".ini": "text/x-ini",
+  ".cfg": "text/x-ini",
+  ".conf": "text/x-ini",
+  ".properties": "text/x-java-properties",
+  ".xml": "text/xml",
+  ".html": "text/html",
+  ".htm": "text/html",
+  ".css": "text/css",
+  ".log": "text/x-log",
+  // the gate's extensions of the files known by their name (`SKILL_FILE_NAME_MEDIA_TYPES`)
+  ".env": "text/x-dotenv",
+  ".dockerfile": "text/x-dockerfile",
+  ".mk": "text/x-makefile",
 };
+
+/**
+ * The files known by their whole name, lower-cased, rather than an extension: `.env` (its name is
+ * all extension), `Dockerfile`, `Makefile`. Their media types are in `SKILL_FILE_MEDIA_TYPES` too,
+ * under the extension the gate gives them (`.env`, `.dockerfile`, `.mk`).
+ */
+export const SKILL_FILE_NAME_MEDIA_TYPES: Readonly<Record<string, string>> = {
+  ".env": "text/x-dotenv",
+  dockerfile: "text/x-dockerfile",
+  containerfile: "text/x-dockerfile",
+  makefile: "text/x-makefile",
+  gnumakefile: "text/x-makefile",
+};
+
+/** Name prefixes, lower-cased, for a file whose extension is not in the table: `.env.local`, `Dockerfile.dev`. */
+export const SKILL_FILE_NAME_PREFIX_MEDIA_TYPES: ReadonlyArray<readonly [prefix: string, mediaType: string]> = [
+  [".env.", "text/x-dotenv"],
+  ["dockerfile.", "text/x-dockerfile"],
+];
+
+const ownValue = (table: Readonly<Record<string, string>>, key: string): string | null => (Object.hasOwn(table, key) ? table[key]! : null);
+
+/**
+ * The media type of a file from its base name (`config.ts`, `.env.local`, `Dockerfile`), or null
+ * when the tables do not know it. In this order: the whole name (`SKILL_FILE_NAME_MEDIA_TYPES`),
+ * then the extension (`SKILL_FILE_MEDIA_TYPES`; a leading dot alone is no extension, as Node's
+ * `extname`), then a name prefix (`.env.production`, `Dockerfile.dev`). Case is ignored.
+ */
+export function skillFileMediaType(baseName: string): string | null {
+  const name = baseName.toLowerCase();
+  const byName = ownValue(SKILL_FILE_NAME_MEDIA_TYPES, name);
+  if (byName !== null) return byName;
+  const dot = name.lastIndexOf(".");
+  const byExtension = dot > 0 ? ownValue(SKILL_FILE_MEDIA_TYPES, name.slice(dot)) : null;
+  if (byExtension !== null) return byExtension;
+  for (const [prefix, mediaType] of SKILL_FILE_NAME_PREFIX_MEDIA_TYPES) if (name.startsWith(prefix) && name.length > prefix.length) return mediaType;
+  return null;
+}
+
+/** Media type → the first extension listed for it (`image/jpeg` → `.jpg`). */
+const FIRST_EXTENSIONS: ReadonlyMap<string, string> = (() => {
+  const map = new Map<string, string>();
+  for (const [extension, mediaType] of Object.entries(SKILL_FILE_MEDIA_TYPES)) if (!map.has(mediaType)) map.set(mediaType, extension);
+  return map;
+})();
+
+/**
+ * The extension the gate gives a file of this media type (`<input>-<n><ext>`): the first one
+ * listed for it in `SKILL_FILE_MEDIA_TYPES` (`text/x-typescript` → `.ts`, `image/jpeg` → `.jpg`).
+ * Null for a family (`text/*`) or a type outside the table.
+ */
+export const skillFileExtension = (mediaType: string): string | null => FIRST_EXTENSIONS.get(mediaType) ?? null;
 
 /** The families a manifest may accept whole (`video/*`). */
 export const SKILL_MEDIA_TYPE_FAMILIES = ["video", "audio", "image", "text", "application"] as const;
 
-const SKILL_MEDIA_TYPES: ReadonlySet<string> = new Set([...Object.values(SKILL_FILE_MEDIA_TYPES), ...SKILL_MEDIA_TYPE_FAMILIES.map((f) => `${f}/*`)]);
+const SKILL_MEDIA_TYPES: ReadonlySet<string> = new Set([
+  ...Object.values(SKILL_FILE_MEDIA_TYPES),
+  ...Object.values(SKILL_FILE_NAME_MEDIA_TYPES),
+  ...SKILL_MEDIA_TYPE_FAMILIES.map((f) => `${f}/*`),
+]);
 
 /** The refusal of a media type outside the table (never quotes it). */
 export const SKILL_MEDIA_TYPE_PROBLEM = "this media type is not one of the accepted media types (SKILL_FILE_MEDIA_TYPES, or video/*, audio/*, image/*, text/*, application/*)";
