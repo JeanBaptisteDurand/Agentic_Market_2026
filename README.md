@@ -3,6 +3,7 @@
 **Private AI for coding: Claude Code and OpenCode on a sealed model, through Intel TDX machines admitted on Hedera. A model nobody can read, not even our servers: they relay only ciphertext.**
 
 - **Live:** https://sealy-ia-harness.xyz (Hedera testnet). To try the private AI in the browser, ask the Chat: https://sealy-ia-harness.xyz/chat.
+- **Video (2 min 55 s):** https://youtu.be/i9X7tlRVmsI
 - **One line installs it** in your terminal (OpenCode by default; add `-s -- claude` after `sh` for Claude Code):
 
   ```sh
@@ -128,7 +129,7 @@ One site on one origin, served locally by `pnpm --filter @am/web site` and by ou
 
 ## Hedera prizes
 
-Two of Hedera's prizes (Classic track) fit what is built: one entry each. **Both run on Hedera testnet since December 5** ([Live on Hedera testnet](#live-on-hedera-testnet)): the data seller sells snapshots in x402 and pays for its own AI summary from its sales, and Smart DCA+ decides every hour, its reasons public on HCS. Revenue from others needs outside buyers: one, an outside account (another project's agent, CoPay, none of the team's accounts) bought a data seller snapshot on December 5, and our indexer publishes it as external revenue ([`docs/status.md`](docs/status.md#live-on-hedera-testnet)); the rest is our labelled test traffic.
+Two of Hedera's prizes (Classic track) fit what is built: one entry each. **Both run on Hedera testnet since December 5** ([Live on Hedera testnet](#live-on-hedera-testnet)): the data seller sells snapshots in x402 and pays for its own AI summary from its sales, and Smart DCA+ decides every hour, its reasons public on HCS. Revenue from others needs outside buyers: one, an outside account (another project's agent, CoPay, none of the team's accounts) bought a data seller snapshot on December 5, and our indexer publishes it as external revenue ([`docs/status.md`](docs/status.md#live-and-verified-on-chain)); the rest is our labelled test traffic.
 
 ### Most Profitable Agent: the data seller
 

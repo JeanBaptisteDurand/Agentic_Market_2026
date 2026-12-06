@@ -219,12 +219,14 @@ describe("sealcell opencode", () => {
   });
 
   it("keeps OpenCode quiet (no self-update, no model catalogue, no language server download) unless the person set those switches", () => {
-    expect(OPENCODE_QUIET_ENV).toEqual({ OPENCODE_DISABLE_AUTOUPDATE: "1", OPENCODE_DISABLE_MODELS_FETCH: "1", OPENCODE_DISABLE_LSP_DOWNLOAD: "1" });
+    expect(OPENCODE_QUIET_ENV).toEqual({ OPENCODE_DISABLE_AUTOUPDATE: "1", OPENCODE_DISABLE_MODELS_FETCH: "1", OPENCODE_DISABLE_LSP_DOWNLOAD: "1", npm_config_audit: "false" });
     for (const format of ["1.x", "2.x"] as const) {
       const env = openCodeEnv({ PATH: "/bin" }, [], MODEL, format);
       expect(env.OPENCODE_DISABLE_AUTOUPDATE).toBe("1");
       expect(env.OPENCODE_DISABLE_MODELS_FETCH).toBe("1");
       expect(env.OPENCODE_DISABLE_LSP_DOWNLOAD).toBe("1");
+      // npm's audit off, for OpenCode 1.x's own first-start install of its plugin package
+      expect(env.npm_config_audit).toBe("false");
       // the person's own value wins, even "0"
       const own = openCodeEnv({ OPENCODE_DISABLE_AUTOUPDATE: "0", OPENCODE_DISABLE_LSP_DOWNLOAD: "" }, ["--version"], MODEL, format);
       expect(own.OPENCODE_DISABLE_AUTOUPDATE).toBe("0");

@@ -44,12 +44,17 @@ export function openCodeArgs(args: string[], model: string, format: OpenCodeForm
 /**
  * OpenCode's switches for a launch through the bridge (1.x and 2.x): no self-update, no download of the
  * model catalogue, no language server download, so OpenCode only talks to the bridge (the rehearsal ran
- * with the same ones). A value the person set is kept.
+ * with the same ones). And npm's audit off: OpenCode 1.x installs its own plugin package with npm on its
+ * first start in each config folder, and the audit step of that install kept a first session waiting from
+ * 43 s to several minutes (measured on 6/12; with the audit off, the same session ran without a wait). The
+ * one-line installer also lays that package out ahead; this switch covers the folders it does not reach
+ * (an install with "none", a project's .opencode folder). A value the person set is kept.
  */
 export const OPENCODE_QUIET_ENV = {
   OPENCODE_DISABLE_AUTOUPDATE: "1",
   OPENCODE_DISABLE_MODELS_FETCH: "1",
   OPENCODE_DISABLE_LSP_DOWNLOAD: "1",
+  npm_config_audit: "false",
 } as const;
 
 /** OpenCode's environment: the quiet switches, then, on 2.x, the sealed model as a config for this launch only, unless the person chose. */
