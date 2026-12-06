@@ -3,6 +3,7 @@
 // date, une commande à copier, un lien HashScan. Les classes `pf-*` sont dans proofs.css.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Loaded } from "./read";
+import { relativeTime } from "./time";
 
 /** Une lecture refaite toutes les 15 s tant que la page est visible (comme l'explorateur et le panneau). */
 export type Polled<T> = { latest: Loaded<T> | null; data: T | null; refresh: () => void };
@@ -107,12 +108,9 @@ export function Facts({ items }: { items: Array<[string, ReactNode] | null | fal
   );
 }
 
-/** « dans 3 j », « il y a 2 h » (en anglais, comme la page). */
+/** « dans 3 j », « il y a 2 h » (en anglais, comme la page) : la règle unique de time.ts, pour tous les onglets. */
 export function relative(iso: string, now: number = Date.now()): string {
-  const d = Date.parse(iso) - now;
-  const a = Math.abs(d) / 1000;
-  const v = a < 60 ? `${Math.max(1, Math.round(a))} s` : a < 3600 ? `${Math.round(a / 60)} min` : a < 86400 ? `${Math.round(a / 3600)} h` : `${Math.round(a / 86400)} d`;
-  return d >= 0 ? `in ${v}` : `${v} ago`;
+  return relativeTime(iso, now);
 }
 
 export function When({ iso, relativeOnly = false }: { iso: string; relativeOnly?: boolean }) {

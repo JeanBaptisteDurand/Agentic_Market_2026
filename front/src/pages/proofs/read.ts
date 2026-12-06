@@ -173,8 +173,13 @@ export function decodeBool(result: unknown): boolean {
 
 /** Demande à EnclaveRegistry si la clé est admise pour ce rôle, par Hashio puis thirdweb ; jamais par nos serveurs. */
 export async function askRegistry(registry: string, key: string, role: string, fetchFn: FetchLike = (u, i) => fetch(u, i)): Promise<{ admitted: boolean; relay: string }> {
-  if (!ADDRESS.test(registry)) throw new Error("not an address");
-  const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to: registry, data: isAdmittedCall(key, role) }, "latest"] });
+  return ethCall(registry, isAdmittedCall(key, role), decodeBool, fetchFn).then(({ value, relay }) => ({ admitted: value, relay }));
+}
+
+/** Un `eth_call` en lecture, par Hashio puis thirdweb (les relais publics que la politique du site admet). */
+async function ethCall<T>(to: string, data: string, decode: (result: unknown) => T, fetchFn: FetchLike): Promise<{ value: T; relay: string }> {
+  if (!ADDRESS.test(to)) throw new Error("not an address");
+  const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to, data }, "latest"] });
   for (const url of RELAYS) {
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 10_000);
@@ -182,7 +187,7 @@ export async function askRegistry(registry: string, key: string, role: string, f
       const res = await fetchFn(url, { method: "POST", headers: { "content-type": "application/json" }, body, signal: ctl.signal });
       if (!res.ok) continue;
       const json = (await res.json()) as { result?: unknown };
-      return { admitted: decodeBool(json.result), relay: new URL(url).host };
+      return { value: decode(json.result), relay: new URL(url).host };
     } catch {
       // le relais suivant
     } finally {
@@ -190,6 +195,99 @@ export async function askRegistry(registry: string, key: string, role: string, f
     }
   }
   throw new Error("The public relays did not answer.");
+}
+
+// ---------------------------------------------------------------- la date d'une révocation, lue sur le mirror node
+
+/** Le mirror node public de Hedera testnet (la politique du site l'admet en connect-src). */
+const MIRROR = "https://testnet.mirrornode.hedera.com";
+/** `EnclaveRevoked(address indexed key, address indexed by)` (keccak256 ; vérifié contre viem dans le test). */
+const ENCLAVE_REVOKED = "0xb54831369a69a937515927e609321240409b5647a429e73f0f6400d4bcb330af";
+const WEEK_S = 7 * 86_400;
+
+/**
+ * Quand une machine a été révoquée, et la transaction : l'événement `EnclaveRevoked` de sa clé sur EnclaveRegistry, lu
+ * sur le mirror node par fenêtres de 7 jours (sa limite) depuis l'admission. null si rien n'est trouvé ou lisible.
+ */
+export async function readRevocation(registry: string, key: string, admittedAt: string, fetchFn: FetchLike = (u, i) => fetch(u, i), nowMs: number = Date.now()): Promise<{ at: string; link: string } | null> {
+  if (!ADDRESS.test(registry) || !ADDRESS.test(key)) return null;
+  const from = Math.floor(Date.parse(admittedAt) / 1000);
+  if (!Number.isFinite(from)) return null;
+  const topic1 = `0x${word(key.slice(2).toLowerCase())}`;
+  for (let start = from, n = 0; start <= nowMs / 1000 && n < 6; start += WEEK_S, n += 1) {
+    const url = `${MIRROR}/api/v1/contracts/${registry}/results/logs?topic0=${ENCLAVE_REVOKED}&topic1=${topic1}&timestamp=gte:${start}&timestamp=lt:${start + WEEK_S}&order=asc&limit=1`;
+    try {
+      const res = await fetchFn(url, { headers: { accept: "application/json" } });
+      if (!res.ok) return null;
+      const json = (await res.json()) as { logs?: Array<{ timestamp?: unknown }> };
+      const ts = json.logs?.[0]?.timestamp;
+      if (typeof ts === "string" && /^\d{9,11}\.\d{1,9}$/.test(ts)) {
+        return { at: new Date(Math.round(Number(ts) * 1000)).toISOString(), link: `https://hashscan.io/testnet/transaction/${ts}` };
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------- la version que tourne chaque machine d'une compétence
+
+/** `get(string,string)` de SkillRegistry (keccak256, 4 octets ; vérifié contre viem dans le test). */
+const SKILL_GET = "0x3e10510b";
+
+function abiString(value: string): { head: number; tail: string } {
+  const bytes = new TextEncoder().encode(value);
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  const padded = hex.padEnd(Math.ceil(hex.length / 64) * 64, "0");
+  return { head: 32 + padded.length / 2, tail: word(bytes.length.toString(16)) + padded };
+}
+
+/** L'appel ABI de `SkillRegistry.get(id, version)`, écrit à la main comme `isAdmitted`. */
+export function skillGetCall(id: string, version: string): string {
+  const a = abiString(id);
+  const b = abiString(version);
+  return `${SKILL_GET}${word("40")}${word((0x40 + a.head).toString(16))}${a.tail}${b.tail}`;
+}
+
+/** L'empreinte d'image (`imageId`, 11e champ de la structure Skill, toute statique) d'une réponse de `get`. */
+export function decodeSkillImageId(result: unknown): string {
+  if (typeof result !== "string" || !/^0x[0-9a-fA-F]*$/.test(result) || result.length !== 2 + 14 * 64) throw new Error("not a Skill");
+  return `0x${result.slice(2 + 10 * 64, 2 + 11 * 64).toLowerCase()}`;
+}
+
+/** Une version publiée d'une compétence, avec l'empreinte d'image que SkillRegistry tient pour elle. */
+export type SkillImage = { skill: string; version: string; latest: boolean };
+
+const SEMVER = /^[0-9A-Za-z.+-]{1,32}$/;
+const SKILL_ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+/**
+ * Pour chaque compétence que tourne une machine : ses versions (l'indexeur), et l'empreinte d'image de chacune, celle
+ * de la version courante par l'indexeur, les autres lues dans SkillRegistry (`get`) depuis ce navigateur. Rend
+ * empreinte → version ; une lecture qui échoue laisse simplement la version inconnue.
+ */
+export async function loadSkillImages(skills: readonly string[], fetchFn: FetchLike = (u, i) => fetch(u, i)): Promise<Map<string, SkillImage>> {
+  const out = new Map<string, SkillImage>();
+  const list = await fetchFn("/api/skills", { headers: { accept: "application/json" } }).then((r) => (r.ok ? r.json() : null)).catch(() => null) as { registry?: { address?: unknown } } | null;
+  const registry = typeof list?.registry?.address === "string" && ADDRESS.test(list.registry.address) ? list.registry.address : null;
+  for (const skill of new Set(skills)) {
+    if (!SKILL_ID.test(skill)) continue;
+    const detail = await fetchFn(`/api/skills/${skill}`, { headers: { accept: "application/json" } }).then((r) => (r.ok ? r.json() : null)).catch(() => null) as { version?: unknown; imageId?: unknown; versions?: unknown } | null;
+    if (!detail || typeof detail.version !== "string" || !SEMVER.test(detail.version)) continue;
+    if (typeof detail.imageId === "string" && BYTES32.test(detail.imageId)) out.set(detail.imageId.toLowerCase(), { skill, version: detail.version, latest: true });
+    const versions = Array.isArray(detail.versions) ? detail.versions.map((v: unknown) => (typeof v === "object" && v !== null ? (v as { version?: unknown }).version : null)).filter((v): v is string => typeof v === "string" && SEMVER.test(v)) : [];
+    for (const version of versions.slice(0, 8)) {
+      if (version === detail.version || registry === null) continue;
+      try {
+        const { value } = await ethCall(registry, skillGetCall(skill, version), decodeSkillImageId, fetchFn);
+        if (!out.has(value)) out.set(value, { skill, version, latest: false });
+      } catch {
+        // version inconnue : rien n'est affiché pour elle
+      }
+    }
+  }
+  return out;
 }
 
 /** La même question depuis un terminal (la réponse finit par 1 pour vrai). */

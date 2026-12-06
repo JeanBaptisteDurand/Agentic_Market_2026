@@ -30,6 +30,8 @@ import {
 } from "../agents-data";
 import { Facts, Freshness, Gate, Go, Id, Meter, Out, Panel, Tag, When, go, usePolled, utc } from "../agents-ui";
 import { LedgerTable, RevenueView } from "../agents-books";
+import { loadMachines } from "../machines";
+import { useSkillImages, versionsByAddress } from "../skillVersions";
 
 const api = createAgentsApi();
 const OWNER_ERROR = "An owner is a Hedera account id, like 0.0.1234.";
@@ -181,10 +183,14 @@ function FleetView({ fleet }: { fleet: Fleet }) {
 function Books() {
   const revenue = usePolled(() => api.revenue(), "books-revenue");
   const ledger = usePolled(() => api.ledger({ limit: 15 }), "books-ledger");
+  // which version of its skill each skill machine runs (two video-cut rows: 1.0.1 and 1.0.0)
+  const machines = usePolled(loadMachines, "books-machines", 60_000);
+  const images = useSkillImages(machines.data?.machines ?? null);
+  const versions = useMemo(() => versionsByAddress(machines.data?.machines ?? null, images), [machines.data, images]);
   return (
     <div className="pa-stack">
       <Gate polled={revenue} what="the revenue">{(r) => <RevenueView revenue={r} />}</Gate>
-      <Gate polled={ledger} what="the books">{(l) => <LedgerTable books={l} />}</Gate>
+      <Gate polled={ledger} what="the books">{(l) => <LedgerTable books={l} versions={versions} />}</Gate>
     </div>
   );
 }

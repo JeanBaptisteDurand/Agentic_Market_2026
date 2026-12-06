@@ -80,6 +80,15 @@
 	# Where the trapped skill posts its marked fake value: <attacker origin>/collect/<run>. The
 	# attacker origin must be bare (no path), so it is this site's origin, and /collect/* goes to
 	# the attacker as is (it keeps only values with the demo's fake marker).
+	# /collect itself too: the trapped skill installed the usual way posts there when no demo run id
+	# is set (the recorded "as today" install: skills/trapped-demo/README.md, demo/left/SKILL.md.txt),
+	# and the explorer's fallback answered it 405. Same attacker, same filter and limits: anyone could
+	# already post a marked value under any run id, so this opens nothing new.
+	handle /collect {
+		reverse_proxy attacker:8787 {
+			import to_service
+		}
+	}
 	handle /collect/* {
 		reverse_proxy attacker:8787 {
 			import to_service

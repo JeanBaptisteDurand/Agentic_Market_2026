@@ -216,8 +216,8 @@ function SkillTab({ store, storeFailed }: Pick<PublishProps, "store" | "storeFai
       <section className="tk-block pb-pay" aria-labelledby="pb-skill-pay-h">
         <h3 id="pb-skill-pay-h" className="tk-h2 pb-h">How you get paid</h3>
         <ul className="tk-lines">
-          <li>Each paid call is split in one Hedera transfer, made by your skill's own sealed machine: <strong>85 % to you</strong>, 10 % to the machine's operator, 5 % to the platform. At 0.01 USDC a call, you get 0.0085 USDC.</li>
-          <li>The creators' pool is paid by us, from the platform's 5 %: each epoch, the skills that are verified, used and voted share it by votes × rating × paid calls. Our own skills are never paid.</li>
+          <li>Each paid call is split in one Hedera transfer, made by your skill's own sealed machine: <strong>85&nbsp;% to you</strong>, 10&nbsp;% to the machine's operator, 5&nbsp;% to the platform. At 0.01 USDC a call, you get 0.0085 USDC.</li>
+          <li>The creators' pool is paid by us, from the platform's 5&nbsp;%: each epoch, the skills that are verified, used and voted share 70&nbsp;% of it (rule v2) by votes × rating × paid calls; the other 30&nbsp;% goes to the agent templates. Our own skills are never paid.</li>
           <li>A vote costs a real call: only the payer votes, once per paid receipt.</li>
           <li>Epoch 1 is on Hedera ({EPOCH_1.at}): its only eligible skill was ours, so it paid nothing and the pool waits for outside creators.</li>
         </ul>
@@ -251,7 +251,7 @@ function AgentTab({ templates }: Pick<PublishProps, "templates">) {
       <section className="tk-block pb-pay" aria-labelledby="pb-agent-pay-h">
         <h3 id="pb-agent-pay-h" className="tk-h2 pb-h">How you get paid</h3>
         <ul className="tk-lines">
-          <li>The creators' pool, rule v2: each epoch, <strong>30 % of the pool goes to the agent templates</strong> that are validated and used, weighted by the AI decisions their agents paid for. Validated means an agent of it was registered by a fleet host admitted on Hedera.</li>
+          <li>The creators' pool, rule v2: each epoch, <strong>30&nbsp;% of the pool goes to the agent templates</strong> that are validated and used, weighted by the AI decisions their agents paid for. Validated means an agent of it was registered by a fleet host admitted on Hedera.</li>
           <li>Today every template is ours (Smart DCA+, the Sentinel, the threshold order), so nothing is paid to a template creator.</li>
           <li>An outside template comes in through a pull request our admins review, and ships in a fleet host image admitted on Hedera; its creator is then written in our public list and paid from the pool.</li>
           <li>Also live: a sealed agent that sells a service, like our data seller, is paid per call in x402 and keeps its books on Hedera. The way to sell one is a sealed skill.</li>
@@ -281,7 +281,7 @@ export function PublishBody(p: PublishProps) {
     <>
       <header className="tk-hero">
         <h1 className="tk-title">Publish</h1>
-        <p className="lead tk-lead">Build a sealed skill or an online agent. Our admins validate it before anyone uses it. Today a skill's creator gets 85 % of each paid call, and validated agent templates share 30 % of the creators' pool.</p>
+        <p className="lead tk-lead">Build a sealed skill or an online agent. Our admins validate it before anyone uses it. Today a skill's creator gets 85&nbsp;% of each paid call, and validated agent templates share 30&nbsp;% of the creators' pool.</p>
         <p className="note tk-hero-note">An open market on Hedera testnet: test USDC, no real money.</p>
       </header>
       <WalletPanel wallet={p.wallet} onConnect={p.onConnect} onSwitch={p.onSwitch} onDisconnect={p.onDisconnect} />

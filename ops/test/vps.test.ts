@@ -98,7 +98,8 @@ describe("ops/vps/Caddyfile.sealcell", () => {
 
   it("every proxy writes exactly one X-Forwarded-For (the client) and adds no other trusted header", () => {
     const proxies = caddy.match(/reverse_proxy [a-z-]+:\d+ \{[^}]*\}/g) ?? [];
-    expect(proxies.length).toBe(7);
+    // 8 since 6/12: /collect itself goes to the attacker too (the "as today" install without a run id)
+    expect(proxies.length).toBe(8);
     expect(caddy.match(/reverse_proxy /g)?.length).toBe(proxies.length);
     for (const p of proxies) expect(p).toContain("import to_service");
     const headerUps = caddy.match(/header_up .*/g) ?? [];

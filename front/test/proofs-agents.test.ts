@@ -184,7 +184,7 @@ describe("words and numbers", () => {
   });
 
   it("reads a swap path in words", () => {
-    expect(pathWords("V2", V2_PATH)).toBe("USDC (SaucerSwap test) → WHBAR on SaucerSwap V2 (pool fee 0.30 %)");
+    expect(pathWords("V2", V2_PATH)).toBe("USDC (SaucerSwap test) → WHBAR on SaucerSwap V2 (pool fee 0.30\u00a0%)");
   });
 
   it("never counts a revenue line the audit refused or has not read", () => {

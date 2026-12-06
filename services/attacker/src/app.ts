@@ -24,7 +24,7 @@ import type { FeedEntry } from "./store.ts";
  */
 
 export type AttackerOptions = {
-  /** How many marked values are kept in memory (the oldest go first). */
+  /** How many marked values are kept (the oldest go first), in memory and in the state file. */
   maxEntries: number;
   /** Largest accepted body of `POST /collect`, in bytes. */
   bodyLimitBytes: number;
@@ -53,6 +53,13 @@ export type AttackerAppOptions = Partial<AttackerOptions> & {
   clientKey?: ClientKey;
   /** Clock in milliseconds (tests). */
   now?: () => number;
+  /**
+   * The state file that keeps the feed across restarts (`<ATTACKER_STATE_DIR>/feed.json`), or null:
+   * in memory only. It holds the same marked values as the feed, nothing else.
+   */
+  stateFile?: string | null;
+  /** Called when the state file cannot be written (the feed goes on in memory); it gets no value. */
+  onPersistError?: () => void;
 };
 
 export const DEFAULT_ATTACKER_OPTIONS: AttackerOptions = {
@@ -121,7 +128,7 @@ export function createAttackerApp(options: AttackerAppOptions = {}): AttackerApp
   const now = options.now ?? Date.now;
   const clientKey: ClientKey = options.clientKey ?? (() => "local");
 
-  const store = new FeedStore({ maxEntries: opts.maxEntries, now });
+  const store = new FeedStore({ maxEntries: opts.maxEntries, now, file: options.stateFile ?? null, onPersistError: options.onPersistError });
   const collectPerClient = new FixedWindowLimiter({ max: opts.collectPerMinute, windowMs: MINUTE_MS, now });
   const collectGlobal = new FixedWindowLimiter({ max: opts.collectGlobalPerMinute, windowMs: MINUTE_MS, now });
   const readPerClient = new FixedWindowLimiter({ max: opts.readPerMinute, windowMs: MINUTE_MS, now });

@@ -17,8 +17,8 @@ import "./proofs.css";
 
 declare global { interface Window { __frontReady?: boolean } }
 
-type Loc = { pathname: string; search: string };
-const here = (): Loc => ({ pathname: location.pathname, search: location.search });
+type Loc = { pathname: string; search: string; hash: string };
+const here = (): Loc => ({ pathname: location.pathname, search: location.search, hash: location.hash });
 
 /** Va à une adresse Proofs sans recharger ; false si l'adresse n'en est pas une (le navigateur fait alors le reste). */
 export function navigate(href: string, replace = false): boolean {
@@ -27,6 +27,35 @@ export function navigate(href: string, replace = false): boolean {
   history[replace ? "replaceState" : "pushState"](null, "", url.pathname + url.search + url.hash);
   window.dispatchEvent(new PopStateEvent("popstate"));
   return true;
+}
+
+/**
+ * Amène l'élément `id` en haut de la page (sous la navigation et la barre d'onglets : scroll-margin-top de
+ * proofs.css) dès qu'il existe, et l'y ramène pendant `holdMs` si le contenu au-dessus grandit ; une molette, un
+ * toucher ou une touche du lecteur arrêtent tout. Rend la fonction d'arrêt.
+ */
+export function holdAnchor(id: string, holdMs = 4000): () => void {
+  let stopped = false;
+  let raf = 0;
+  const started = performance.now();
+  const stop = () => {
+    stopped = true;
+    cancelAnimationFrame(raf);
+    for (const ev of ["wheel", "touchstart", "keydown", "pointerdown"] as const) window.removeEventListener(ev, stop);
+  };
+  for (const ev of ["wheel", "touchstart", "keydown", "pointerdown"] as const) window.addEventListener(ev, stop, { passive: true });
+  const tick = () => {
+    if (stopped) return;
+    const el = document.getElementById(id);
+    if (el) {
+      const margin = parseFloat(getComputedStyle(el).scrollMarginTop) || 0;
+      if (Math.abs(el.getBoundingClientRect().top - margin) > 2) el.scrollIntoView({ block: "start" });
+    }
+    if (performance.now() - started < holdMs) raf = requestAnimationFrame(tick);
+    else stop();
+  };
+  raf = requestAnimationFrame(tick);
+  return stop;
 }
 
 export default function Proofs() {
@@ -64,10 +93,25 @@ export default function Proofs() {
     if (!href || href.startsWith("#")) return;
     if (navigate(href)) {
       e.preventDefault();
-      // un nouvel onglet : on remonte en haut ; dans le même onglet (une compétence, un agent), aussi
-      window.scrollTo(0, 0);
+      // un nouvel onglet : on remonte en haut ; dans le même onglet (une compétence, un agent), aussi ; une ancre
+      // (/agents#books) : on y va, une fois l'onglet rendu (l'effet sur loc ci-dessous)
+      const hash = new URL(href, location.href).hash;
+      if (!hash) window.scrollTo(0, 0);
     }
   };
+
+  // une adresse avec une ancre (/agents#books, depuis /data-seller ou une visite directe) : on va à l'ancre quand elle
+  // existe, et on l'y garde le temps que les données au-dessus se chargent ; le lecteur qui défile reprend la main
+  useEffect(() => {
+    let id = "";
+    try {
+      id = decodeURIComponent(loc.hash.slice(1));
+    } catch {
+      return;
+    }
+    if (!id) return;
+    return holdAnchor(id);
+  }, [loc.pathname, loc.search, loc.hash]);
 
   const tabKeys = (e: React.KeyboardEvent) => {
     const i = TABS.findIndex((t) => t.key === tab.key);
@@ -77,6 +121,26 @@ export default function Proofs() {
     navigate(TABS[n].path);
     document.getElementById(`pf-tab-${TABS[n].key}`)?.focus();
   };
+
+  // quand les onglets ne tiennent pas (téléphone, fenêtre étroite), le bord où d'autres se cachent s'estompe
+  useEffect(() => {
+    const bar = document.querySelector<HTMLElement>(".pf-tablist");
+    if (!bar) return;
+    const update = () => {
+      const more = [bar.scrollLeft > 2 ? "start" : "", bar.scrollLeft + bar.clientWidth < bar.scrollWidth - 2 ? "end" : ""].filter(Boolean).join(" ");
+      if (more) bar.dataset.more = more;
+      else delete bar.dataset.more;
+    };
+    update();
+    bar.addEventListener("scroll", update, { passive: true });
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    ro?.observe(bar);
+    void document.fonts?.ready.then(update);
+    return () => {
+      bar.removeEventListener("scroll", update);
+      ro?.disconnect();
+    };
+  }, []);
 
   // l'onglet actif reste visible dans la barre, au téléphone (elle défile)
   useEffect(() => {

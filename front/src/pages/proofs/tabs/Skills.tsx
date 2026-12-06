@@ -328,7 +328,7 @@ function SkillView({ s, store }: { s: SkillDetail; store: readonly SkillItem[] |
                 ["Verdict", <Tag tone={SKILL_STATUS[s.report.status].tone}>{SKILL_STATUS[s.report.status].label}</Tag>],
                 ["Findings", s.report.findings.length ? findingsText(s.report.findings) : "none"],
                 ["Report hash", <Hash value={s.report.reportHash} copy />],
-                s.report.reportUrl ? ["Full report", <Out href={s.report.reportUrl}>open</Out>] : null,
+                s.report.reportUrl ? ["Full report", <Out href={siteReportUrl(s.report.reportUrl)}>open</Out>] : null,
                 ["On HCS", <Out href={s.report.link}>the verify message</Out>],
                 s.report.setStatusLink ? ["On chain", <Out href={s.report.setStatusLink}>the status transaction</Out>] : null,
               ]}
@@ -394,4 +394,18 @@ function SkillView({ s, store }: { s: SkillDetail; store: readonly SkillItem[] |
       </Panel>
     </>
   );
+}
+
+/**
+ * The verifier's report on this site's own origin: the indexer may still name the host it was written for (the old
+ * sslip.io address), while the site serves every report at `/verify-reports/…` (ops/vps/Caddyfile.sealcell).
+ */
+export function siteReportUrl(url: string): string {
+  try {
+    const u = new URL(url);
+    if (/^\/verify-reports\/[A-Za-z0-9._-]+$/.test(u.pathname)) return u.pathname;
+  } catch {
+    // not a URL: given as is
+  }
+  return url;
 }

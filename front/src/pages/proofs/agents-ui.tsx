@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Loaded } from "./agents-data";
 import "./agents.css";
+import { relativeTime, utcTime } from "./time";
 
 export type Polled<T> = { latest: Loaded<T> | null; data: T | null; refresh: () => void };
 
@@ -47,19 +48,13 @@ function useNow(ms: number): number {
   return now;
 }
 
-const DATE = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC", hour12: false });
+/** A time in UTC ("6 Dec 2026, 01:40 UTC"), the page's one format (time.ts). */
 export function utc(iso: string): string {
-  const t = Date.parse(iso);
-  return Number.isNaN(t) ? iso : `${DATE.format(new Date(t))} UTC`;
+  return utcTime(iso);
 }
+/** Relative to now, with the page's one rounding rule (time.ts). */
 export function relative(iso: string, nowMs: number): string {
-  const t = Date.parse(iso);
-  if (Number.isNaN(t)) return "";
-  const diff = Math.round((t - nowMs) / 1000);
-  const abs = Math.abs(diff);
-  if (abs < 2) return "just now";
-  const [n, u] = abs < 60 ? [abs, "s"] : abs < 3600 ? [Math.round(abs / 60), "min"] : abs < 86_400 ? [Math.round(abs / 3600), "h"] : [Math.round(abs / 86_400), "d"];
-  return diff < 0 ? `${n} ${u} ago` : `in ${n} ${u}`;
+  return relativeTime(iso, nowMs);
 }
 
 /** A time in UTC with its relative hint (or the hint alone). */

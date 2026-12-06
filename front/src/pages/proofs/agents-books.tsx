@@ -1,8 +1,10 @@
 // The books of our sealed agents (spec S4 § 1, Hedera's "Most Profitable Agent": revenue from others only), shared by
 // the tabs "Online agents" and "Data seller": the revenue split (external, funded by us, ours: I12), the table of each
 // agent's books and its lines. Everything a machine wrote is shown as text.
+import { useId } from "react";
 import { CHANGE_EVENT, CLASS_WORDS, KIND_WORDS, changeGloss, hashscanAccount, uncounted, type BookLine, type Books, type Revenue } from "./agents-data";
 import { Freshness, Go, Id, Out, Tag, When } from "./agents-ui";
+import type { SkillImage } from "./read";
 
 export function RevenueView({ revenue: r }: { revenue: Revenue }) {
   const complete = r.classification.complete;
@@ -38,12 +40,14 @@ export function RevenueView({ revenue: r }: { revenue: Revenue }) {
   );
 }
 
-export function LedgerTable({ books }: { books: Books }) {
+export function LedgerTable({ books, versions }: { books: Books; versions?: Map<string, SkillImage> }) {
+  const captionId = useId();
   return (
     <div className="pa-stack">
+      {/* above the scrolling box, not a <caption>: on a phone the caption scrolled with the table and was cut */}
+      <p className="pa-small pa-soft" id={captionId}>Each sealed agent writes every revenue and every cost on its own HCS topic. Costs paid off chain are declared there too, and marked so.</p>
       <div className="pa-table-wrap">
-        <table className="pa-table">
-          <caption>Each sealed agent writes every revenue and every cost on its own HCS topic. Costs paid off chain are declared there too, and marked so.</caption>
+        <table className="pa-table" aria-describedby={captionId}>
           <thead>
             <tr>
               <th scope="col">Agent</th>
@@ -60,7 +64,10 @@ export function LedgerTable({ books }: { books: Books }) {
             {books.agents.map((a) => (
               <tr key={a.ledgerTopic}>
                 <td>
-                  {a.role === "data-seller" ? <Go to="/data-seller">{a.name}</Go> : <strong>{a.name}</strong>} <Out href={a.ledgerLink} className="pa-small">books</Out>
+                  {a.role === "data-seller" ? <Go to="/data-seller">{a.name}</Go> : <strong>{a.name}</strong>}
+                  {a.address && versions?.get(a.address) ? <> <span className="pa-num">{versions.get(a.address)!.version}</span></> : null}{" "}
+                  <Out href={a.ledgerLink} className="pa-small">books</Out>
+                  {a.account ? <span className="pa-small pa-soft pa-block">account <span className="pa-mono">{a.account}</span></span> : null}
                   {!a.machineVerified ? <span className="pa-small pa-money pa-block">machine not verified now</span> : null}
                 </td>
                 <td>{a.revenue.external ?? <span className="pa-soft">not published</span>}</td>

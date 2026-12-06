@@ -3,6 +3,7 @@
 // web/src/pages/Templates.tsx.
 import { createAgentsApi, templatesLead, type Template, type Templates as TemplatesData } from "../agents-data";
 import { Copy, Freshness, Gate, Go, Out, usePolled } from "../agents-ui";
+import { routeOf } from "../routes";
 
 const api = createAgentsApi();
 
@@ -77,12 +78,15 @@ function TemplateCard({ t }: { t: Template }) {
   );
 }
 
-/** An agent of this template running now: inside the Proofs page when it is one of ours, else a new tab. */
-function LiveLink({ href }: { href: string }) {
+/**
+ * An agent of this template running now: a relative link, in the same tab, when it is a Proofs address of this site
+ * (`/agents/<name>?owner=…`, `/data-seller`), else a new tab.
+ */
+export function LiveLink({ href, origin = typeof location !== "undefined" ? location.origin : null }: { href: string; origin?: string | null }) {
   let inside: string | null = null;
   try {
     const u = new URL(href);
-    if (typeof location !== "undefined" && u.origin === location.origin && /^\/agents\//.test(u.pathname)) inside = `${u.pathname}${u.search}`;
+    if (origin !== null && u.origin === origin && routeOf(u.pathname) !== null) inside = `${u.pathname}${u.search}${u.hash}`;
   } catch {
     inside = null;
   }

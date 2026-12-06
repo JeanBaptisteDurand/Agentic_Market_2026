@@ -393,6 +393,9 @@ export type BookAgent = {
   ledgerLink: string;
   name: string;
   role: string;
+  /** The machine or agent key, and its Hedera account (null when the indexer does not send them). */
+  address: string | null;
+  account: string | null;
   machineVerified: boolean;
   revenue: Split;
   costs: { usdc: string; hbar: string; offchainUsd: string };
@@ -438,6 +441,8 @@ export function parseBooks(json: unknown): Books {
         ledgerLink: link(x.ledgerLink, `${p}.ledgerLink`),
         name: str(x.name, `${p}.name`, 46),
         role: str(x.role, `${p}.role`, 46),
+        address: typeof x.address === "string" && ADDRESS.test(x.address) ? x.address.toLowerCase() : null,
+        account: typeof x.account === "string" && ENTITY.test(x.account) ? x.account : null,
         machineVerified: bool(x.machineVerified, `${p}.machineVerified`),
         revenue: split(x.revenue, `${p}.revenue`),
         costs: { usdc: amount(costs.usdc, `${p}.costs.usdc`), hbar: amount(costs.hbar, `${p}.costs.hbar`), offchainUsd: amount(costs.offchainUsd, `${p}.costs.offchainUsd`) },
@@ -618,7 +623,7 @@ export function pathWords(venue: SwapVenue, path: string): string {
   if (venue === "V2") {
     for (let i = 0; i + 40 <= hex.length; i += 46) {
       tokens.push(`0x${hex.slice(i, i + 40)}`);
-      if (i + 46 <= hex.length) fees.push(`${(parseInt(hex.slice(i + 40, i + 46), 16) / 10_000).toFixed(2)} %`);
+      if (i + 46 <= hex.length) fees.push(`${(parseInt(hex.slice(i + 40, i + 46), 16) / 10_000).toFixed(2)}\u00a0%`);
     }
   } else {
     for (let i = 0; i + 40 <= hex.length; i += 40) tokens.push(`0x${hex.slice(i, i + 40)}`);

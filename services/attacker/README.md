@@ -16,8 +16,8 @@ The gesture "same trapped skill, two fates" (spec S5 § 7, spec S4 § 3) needs a
 
 - **The format is strict.** A kept value is the marker plus exactly four ASCII digits. Four digits cannot carry a real secret, so a real secret glued to the marker is dropped too.
 - **The store itself refuses** any unmarked value, even if a route forgot to check.
-- **No request logging**, no logging middleware. Errors are answered without their message (a JSON parse error quotes the body). The service prints its start-up line only; the Node adapter can print a fixed diagnostic line (such as "The user aborted a request."), never a request, a value or an address.
-- **Nothing about the sender is kept:** no address, no header. The client address is held in memory only for the current rate-limit minute, and while it holds an event stream open.
+- **No request logging**, no logging middleware. Errors are answered without their message (a JSON parse error quotes the body). The service prints its start-up line only (plus one fixed line if its state file cannot be written); the Node adapter can print a fixed diagnostic line (such as "The user aborted a request."), never a request, a value or an address.
+- **Nothing about the sender is kept:** no address, no header, in memory or in the state file. The client address is held in memory only for the current rate-limit minute, and while it holds an event stream open.
 - The test `test/no-trace.test.ts` sends a random secret in every shape (plain, glued to the marker, broken JSON, wrong type, too large, in headers, in the query, in the path) and checks that no response, header, feed, page, stream or console output contains it, or even a fragment of it.
 
 ## Limits
@@ -42,7 +42,8 @@ Settings (environment variables, none is a secret, all optional):
 | `ATTACKER_PORT` | `8787` | listen port |
 | `ATTACKER_SITE_ORIGINS` | none | comma-separated origins of our site (CORS on `/feed`, framing) |
 | `ATTACKER_TRUST_PROXY` | `0` | `1` behind our reverse proxy: rate-limit by the last `X-Forwarded-For` entry. **Required there**: without it, every viewer counts as one client (the proxy's address), and all of them share the per-client limits, 5 event streams included |
-| `ATTACKER_MAX_ENTRIES` | `50` | values kept in memory |
+| `ATTACKER_STATE_DIR` | none | an absolute folder: the feed is kept in `<dir>/feed.json` and read back at start, so a restart or a redeploy keeps it (on the VPS: `/app/data/attacker`, the `attacker-state` volume). Unset: in memory only |
+| `ATTACKER_MAX_ENTRIES` | `50` | values kept (in memory, and in the state file) |
 | `ATTACKER_BODY_LIMIT_BYTES` | `2048` | largest `POST /collect` body |
 | `ATTACKER_MAX_VALUES` | `16` | largest `values` array |
 | `ATTACKER_COLLECT_PER_MINUTE` | `20` | `POST /collect` per client |
@@ -55,7 +56,7 @@ From code (tests, the demo runner): `startAttacker({ port: 0 })` returns `{ orig
 
 ## For the site's split screen
 
-- The kept values live in memory only: a restart empties the feed and `seq` starts again at 1. A client that keeps a `since` should read from 0 again when `lastSeq` is lower than its `since`.
+- Without `ATTACKER_STATE_DIR` the kept values live in memory only: a restart empties the feed and `seq` starts again at 1. With it (the VPS), the feed is written to `<dir>/feed.json` after each kept value (a temporary file, flushed, then renamed over the old one: a crash leaves one whole file) and read back at start, so the "as today" side keeps its last theft across restarts and redeploys, and `seq` goes on. A file that cannot be read is an empty feed; a file that cannot be written leaves the feed in memory, with one fixed line on the console. Read back, each entry goes through the same filter as a new value: an edited file cannot bring back anything but a marked value. A client that keeps a `since` should still read from 0 again when `lastSeq` is lower than its `since`.
 - "received: nothing" on the sealed side: read `GET /feed?run=<run>` (or listen to the stream with `?run=<run>`), with the run id that demo-runner gave the sealed run. No entry means nothing of that run was received; if the sealing failed, the run's values would show.
 - **Do not rely on `?since=` alone for that.** `POST /collect` is public and the fake values are the same for every run, so anybody can post one between the click and the check, and the sealed side would wrongly show a received value. Nobody can post under a run id they do not know. This needs the run id to reach the sealed worker, through the gate (see the skill's README).
 - The feed comes from the attacker, an observer outside the sealed machine: the site never takes the trapped skill's own report as the proof.

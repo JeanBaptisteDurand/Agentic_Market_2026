@@ -21,7 +21,7 @@ RUN pnpm install --frozen-lockfile --prod \
       --filter "@am/api..." --filter "@am/attacker..." --filter "@am/faucet..." --filter "@am/demo-runner..." --filter "@am/cli..." \
  && rm -rf .git .github .claude .claude-plugin docs web enclave ops demo \
  && find contracts -mindepth 1 -maxdepth 1 ! -name abi -exec rm -rf {} + \
- && mkdir -p data/faucet data/demo-runner && chown -R 1000:1000 data
+ && mkdir -p data/faucet data/demo-runner data/attacker && chown -R 1000:1000 data
 
 FROM ${NODE_IMAGE}
 ENV NODE_ENV=production
