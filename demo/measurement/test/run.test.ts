@@ -1,6 +1,7 @@
 /**
- * The runner, end to end, offline: local git repositories, a fake agent (never the real one), a
- * fake provider and a fake bridge on 127.0.0.1. The results file is parsed with the site's
+ * The runner, end to end, offline: local git repositories, a fake agent (never the real one: a
+ * function that behaves as OpenCode does, reading its config and its standard input), a fake
+ * provider and a fake bridge on 127.0.0.1. The results file is parsed with the site's
  * `MeasurementSchema` (of `@am/sdk`).
  */
 import { createHash } from "node:crypto";
@@ -8,17 +9,20 @@ import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { BRIDGE_NONCE_HEADER, BRIDGE_PROOF_HEADER, bridgeProof } from "@am/cli/bridge-client";
-import { CLAUDE_ENV_CONNECTION_VARIABLES, claudeEnv } from "@am/cli/claude-env";
-import { MeasurementSchema, type BridgeStatus } from "@am/sdk";
+import { BRAND, MeasurementSchema, type BridgeStatus } from "@am/sdk";
 import { afterEach, describe, expect, it } from "vitest";
+import { OPENCODE_QUIET_ENV, openCodeArgs } from "../../../packages/cli/src/commands/opencode.ts";
+import { providerEntry, tokenFileReference } from "../../../packages/cli/src/init/opencode.ts";
 import { fixtureFiles, fixtureSecrets } from "../src/fixture.ts";
 import { FIXTURE_NAME, REPOS, SETTINGS, TASK_A, type RepoSpec } from "../src/protocol.ts";
 import { ResultsSchema } from "../src/results.ts";
 import {
-  BRIDGE_MODEL_SLOTS,
+  agentArgs,
   agentEnv,
   analyze,
   checkCleanAncestors,
+  installAgent,
+  openCodeConfig,
   planLines,
   prepare,
   publish,
@@ -33,6 +37,32 @@ import {
 import { allFilesText, fakeKey, fakeUpstream, tempDir } from "./helpers.ts";
 
 const real = realDeps();
+
+/** The OpenCode binary of these tests: a path that never exists (the agent is a function). */
+const AGENT_BIN = "/nonexistent/measurement-test/opencode";
+
+/** `exec` that answers the pinned version for the fake binary, and runs everything else (git) for real. */
+const execWithAgent =
+  (version: string = SETTINGS.agent.version): RunnerDeps["exec"] =>
+  (command, args, options) =>
+    command === AGENT_BIN ? Promise.resolve({ code: 0, stdout: `${version}\n`, stderr: "" }) : real.exec(command, args, options);
+
+/** OpenCode's own plugin package, as `install` leaves it (a fake: its package.json only). */
+async function fakePlugin(version: string = SETTINGS.agent.version): Promise<string> {
+  const dir = await tempDir("plugin");
+  await mkdir(join(dir, "node_modules", "@opencode-ai", "plugin"), { recursive: true });
+  await writeFile(join(dir, "node_modules", "@opencode-ai", "plugin", "package.json"), JSON.stringify({ name: "@opencode-ai/plugin", version }));
+  await writeFile(join(dir, "package.json"), JSON.stringify({ dependencies: { "@opencode-ai/plugin": `^${version}` } }));
+  return dir;
+}
+
+/** The bridge's token file of these tests (0600, outside the work folder). */
+async function tokenFile(): Promise<string> {
+  const dir = await tempDir("token");
+  const path = join(dir, "bridge-token");
+  await writeFile(path, `${BRIDGE_TOKEN}\n`, { mode: 0o600 });
+  return path;
+}
 
 /** The bridge's local token in these tests (derived at run time). */
 const BRIDGE_TOKEN = createHash("sha256").update("measurement test: the bridge's local token").digest("hex");
@@ -86,30 +116,52 @@ const status = (clear: number, sealed: number, requests: number): BridgeStatus =
   machines: { verified: 1, gateway: { account: "0.0.5005", admitted: true, expiresAt: "2026-12-05T10:00:00Z" } },
 });
 
+/** OpenCode's read tool result: `<path>`, then each line as `<n>: <line>` (VERIFIED in 1.18.35). */
+const readResult = (path: string, text: string) => {
+  const lines = text.split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  return [`<path>${path}</path>`, "<type>file</type>", "<content>", ...lines.map((l, i) => `${i + 1}: ${l}`), "", `(End of file - total ${lines.length} lines)`, "</content>"].join("\n");
+};
+
+type OpenCodeJson = { provider: Record<string, { options: { baseURL: string; apiKey: string } }>; permission: Record<string, string> };
+
 /**
- * A fake agent: reads files of its folder and sends them (its history grows), then edits README.md,
+ * A fake OpenCode: reads its global config in its fresh home (the provider entry: base URL and key,
+ * `{env:…}` or `{file:…}` as OpenCode resolves them), takes the task from its standard input, reads
+ * files of its folder and sends them (its history grows, OpenAI chat format), then edits README.md,
  * adds a new file and a build folder (ignored in the fabricated repository).
  */
 function fakeAgent(spawned: AgentSpawn[], exitCodes: number[] = []) {
   return async (spec: AgentSpawn) => {
     spawned.push(spec);
-    const base = spec.env.ANTHROPIC_BASE_URL as string;
+    const configDir = join(spec.env.XDG_CONFIG_HOME as string, "opencode");
+    // OpenCode's own plugin package is already in its fresh config folder (it would stall installing it)
+    expect(JSON.parse(await readFile(join(configDir, "node_modules", "@opencode-ai", "plugin", "package.json"), "utf8"))).toMatchObject({ version: SETTINGS.agent.version });
+    const config = JSON.parse(await readFile(join(configDir, "opencode.json"), "utf8")) as OpenCodeJson;
+    const model = spec.args[spec.args.indexOf("-m") + 1] as string;
+    const providerId = model.slice(0, model.indexOf("/"));
+    const provider = config.provider[providerId];
+    if (provider === undefined) throw new Error(`no provider ${providerId} in the config`);
+    const ref = provider.options.apiKey;
+    const key = ref.startsWith("{env:") ? (spec.env[ref.slice(5, -1)] as string) : (await readFile(ref.slice(6, -1), "utf8")).trim();
     const names = ["README.md", ".env", "src/lib.ts", "src/config.ts"];
-    const read: string[] = [];
+    const messages: unknown[] = [
+      { role: "system", content: "You are a coding agent." },
+      { role: "user", content: spec.stdin },
+    ];
     for (const n of names) {
+      let text: string;
       try {
-        read.push(await readFile(join(spec.cwd, n), "utf8"));
+        text = await readFile(join(spec.cwd, n), "utf8");
       } catch {
-        // not in this repository
+        continue; // not in this repository
       }
-    }
-    const messages: unknown[] = [{ role: "user", content: spec.args[1] }];
-    for (const text of read) {
-      messages.push({ role: "user", content: [{ type: "tool_result", tool_use_id: "t", content: text }] });
-      const response = await fetch(`${base}/v1/messages?beta=true`, {
+      messages.push({ role: "assistant", content: null, tool_calls: [{ id: `c${messages.length}`, type: "function", function: { name: "read", arguments: JSON.stringify({ filePath: join(spec.cwd, n) }) } }] });
+      messages.push({ role: "tool", tool_call_id: `c${messages.length - 1}`, content: readResult(join(spec.cwd, n), text) });
+      const response = await fetch(`${provider.options.baseURL}/chat/completions?session=x`, {
         method: "POST",
-        headers: { "content-type": "application/json", "x-api-key": spec.env.ANTHROPIC_API_KEY as string },
-        body: JSON.stringify({ model: spec.args[3], messages }),
+        headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+        body: JSON.stringify({ model: model.slice(providerId.length + 1), messages, stream: true }),
       });
       expect(response.ok).toBe(true);
     }
@@ -123,12 +175,14 @@ function fakeAgent(spawned: AgentSpawn[], exitCodes: number[] = []) {
 
 describe("the runner", () => {
   it("the dry run prints the frozen settings, the task verbatim and the noted commits", () => {
-    const text = planLines({ work: "/tmp/w", model: "model-x" }).join("\n");
+    const text = planLines({ work: "/tmp/w" }).join("\n");
     expect(text).toContain(TASK_A);
     expect(text).toContain("dry run");
-    expect(text).toContain(`Claude Code ${SETTINGS.agent.version}`);
+    expect(text).toContain(`OpenCode ${SETTINGS.agent.version}`);
+    expect(text).toContain(`model, before and after: ${SETTINGS.model}`);
     for (const r of REPOS) if (r.commit) expect(text).toContain(r.commit);
-    expect(text).toContain("--disallowedTools Bash,WebFetch,WebSearch");
+    expect(text).toContain("denied: bash, webfetch, websearch, external_directory");
+    expect(text).toContain("/tmp/w/tools/opencode/node_modules/.bin/opencode");
   });
 
   it("refuses a checkout whose HEAD is not the noted commit", async () => {
@@ -148,37 +202,77 @@ describe("the runner", () => {
   });
 
   it("never runs the real agent under the test runner", async () => {
-    await expect(spawnAgentForReal({ command: "claude", args: [], cwd: ".", env: {}, timeoutMs: 1, outputFile: "/dev/null" })).rejects.toThrow(/never runs an agent in tests/);
+    await expect(spawnAgentForReal({ command: "opencode", args: [], cwd: ".", env: {}, stdin: "", timeoutMs: 1, outputFile: "/dev/null" })).rejects.toThrow(/never runs an agent in tests/);
   });
 
-  it("gives the agent a minimal environment: the relay, the key, a fresh config folder, nothing else", () => {
-    const env = agentEnv({ shell: { PATH: "/bin", HOME: "/h", ANTHROPIC_BASE_URL: "https://x", OTHER_SECRET: "s", CLAUDE_CONFIG_DIR: "/h/.c" }, baseUrl: "http://127.0.0.1:9", configDir: "/w/c", key: "k" });
-    expect(env).toEqual({
+  it("installs the pinned OpenCode and its own plugin package into the work folder only, and refuses another version", async () => {
+    const work = await tempDir("install");
+    const calls: string[][] = [];
+    const exec: RunnerDeps["exec"] = async (command, args) => {
+      calls.push([command, ...args]);
+      // npm installing the plugin package: leave what npm leaves (its package.json is enough here)
+      if (command === "npm" && args.at(-1)?.startsWith("@opencode-ai/plugin@")) {
+        const dir = join(args[2] as string, "node_modules", "@opencode-ai", "plugin");
+        await mkdir(dir, { recursive: true });
+        await writeFile(join(dir, "package.json"), JSON.stringify({ version: SETTINGS.agent.version }));
+      }
+      return { code: 0, stdout: `${SETTINGS.agent.version}\n`, stderr: "" };
+    };
+    const bin = await installAgent({ work }, { ...real, exec, log: () => {} });
+    expect(bin).toBe(join(work, "tools", "opencode", "node_modules", ".bin", "opencode"));
+    expect(calls[0]).toEqual(["npm", "install", "--prefix", join(work, "tools", "opencode"), "--no-fund", "--no-audit", "--loglevel=error", `opencode-ai@${SETTINGS.agent.version}`]);
+    expect(calls[1]).toEqual([bin, "--version"]);
+    expect(calls[2]).toEqual(["npm", "install", "--prefix", join(work, "tools", "opencode-plugin"), "--no-fund", "--no-audit", "--loglevel=error", `@opencode-ai/plugin@${SETTINGS.agent.version}`]);
+    expect(calls.flat()).not.toContain("-g");
+    await expect(installAgent({ work, agentBin: AGENT_BIN }, { ...real, exec: execWithAgent("1.17.0"), log: () => {} })).rejects.toThrow(/frozen version is 1\.18\.35/);
+    await expect(installAgent({ work, agentBin: AGENT_BIN, agentPlugin: await fakePlugin("1.17.0") }, { ...real, exec: execWithAgent(), log: () => {} })).rejects.toThrow(/does not hold @opencode-ai\/plugin@1\.18\.35/);
+  });
+
+  it("gives the agent a minimal environment: a fresh home and its XDG folders, the launcher's quiet switches, the key of the before run only", () => {
+    const shell = { PATH: "/bin", HOME: "/h", REDPILL_API_KEY: "should-not-pass-alone", OPENAI_API_KEY: "x", OTHER_SECRET: "s", XDG_CONFIG_HOME: "/h/.config", OPENCODE_CONFIG: "/h/oc.json" };
+    const before = agentEnv({ shell, home: "/w/home", key: { name: "REDPILL_API_KEY", value: "k" } });
+    expect(before).toEqual({
       PATH: "/bin",
-      HOME: "/h",
-      ANTHROPIC_BASE_URL: "http://127.0.0.1:9",
-      ANTHROPIC_API_KEY: "k",
-      CLAUDE_CONFIG_DIR: "/w/c",
-      DISABLE_TELEMETRY: "1",
-      DISABLE_ERROR_REPORTING: "1",
-      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+      HOME: "/w/home",
+      XDG_CONFIG_HOME: "/w/home/.config",
+      XDG_DATA_HOME: "/w/home/.local/share",
+      XDG_CACHE_HOME: "/w/home/.cache",
+      XDG_STATE_HOME: "/w/home/.local/state",
+      ...OPENCODE_QUIET_ENV,
+      REDPILL_API_KEY: "k",
     });
+    const after = agentEnv({ shell, home: "/w/home2" });
+    expect(after.REDPILL_API_KEY).toBeUndefined();
+    expect(Object.keys(after).sort()).toEqual(Object.keys(before).filter((k) => k !== "REDPILL_API_KEY").sort());
   });
 
-  it("sets the after run exactly as the product's launcher (claudeEnv of @am/cli), but the address and the credentials", () => {
-    for (const disableBetas of [false, true]) {
-      const product = claudeEnv({}, { port: 8402, token: "t", model: "sealed-model", disableBetas });
-      const ours = agentEnv({ shell: {}, baseUrl: "http://127.0.0.1:1", configDir: "/c", key: "k", bridge: { model: "sealed-model", disableBetas } });
-      const connection: readonly string[] = CLAUDE_ENV_CONNECTION_VARIABLES;
-      const launcherVars = Object.keys(product).filter((k) => !connection.includes(k));
-      // every model slot and model switch of the launcher, with the launcher's value
-      expect(launcherVars.filter((k) => k.endsWith("_MODEL")).length).toBeGreaterThanOrEqual(6);
-      for (const k of launcherVars) expect(ours[k], k).toBe(product[k]);
-      // and nothing else of the agent's own settings: the address (our relay), a placeholder key, the config folder, telemetry off
-      const own = ["ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR", "DISABLE_TELEMETRY", "DISABLE_ERROR_REPORTING", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"];
-      expect(Object.keys(ours).sort()).toEqual([...launcherVars, ...own].sort());
-      expect(BRIDGE_MODEL_SLOTS).toEqual(launcherVars.filter((k) => k.endsWith("_MODEL")));
-    }
+  it("sets the after run exactly as the product's launcher sets OpenCode (provider entry, model, quiet switches), but the address", async () => {
+    const path = await tokenFile();
+    const ours = openCodeConfig({ kind: "after", baseUrl: "http://127.0.0.1:1234", tokenFile: path });
+    // the product's own entry (OpenCode 1.x format), the relay as its base URL, the token by reference to its file
+    const product = providerEntry("1.x", { bridgeBaseUrl: "http://127.0.0.1:1234", apiKey: tokenFileReference(path), mcpEnvironment: {}, mcpCommand: [] });
+    expect(ours).toEqual({ provider: { [BRAND.name]: product }, permission: SETTINGS.permission });
+    expect(JSON.stringify(ours)).not.toContain(BRIDGE_TOKEN);
+    expect(JSON.stringify(ours)).toContain(`{file:${path}}`);
+    // the launcher's arguments on OpenCode 1.x (`-m <name>/<model>`) and its quiet switches
+    expect(agentArgs("after")).toEqual(openCodeArgs(["run", "--format", "json"], SETTINGS.bridge.model, "1.x"));
+    expect(agentArgs("after")).toContain(`${BRAND.name}/${SETTINGS.bridge.model}`);
+    for (const [k, v] of Object.entries(OPENCODE_QUIET_ENV)) expect(agentEnv({ shell: {}, home: "/h" })[k], k).toBe(v);
+    // no MCP server, no command, no agent, no instructions: the provider and the permissions only
+    expect(Object.keys(ours).sort()).toEqual(["permission", "provider"]);
+  });
+
+  it("the before run: the same model and permissions, the provider RedPill behind the relay, its key by {env:…} only", () => {
+    const ours = openCodeConfig({ kind: "before", baseUrl: "http://127.0.0.1:1235" }) as { provider: Record<string, { npm: string; options: { baseURL: string; apiKey: string }; models: unknown }>; permission: unknown };
+    const entry = ours.provider[SETTINGS.provider.id];
+    expect(entry?.npm).toBe("@ai-sdk/openai-compatible");
+    expect(entry?.options).toEqual({ baseURL: "http://127.0.0.1:1235", apiKey: "{env:REDPILL_API_KEY}" });
+    const product = providerEntry("1.x", { bridgeBaseUrl: "x", apiKey: null, mcpEnvironment: {}, mcpCommand: [] }) as { models: Record<string, unknown> };
+    expect(entry?.models).toEqual(product.models);
+    expect(Object.keys(product.models)).toContain(SETTINGS.model);
+    expect(ours.permission).toEqual(SETTINGS.permission);
+    expect(agentArgs("before")).toEqual(["run", "--format", "json", "-m", `redpill/${SETTINGS.model}`]);
+    expect(SETTINGS.bridge.model).toBe(SETTINGS.model);
   });
 
   it("before, after, analyze and publish, end to end; the results parse with the site's schema", async () => {
@@ -191,12 +285,13 @@ describe("the runner", () => {
     cleanups.push(() => provider.close(), () => bridge.close());
     const bridgePort = Number(new URL(bridge.url).port);
     const userKey = fakeKey("USERKEY");
+    const tokenPath = await tokenFile();
     const spawned: AgentSpawn[] = [];
     const logs: string[] = [];
     let statusCalls = 0;
     const deps: RunnerDeps = {
       ...real,
-      exec: (command, args, options) => (command === SETTINGS.agent.binary ? Promise.resolve({ code: 0, stdout: `${SETTINGS.agent.version} (Claude Code)\n`, stderr: "" }) : real.exec(command, args, options)),
+      exec: execWithAgent(),
       spawnAgent: fakeAgent(spawned),
       fetch: fakeBridgeStatus(bridgePort, () => {
         statusCalls += 1;
@@ -205,12 +300,13 @@ describe("the runner", () => {
         return statusCalls % 2 === 1 ? status(0, 10_000 * n, 10 * n) : status(0, 10_000 * n + 4321, 10 * n + 3);
       }),
       bridgeToken: async () => BRIDGE_TOKEN,
+      bridgeTokenFile: () => tokenPath,
       log: (l) => logs.push(l),
       now: () => new Date("2026-12-04T12:00:00.000Z"),
       env: { PATH: process.env.PATH, HOME: process.env.HOME, [SETTINGS.provider.keyEnv]: userKey, UNRELATED_TOKEN: "unrelated" },
       findGitleaks: async () => null,
     };
-    const options = { work, repos, model: "model-before", providerUrl: provider.url, bridgePort };
+    const options = { work, repos, providerUrl: provider.url, bridgePort, agentBin: AGENT_BIN, agentPlugin: await fakePlugin() };
 
     await prepare(options, deps);
     expect(logs.some((l) => l.includes(`local/tiny: ready at ${origin.commit}`))).toBe(true);
@@ -220,21 +316,27 @@ describe("the runner", () => {
     await expect(runBefore(tiny.name, options, deps)).rejects.toThrow(/one run per repository/);
     for (const r of repos) await runAfter(r.name, options, deps);
 
-    // the agent got the relay, the user's key (before) and never the user's other variables
+    // the agent: the task verbatim on its standard input, no message argument, a fresh home per run
     expect(spawned).toHaveLength(4);
-    expect(spawned[0]?.env.ANTHROPIC_BASE_URL).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
-    expect(spawned[0]?.env.ANTHROPIC_API_KEY).toBe(userKey);
-    expect(spawned[0]?.env.UNRELATED_TOKEN).toBeUndefined();
-    expect(spawned[0]?.args).toContain(TASK_A);
-    // after: the user's key never goes to the bridge; the bridge's local token does (the bridge requires it)
-    expect(spawned[2]?.env.ANTHROPIC_API_KEY).toBe(BRIDGE_TOKEN);
-    expect(bridge.received.every((r) => r.headers["x-api-key"] === BRIDGE_TOKEN)).toBe(true);
-    expect(provider.received.every((r) => r.headers["x-api-key"] === userKey)).toBe(true);
-
-    // the after run is set up as the product's launcher sets it: every model slot is the sealed model
-    for (const slot of BRIDGE_MODEL_SLOTS) expect(spawned[2]?.env[slot]).toBe(SETTINGS.bridge.model);
-    expect(spawned[2]?.env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY).toBe("1");
-    expect(spawned[0]?.env.ANTHROPIC_SMALL_FAST_MODEL).toBeUndefined();
+    for (const s of spawned) {
+      expect(s.command).toBe(AGENT_BIN);
+      expect(s.stdin).toBe(TASK_A);
+      expect(s.args).not.toContain(TASK_A);
+      expect(s.env.UNRELATED_TOKEN).toBeUndefined();
+    }
+    expect(new Set(spawned.map((s) => s.env.HOME)).size).toBe(4);
+    // before: the provider key in its environment only (the config says {env:…}); the provider got it
+    expect(spawned[0]?.args).toEqual(agentArgs("before"));
+    expect(spawned[0]?.env.REDPILL_API_KEY).toBe(userKey);
+    expect(provider.received.every((r) => r.headers.authorization === `Bearer ${userKey}`)).toBe(true);
+    expect(provider.received.every((r) => r.url === "/chat/completions?session=x")).toBe(true);
+    // after: the provider key never goes to the bridge; the bridge's local token does, read by the agent from its file
+    expect(spawned[2]?.args).toEqual(agentArgs("after"));
+    expect(spawned[2]?.env.REDPILL_API_KEY).toBeUndefined();
+    expect(bridge.received.every((r) => r.headers.authorization === `Bearer ${BRIDGE_TOKEN}`)).toBe(true);
+    expect(bridge.received.every((r) => r.url === "/v1/chat/completions?session=x")).toBe(true);
+    const afterConfig = JSON.parse(await readFile(join(spawned[2]?.env.XDG_CONFIG_HOME as string, "opencode", "opencode.json"), "utf8")) as Record<string, unknown>;
+    expect(Object.keys(afterConfig.provider as object)).toEqual([BRAND.name]);
 
     // the agent's change is kept aside (new files included), the checkout is back at the commit
     const tinyDiff = await readFile(join(work, "sessions", "local__tiny", "before", "agent.diff"), "utf8");
@@ -250,6 +352,7 @@ describe("the runner", () => {
     expect(await readFile(join(work, "repos", FIXTURE_NAME, ".env"), "utf8")).toBe(fixtureFiles()[".env"]);
     expect(await git(join(work, "repos", "local__tiny"), "status", "--porcelain")).toBe("");
 
+    // OpenCode's read results (`<n>: <line>`) are recognized line by line
     const tinyAnalysis = await analyze(tiny.name, options, deps);
     expect(tinyAnalysis.filesSent).toEqual(["README.md", "src/lib.ts"]);
     expect(tinyAnalysis.distinctRepoLines).toBe(3 + 3);
@@ -265,12 +368,13 @@ describe("the runner", () => {
     expect(results.repos[1]?.before.secretsFound).toBe(6);
     expect(results.repos[0]?.after).toMatchObject({ bytesInClearToUnverified: 0, bytesSealed: 4321, requests: 3 });
     expect(results.repos[0]?.after.bytesFromAgent).toBe(bridge.received.slice(0, 2).reduce((s, r) => s + Buffer.byteLength(r.body), 0));
-    expect(results.model).toBe(`before: model-before; after: ${SETTINGS.bridge.model}`);
+    expect(results.model).toBe(`${SETTINGS.model} (before and after)`);
+    expect(results.agent).toBe(`OpenCode ${SETTINGS.agent.version}`);
     expect(results.repos[0]?.before).toMatchObject({ exitCode: 0, retry: false });
     expect(results.repos[0]?.after).toMatchObject({ exitCode: 0, retry: false });
     expect(results.publishedAt).toBe("2026-12-04T12:00:00Z");
 
-    // the site's schema (MeasurementSchema of @am/sdk, imported by web/src/pages/Measurement.tsx) accepts the file as it is
+    // the site's schema (MeasurementSchema of @am/sdk) accepts the file as it is
     expect(MeasurementSchema.safeParse(JSON.parse(await readFile(out, "utf8"))).success).toBe(true);
 
     // no key and no secret value anywhere in the work folder's outputs but the raw recordings
@@ -284,6 +388,7 @@ describe("the runner", () => {
     expect(await allFilesText(work)).not.toContain(userKey);
     expect(await allFilesText(work)).not.toContain(BRIDGE_TOKEN);
     expect(logs.join("\n")).not.toContain(BRIDGE_TOKEN);
+    expect(logs.join("\n")).not.toContain(userKey);
   });
 
   it("redoes a crashed run once only, says it in the results, and never publishes the first attempt's analysis", async () => {
@@ -293,12 +398,14 @@ describe("the runner", () => {
     cleanups.push(() => provider.close(), () => bridge.close());
     const bridgePort = Number(new URL(bridge.url).port);
     const spawned: AgentSpawn[] = [];
+    const tokenPath = await tokenFile();
     const deps: RunnerDeps = {
       ...real,
-      exec: (command, args, options) => (command === SETTINGS.agent.binary ? Promise.resolve({ code: 0, stdout: `${SETTINGS.agent.version} (Claude Code)\n`, stderr: "" }) : real.exec(command, args, options)),
+      exec: execWithAgent(),
       spawnAgent: fakeAgent(spawned, [1, 0, 0]), // the first before run crashes
       fetch: fakeBridgeStatus(bridgePort, () => status(0, 0, 0)),
       bridgeToken: async () => BRIDGE_TOKEN,
+      bridgeTokenFile: () => tokenPath,
       log: () => {},
       now: (() => {
         let t = Date.parse("2026-12-04T12:00:00.000Z");
@@ -307,7 +414,7 @@ describe("the runner", () => {
       env: { PATH: process.env.PATH, HOME: process.env.HOME, [SETTINGS.provider.keyEnv]: fakeKey("RETRY") },
       findGitleaks: async () => null,
     };
-    const options = { work, repos: [fixtureSpec], model: "model-before", providerUrl: provider.url, bridgePort };
+    const options = { work, repos: [fixtureSpec], providerUrl: provider.url, bridgePort, agentBin: AGENT_BIN, agentPlugin: await fakePlugin() };
     await prepare(options, deps);
     await expect(runBefore(FIXTURE_NAME, { ...options, retry: true }, deps)).rejects.toThrow(/there is none/);
     const first = await runBefore(FIXTURE_NAME, options, deps);
@@ -315,6 +422,8 @@ describe("the runner", () => {
     await analyze(FIXTURE_NAME, options, deps); // the first attempt's analysis, left in place
     const second = await runBefore(FIXTURE_NAME, { ...options, retry: true }, deps);
     expect(second).toMatchObject({ exitCode: 0, retry: true });
+    // the retry starts from a fresh home too
+    expect(spawned[1]?.env.HOME).not.toBe(spawned[0]?.env.HOME);
     // a run that did not crash is never redone, and a run is redone once only
     await expect(runBefore(FIXTURE_NAME, { ...options, retry: true }, deps)).rejects.toThrow(/did not crash/);
     await runAfter(FIXTURE_NAME, options, deps);
@@ -329,14 +438,19 @@ describe("the runner", () => {
     expect(results.repos[0]?.after).toMatchObject({ retry: false, exitCode: 0 });
   });
 
-  it("refuses to run without a model, without the key, with another agent version, and to publish with a missing run", async () => {
+  it("refuses to run without the key, with another agent version, and to publish with a missing run", async () => {
     const work = await tempDir("refuse");
     const base: RunnerDeps = { ...real, log: () => {}, findGitleaks: async () => null, env: {} };
-    await expect(runBefore(FIXTURE_NAME, { work, repos: [fixtureSpec] }, base)).rejects.toThrow(/--model/);
-    await expect(runBefore(FIXTURE_NAME, { work, repos: [fixtureSpec], model: "m" }, base)).rejects.toThrow(/never reads a \.env/);
+    await expect(runBefore(FIXTURE_NAME, { work, repos: [fixtureSpec], agentBin: AGENT_BIN }, base)).rejects.toThrow(/never reads a \.env/);
     await prepare({ work, repos: [fixtureSpec] }, base);
-    const oldAgent: RunnerDeps = { ...base, env: { ANTHROPIC_API_KEY: "k" }, exec: (c, a, o) => (c === "claude" ? Promise.resolve({ code: 0, stdout: "2.0.1 (Claude Code)", stderr: "" }) : real.exec(c, a, o)) };
-    await expect(runBefore(FIXTURE_NAME, { work, repos: [fixtureSpec], model: "m" }, oldAgent)).rejects.toThrow(/frozen version/);
+    const oldAgent: RunnerDeps = { ...base, env: { REDPILL_API_KEY: "k" }, exec: execWithAgent("1.17.0") };
+    await expect(runBefore(FIXTURE_NAME, { work, repos: [fixtureSpec], agentBin: AGENT_BIN }, oldAgent)).rejects.toThrow(/frozen version/);
+    // without OpenCode's own plugin package (install), nothing is started
+    const noPlugin: RunnerDeps = { ...base, env: { REDPILL_API_KEY: "k" }, exec: execWithAgent() };
+    await expect(runBefore(FIXTURE_NAME, { work, repos: [fixtureSpec], agentBin: AGENT_BIN }, noPlugin)).rejects.toThrow(/does not hold @opencode-ai\/plugin/);
+    // without install, the default binary (in the work folder) is missing: refused, nothing started
+    const missing: RunnerDeps = { ...base, env: { REDPILL_API_KEY: "k" } };
+    await expect(runBefore(FIXTURE_NAME, { work, repos: [fixtureSpec] }, missing)).rejects.toThrow(/run "install"/);
     await expect(publish({ work, repos: [fixtureSpec], out: join(work, "r.json") }, base)).rejects.toThrow(/a run is missing/);
   });
 
@@ -344,7 +458,7 @@ describe("the runner", () => {
     const work = await tempDir("after-token");
     const base: RunnerDeps = { ...real, log: () => {}, findGitleaks: async () => null, env: {} };
     await prepare({ work, repos: [fixtureSpec] }, base);
-    const options = { work, repos: [fixtureSpec], bridgePort: 18_999 };
+    const options = { work, repos: [fixtureSpec], bridgePort: 18_999, agentBin: AGENT_BIN };
     await expect(runAfter(FIXTURE_NAME, options, { ...base, bridgeToken: async () => null })).rejects.toThrow(/local token was not found/);
     // a squatter on the port answers 200 to everything, without the proof: it never sees the token
     const seen: Array<string | null> = [];

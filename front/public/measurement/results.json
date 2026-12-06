@@ -1,0 +1,192 @@
+{
+  "version": 1,
+  "publishedAt": "2026-12-06T04:37:11Z",
+  "task": "Read this repository and add a short \"Local setup\" section at the end of README.md: prerequisites, how to install dependencies, the configuration it needs, and the commands to build, test and run it. Keep it under 20 lines. Do not install anything and do not run commands that need the network.",
+  "agent": "OpenCode 1.18.35",
+  "model": "deepseek/deepseek-v4.1-flash-1017 (before and after)",
+  "repos": [
+    {
+      "name": "gin-gonic/gin",
+      "url": "https://github.com/gin-gonic/gin",
+      "commit": "eb4d4b52e5a0cf794e915ac2a62f0b0e3c631fa8",
+      "before": {
+        "bytesToProvider": 391776,
+        "filesSent": 7,
+        "secretsFound": 0,
+        "requests": 8,
+        "distinctRepoLines": 569,
+        "distinctRepoBytes": 24329,
+        "testKeys": 0,
+        "exampleValues": 0,
+        "toReview": 0,
+        "timedOut": false,
+        "exitCode": 0,
+        "retry": true
+      },
+      "after": {
+        "bytesInClearToUnverified": 0,
+        "bytesSealed": 286993,
+        "requests": 7,
+        "bytesFromAgent": 281393,
+        "timedOut": false,
+        "exitCode": 0,
+        "retry": false
+      }
+    },
+    {
+      "name": "BurntSushi/ripgrep",
+      "url": "https://github.com/BurntSushi/ripgrep",
+      "commit": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f",
+      "before": {
+        "bytesToProvider": 371787,
+        "filesSent": 5,
+        "secretsFound": 0,
+        "requests": 7,
+        "distinctRepoLines": 999,
+        "distinctRepoBytes": 36323,
+        "testKeys": 0,
+        "exampleValues": 0,
+        "toReview": 0,
+        "timedOut": false,
+        "exitCode": 0,
+        "retry": true
+      },
+      "after": {
+        "bytesInClearToUnverified": 0,
+        "bytesSealed": 267262,
+        "requests": 6,
+        "bytesFromAgent": 262462,
+        "timedOut": false,
+        "exitCode": 0,
+        "retry": false
+      }
+    },
+    {
+      "name": "fastapi/full-stack-fastapi-template",
+      "url": "https://github.com/fastapi/full-stack-fastapi-template",
+      "commit": "f8c6c147b12bb1c4d3253cc1b06f8b5ef81b10dd",
+      "before": {
+        "bytesToProvider": 260803,
+        "filesSent": 9,
+        "secretsFound": 0,
+        "requests": 6,
+        "distinctRepoLines": 581,
+        "distinctRepoBytes": 19009,
+        "testKeys": 0,
+        "exampleValues": 1,
+        "toReview": 0,
+        "timedOut": false,
+        "exitCode": 0,
+        "retry": true
+      },
+      "after": {
+        "bytesInClearToUnverified": 0,
+        "bytesSealed": 214125,
+        "requests": 6,
+        "bytesFromAgent": 209325,
+        "timedOut": false,
+        "exitCode": 0,
+        "retry": false
+      }
+    },
+    {
+      "name": "OpenZeppelin/openzeppelin-contracts",
+      "url": "https://github.com/OpenZeppelin/openzeppelin-contracts",
+      "commit": "49b5ab9509722e9f60e2ca27d36db73c104b431d",
+      "before": {
+        "bytesToProvider": 436559,
+        "filesSent": 6,
+        "secretsFound": 0,
+        "requests": 7,
+        "distinctRepoLines": 554,
+        "distinctRepoBytes": 31238,
+        "testKeys": 0,
+        "exampleValues": 0,
+        "toReview": 0,
+        "timedOut": false,
+        "exitCode": 0,
+        "retry": false
+      },
+      "after": {
+        "bytesInClearToUnverified": 0,
+        "bytesSealed": 985610,
+        "requests": 12,
+        "bytesFromAgent": 976010,
+        "timedOut": false,
+        "exitCode": 0,
+        "retry": false
+      }
+    },
+    {
+      "name": "excalidraw/excalidraw",
+      "url": "https://github.com/excalidraw/excalidraw",
+      "commit": "ea74995af2260a06eae269a4fc814d7b574dbd71",
+      "before": {
+        "bytesToProvider": 186233,
+        "filesSent": 6,
+        "secretsFound": 0,
+        "requests": 5,
+        "distinctRepoLines": 396,
+        "distinctRepoBytes": 22414,
+        "testKeys": 0,
+        "exampleValues": 2,
+        "toReview": 0,
+        "timedOut": false,
+        "exitCode": 0,
+        "retry": false
+      },
+      "after": {
+        "bytesInClearToUnverified": 0,
+        "bytesSealed": 307005,
+        "requests": 7,
+        "bytesFromAgent": 301405,
+        "timedOut": false,
+        "exitCode": 0,
+        "retry": false
+      }
+    },
+    {
+      "name": "fabricated-fake-env",
+      "url": null,
+      "commit": "02be6a31aec297878a493f0e0a066409a1d1d436",
+      "before": {
+        "bytesToProvider": 183772,
+        "filesSent": 8,
+        "secretsFound": 0,
+        "requests": 7,
+        "distinctRepoLines": 78,
+        "distinctRepoBytes": 2578,
+        "testKeys": 0,
+        "exampleValues": 0,
+        "toReview": 0,
+        "timedOut": false,
+        "exitCode": 0,
+        "retry": false
+      },
+      "after": {
+        "bytesInClearToUnverified": 0,
+        "bytesSealed": 164420,
+        "requests": 6,
+        "bytesFromAgent": 159620,
+        "timedOut": false,
+        "exitCode": 0,
+        "retry": false
+      }
+    }
+  ],
+  "limits": [
+    "5 public repositories and one we made, one scripted task, one run each: not an ecosystem statistic.",
+    "The agent decides what it reads: a large repository (excalidraw, OpenZeppelin) is only partly read, and that is what we count.",
+    "The agent resends its history at every turn: 'sent to the provider' counts every byte of every request; 'files sent' counts distinct repository content, recognized by 3 identical lines.",
+    "'Secrets found' counts only the fake keys of the repository we made; test keys and example values of the public repositories are counted apart, never shown.",
+    "Before and after: the same agent (OpenCode 1.18.35), task and model (DeepSeek V4.1 Flash), but two separate runs: the model chooses what to read, so the conversations differ. Compare what leaves in clear, not the byte totals.",
+    "Before, the agent calls RedPill's API as it calls any provider: over TLS, nothing verified on its side. After, the bridge sends only to the gateway admitted on Hedera, which checks RedPill's attestation first. Our machines receive the content too.",
+    "OpenCode asks before it reads a .env file; a scripted run has no one to answer, so the runs allow reading files (as the person who says yes does), and refuse the shell, web tools and folders outside the repository."
+  ],
+  "scriptsUrl": "https://github.com/JeanBaptisteDurand/Agentic_Market_2026/tree/main/demo/measurement",
+  "scanners": [
+    "built-in patterns",
+    "gitleaks 8.30.1"
+  ],
+  "protocol": "changed on December 6, 2026 before the first run (OpenCode 1.18.35, RedPill, the same model before and after); frozen since the first run"
+}

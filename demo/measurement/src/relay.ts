@@ -1,14 +1,16 @@
 /**
  * The recording relay of the measurement (BUILD-PLAN "Le transverse", spec S3 § 4 "le mode
- * mesure"). The coding agent points at it instead of its provider (`ANTHROPIC_BASE_URL`, or an
- * OpenAI base URL); it forwards each request to the configured provider and records the request
- * BODY only, with its time and size.
+ * mesure"). The coding agent points at it instead of its provider (an OpenAI-compatible base URL
+ * in OpenCode's provider config, or `ANTHROPIC_BASE_URL`); it forwards each request to the
+ * configured provider and records the request BODY only, with its time and size.
  *
  * Measurement only. Its guards:
  * - it listens on 127.0.0.1 and nowhere else (any other address is refused before binding);
- * - it forwards only to the configured upstream: the provider's public API host (Anthropic,
- *   OpenAI, or a host named explicitly), or a loopback address (our bridge, for the "after" run);
- *   a request line can never change the destination (absolute URLs and `//host` paths refused);
+ * - it forwards only to the configured upstream: the provider's public API host (RedPill,
+ *   Anthropic, OpenAI, or a host named explicitly), or a loopback address (our bridge, for the
+ *   "after" run); a request line can never change the destination (absolute URLs and `//host`
+ *   paths refused), and with `allowPaths` only those API paths are forwarded (any other path is
+ *   refused unrecorded: the measurement runs forward `/chat/completions` and `/models` only);
  * - it never stores a header (the API key travels there) nor the query string: only the method,
  *   the path, the body, its size and the time;
  * - the `Host` header must be its own address (a web page cannot drive it through DNS rebinding),
@@ -33,7 +35,7 @@ import { join } from "node:path";
 export const RELAY_HOST = "127.0.0.1";
 
 /** Provider hosts the relay may forward to over https without an explicit extra allowance. */
-export const PROVIDER_HOSTS = ["api.anthropic.com", "api.openai.com"] as const;
+export const PROVIDER_HOSTS = ["api.redpill.ai", "api.anthropic.com", "api.openai.com"] as const;
 
 /** 32 MB: far above an agent's request, low enough to refuse a runaway. */
 export const MAX_BODY_BYTES = 32 * 1024 * 1024;
@@ -70,6 +72,11 @@ export type RelayOptions = {
   host?: string;
   /** Extra https provider hosts, named explicitly (e.g. an OpenAI-compatible provider). */
   allowHosts?: readonly string[];
+  /**
+   * The only request paths forwarded (exact, without the query string, relative to the upstream's
+   * base path: `/chat/completions` → `<upstream>/chat/completions`). Absent: every plain path.
+   */
+  allowPaths?: readonly string[];
   maxBodyBytes?: number;
   now?: () => Date;
   /** Called for each recorded request (the runner prints a counter). */
@@ -188,6 +195,7 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
   const host = options.host ?? RELAY_HOST;
   if (host !== RELAY_HOST) throw new Error(`relay: it binds ${RELAY_HOST} only, not ${host}`);
   const upstream = checkUpstream(options.upstream, options.allowHosts);
+  const allowPaths = options.allowPaths === undefined ? null : new Set(options.allowPaths);
   const max = options.maxBodyBytes ?? MAX_BODY_BYTES;
   const now = options.now ?? (() => new Date());
   const bodiesDir = join(options.outDir, "bodies");
@@ -216,6 +224,7 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
     const requestUrl = req.url ?? "";
     const target = targetUrl(upstream, requestUrl);
     if (target === null) return plainError(res, 400, "the request line must be a plain path");
+    if (allowPaths !== null && !allowPaths.has(recordedPath(requestUrl))) return plainError(res, 404, "this path is not forwarded");
     const body = await readBody(req, max);
     if (body === null) return plainError(res, 413, "body too large");
     if (closing) return plainError(res, 503, "closing");

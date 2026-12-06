@@ -302,9 +302,16 @@ export type Measurement = {
   task: string;
   agent: string;
   model: string;
-  repos: { name: string; url: string | null; before: { bytesToProvider: number; filesSent: number; secretsFound: number }; after: { bytesInClearToUnverified: number; bytesSealed: number } }[];
+  /** `retry` : le champ ajouté par les scripts de mesure (une course refaite une fois, selon la règle du protocole) ; absent = false. */
+  repos: { name: string; url: string | null; before: { bytesToProvider: number; filesSent: number; secretsFound: number; retry: boolean }; after: { bytesInClearToUnverified: number; bytesSealed: number; retry: boolean } }[];
   limits: string[];
   scriptsUrl: string | null;
+};
+/** Un champ facultatif oui/non : absent = false, autre chose qu'un booléen = une forme inattendue. */
+const optBool = (v: unknown, at: string): boolean => {
+  if (v === undefined || v === null) return false;
+  if (typeof v !== "boolean") throw new ShapeError(`${at}: expected true or false`);
+  return v;
 };
 const httpsUrl = (v: unknown, at: string): string | null => {
   const s = optStr(v, at, 400);
@@ -339,8 +346,8 @@ export function parseMeasurement(json: unknown): Measurement {
       return {
         name: reqStr(x.name, "name", 80),
         url: httpsUrl(x.url, "url"),
-        before: { bytesToProvider: int(b.bytesToProvider, "bytesToProvider"), filesSent: int(b.filesSent, "filesSent"), secretsFound: int(b.secretsFound, "secretsFound") },
-        after: { bytesInClearToUnverified: int(a.bytesInClearToUnverified, "bytesInClearToUnverified"), bytesSealed: int(a.bytesSealed, "bytesSealed") },
+        before: { bytesToProvider: int(b.bytesToProvider, "bytesToProvider"), filesSent: int(b.filesSent, "filesSent"), secretsFound: int(b.secretsFound, "secretsFound"), retry: optBool(b.retry, "before.retry") },
+        after: { bytesInClearToUnverified: int(a.bytesInClearToUnverified, "bytesInClearToUnverified"), bytesSealed: int(a.bytesSealed, "bytesSealed"), retry: optBool(a.retry, "after.retry") },
       };
     }),
     limits: o.limits.map((l, i) => reqStr(l, `limits[${i}]`, 300)),

@@ -60,10 +60,12 @@ export function bodyTexts(body: Uint8Array | string): string[] {
 
 /**
  * One line as an agent shows it, made comparable with the repository: line-number prefixes of
- * the usual tools removed (`cat -n` style `   12\t`, `12→`, `12 | `), then trimmed.
+ * the usual tools removed (`cat -n` style `   12\t`, `12→`, `12 | `, and OpenCode's read tool,
+ * `12: `), then trimmed. A repository line that itself starts with a number and `: ` loses that
+ * number when it is not inside a read result: it is then not recognized (the count rather undercounts).
  */
 export function normalizeLine(line: string): string {
-  return line.replace(/^\s*\d{1,7}(?:\t|→| \| ?)/, "").trim();
+  return line.replace(/^\s*\d{1,7}(?:\t|→| \| ?|: )/, "").trim();
 }
 
 export type Recording = { dir: string; requests: RecordedRequest[] };
