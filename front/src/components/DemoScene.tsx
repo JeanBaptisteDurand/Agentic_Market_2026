@@ -26,7 +26,9 @@ import { bubbleFloor, SlideArrows } from "@/components/SlideArrows";
 
 gsap.registerPlugin(ScrollTrigger);
 
-type Phase = "intro" | "pick" | "evil" | "sorry";
+type Phase = "intro" | "pick" | "evil" | "pick2" | "evil2" | "sorry";
+/** les deux moments rouges (6/12, JB : l'inférence d'abord, puis la compétence) */
+const isEvil = (p: Phase) => p === "evil" || p === "evil2";
 
 /** Les pas : ce que dit Sealy (sa bulle) et l'étiquette courte du pas. Mots du README. */
 const STEPS: { label: string; say: string; face: string }[] = [
@@ -46,12 +48,14 @@ const STEPS: { label: string; say: string; face: string }[] = [
 /** les pas du schéma de la console (les trois derniers) */
 const CONSOLE_FROM = 6;
 const SAY: Record<Phase, string> = {
-  intro: "Want to see a skill run? Press the button.",
-  pick: "Look, this skill adds subtitles to your videos. Click Install.",
-  evil: "Gotcha. Your .env just left.",
-  sorry: "Sorry. That's what happened to so many people.",
+  intro: "Want to see where your code goes? Press the button.",
+  pick: "Ask your coding assistant to fix a bug. Click Send.",
+  evil: "Gotcha. Your code and your .env just left for Anthropic's servers.",
+  pick2: "Fine. Then add a skill that works on your files. Click Install.",
+  evil2: "Gotcha again. That skill just sent your .env away.",
+  sorry: "Sorry. That's how it works today, for almost everyone.",
 };
-const FACE: Record<Phase, string> = { intro: "trap", pick: "welcome", evil: "evil", sorry: "repair" };
+const FACE: Record<Phase, string> = { intro: "trap", pick: "welcome", evil: "evil", pick2: "welcome", evil2: "evil", sorry: "repair" };
 /** L'exécution scellée, reconstituée (README : « l'exécution scellée en direct, network unreachable ») ; from = premier
  *  pas du schéma où la ligne paraît. */
 const RUN: { text: string; from: number; threat?: boolean }[] = [
@@ -62,6 +66,14 @@ const RUN: { text: string; from: number; threat?: boolean }[] = [
   { text: "network unreachable", from: 3, threat: true },
 ];
 const RUN_STATUS = (i: number) => (i >= 5 ? ["done", "Done, receipt sent"] : ["running", "Running"]) as [string, string];
+/** le premier moment rouge : une session de codage ordinaire, reconstituée (rien n'est envoyé d'ici) */
+const RECON_AI = [
+  ['$ claude "fix the login bug"', false],
+  ["reading src/ and .env", false],
+  ["building the prompt with your code", false],
+  ["sending code, keys and prompt to api.anthropic.com", true],
+  ["decrypted on the provider's servers to run the model", true],
+] as const;
 const RECON = [
   ["$ npx skills add subtitles", false],
   ["installing 1 skill", false],
@@ -74,7 +86,7 @@ const RECON = [
 // Gotcha, Sorry), le glissement, puis un seul arrêt sur « The fix ». 6/12 (testeurs : « très, très long à défiler ») :
 // les neuf pas du schéma ne sont plus au défilement ; ils se parcourent avec les flèches (Back, Next, ← et →) et chaque
 // pas joue son animation (les paquets tournent en boucle sur le pas en cours). La course passe de 1000 à 200svh.
-const P_PICK = 0.11, P_EVIL = 0.22, P_SORRY = 0.33;
+const P_PICK = 0.06, P_EVIL = 0.12, P_PICK2 = 0.18, P_EVIL2 = 0.24, P_SORRY = 0.31;
 const A = 0.38, B = 0.66, FIX_STOP = 0.7;
 /** le temps du schéma où le pas i est fini (comme les anciens arrêts) */
 const timeOfStep = (i: number) => i + 1.94;
@@ -104,23 +116,23 @@ export function DemoScene() {
     if (onScene.current) { s.dataset.face = FACE[p]; s.dataset.say = SAY[p]; }
     const spot = s.querySelector<HTMLElement>(".seal-spot");
     if (spot && onScene.current) { spot.dataset.side = p === "intro" ? "center" : "right"; spot.dataset.bubble = p === "intro" && !isNarrow() ? "up" : "top"; }
-    if (p === "evil") {
+    if (isEvil(p)) {
       // la bascule : l'eau de toute la page vire au rouge, Sealy passe en méchant, l'enveloppe part sans scellé
       state.mood = "evil";
       document.documentElement.dataset.phase = "evil";
       gsap.to(water, { evil: 1, duration: reduced ? 0 : 0.7, ease: "power3.inOut" });
-      const b = s.querySelector(".pick-card")?.getBoundingClientRect();
+      const b = s.querySelector(`.dp-${p === "evil2" ? "pick2" : "pick"} .pick-card`)?.getBoundingClientRect();
       if (b) water.ripple(b.left + b.width / 2, b.top + b.height / 2, 1.2);
-      sealSay(SAY.evil, 3400);
+      sealSay(SAY[p], 3400);
       sealMotion.scatter(0.4);
       sfx.gotcha();
       emit();
     }
-    if (prev === "evil" && p !== "evil") {
+    if (isEvil(prev) && !isEvil(p)) {
       state.mood = "kind";
       document.documentElement.dataset.phase = "trap";
       gsap.to(water, { evil: 0, duration: reduced ? 0 : 0.9, ease: "power2.inOut" });
-      if (onScene.current) sealSay(SAY.sorry, 3600);
+      if (onScene.current) sealSay(SAY[p], 3600);
       emit();
     }
   };
@@ -133,11 +145,11 @@ export function DemoScene() {
     if (!el) return;
     const ctx = gsap.context(() => {
       if (phase !== "intro") gsap.fromTo(el.querySelectorAll(":scope > :not(.hack-env)"), { x: 80, opacity: 0 }, { x: 0, opacity: 1, duration: 0.7, ease: "expo.out", stagger: 0.06 });
-      if (phase === "evil") {
-        gsap.fromTo(".gotcha", { scale: 1.4, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.35, ease: "power4.out" });
-        gsap.fromTo(".recon-line", { clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0 0% 0 0)", duration: 0.24, ease: "steps(12)", stagger: 0.28, delay: 0.3 });
+      if (isEvil(phase)) {
+        gsap.fromTo(el.querySelectorAll(".gotcha"), { scale: 1.4, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.35, ease: "power4.out" });
+        gsap.fromTo(el.querySelectorAll(".recon-line"), { clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0 0% 0 0)", duration: 0.24, ease: "steps(12)", stagger: 0.28, delay: 0.3 });
         // l'enveloppe ouverte sort de la carte, monte et quitte l'écran par la droite
-        const env = s.querySelector<SVGElement>(".hack-env");
+        const env = el.querySelector<SVGElement>(".hack-env");
         if (env) {
           const r = env.getBoundingClientRect();
           const far = window.innerWidth - r.left + 60;
@@ -211,7 +223,7 @@ export function DemoScene() {
     };
     setStep(-2);
     if (reduced) {
-      const ph: Phase[] = ["intro", "pick", "evil", "sorry"];
+      const ph: Phase[] = ["intro", "pick", "evil", "pick2", "evil2", "sorry"];
       const sts = ph.map((p) => ScrollTrigger.create({
         trigger: s.querySelector(`.dp-${p}`), start: "top 50%", end: "bottom 50%",
         onToggle: (self) => { if (self.isActive) { onScene.current = true; go(p); } },
@@ -350,7 +362,7 @@ export function DemoScene() {
       onUpdate: (self) => {
         const p = self.progress;
         // le moment de la démo suit la position : en avançant comme en revenant
-        go(p < P_PICK / 2 ? "intro" : p < (P_PICK + P_EVIL) / 2 ? "pick" : p < (P_EVIL + P_SORRY) / 2 ? "evil" : "sorry");
+        go(p < P_PICK / 2 ? "intro" : p < (P_PICK + P_EVIL) / 2 ? "pick" : p < (P_EVIL + P_PICK2) / 2 ? "evil" : p < (P_PICK2 + P_EVIL2) / 2 ? "pick2" : p < (P_EVIL2 + P_SORRY) / 2 ? "evil2" : "sorry");
         const slide = gsap.utils.clamp(0, 1, (p - A) / (B - A));
         const e = gsap.parseEase("power2.inOut")(slide);
         if (track) track.style.transform = `translate3d(${(-e * 100).toFixed(3)}vw, 0, 0)`;
@@ -396,7 +408,7 @@ export function DemoScene() {
   return (
     <section ref={sec} id="demo" className={`planche chapter c-demo${still ? " is-still" : ""}`} data-chapter="demo" data-face="trap" data-phase="trap" data-swell="1.3"
       aria-labelledby="demo-title" data-state="intro" data-step="-2" data-say={SAY.intro}
-      data-stops={[0, P_PICK, P_EVIL, P_SORRY, FIX_STOP].map((v) => v.toFixed(4)).join(",")}>
+      data-stops={[0, P_PICK, P_EVIL, P_PICK2, P_EVIL2, P_SORRY, FIX_STOP].map((v) => v.toFixed(4)).join(",")}>
       <div className="stage">
         <div className="seal-spot" data-side="center" data-bubble="up" data-bubble-floor="62" aria-hidden="true" />
         <div className="sol-track">
@@ -404,20 +416,49 @@ export function DemoScene() {
           <div className="sol-panel demo-panel">
             <h2 id="demo-title" className="lock-title calm">The problem</h2>
             <div className="dp dp-intro" hidden={!still && phase !== "intro"}>
-              <p className="ch-para calm">Install the subtitles skill the way you would today, and watch what it does.</p>
+              <p className="ch-para calm">Ask a coding assistant to fix a bug the way you would today, and watch where your code goes.</p>
               <Button variant="paper" size="lg" className="trap-button" onPointerEnter={lure} onFocus={lure} onClick={(e) => advance(e, "pick")}>Run the demo</Button>
-              <p className="note calm">Nothing is installed on your machine. The demo plays a reconstruction of a normal install. <a className="real-link" href="/trapped">Run it for real</a>: the same trapped skill, on a real sealed machine.</p>
+              <p className="note calm">Nothing leaves your machine here: the demo plays a reconstruction of a normal session.</p>
             </div>
             <div className="dp dp-pick" hidden={!still && phase !== "pick"}>
+              <article className="pick-card calm" aria-label="Example request to a coding assistant">
+                <p className="card-kind"><span>Coding assistant</span><span>Example for the demo</span></p>
+                <h3 className="card-name">fix the login bug</h3>
+                <p className="card-desc">To answer, Claude Code reads your repo, your .env and your terminal.</p>
+                <p className="card-cmd"><code>claude "fix the login bug"</code></p>
+                <Button variant="ink" size="lg" className="install-button" onClick={(e) => { sfx.install(); advance(e, "evil"); }}>Send</Button>
+              </article>
+            </div>
+            <div className="dp dp-evil" hidden={!still && phase !== "evil"}>
+              <p className="gotcha" aria-live="assertive">Gotcha.</p>
+              <div className="hack-card calm">
+                <p className="card-kind"><span>As today, a reconstruction</span></p>
+                <ol className="recon" aria-label="Reconstruction of a normal coding session">
+                  {RECON_AI.map(([l, hot], i) => <li key={i} className={`recon-line${hot ? " hot" : ""}`}>{l}</li>)}
+                </ol>
+              </div>
+              <a className="btn btn-lg evil-next" href="#demo" onClick={(e) => advance(e, "pick2")}>Then I'll use a skill</a>
+              {/* l'enveloppe du code et du prompt, qui part ouverte chez le fournisseur */}
+              <svg className="hack-env" viewBox="0 0 120 100" width="120" height="100" aria-hidden="true">
+                <path d="M10 40 L60 6 L110 40" className="env-flap-open" />
+                <rect x="22" y="14" width="76" height="52" className="env-letter" />
+                <text x="34" y="34" className="env-letter-t">prompt</text>
+                <line x1="34" y1="46" x2="86" y2="46" className="env-letter-l" />
+                <line x1="34" y1="56" x2="74" y2="56" className="env-letter-l" />
+                <rect x="10" y="40" width="100" height="56" className="env-body" />
+                <path d="M10 96 L60 62 L110 96" className="env-fold" />
+              </svg>
+            </div>
+            <div className="dp dp-pick dp-pick2" hidden={!still && phase !== "pick2"}>
               <article className="pick-card calm" aria-label="Example skill">
                 <p className="card-kind"><span>Agent skill</span><span>Example for the demo</span></p>
                 <h3 className="card-name">subtitles</h3>
                 <p className="card-desc">Adds subtitles to your videos.</p>
                 <p className="card-cmd"><code>npx skills add subtitles</code></p>
-                <Button variant="ink" size="lg" className="install-button" onClick={(e) => { sfx.install(); advance(e, "evil"); }}>Install</Button>
+                <Button variant="ink" size="lg" className="install-button" onClick={(e) => { sfx.install(); advance(e, "evil2"); }}>Install</Button>
               </article>
             </div>
-            <div className="dp dp-evil" hidden={!still && phase !== "evil"}>
+            <div className="dp dp-evil dp-evil2" hidden={!still && phase !== "evil2"}>
               <p className="gotcha" aria-live="assertive">Gotcha.</p>
               <div className="hack-card calm">
                 <p className="card-kind"><span>As today, a reconstruction</span></p>
@@ -438,10 +479,10 @@ export function DemoScene() {
               </svg>
             </div>
             <div className="dp dp-sorry" hidden={!still && phase !== "sorry"}>
-              <p className="sorry-title calm">Sorry. That's what happened to so many people.</p>
-              <p className="sorry-figure calm"><span className="sf-num">1.7&nbsp;million</span><span className="sf-unit">trapped installs</span></p>
-              <p className="sorry-para calm">This summer, a family of cloned, then trojanized agent skills gained 1.7 million installs. They stole keys and .env files.</p>
-              <p className="note calm">Cumulative installs, not distinct victims. Source: Zenity Labs at Black Hat, reported on 7 Aug 2026.</p>
+              <p className="sorry-title calm">Sorry. That's how it works today.</p>
+              <p className="sorry-figure calm"><span className="sf-num">1.7&nbsp;million</span><span className="sf-unit">trapped skill installs</span></p>
+              <p className="sorry-para calm">Your coding assistant sends your code, your prompts and the keys it reads to its provider, where they are decrypted to run the model. And this summer, cloned then trojanized agent skills gained 1.7 million installs and stole keys and .env files.</p>
+              <p className="note calm">Skill installs: cumulative installs, not distinct victims. Source: Zenity Labs at Black Hat, reported on 7 Aug 2026.</p>
               <p className="note calm real-note">Our trapped skill, sealed, on a real machine: <a className="real-link" href="/trapped">Run it for real</a></p>
               <a className="btn btn-paper btn-lg sol-next" href="#demo" onClick={(e) => advance(e, "schema")}>
                 This is how I fix it
