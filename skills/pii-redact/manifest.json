@@ -1,0 +1,32 @@
+{
+  "name": "pii-redact",
+  "version": "1.0.0",
+  "summary": "Masks e-mails, phones, IBANs, card numbers, IPs, French social security numbers and the names you list in text files.",
+  "tool": {
+    "name": "redact_documents",
+    "inputs": [
+      {
+        "name": "documents",
+        "type": "files",
+        "mediaTypes": ["text/*"],
+        "maxCount": 20,
+        "maxTotalBytes": 4194304
+      },
+      {
+        "name": "instruction",
+        "type": "text",
+        "maxLength": 500
+      }
+    ],
+    "outputs": [
+      { "name": "redacted", "type": "file", "mediaType": "application/json" },
+      { "name": "report", "type": "file", "mediaType": "application/json" }
+    ]
+  },
+  "runtime": "sealed",
+  "image": "pending.invalid/pii-redact@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "permissions": { "network": "none", "files": "in/out", "maxInputBytes": 4194304 },
+  "price": "0.02",
+  "split": { "creator": 8500, "operator": 1000, "platform": 500 },
+  "creator": { "account": "0.0.11735545", "address": "0x1082686c956d559c41aadb03cc0032240dbe560f" }
+}
