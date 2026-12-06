@@ -75,6 +75,10 @@ export async function loadGate(dir: string, bytes: Uint8Array): Promise<GateConf
 }
 
 const FAKE_DIGEST = (name: string) => `registry.example.org/${name}@sha256:${"ab".repeat(32)}`;
+/** The template's image before publication; once the verifier has built the worker, the manifest names it (runbook § 8, step 2). */
+const PLACEHOLDER_IMAGE = /^pending\.invalid\//;
+/** The worker image the published manifest names, or null while it still holds the template's placeholder. */
+const publishedImage = (image: string): string | null => (PLACEHOLDER_IMAGE.test(image) ? null : image);
 
 /** The compose example as an operator fills it in, with fake addresses and digests for the TODOs. */
 export async function composeOfExample(dir: string, bytes: Uint8Array): Promise<{ example: Record<string, unknown>; built: BuiltSkillCompose }> {
@@ -85,7 +89,8 @@ export async function composeOfExample(dir: string, bytes: Uint8Array): Promise<
     enclaveRegistry: "0x00000000000000000000000000000000006b1a01",
     skillRegistry: "0x00000000000000000000000000000000006b1a02",
     gateImage: FAKE_DIGEST(`${BRAND.name}-skill-gate`),
-    workerImage: FAKE_DIGEST(`${id}-worker`),
+    // a published manifest names its worker image: the machine runs exactly that one (I13)
+    workerImage: publishedImage(sealedManifest(bytes).image) ?? FAKE_DIGEST(`${id}-worker`),
   };
   for (const [key, value] of Object.entries(fakes)) if (typeof filled[key] === "string" && /todo/i.test(filled[key] as string)) filled[key] = value;
   const { manifest: _path, ...settings } = filled;
@@ -98,12 +103,14 @@ export async function dockerfileProblems(dir: string): Promise<string[]> {
 }
 
 /** A fake image builder: a digest from the build context's files and the Dockerfile; remembers the context. */
-function fakeBuilder(): ImageBuilder & { contexts: string[] } {
+function fakeBuilder(published: string | null = null): ImageBuilder & { contexts: string[] } {
   const contexts: string[] = [];
   return {
     contexts,
     async build(request) {
       contexts.push(request.contextDir);
+      // once published, the offline check stands for the build that gave the manifest's image (the real one ran on Docker)
+      if (published) return { imageRef: published, digest: published.slice(published.indexOf("@sha256:") + 8), pushed: true };
       const hash = createHash("sha256");
       const files = (await readdir(request.contextDir, { recursive: true, withFileTypes: true })).filter((e) => e.isFile());
       for (const path of files.map((e) => join(e.parentPath, e.name)).sort()) hash.update(path.slice(request.contextDir.length)).update(await readFile(path));
@@ -147,7 +154,14 @@ function hostSandbox(contextOf: () => string | undefined): SandboxRunner & { com
 
 /** The verifier on this package, Docker faked, the worker run on this machine. */
 export async function verifyOffline(dir: string): Promise<VerifyOutcome & { commands: string[][] }> {
-  const builder = fakeBuilder();
+  // an unreadable or refused manifest is the verifier's to reject: the check then builds as before the publication
+  let published: string | null = null;
+  try {
+    published = publishedImage(sealedManifest(await readManifestBytes(dir)).image);
+  } catch {
+    published = null;
+  }
+  const builder = fakeBuilder(published);
   const sandbox = hostSandbox(() => builder.contexts.at(-1));
   const outcome = await verifySkillPackage(
     { packageDir: dir, published: null },
@@ -157,7 +171,7 @@ export async function verifyOffline(dir: string): Promise<VerifyOutcome & { comm
       inputs: hostInputMaker(),
       secretScanner: null,
       machineTemplate: null,
-      pushRepository: "registry.example.org/skills",
+      pushRepository: published ? published.slice(0, published.indexOf("@")) : "registry.example.org/skills",
       demoSkills: new Set(),
       runTimeoutMs: 30_000,
     },

@@ -469,8 +469,12 @@ describe("Esc, the plan and the coding tools in a question", () => {
     const ctl = new AbortController();
     const services: ToolHost = { services: () => [], agents: () => [], machines: async () => m, receipts: async () => [], runTrapped: async () => ({ ran: true }) };
     const w = await world(() => reply(null, call(`s${n++}`, "list_services", {})), { sealedHangsFrom: 1 });
-    setTimeout(() => ctl.abort(), 60);
-    const a = await w.chat.ask(ask("q", { tools: services, signal: ctl.signal }));
+    const asked = w.chat.ask(ask("q", { tools: services, signal: ctl.signal }));
+    // Esc once the second round is on its way (its credit asked), not after a fixed time: a busy CI runner was slower
+    for (let i = 0; i < 400 && w.credits.length < 2; i++) await new Promise((r) => setTimeout(r, 5));
+    await new Promise((r) => setTimeout(r, 20));
+    ctl.abort();
+    const a = await asked;
     expect(a.stopped).toBe(true);
     expect(a.proof.receipts).toBe(1);
     expect(a.text).toContain("the next one was already on its way, so it may still be paid by our shared test wallet");
