@@ -16,7 +16,7 @@ import * as bridge from "../../../packages/cli/src/bridge/gateway.ts";
 import { createX402Payer } from "../../../packages/cli/src/payments.ts";
 import { openInner, SEALED_AAD, type SealedMessage } from "../../../packages/cli/src/sealed.ts";
 import { GATEWAY_ACCOUNT, GATEWAY_AGENT_ID, PAYER_ACCOUNT, SKILL_ACCOUNT, SKILL_AGENT_ID, addMachine, emptyWorld, fakeChain, fakeSigner, makeMachine, router, sealedMachine } from "../../../packages/cli/test/fakes.ts";
-import { AI_GATEWAY_V1_ONLY, AI_SEALED_MAX, aiCreditProofMessage, createAiRelay, creditPackId, creditPackRequiresV2, packUnitsLeft, type AiGrant } from "../src/ai.ts";
+import { AI_GATEWAY_V1_ONLY, AI_PAGE_OLDER, AI_SEALED_MAX, aiCreditProofMessage, createAiRelay, creditOfferNamesProofV2, creditPackId, creditPackRequiresV2, packUnitsLeft, type AiGrant } from "../src/ai.ts";
 import { createDemoRunnerApp } from "../src/app.ts";
 import { AI_DAY_REFUSAL, createAiBudget, createDemoBudget, fileDayCounter, fileTotalCounter } from "../src/budget.ts";
 import { DEFAULT_AI_MODEL, loadConfig } from "../src/config.ts";
@@ -32,12 +32,29 @@ const PACK = 150_000n;
 type Wrap = (inner: typeof globalThis.fetch) => typeof globalThis.fetch;
 
 /**
- * What the real gateway does for the proof v2 (enclave/gateway/src/credits.ts), in front of the CLI's
- * fake (which speaks v1 only): a pack asked with `{proof: "v2"}` gets `proof: "v2"` in its token
- * (`v1Packs`: never, as an older gateway image), and each sealed call's proof is checked against the
- * message's own `enc` and its size units (`proofs`); the fake then answers as before.
+ * The x402 Bazaar discovery the real gateway's free `402` declares for `POST /v1/credits` (the kit's
+ * `declareDiscoveryExtension` of its `inputSchema`, enclave/gateway/src/gateway.ts), with the `proof`
+ * option (an image since 6/12) or without it (an older image). The real one is read in a test below.
  */
-function v2Gateway(inner: typeof globalThis.fetch, machine: { hpke: HpkeKeyPair }, options: { v1Packs?: boolean } = {}) {
+function creditDiscovery(proofOption: boolean) {
+  const body = { type: "object", properties: { model: { enum: [DEFAULT_AI_MODEL] }, ...(proofOption ? { proof: { enum: ["v2"], description: "v2: every call on the pack needs a single-use proof bound to its sealed message" } } : {}) } };
+  return {
+    bazaar: {
+      info: { input: { type: "http", bodyType: "json", body: { model: DEFAULT_AI_MODEL }, method: "POST" } },
+      schema: { $schema: "https://json-schema.org/draft/2020-12/schema", type: "object", properties: { input: { type: "object", properties: { type: { type: "string", const: "http" }, method: { type: "string", enum: ["POST"] }, bodyType: { type: "string", enum: ["json", "form-data", "text"] }, body }, required: ["type", "method", "bodyType", "body"], additionalProperties: false } }, required: ["input"] },
+    },
+  };
+}
+
+/**
+ * What the real gateway does for the proof v2 (enclave/gateway/src/credits.ts), in front of the CLI's
+ * fake (which speaks v1 only): its free `402` offers the `proof` option (`offer`: "v1" as an older
+ * image, "unreadable" for a `402` without x402 requirements), a pack asked with `{proof: "v2"}` gets
+ * `proof: "v2"` in its token (`v1Packs`: never, as an older image), and each sealed call's proof is
+ * checked against the message's own `enc` and its size units (`proofs`); the fake then answers as
+ * before. `options` may be changed during a test.
+ */
+function v2Gateway(inner: typeof globalThis.fetch, machine: { hpke: HpkeKeyPair }, options: { v1Packs?: boolean; offer?: "v2" | "v1" | "unreadable" } = {}) {
   const proofs: boolean[] = [];
   const asked: unknown[] = [];
   const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -47,6 +64,12 @@ function v2Gateway(inner: typeof globalThis.fetch, machine: { hpke: HpkeKeyPair 
       const body = JSON.parse(await request.clone().text()) as { proof?: unknown };
       asked.push(body);
       const response = await inner(request);
+      if (response.status === 402) {
+        if (options.offer === "unreadable") return new Response("{}", { status: 402, headers: { "content-type": "application/json" } });
+        const required = JSON.parse(Buffer.from(response.headers.get("payment-required") ?? "", "base64").toString("utf8")) as object;
+        const offer = { ...required, extensions: creditDiscovery(options.offer !== "v1") };
+        return new Response(JSON.stringify(offer), { status: 402, headers: { "content-type": "application/json", "payment-required": Buffer.from(JSON.stringify(offer)).toString("base64") } });
+      }
       if (response.status !== 200 || body.proof !== "v2" || options.v1Packs === true) return response;
       const json = (await response.json()) as { token: string };
       const dot = json.token.lastIndexOf(".");
@@ -67,17 +90,17 @@ function v2Gateway(inner: typeof globalThis.fetch, machine: { hpke: HpkeKeyPair 
     }
     return inner(request);
   }) as typeof globalThis.fetch;
-  return { fetchFn, proofs, asked };
+  return { fetchFn, proofs, asked, options };
 }
 
-async function aiWorld(options: { payTo?: string; daily?: bigint; total?: bigint; admitted?: boolean; wrap?: Wrap; perClient?: number; perHour?: number; relayTimeoutMs?: number; signMessage?: (m: string) => Promise<`0x${string}`>; configured?: boolean; v1Packs?: boolean } = {}) {
+async function aiWorld(options: { payTo?: string; daily?: bigint; total?: bigint; admitted?: boolean; wrap?: Wrap; perClient?: number; perHour?: number; relayTimeoutMs?: number; signMessage?: (m: string) => Promise<`0x${string}`>; configured?: boolean; v1Packs?: boolean; offer?: "v2" | "v1" | "unreadable" } = {}) {
   const world = emptyWorld();
   const gateway = await makeMachine("ai-gateway", "inference", GATEWAY_ACCOUNT, GATEWAY_AGENT_ID);
   addMachine(world, gateway, { admitted: options.admitted ?? true });
   // another admitted machine (a skill): its account is a valid payTo for its own role only
   addMachine(world, await makeMachine("some-skill", "skill:trapped-demo", SKILL_ACCOUNT, SKILL_AGENT_ID));
   const gate = sealedMachine(gateway, GATEWAY_URL, { payer: PAYER, creditOffer: { amount: PACK.toString(), payTo: options.payTo ?? GATEWAY_ACCOUNT } });
-  const v2 = v2Gateway(gate.fetchFn, gateway, { v1Packs: options.v1Packs ?? false });
+  const v2 = v2Gateway(gate.fetchFn, gateway, { v1Packs: options.v1Packs ?? false, offer: options.offer ?? "v2" });
   const toGateway = vi.fn(options.wrap ? options.wrap(v2.fetchFn) : v2.fetchFn);
   const fetchFn = router([[GATEWAY_URL, toGateway as typeof globalThis.fetch]]);
   const dir = await mkdtemp(join(tmpdir(), "demo-runner-ai-"));
@@ -169,33 +192,123 @@ describe("POST /ai/credit: the proof and the units", () => {
     expect((await recoverMessageAddress({ message: aiCreditProofMessage(two.packId, HASH, ENC, 2), signature: two.proof })).toLowerCase()).toBe(PAYER);
   }, 60_000);
 
-  it("buys its packs with proof v2 only: a gateway that sells a v1 pack (an older image) is refused, and nothing more is bought from it", async () => {
+  it("buys its packs with proof v2 only, after one free look at the gateway's 402 that offers the option (never again for that gateway)", async () => {
     const w = await aiWorld();
     expect((await w.credit(oneUnit)).status).toBe(200);
-    expect(w.v2.asked).toEqual([{ model: DEFAULT_AI_MODEL, proof: "v2" }, { model: DEFAULT_AI_MODEL, proof: "v2" }]);
+    // the free look, then the payer's own 402 and its paid retry: each asks for a v2 pack
+    const v2ask = { model: DEFAULT_AI_MODEL, proof: "v2" };
+    expect(w.v2.asked).toEqual([v2ask, v2ask, v2ask]);
     expect(w.relay.packs()).toHaveLength(1);
-    const old = await aiWorld({ v1Packs: true });
+    // the next pack from the same gateway (its key): bought without looking again
+    for (let i = 0; i < 10; i++) expect((await w.credit(oneUnit)).status).toBe(200);
+    expect(w.paidPacks()).toBe(2);
+    expect(w.v2.asked).toEqual([v2ask, v2ask, v2ask, v2ask, v2ask]);
+  });
+
+  it("an older image (its free 402 offers no proof option) is refused before anything is paid: 503 without Retry-After, and it is never asked again", async () => {
+    const old = await aiWorld({ offer: "v1", v1Packs: true, perClient: 1 });
     const refused = await old.credit(oneUnit);
     expect(refused.status).toBe(503);
     expect(((await refused.json()) as { error: string }).error).toBe(AI_GATEWAY_V1_ONLY);
-    expect(refused.headers.get("retry-after")).toBe("300");
-    expect(old.paidPacks()).toBe(1);
-    // no second purchase from that gateway, whatever is asked
-    for (let i = 0; i < 3; i++) expect((await old.credit(oneUnit)).status).toBe(503);
-    expect(old.paidPacks()).toBe(1);
+    // the refusal lasts until the new image is admitted: no time to give
+    expect(refused.headers.get("retry-after")).toBeNull();
+    expect(old.paidPacks()).toBe(0);
+    expect(old.sign).not.toHaveBeenCalled();
+    expect(await old.aiBudget.spentToday()).toBe(0n);
+    expect(await old.total.spent()).toBe(0n);
+    // whatever is asked next (the refused question did not count against the visitor): the same, without another look
+    for (let i = 0; i < 3; i++) {
+      const again = await old.credit(oneUnit);
+      expect(again.status).toBe(503);
+      expect(again.headers.get("retry-after")).toBeNull();
+    }
+    expect(old.v2.asked).toHaveLength(1);
+    expect(old.paidPacks()).toBe(0);
     expect(old.relay.packs()).toEqual([]);
+    // the site shows it in its "not switched on" line, never as a spent budget (its 503 reading: /budget|spent|cap/)
+    expect(AI_GATEWAY_V1_ONLY).not.toMatch(/budget|spent|cap/i);
   });
+
+  it("a free 402 it cannot read: 503 with a short Retry-After, nothing paid, and it looks again at the next question", async () => {
+    const w = await aiWorld({ offer: "unreadable" });
+    const refused = await w.credit(oneUnit);
+    expect(refused.status).toBe(503);
+    expect(refused.headers.get("retry-after")).toBe("30");
+    expect(((await refused.json()) as { error: string }).error).toMatch(/could not be read: nothing was paid/);
+    expect(w.paidPacks()).toBe(0);
+    w.v2.options.offer = "v2";
+    expect((await w.credit(oneUnit)).status).toBe(200);
+    expect(w.paidPacks()).toBe(1);
+  });
+
+  it("a gateway that offers the option and still sells a v1 pack: that one pack is never used, nothing more is bought from it, no Retry-After", async () => {
+    const liar = await aiWorld({ v1Packs: true });
+    const refused = await liar.credit(oneUnit);
+    expect(refused.status).toBe(503);
+    expect(((await refused.json()) as { error: string }).error).toBe(AI_GATEWAY_V1_ONLY);
+    expect(refused.headers.get("retry-after")).toBeNull();
+    expect(liar.paidPacks()).toBe(1);
+    for (let i = 0; i < 3; i++) expect((await liar.credit(oneUnit)).status).toBe(503);
+    expect(liar.paidPacks()).toBe(1);
+    expect(liar.relay.packs()).toEqual([]);
+  });
+
+  it("reads the proof option where the gateway itself declares it (its own free 402, imported at test time), and only there", async () => {
+    // the real gateway (enclave/gateway/test/helpers.ts: the kit's test machine, every edge faked), imported at
+    // test time as for creditProofMessageV2 above: the runner's type check does not read the enclave's sources
+    const helpers = new URL("../../../enclave/gateway/test/helpers.ts", import.meta.url).href;
+    type Gateway = { boot(): Promise<void>; machine: { app: { request(path: string, init: RequestInit): Response | Promise<Response> }; stop(): void } };
+    const { createTestGateway } = (await import(/* @vite-ignore */ helpers)) as { createTestGateway: () => Promise<Gateway> };
+    const g = await createTestGateway();
+    try {
+      await g.boot();
+      const free = await g.machine.app.request("/v1/credits", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model: DEFAULT_AI_MODEL, proof: "v2" }) });
+      expect(free.status).toBe(402);
+      expect(await creditOfferNamesProofV2(free.clone())).toBe(true);
+      // the same requirements in the JSON body, when a 402 carries no header
+      expect(await creditOfferNamesProofV2(new Response(await free.text(), { status: 402 }))).toBe(true);
+    } finally {
+      g.machine.stop();
+    }
+    const offer = (proofOption: boolean, extra: object = {}) => ({ x402Version: 2, resource: { url: `${GATEWAY_URL}/v1/credits` }, accepts: [{ scheme: "exact", network: "hedera:testnet", amount: "150000", asset: "0.0.429274", payTo: "0.0.7019029", maxTimeoutSeconds: 180 }], extensions: creditDiscovery(proofOption), ...extra });
+    const asHeader = (value: unknown) => new Response("{}", { status: 402, headers: { "payment-required": Buffer.from(JSON.stringify(value)).toString("base64") } });
+    expect(await creditOfferNamesProofV2(asHeader(offer(false)))).toBe(false);
+    expect(await creditOfferNamesProofV2(asHeader(offer(true, { extensions: undefined })))).toBe(false);
+    // not a readable x402 v2 offer: nothing can be concluded
+    for (const unreadable of [new Response("{}", { status: 402 }), new Response("not json", { status: 402 }), new Response("{}", { status: 402, headers: { "payment-required": "%%%" } }), asHeader(offer(true, { x402Version: 1 })), asHeader(offer(true, { accepts: [] }))]) {
+      expect(await creditOfferNamesProofV2(unreadable)).toBeNull();
+    }
+  }, 60_000);
 
   it("POST /ai/credit needs the enc of the sealed request: 0x and 64 lowercase hex digits, nothing else", async () => {
     const w = await aiWorld();
-    const { enc: _enc, ...noEnc } = oneUnit;
-    for (const body of [noEnc, { ...oneUnit, enc: ENC.slice(0, 64) }, { ...oneUnit, enc: `${ENC}cd` }, { ...oneUnit, enc: ENC.toUpperCase().replace("0X", "0x") }, { ...oneUnit, enc: ENC.slice(2) }, { ...oneUnit, enc: `0x${"zz".repeat(32)}` }, { ...oneUnit, enc: 32 }]) {
+    for (const body of [{ ...oneUnit, enc: ENC.slice(0, 64) }, { ...oneUnit, enc: `${ENC}cd` }, { ...oneUnit, enc: ENC.toUpperCase().replace("0X", "0x") }, { ...oneUnit, enc: ENC.slice(2) }, { ...oneUnit, enc: `0x${"zz".repeat(32)}` }, { ...oneUnit, enc: 32 }, { ...oneUnit, enc: null }]) {
       const response = await w.credit(body);
       expect(response.status).toBe(400);
       expect(((await response.json()) as { error: string }).error).toMatch(/"enc": "0x<64 lowercase hex/);
     }
     expect(w.paidPacks()).toBe(0);
     await expect(w.relay.credit(HASH, 20_000, "0x00")).rejects.toMatchObject({ status: 400 });
+    expect((await w.credit(oneUnit)).status).toBe(200);
+  });
+
+  it("a page loaded before the proof v2 (enc the only thing missing) is told to reload: 400, nothing bought, the question not counted", async () => {
+    const w = await aiWorld({ perClient: 1 });
+    const { enc: _enc, ...beforeV2 } = oneUnit;
+    const refused = await w.credit(beforeV2);
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toEqual({ error: AI_PAGE_OLDER });
+    expect(refused.headers.get("retry-after")).toBeNull();
+    // that page shows it inside its own line, as it is
+    expect(`The private AI did not answer: ${AI_PAGE_OLDER}. I answer from my script.`).toBe("The private AI did not answer: this page is older than the chat: reload it. I answer from my script.");
+    // anything else wrong as well: the usual 400
+    for (const body of [{ ...beforeV2, sealedBytes: 0 }, { ...beforeV2, bodySha256: "0x12" }, { ...beforeV2, extra: 1 }, { bodySha256: HASH }]) {
+      const response = await w.credit(body);
+      expect(response.status).toBe(400);
+      expect(((await response.json()) as { error: string }).error).toMatch(/"enc": "0x<64 lowercase hex/);
+    }
+    expect(w.paidPacks()).toBe(0);
+    // the visitor's one question an hour is still there once the page is reloaded
     expect((await w.credit(oneUnit)).status).toBe(200);
   });
 

@@ -27,9 +27,14 @@
  * kit opened it) and `units` the size units this call takes (the size the gateway measured). The
  * kit's replay guard serves one message per `enc` (its own bytes again get the kept answer, never a
  * second charge), so a v2 proof spends once: the same body sealed again has another `enc`, and
- * the proof no longer matches. A v1 proof, or none, on such a pack is refused
- * (`credit proof v2 required`). A pack bought without the option is a v1 pack: it accepts v1
- * proofs exactly as before (the bridge, whose payer only ever spends its own pack).
+ * the proof no longer matches. The pack does not rest on that guard alone (it holds 2 000 000
+ * messages, oldest dropped first, free answers included: whoever kept a spent message's ephemeral
+ * key could flush it, then send a new message under the same `enc`): a v2 pack remembers the
+ * `enc`s it spent or is serving, and refuses a known one (`credit proof v2 already spent on this
+ * sealed message`); a call that fails gives its `enc` back with its units. At most `requests` of
+ * them (each holds a unit at least), gone with the pack. A v1 proof, or none, on such a pack is
+ * refused (`credit proof v2 required`). A pack bought without the option is a v1 pack: it accepts
+ * v1 proofs exactly as before (the bridge, whose payer only ever spends its own pack).
  *
  * A call larger than what is left in its pack is refused (`402` with `X-Credit-Refused`: the units
  * left and the units needed): the client buys a new pack, or pays this call in x402. Every receipt
@@ -99,13 +104,27 @@ export function creditProofMessageV2(packId: string, body: unknown, enc: string,
 export const CREDIT_PROOF_V2_REQUIRED = "credit proof v2 required";
 /** The refusal of a v2 proof that does not name this call (another message's `enc`, other units, another body or payer). */
 export const CREDIT_PROOF_V2_MISMATCH = "credit proof v2 does not match this sealed call";
+/** The refusal of a v2 proof whose sealed message (`enc`) the pack spent or is serving: a proof v2 spends once, whatever the kit's replay guard still holds. */
+export const CREDIT_PROOF_V2_SPENT = "credit proof v2 already spent on this sealed message";
+
+type Pack = {
+  fields: CreditFields;
+  used: number;
+  reserved: number;
+  /**
+   * The sealed messages (`enc`, lowercase) a v2 pack spent or is serving: added when a use starts,
+   * kept at `commit()`, removed at `release()`. Each holds one unit at least, so at most `requests`
+   * of them. Never used by a v1 pack (its proofs name no message).
+   */
+  encs: Set<string>;
+};
 
 export class CreditBook {
   readonly #machine: `0x${string}`;
   readonly #signer: JsonSigner;
   readonly #now: () => number;
   readonly #requireProof: boolean;
-  readonly #packs = new Map<string, { fields: CreditFields; used: number; reserved: number }>();
+  readonly #packs = new Map<string, Pack>();
 
   constructor(options: { machine: `0x${string}`; signer: JsonSigner; now?: () => number; requireProof?: boolean }) {
     this.#machine = options.machine;
@@ -134,7 +153,7 @@ export class CreditBook {
       ...(input.proof === "v2" ? { proof: "v2" } : {}),
     });
     const signature = await signDocumentFields(fields, this.#signer);
-    this.#packs.set(fields.id, { fields, used: 0, reserved: 0 });
+    this.#packs.set(fields.id, { fields, used: 0, reserved: 0, encs: new Set() });
     return {
       token: `${base64url(canonicalJsonBytes(fields))}.${signature}`,
       requests: fields.requests,
@@ -176,16 +195,23 @@ export class CreditBook {
     if (!pack) return { refused: "unknown credit pack" };
     if (Math.floor(this.#now() / 1000) >= fields.expiresAt) return { refused: "credit pack expired" };
     if (fields.model !== request.model) return { refused: `this credit pack is for ${fields.model}` };
+    /** A v2 call's sealed message, held by this pack from here until `release()` (never for a v1 pack). */
+    let enc: string | null = null;
     if (fields.proof === "v2") {
       // a proof v2 or nothing, whatever `requireProof` says: this pack's payer signs for others
       if (request.proof === undefined) return { refused: CREDIT_PROOF_V2_REQUIRED };
       // fails closed: without the sealed message's enc (a way in that does not give it), no v2 proof can match
-      const v2 = request.enc === undefined ? null : await recoverDigestSigner(hashMessage(creditProofMessageV2(fields.id, request.body, request.enc, units)), request.proof);
-      if (v2 === null || !v2.ok || v2.signer !== fields.payer) {
+      const opened = request.enc;
+      const v2 = opened === undefined ? null : await recoverDigestSigner(hashMessage(creditProofMessageV2(fields.id, request.body, opened, units)), request.proof);
+      if (opened === undefined || v2 === null || !v2.ok || v2.signer !== fields.payer) {
         // the payer's v1 proof for this body: say what is missing
         const v1 = await recoverDigestSigner(hashMessage(creditProofMessage(fields.id, request.body)), request.proof);
         return { refused: v1.ok && v1.signer === fields.payer ? CREDIT_PROOF_V2_REQUIRED : CREDIT_PROOF_V2_MISMATCH };
       }
+      // single use on the pack itself, not only in the kit's replay guard (which a flood of free
+      // sealed requests can make forget a message): a message spent or being served is refused
+      enc = opened.toLowerCase();
+      if (pack.encs.has(enc)) return { refused: CREDIT_PROOF_V2_SPENT };
     } else if (request.proof !== undefined) {
       const proofSigner = await recoverDigestSigner(hashMessage(creditProofMessage(fields.id, request.body)), request.proof);
       if (!proofSigner.ok || proofSigner.signer !== fields.payer) return { refused: "credit token of another payer" };
@@ -195,8 +221,9 @@ export class CreditBook {
     const left = fields.requests - pack.used - pack.reserved;
     if (left <= 0) return { refused: "credit pack used up" };
     if (units > left) return { refused: `credit pack has ${left} units left, this call needs ${units} (one per started MB): buy a new pack` };
-    // taken before any await: two calls at the same time cannot both spend the last units
+    // taken before any await: two calls at the same time cannot both spend the last units, nor one message twice
     pack.reserved += units;
+    if (enc !== null) pack.encs.add(enc);
     let settled = false;
     return {
       use: {
@@ -213,11 +240,14 @@ export class CreditBook {
           settled = true;
           pack.reserved -= units;
           pack.used += units;
+          // the message's `enc` stays in `pack.encs`: spent
         },
         release() {
           if (settled) return;
           settled = true;
           pack.reserved -= units;
+          // nothing was charged: the same message may be served later
+          if (enc !== null) pack.encs.delete(enc);
         },
       },
     };

@@ -21,7 +21,8 @@ import { NOW, ledger, machines, skills } from "./fixtures";
 
 type Over = {
   health?: (gw: FakeGateway) => { status: number; body: unknown; headers?: Record<string, string> };
-  credit?: () => { status: number; body: unknown; headers?: Record<string, string> } | undefined;
+  /** the relay's answer to `POST /demo-runner/ai/credit` (the fake gateway and the chat's request at hand) */
+  credit?: (gw: FakeGateway, asked: { bodySha256: string; sealedBytes: number; enc: string }) => { status: number; body: unknown; headers?: Record<string, string> } | undefined | Promise<{ status: number; body: unknown; headers?: Record<string, string> } | undefined>;
   sealed?: () => Response | "throw" | undefined;
   /** the sealed post waits until its signal aborts (Esc while the gateway answers) */
   sealedHangs?: boolean;
@@ -48,9 +49,9 @@ async function world(answer?: FakeAnswer, over: Over = {}) {
     if (url === "/demo-runner/ai/health") { const h = over.health?.(gw) ?? { status: 200, body: aiHealth(gw.address) }; return json(h.status, h.body, h.headers); }
     if (url === "/api/machines") return json(200, mach);
     if (url === "/demo-runner/ai/credit") {
-      const o = over.credit?.();
-      if (o) return json(o.status, o.body, o.headers);
       const asked = JSON.parse(String(init?.body)) as { bodySha256: string; sealedBytes: number; enc: string };
+      const o = await over.credit?.(gw, asked);
+      if (o) return json(o.status, o.body, o.headers);
       credits.push(asked);
       return json(200, await gw.credit(asked));
     }
@@ -301,6 +302,29 @@ describe("the gateway check on Hedera", () => {
     const e = await w.chat.ask(ask("hi")).catch((x: unknown) => x);
     expect(e).toBeInstanceOf(AiError);
     expect(failureLine(e, null)).toBe("I did not seal your question: Hedera's public relays did not answer from this browser, so the gateway could not be checked. Nothing was sent or paid. I answer from my script.");
+  });
+
+  it("refuses a credit whose units are not this question's size, right away: nothing padded, sealed or sent (review of #138, item 4)", async () => {
+    // the relay counts aiSizeUnits(sealedBytes): this question takes 1; 2 would pad it to 1 MB, a huge count would throw a RangeError
+    for (const units of [2, 3, 2 ** 40]) {
+      const w = await world(undefined, { credit: async (gw, asked) => ({ status: 200, body: { ...(await gw.credit(asked)), units } }) });
+      const e = await w.chat.ask(ask("hi")).catch((x: unknown) => x);
+      expect(e).toBeInstanceOf(AiError);
+      expect(e).toMatchObject({ kind: "refused", message: `our relay's credit is for ${units} size units, this question takes 1: nothing was sealed or sent` });
+      expect(failureLine(e, null)).toBe(`The private AI did not answer: our relay's credit is for ${units} size units, this question takes 1: nothing was sealed or sent. I answer from my script.`);
+      expect(w.calls).not.toContain("POST /demo-runner/ai/sealed");
+      expect(w.sent).toHaveLength(0);
+    }
+    // a question of 2 units (over 1 MB + 16 KiB sealed) with a credit for 1: refused the same way
+    const w = await world(undefined, { credit: async (gw, asked) => ({ status: 200, body: { ...(await gw.credit(asked)), units: 1 } }) });
+    await expect(w.chat.ask(ask("x".repeat(1_030_000)))).rejects.toMatchObject({ kind: "refused", message: "our relay's credit is for 1 size unit, this question takes 2: nothing was sealed or sent" });
+    expect(w.sent).toHaveLength(0);
+  });
+
+  it("a relay that says this page is older than the chat (a page loaded before the proof v2): the line shows its words as they are", async () => {
+    const w = await world(undefined, { credit: () => ({ status: 400, body: { error: "this page is older than the chat: reload it" } }) });
+    const e = await w.chat.ask(ask("hi")).catch((x: unknown) => x);
+    expect(failureLine(e, null)).toBe("The private AI did not answer: this page is older than the chat: reload it. I answer from my script.");
   });
 
   it("refuses a credit issued for another gateway", async () => {

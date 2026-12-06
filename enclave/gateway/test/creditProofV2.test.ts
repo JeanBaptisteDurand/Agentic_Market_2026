@@ -10,21 +10,27 @@
  *   message under the same `enc` is refused as a replay;
  * - the same proof in a message with another `enc` is refused, and so is a proof for other units;
  * - a v1 proof (or none) on a v2 pack: `402`, `X-Credit-Refused: credit proof v2 required`;
- * - a v1 pack keeps v1 exactly as before (the bridge): its token has no new field.
+ * - a v1 pack keeps v1 exactly as before (the bridge): its token has no new field;
+ * - single use does not rest on the kit's replay guard alone (review of #138, item 1): the pack
+ *   remembers the `enc`s it spent or is serving, so a spent message is refused even once a flood of
+ *   free sealed requests has made the guard forget it; a call that failed gives its `enc` back.
  */
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { AI_SIZE_UNIT_BYTES, aiSizeUnits, canonicalJsonBytes, createRequestSealer, DEFAULT_HPKE_INFO, hashBody, SEALED_REQUEST_OVERHEAD_BYTES, sealedBytesOf, verifyReceipt } from "@am/sdk";
-import { SEALED_AAD, type Machine } from "@am/enclave-kit";
+import { ReplayGuard, SEALED_AAD, type Machine } from "@am/enclave-kit";
 import { payFor } from "@am/enclave-kit/testing";
 import { keccak256, toBytes, toHex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { afterEach, describe, expect, it } from "vitest";
-import { CREDIT_PROOF_V2_MISMATCH, CREDIT_PROOF_V2_REQUIRED, creditProofMessage, creditProofMessageV2, decodeCreditToken } from "../src/credits.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CREDIT_PROOF_V2_MISMATCH, CREDIT_PROOF_V2_REQUIRED, CREDIT_PROOF_V2_SPENT, creditProofMessage, creditProofMessageV2, decodeCreditToken } from "../src/credits.ts";
 import { createTestGateway, stopAll, type TestGateway } from "./helpers.ts";
 
 const machines: Machine[] = [];
-afterEach(() => stopAll(machines));
+afterEach(() => {
+  stopAll(machines);
+  vi.restoreAllMocks();
+});
 
 const FLASH = "deepseek/deepseek-v4.1-flash-1017";
 const PATH = "/v1/chat/completions";
@@ -274,5 +280,115 @@ describe("a v1 pack (the bridge) keeps v1 exactly as before", () => {
     expect(v2.outer.status).toBe(402);
     expect(v2.outer.headers.get("x-credit-refused")).toBe("credit token of another payer");
     expect(g.credits.remaining(pack.id)).toBe(8);
+  });
+});
+
+/**
+ * Every machine's replay guard as one that holds `capacity` messages. The kit's holds 2 000 000,
+ * oldest dropped first, and free answers (an inner 404) add entries too: whoever kept a spent
+ * message's ephemeral key could flush it with about 2 million free sealed requests. Undone after each test.
+ */
+function smallReplayGuard(capacity: number): void {
+  const small = new ReplayGuard({ maxEntries: capacity });
+  const reserve = ReplayGuard.prototype.reserve;
+  vi.spyOn(ReplayGuard.prototype, "reserve").mockImplementation((message: Uint8Array) => reserve.call(small, message));
+}
+
+/** One free sealed request (no such route: an inner 404, answered inside the seal, so the guard keeps its `enc`). */
+async function freeAnswer(g: TestGateway): Promise<void> {
+  const free = await g.sealed("/no-such-route", {});
+  expect(free.inner?.status).toBe(404);
+}
+
+describe("single use without the kit's replay guard (review of #138, item 1)", () => {
+  it("a spent message's enc is refused even once the replay guard has forgotten it (a guard of 2, flushed by one free sealed request): the pack remembers it", async () => {
+    smallReplayGuard(2);
+    const g = await gateway();
+    const pack = await buy(g, { model: FLASH, proof: "v2" });
+    const body = chat("once, even past the guard");
+    const fixed = await fixedEncSealer(g.machine.keys.hpke.publicKey);
+    const proof = await payer.signMessage({ message: creditProofMessageV2(pack.id, body, fixed.enc, unitsOf(pack.token, body)) });
+    const headers = { "x-credit-token": pack.token, "x-credit-proof": proof };
+    expect((await g.post(await fixed.seal(plaintextOf(headers, body)))).status).toBe(200);
+    expect(g.credits.remaining(pack.id)).toBe(9);
+    // while the guard holds the enc, another message under it is the kit's replay (400)
+    expect((await g.post(await fixed.seal(plaintextOf(headers, body, " ")))).status).toBe(400);
+    // one free answer later the guard has dropped it: the same proof, sealed again under the same enc, reaches the pack
+    await freeAnswer(g);
+    const refused = await g.post(await fixed.seal(plaintextOf(headers, body, "  ")));
+    expect(refused.status).toBe(402);
+    expect(refused.headers.get("x-credit-refused")).toBe(CREDIT_PROOF_V2_SPENT);
+    expect(g.credits.remaining(pack.id)).toBe(9);
+    expect(g.provider.calls).toHaveLength(1);
+  });
+
+  it("a message whose work failed (nothing charged) gives its enc back: once the guard forgot it, the same bytes are served and charged once, then spent", async () => {
+    smallReplayGuard(2);
+    const g = await gateway();
+    const pack = await buy(g, { model: FLASH, proof: "v2" });
+    const body = chat("refused by the provider first");
+    const fixed = await fixedEncSealer(g.machine.keys.hpke.publicKey);
+    const proof = await payer.signMessage({ message: creditProofMessageV2(pack.id, body, fixed.enc, unitsOf(pack.token, body)) });
+    const headers = { "x-credit-token": pack.token, "x-credit-proof": proof };
+    const message = await fixed.seal(plaintextOf(headers, body));
+    // the provider refuses (an inner 429 inside the seal): the unit and the enc go back to the pack
+    g.provider.respond = () => new Response(JSON.stringify({ error: { message: "slow down" } }), { status: 429, headers: { "content-type": "application/json" } });
+    expect((await g.post(message)).status).toBe(200);
+    expect(g.credits.remaining(pack.id)).toBe(10);
+    g.provider.respond = null;
+    expect((await g.post(message)).status).toBe(400);
+    await freeAnswer(g);
+    expect((await g.post(message)).status).toBe(200);
+    expect(g.credits.remaining(pack.id)).toBe(9);
+    expect(g.provider.calls).toHaveLength(2);
+    // charged now: past the guard again, other bytes under that enc are the pack's refusal
+    expect((await g.post(await fixed.seal(plaintextOf(headers, body, " ")))).status).toBe(400);
+    await freeAnswer(g);
+    const refused = await g.post(await fixed.seal(plaintextOf(headers, body, "  ")));
+    expect(refused.headers.get("x-credit-refused")).toBe(CREDIT_PROOF_V2_SPENT);
+    expect(g.credits.remaining(pack.id)).toBe(9);
+    expect(g.provider.calls).toHaveLength(2);
+  });
+
+  it("the pack holds a message's enc from the start of its use: refused in flight and once spent, usable again once released; at most its units; a v1 pack never looks at it", async () => {
+    const g = await gateway();
+    const pack = await buy(g, { model: FLASH, proof: "v2" });
+    const body = chat("the book itself");
+    const enc = `0x${"5a".repeat(32)}`;
+    const use = async (e: string) => g.credits.use(pack.token, { model: FLASH, body, proof: await payer.signMessage({ message: creditProofMessageV2(pack.id, body, e, 1) }), units: 1, enc: e });
+    const first = await use(enc);
+    if (!("use" in first)) throw new Error(first.refused);
+    // in flight: refused, nothing more taken
+    expect(await use(enc)).toEqual({ refused: CREDIT_PROOF_V2_SPENT });
+    expect(g.credits.remaining(pack.id)).toBe(9);
+    // released (the work failed, nothing charged): its unit and its enc come back
+    first.use.release();
+    expect(g.credits.remaining(pack.id)).toBe(10);
+    const again = await use(enc);
+    if (!("use" in again)) throw new Error(again.refused);
+    again.use.commit();
+    again.use.release(); // after the commit: nothing changes
+    expect(g.credits.remaining(pack.id)).toBe(9);
+    // spent: refused for good, the same enc written in capitals too
+    expect(await use(enc)).toEqual({ refused: CREDIT_PROOF_V2_SPENT });
+    expect(await use(`0x${"5A".repeat(32)}`)).toEqual({ refused: CREDIT_PROOF_V2_SPENT });
+    // other messages spend the pack to its end; then any message is "used up"
+    for (let i = 1; i <= 9; i++) {
+      const u = await use(`0x${i.toString(16).padStart(64, "0")}`);
+      if (!("use" in u)) throw new Error(u.refused);
+      u.use.commit();
+    }
+    expect(g.credits.remaining(pack.id)).toBe(0);
+    expect(await use(`0x${"77".repeat(32)}`)).toEqual({ refused: "credit pack used up" });
+
+    // a v1 pack (the bridge): the same enc is served twice, as before (a v1 proof names no message)
+    const v1 = await buy(g, { model: FLASH });
+    const v1proof = await payer.signMessage({ message: creditProofMessage(v1.id, body) });
+    for (let i = 0; i < 2; i++) {
+      const u = await g.credits.use(v1.token, { model: FLASH, body, proof: v1proof, units: 1, enc });
+      if (!("use" in u)) throw new Error(u.refused);
+      u.use.commit();
+    }
+    expect(g.credits.remaining(v1.id)).toBe(8);
   });
 });

@@ -402,8 +402,13 @@ spent: no pack is sold that could not be served). Answer, once the payment settl
   sealed bytes it reads, one per started 1 MB + 16 KiB). The gateway checks it against the message
   it opened; the kit's replay guard serves one message per `enc` (the same bytes again get the
   kept answer, no second charge; other bytes under that `enc` are refused as a replay), so a v2
-  proof spends once. The client opens the HPKE context first (`createRequestSealer` of `@am/sdk`),
-  has the proof signed over its `enc`, then seals the request with that same context; a client
+  proof spends once. Single use does not rest on that guard alone (it holds 2 000 000 messages,
+  oldest dropped first, free answers included): a v2 pack remembers the `enc`s it spent or is
+  serving (taken when a call starts, kept when it is charged, given back with the units when it
+  fails), at most its units, gone with the pack, and refuses a known one before any work (`402`,
+  `X-Credit-Refused: credit proof v2 already spent on this sealed message`). The client opens the
+  HPKE context first (`createRequestSealer` of `@am/sdk`), has the proof signed over its `enc`,
+  then seals the request with that same context; a client
   whose estimate of the size is above the true size may pad its plaintext with spaces after the
   JSON up to the units signed (the site's chat does, near a unit's boundary). Refused, before any
   work and nothing taken (`402`, x402 requirements, `X-Credit-Refused`): a v1 proof or none on a v2

@@ -22,8 +22,9 @@ channel, only while the provider's GPU attestation is verified. Spec S2 § 2, fl
   The 402 asks for that exact amount.
 - Each paid call gets a receipt signed by the admitted key, carrying `gpuCheckHash`, and one ledger line (I9).
 - A credit pack bought with `{"proof": "v2"}` (the site's chat) is spent by single-use proofs only:
-  each names its sealed message's `enc` and units, and the kit serves one message per `enc`. A pack
-  bought without it keeps the v1 proof (the bridge) exactly as before (`credits.ts`, `test/creditProofV2.test.ts`).
+  each names its sealed message's `enc` and units, the kit serves one message per `enc`, and the
+  pack itself remembers the `enc`s it spent, even once the kit's replay guard has forgotten them. A
+  pack bought without it keeps the v1 proof (the bridge) exactly as before (`credits.ts`, `test/creditProofV2.test.ts`).
 - No prompt or answer is logged. Past the daily provider budget, it answers 503 before forwarding.
 - The gateway sends no EVM transaction of its own. The kit's boot writes (`setOperator`, ERC-8004)
   use `estimateGasLimit` (B2; checked by `test/evmWrites.test.ts`).
