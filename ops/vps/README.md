@@ -37,8 +37,8 @@ visitor ──https──> front Caddy (the other project's container, certifica
 | `/verify-reports/*` | the verifier's reports (`SEALCELL_VERIFY_REPORTS_DIR`) | static |
 | `/.well-known/*` | the discovery files, copied into `web/dist/.well-known/` by `web/scripts/well-known.ts`; `ucp` as `application/json`, `SKILL.md` as `text/markdown`; a missing file is a 404 (no SPA fallback) | static |
 | `/`, `/chat`, `/market` (the Chat's old address), `/technology`, `/publish`, and the Proofs page at the explorer's old URLs (`/proofs`, `/skills`, `/skills/<id>`, `/agents`, `/agents/<name>`, `/templates`, `/data-seller`, `/inference`, `/trapped`, `/measurement`), each with or without a final `/` | Florent's front: `front/dist/index.html` (mounted at `/srv/front`; it picks the page and the tab from the path) | static, site CSP |
-| `/assets/*`, `/seal/*`, `/phoque.glb`, `/water-still.png`, `/install.sh` | the front's files, `front/dist`; a missing one is a 404 | static, site CSP |
-| anything else | the explorer, `web/dist`: its files (`/app-assets/*`, `/favicon.svg`, `/measurement/results.json`) and every other path answered with its `index.html` (SPA fallback) | static, site CSP |
+| `/assets/*`, `/seal/*`, `/phoque.glb`, `/water-still.png`, `/install.sh`, `/measurement/results.json` | the front's files, `front/dist` (the last one: the published measurement, read by the Proofs page's Measurement tab); a missing one is a 404 | static, site CSP |
+| anything else | the explorer, `web/dist`: its files (`/app-assets/*`, `/favicon.svg`) and every other path answered with its `index.html` (SPA fallback) | static, site CSP |
 
 The site's Content-Security-Policy (`web/csp.ts`, word for word) is written once, in the
 `(site_csp)` snippet, and imported by the three static blocks of the two apps only: never by the

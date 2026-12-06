@@ -91,6 +91,27 @@ describe("the recording relay", () => {
     for (const secret of [apiKey, bearer, queryKey, "Bearer", "anthropic-version", "x-api-key"]) expect(everything).not.toContain(secret);
   });
 
+  it("forwards to the provider's base URL, and with allowPaths only those API paths (others refused unrecorded)", async () => {
+    expect(checkUpstream("https://api.redpill.ai/v1").href).toBe("https://api.redpill.ai/v1");
+    expect(targetUrl(new URL("https://api.redpill.ai/v1"), "/chat/completions")?.href).toBe("https://api.redpill.ai/v1/chat/completions");
+    const upstream = await fakeUpstream();
+    const outDir = await tempDir("paths");
+    const relay = await startRelay({ upstream: `${upstream.url}/v1`, outDir, allowPaths: ["/chat/completions", "/models"] });
+    cleanups.push(() => upstream.close(), () => relay.close());
+    const ok = await fetch(`${relay.url}/chat/completions?x=1`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    expect(ok.status).toBe(200);
+    const models = await fetch(`${relay.url}/models`);
+    expect(models.status).toBe(200);
+    for (const path of ["/v1/chat/completions", "/completions", "/chat/completions/../../admin", "/models/x"]) {
+      const refused = await fetch(`${relay.url}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+      expect(refused.status, path).toBe(404);
+    }
+    await relay.close();
+    expect(upstream.received.map((r) => r.url)).toEqual(["/v1/chat/completions?x=1", "/v1/models"]);
+    const index = (await readFile(join(outDir, "requests.jsonl"), "utf8")).trim().split("\n").map((l) => JSON.parse(l) as { path: string });
+    expect(index.map((r) => r.path)).toEqual(["/chat/completions", "/models"]);
+  });
+
   it("streams the provider's answer back (SSE)", async () => {
     const { relay } = await setup();
     const response = await fetch(`${relay.url}/v1/messages/stream`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });

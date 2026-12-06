@@ -56,7 +56,7 @@ export const PROOF_PAGES = ["/proofs", "/proofs/", "/skills", "/skills/*", "/age
 /** The front's pages (one `index.html`; it picks the page from the path). Caddyfile: `@front_pages`. */
 export const FRONT_PAGES = ["/", "/chat", "/chat/", "/market", "/market/", "/technology", "/technology/", "/publish", "/publish/", ...PROOF_PAGES] as const;
 /** The front's files (Caddyfile: `@front_files`); a missing one is a 404, never a fallback. */
-export const FRONT_FILES = ["/assets/*", "/seal/*", "/phoque.glb", "/water-still.png", "/install.sh"] as const;
+export const FRONT_FILES = ["/assets/*", "/seal/*", "/phoque.glb", "/water-still.png", "/install.sh", "/measurement/results.json"] as const;
 
 /**
  * The services' prefixes, each with the Caddyfile directive that serves it on the edge (a test

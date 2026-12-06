@@ -127,7 +127,11 @@ export function buildResults(input: {
     publishedAt: input.publishedAt,
     task: SETTINGS.task,
     agent: `${SETTINGS.agent.name} ${versions.join(", ")}`.slice(0, 80),
-    model: `before: ${beforeModels.join(", ")}; after: ${afterModels.join(", ")}`.slice(0, 80),
+    // One model before and after (the protocol of December 6): said once; otherwise each side.
+    model: (beforeModels.length === 1 && afterModels.length === 1 && beforeModels[0] === afterModels[0]
+      ? `${beforeModels[0]} (before and after)`
+      : `before: ${beforeModels.join(", ")}; after: ${afterModels.join(", ")}`
+    ).slice(0, 80),
     repos,
     limits: [...LIMITS],
     scriptsUrl: input.scriptsUrl,

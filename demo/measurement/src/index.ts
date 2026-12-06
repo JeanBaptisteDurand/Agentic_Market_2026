@@ -5,6 +5,6 @@ export { buildIndex, indexRepository, matchContent, filesContaining, WINDOW, MIN
 export { builtinHits, classifySecrets, findGitleaks, type Gitleaks, type SecretFinding, type SecretSummary, type FindingClass } from "./secrets.ts";
 export { analyzeBodies, analyzeRecording, distinctChunks, type SessionAnalysis } from "./analyze.ts";
 export { fixtureFiles, fixtureSecrets, writeFixture, FAKE_MARKER } from "./fixture.ts";
-export { REPOS, RESERVE, SETTINGS, LIMITS, TASK_A, TASK_B, FIXTURE_NAME, findRepo, type RepoSpec, type SecretClass } from "./protocol.ts";
+export { REPOS, RESERVE, SETTINGS, PERMISSION, LIMITS, TASK_A, TASK_B, FIXTURE_NAME, findRepo, type RepoSpec, type SecretClass } from "./protocol.ts";
 export { ResultsSchema, AfterSchema, buildResults, type Results, type AfterResult } from "./results.ts";
-export { planLines, prepare, runBefore, runAfter, analyze, publish, verifyCheckout, checkCleanAncestors, agentArgs, agentEnv, realDeps, type RunnerDeps } from "./run.ts";
+export { planLines, prepare, installAgent, runBefore, runAfter, analyze, publish, verifyCheckout, checkCleanAncestors, agentArgs, agentEnv, openCodeConfig, agentBinary, realDeps, type RunnerDeps } from "./run.ts";

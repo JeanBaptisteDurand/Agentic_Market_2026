@@ -139,10 +139,11 @@
 	#   (/proofs, /skills, /skills/<id>, /agents, /agents/<name>, /templates, /data-seller,
 	#   /inference, /trapped, /measurement), with or without a final /, all its index.html (it picks
 	#   the page and the tab from the path);
-	# - its files: /assets/* (its Vite build), /seal/*, /phoque.glb, /water-still.png; a missing
+	# - its files: /assets/* (its Vite build), /seal/*, /phoque.glb, /water-still.png, /install.sh,
+	#   /measurement/results.json (the published measurement, read by its Measurement tab); a missing
 	#   file is a 404 (no fallback);
-	# - the explorer (web/dist, /srv/site): every other path, its files (/app-assets/*, /favicon.svg,
-	#   /measurement/results.json) or its index.html (SPA fallback).
+	# - the explorer (web/dist, /srv/site): every other path, its files (/app-assets/*, /favicon.svg)
+	#   or its index.html (SPA fallback).
 	@front_pages path / /chat /chat/ /market /market/ /technology /technology/ /publish /publish/ /proofs /proofs/ /skills /skills/* /agents /agents/* /templates /templates/ /data-seller /data-seller/ /inference /inference/ /trapped /trapped/ /measurement /measurement/
 	handle @front_pages {
 		import site_csp
@@ -151,7 +152,7 @@
 		rewrite * /index.html
 		file_server
 	}
-	@front_files path /assets/* /seal/* /phoque.glb /water-still.png /install.sh
+	@front_files path /assets/* /seal/* /phoque.glb /water-still.png /install.sh /measurement/results.json
 	handle @front_files {
 		import site_csp
 		encode gzip

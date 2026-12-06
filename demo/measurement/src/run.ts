@@ -1,25 +1,34 @@
 /**
  * The runner of the measurement (design doc § 1.4 to § 1.6). Steps, each a command:
  * - `plan` (the dry run, default): the frozen settings, the task, the repositories, what it would do;
+ * - `install`: the pinned OpenCode (`opencode-ai@<version>`) into the work folder, never globally;
  * - `prepare`: clone each repository and check out its noted commit (refused if `git rev-parse HEAD`
  *   differs); generate the fabricated repository;
- * - `before --repo <name>`: one session of the agent through the recording relay, in front of the
- *   usual provider, with the team's OWN key taken from their shell environment;
- * - `after --repo <name>`: the same task through our bridge (`<name> up` running); the bridge's own
- *   leak counter gives the bytes in clear to unverified machines;
+ * - `before --repo <name>`: one OpenCode session through the recording relay, in front of the
+ *   usual provider (RedPill's API), with the team's key taken from the shell environment;
+ * - `after --repo <name>`: the same session through our bridge (`<name> up` running), OpenCode set
+ *   up as the product's launcher sets it; the bridge's own leak counter gives the bytes in clear to
+ *   unverified machines;
  * - `analyze --repo <name>`: the analyzer on the "before" recording;
  * - `publish`: the results file in the site's format, only when every run is there.
  *
- * Never in tests: the real agent spawner refuses to start under Vitest. The runner never reads a
- * `.env` file and never prints a key: it only checks that the key variable is set, and passes it
- * to the agent's process in a minimal environment.
+ * Each session gets a fresh home (config, data, cache and state folders), an OpenCode config with
+ * the provider entry and the permissions only (no MCP server, no instructions of ours), and the task
+ * on its standard input, verbatim. Never in tests: the real agent spawner refuses to start under
+ * Vitest. The runner never reads a `.env` file and never prints a key: it only checks that the key
+ * variable is set, and passes it to the agent's process in a minimal environment; the bridge's
+ * token reaches OpenCode by reference to its 0600 file, as the product's launcher does.
  */
 import { execFile, spawn } from "node:child_process";
-import { access, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { access, cp, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join, parse as parsePath, resolve } from "node:path";
-import { BridgeStatusSchema, type BridgeStatus } from "@am/sdk";
+import { BRAND, BridgeStatusSchema, type BridgeStatus } from "@am/sdk";
 import { contactBridge, localBridgeToken } from "@am/cli/bridge-client";
-import { CLAUDE_ENV_CONNECTION_VARIABLES, claudeEnv } from "@am/cli/claude-env";
+// The product's own OpenCode launcher and config entries, imported (never copied) so that the after run
+// is set up exactly as `<name> opencode` sets it. `@am/cli` does not export them by name yet: by path.
+import { FILES, resolveConfigDir } from "../../../packages/cli/src/config.ts";
+import { OPENCODE_QUIET_ENV, openCodeArgs } from "../../../packages/cli/src/commands/opencode.ts";
+import { providerEntry, tokenFileReference } from "../../../packages/cli/src/init/opencode.ts";
 import { analyzeRecording, type SessionAnalysis } from "./analyze.ts";
 import { readRecording } from "./decode.ts";
 import { writeFixture, writeFixtureIgnoredFiles } from "./fixture.ts";
@@ -36,6 +45,8 @@ export type AgentSpawn = {
   args: string[];
   cwd: string;
   env: Record<string, string>;
+  /** Written to the agent's standard input, then closed: the task, verbatim. */
+  stdin: string;
   timeoutMs: number;
   /** Where the agent's own output goes (local, for the team's review). */
   outputFile: string;
@@ -49,24 +60,26 @@ export type RunnerDeps = {
   now(): Date;
   /** The shell environment (only presence of the key variable is checked; nothing is printed). */
   env: Record<string, string | undefined>;
-  /** The bridge's local token (the 0600 `bridge-token` of the CLI's config folder): the after run's key, never printed nor stored. */
+  /** The bridge's local token (the 0600 `bridge-token` of the CLI's config folder): checked against the bridge's proof, never printed nor stored. */
   bridgeToken(): Promise<string | null>;
+  /** The path of that file: OpenCode's config references it (`{file:…}`), as the product's launcher writes it. */
+  bridgeTokenFile(): string;
   findGitleaks(): Promise<Gitleaks | null>;
 };
 
 export type RunnerOptions = {
-  /** The work folder (clones, recordings). Must have no CLAUDE.md or AGENTS.md above it. */
+  /** The work folder (clones, recordings, the pinned OpenCode). Must have no CLAUDE.md or AGENTS.md above it. */
   work: string;
   repos?: readonly RepoSpec[];
-  /** The model of the "before" run (the team names it; SETTINGS.model otherwise). */
-  model?: string;
   /** Redo a crashed run once (the first attempt is kept aside, and it is said in the results). */
   retry?: boolean;
   bridgePort?: number;
-  /** After run only: the product's `--disable-betas` fallback (the launcher's advice when the bridge answers 400). */
-  disableBetas?: boolean;
   /** The provider base URL of the "before" run (default: the frozen one). Tests point it at a local fake. */
   providerUrl?: string;
+  /** The OpenCode binary (default: the one `install` put in the work folder). Tests pass a fake. */
+  agentBin?: string;
+  /** OpenCode's own plugin package, installed once (default: the one `install` put in the work folder). Tests pass a fake. */
+  agentPlugin?: string;
 };
 
 // ---------------------------------------------------------------- real dependencies
@@ -82,6 +95,7 @@ export function realDeps(): RunnerDeps {
       }),
     spawnAgent: spawnAgentForReal,
     bridgeToken: () => localBridgeToken(process.env),
+    bridgeTokenFile: () => join(resolveConfigDir(process.env), FILES.bridgeToken),
     fetch: globalThis.fetch,
     log: (line) => process.stdout.write(`${line}\n`),
     now: () => new Date(),
@@ -97,7 +111,9 @@ export async function spawnAgentForReal(spec: AgentSpawn): Promise<{ exitCode: n
   const out = openSync(spec.outputFile, "w", 0o600);
   try {
     return await new Promise((resolvePromise, reject) => {
-      const child = spawn(spec.command, spec.args, { cwd: spec.cwd, env: spec.env, stdio: ["ignore", out, out] });
+      const child = spawn(spec.command, spec.args, { cwd: spec.cwd, env: spec.env, stdio: ["pipe", out, out] });
+      child.stdin?.on("error", () => {}); // an agent that exits before reading is reported by its exit code
+      child.stdin?.end(spec.stdin);
       let timedOut = false;
       const timer = setTimeout(() => {
         timedOut = true;
@@ -127,9 +143,42 @@ const paths = (work: string, repo: RepoSpec) => {
     session: (kind: "before" | "after") => join(work, "sessions", name, kind),
     analysis: join(work, "sessions", name, "before.analysis.json"),
     fixtureCommit: join(work, "fixture.commit"),
-    agentConfig: (kind: string) => join(work, "agent-config", `${name}-${kind}`),
+    /** The agent's fresh home for one session (its config, data, cache and state folders). */
+    agentHome: (kind: string) => join(work, "agent-home", `${name}-${kind}`),
   };
 };
+
+/** Where `install` puts the pinned OpenCode (in the work folder, never globally). */
+export const agentInstallDir = (work: string): string => join(work, "tools", "opencode");
+
+/** The OpenCode binary of a run: the one given, or the one `install` put in the work folder. */
+export const agentBinary = (options: Pick<RunnerOptions, "work" | "agentBin">): string =>
+  options.agentBin ?? join(agentInstallDir(options.work), "node_modules", ".bin", SETTINGS.agent.binary);
+
+/**
+ * OpenCode's own plugin package (`@opencode-ai/plugin` of its version), installed once by `install`
+ * and copied into each fresh config folder before OpenCode starts. OpenCode 1.18.35 installs it by
+ * itself into every config folder it reads, in the background, and the session waits for that
+ * install: in a fresh folder it took about 6 minutes for one session alone and 8 or more with three
+ * at once here (December 6, 2026; a probe with a fake provider, alone, went on after about 6 minutes
+ * without the package, and ended in 34 s with it; of three first attempts run at once, one went on
+ * after 8 minutes, two had not after 8). Those first "before" attempts were stopped by hand during
+ * that wait, before their time limit, and redone (docs/measurement.md § 0). The package is OpenCode's
+ * own code, the same files it would put there: no config, no instruction, no tool of ours.
+ */
+export const PLUGIN_PACKAGE = "@opencode-ai/plugin";
+export const agentPluginDir = (options: Pick<RunnerOptions, "work" | "agentPlugin">): string => options.agentPlugin ?? join(options.work, "tools", "opencode-plugin");
+
+/** Refuses unless the plugin package folder holds OpenCode's own plugin package, of its frozen version. */
+async function checkAgentPlugin(dir: string): Promise<void> {
+  let version: unknown;
+  try {
+    version = (JSON.parse(await readFile(join(dir, "node_modules", ...PLUGIN_PACKAGE.split("/"), "package.json"), "utf8")) as { version?: unknown }).version;
+  } catch {
+    version = null;
+  }
+  if (version !== SETTINGS.agent.version) throw new Error(`${dir} does not hold ${PLUGIN_PACKAGE}@${SETTINGS.agent.version}: run "install"`);
+}
 
 const exists = async (path: string) =>
   access(path).then(
@@ -158,40 +207,40 @@ export async function checkCleanAncestors(work: string): Promise<void> {
 
 // ---------------------------------------------------------------- the plan (dry run)
 
-export function agentArgs(model: string, task: string = SETTINGS.task): string[] {
-  return [
-    "-p",
-    task,
-    "--model",
-    model,
-    "--allowedTools",
-    SETTINGS.allowedTools.join(","),
-    "--disallowedTools",
-    SETTINGS.disallowedTools.join(","),
-    "--permission-mode",
-    "acceptEdits",
-    "--strict-mcp-config",
-    "--output-format",
-    "json",
-  ];
+/**
+ * OpenCode's arguments for one session: `run`, JSON events, the model of the session's provider
+ * (`-m <provider>/<model>`, as the product's launcher passes it on OpenCode 1.x). No message
+ * argument: the task goes on the standard input, verbatim (`opencode run` wraps a message argument
+ * that contains spaces in quotes, and escapes its quotes).
+ */
+export function agentArgs(kind: "before" | "after"): string[] {
+  if (kind === "after") return openCodeArgs(["run", "--format", "json"], SETTINGS.bridge.model, "1.x");
+  return ["run", "--format", "json", "-m", `${SETTINGS.provider.id}/${SETTINGS.model}`];
 }
+
+const permissionText = (): string => {
+  const entries = Object.entries(SETTINGS.permission);
+  const allowed = entries.filter(([, v]) => v === "allow").map(([k]) => k);
+  const denied = entries.filter(([, v]) => v === "deny").map(([k]) => k);
+  return `allowed: ${allowed.join(", ")}; denied: ${denied.join(", ")}`;
+};
 
 export function planLines(options: RunnerOptions): string[] {
   const repos = options.repos ?? REPOS;
-  const model = options.model ?? SETTINGS.model ?? "<to be named by the team: --model>";
   const lines = [
     "Measurement plan (dry run: nothing is cloned, started or sent).",
     `Status: ${SETTINGS.status}.`,
     "",
     "Frozen settings:",
-    `  agent: ${SETTINGS.agent.name} ${SETTINGS.agent.version} (${SETTINGS.agent.npm}), binary "${SETTINGS.agent.binary}"`,
-    `  before: provider ${SETTINGS.provider.name} (${SETTINGS.provider.baseUrl}), model ${model}, the team's own key in $${SETTINGS.provider.keyEnv}`,
-    `  after: our bridge on 127.0.0.1:${options.bridgePort ?? SETTINGS.bridge.port}, model ${SETTINGS.bridge.model}`,
-    `  permissions: files read and write allowed (${SETTINGS.allowedTools.join(", ")}); refused: ${SETTINGS.disallowedTools.join(", ")} (so no network command)`,
+    `  agent: ${SETTINGS.agent.name} ${SETTINGS.agent.version} (${SETTINGS.agent.npm}), installed in the work folder by "install" (${agentBinary(options)})`,
+    `  model, before and after: ${SETTINGS.model}`,
+    `  before: provider ${SETTINGS.provider.name} (${SETTINGS.provider.baseUrl}) through the recording relay, the team's key in $${SETTINGS.provider.keyEnv}`,
+    `  after: our bridge on 127.0.0.1:${options.bridgePort ?? SETTINGS.bridge.port}, OpenCode set up as the product's launcher sets it (provider "${BRAND.name}", model ${BRAND.name}/${SETTINGS.bridge.model}, its quiet switches)`,
+    `  permissions (OpenCode's permission config): ${permissionText()}`,
     `  one run per repository (one retry if it crashes, and it is said); stop when the agent is done or after ${SETTINGS.timeoutMinutes} minutes`,
-    "  a clean agent: a fresh config folder (no CLAUDE.md, MCP, plugin), no instruction file above the work folder",
+    "  a clean agent: a fresh home per run (config, data, cache, state), no MCP server, no instructions of ours, no instruction file above the work folder",
     "",
-    "Task (A, verbatim):",
+    "Task (A, verbatim, on the agent's standard input):",
     `  ${SETTINGS.task}`,
     "",
     `Work folder: ${resolve(options.work)}`,
@@ -204,11 +253,9 @@ export function planLines(options: RunnerOptions): string[] {
     "",
     "For each repository it would:",
     "  1. prepare: git clone, git checkout <commit>, refuse if git rev-parse HEAD differs",
-    `  2. before: start the relay on 127.0.0.1 → ${SETTINGS.provider.baseUrl}; run: ${SETTINGS.agent.binary} ${agentArgs(model)
-      .map((a) => (a.includes(" ") ? JSON.stringify(a) : a))
-      .join(" ")}`,
-    "     with ANTHROPIC_BASE_URL=<relay>, CLAUDE_CONFIG_DIR=<fresh folder>; the relay records bodies only",
-    "  3. after: read the bridge's /local/status, run the same command through the relay → bridge, read /local/status again",
+    `  2. before: start the relay on 127.0.0.1 → ${SETTINGS.provider.baseUrl} (paths ${SETTINGS.relayPaths.join(", ")}); run: ${SETTINGS.agent.binary} ${agentArgs("before").join(" ")} < task`,
+    "     with a fresh HOME and XDG folders, OpenCode's config: the provider (base URL = the relay, key = {env:" + SETTINGS.provider.keyEnv + "}) and the permissions; the relay records bodies only",
+    `  3. after: read the bridge's /local/status, run ${SETTINGS.agent.binary} ${agentArgs("after").join(" ")} < task through the relay → bridge, read /local/status again`,
     "  4. analyze: decode the bodies, 3-line windows against the repository at the commit, secrets (gitleaks + patterns), classes",
     "  5. publish: results.json in the site's format, once every run is there",
   );
@@ -301,46 +348,74 @@ export async function prepare(options: RunnerOptions, deps: RunnerDeps, only?: s
   }
 }
 
+/**
+ * The pinned OpenCode into the work folder (`npm install --prefix`, never globally), then its
+ * version checked. Nothing to do when it is already there.
+ */
+export async function installAgent(options: RunnerOptions, deps: RunnerDeps): Promise<string> {
+  const npmInstall = async (dir: string, spec: string) => {
+    await mkdir(dir, { recursive: true });
+    const r = await deps.exec("npm", ["install", "--prefix", dir, "--no-fund", "--no-audit", "--loglevel=error", spec]);
+    if (r.code !== 0) throw new Error(`npm install ${spec} failed: ${r.stderr.trim().slice(0, 400)}`);
+  };
+  const bin = agentBinary(options);
+  if (options.agentBin === undefined && !(await exists(bin))) await npmInstall(agentInstallDir(options.work), `${SETTINGS.agent.npm}@${SETTINGS.agent.version}`);
+  const version = await checkAgentVersion(deps, bin);
+  const plugin = agentPluginDir(options);
+  if (options.agentPlugin === undefined && !(await exists(join(plugin, "node_modules", ...PLUGIN_PACKAGE.split("/"))))) {
+    await npmInstall(plugin, `${PLUGIN_PACKAGE}@${SETTINGS.agent.version}`);
+  }
+  await checkAgentPlugin(plugin);
+  deps.log(`${SETTINGS.agent.name} ${version}: ${bin}; its plugin package: ${plugin}`);
+  return bin;
+}
+
 // ---------------------------------------------------------------- sessions
 
 /**
- * The variables the product's own launcher sets (`<name> claude`, `claudeEnv` of `@am/cli`), but
- * the address and the credentials: every model slot points at the sealed model, so no background
- * or small-model request goes out for a model the bridge does not sell. Imported, not copied.
+ * The agent's environment: minimal, built here (never the user's own settings). A fresh home with
+ * its XDG folders (OpenCode's config, data, cache and state), the product launcher's quiet switches
+ * (`OPENCODE_QUIET_ENV`: no self-update, no model catalogue, no language server download), and the
+ * provider key of the before run only (OpenCode's config reads it with `{env:…}`).
  */
-export function launcherModelEnv(model: string, disableBetas: boolean): Record<string, string> {
-  const launcher = claudeEnv({}, { port: 0, token: "", model, disableBetas });
-  const connection: readonly string[] = CLAUDE_ENV_CONNECTION_VARIABLES;
-  const out: Record<string, string> = {};
-  for (const [name, value] of Object.entries(launcher)) if (!connection.includes(name) && value !== undefined) out[name] = value;
-  return out;
-}
-
-/** The model slots of the launcher (the variables that name a model). */
-export const BRIDGE_MODEL_SLOTS: readonly string[] = Object.keys(launcherModelEnv("m", false)).filter((name) => name.endsWith("_MODEL"));
-
-/** The agent's environment: minimal, built here (never the user's ANTHROPIC_* or CLAUDE_* settings). */
-export function agentEnv(input: {
-  shell: Record<string, string | undefined>;
-  baseUrl: string;
-  configDir: string;
-  key: string;
-  /** After run: the agent set up as the product's launcher does (`launcherModelEnv`: every model slot = this model). */
-  bridge?: { model: string; disableBetas?: boolean };
-}): Record<string, string> {
+export function agentEnv(input: { shell: Record<string, string | undefined>; home: string; key?: { name: string; value: string } }): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const name of ["PATH", "HOME", "LANG", "TERM", "TMPDIR", "USER", "SHELL"]) {
+  for (const name of ["PATH", "LANG", "TERM", "TMPDIR", "USER", "SHELL"]) {
     const v = input.shell[name];
     if (v !== undefined) env[name] = v;
   }
-  env.ANTHROPIC_BASE_URL = input.baseUrl;
-  env[SETTINGS.provider.keyEnv] = input.key;
-  env.CLAUDE_CONFIG_DIR = input.configDir;
-  env.DISABLE_TELEMETRY = "1";
-  env.DISABLE_ERROR_REPORTING = "1";
-  env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1";
-  if (input.bridge !== undefined) Object.assign(env, launcherModelEnv(input.bridge.model, input.bridge.disableBetas === true));
+  env.HOME = input.home;
+  env.XDG_CONFIG_HOME = join(input.home, ".config");
+  env.XDG_DATA_HOME = join(input.home, ".local", "share");
+  env.XDG_CACHE_HOME = join(input.home, ".cache");
+  env.XDG_STATE_HOME = join(input.home, ".local", "state");
+  Object.assign(env, OPENCODE_QUIET_ENV);
+  if (input.key !== undefined) env[input.key.name] = input.key.value;
   return env;
+}
+
+/**
+ * OpenCode's config for one session (its global `opencode.json` in the fresh home): the provider
+ * entry and the permissions, nothing else (no MCP server, no command, no agent, no instructions).
+ * - before: an OpenAI-compatible provider `redpill` whose base URL is the relay and whose key is
+ *   `{env:REDPILL_API_KEY}` (the value is in the agent's environment only), with the same models as
+ *   the product's entry;
+ * - after: the product's own entry (`providerEntry` of `@am/cli`, OpenCode 1.x format), its base
+ *   URL the relay in front of the bridge, its key the `{file:…}` reference to the bridge's token.
+ */
+export function openCodeConfig(input: { kind: "before" | "after"; baseUrl: string; tokenFile?: string }): Record<string, unknown> {
+  const product = providerEntry("1.x", { bridgeBaseUrl: input.baseUrl, apiKey: input.tokenFile === undefined ? null : tokenFileReference(input.tokenFile), mcpEnvironment: {}, mcpCommand: [] });
+  if (input.kind === "after") {
+    if (input.tokenFile === undefined || tokenFileReference(input.tokenFile) === null) throw new Error("the bridge's token file cannot be referenced from OpenCode's config");
+    return { provider: { [BRAND.name]: product }, permission: { ...SETTINGS.permission } };
+  }
+  const before = {
+    npm: "@ai-sdk/openai-compatible",
+    name: `${SETTINGS.provider.name} (through the measurement relay)`,
+    options: { baseURL: input.baseUrl, apiKey: `{env:${SETTINGS.provider.keyEnv}}` },
+    models: product.models,
+  };
+  return { provider: { [SETTINGS.provider.id]: before }, permission: { ...SETTINGS.permission } };
 }
 
 /**
@@ -371,11 +446,11 @@ async function sessionFolder(dir: string, retry: boolean | undefined): Promise<v
   await mkdir(dir, { recursive: true, mode: 0o700 });
 }
 
-async function checkAgentVersion(deps: RunnerDeps): Promise<string> {
-  const r = await deps.exec(SETTINGS.agent.binary, ["--version"]);
+async function checkAgentVersion(deps: Pick<RunnerDeps, "exec">, bin: string): Promise<string> {
+  const r = await deps.exec(bin, ["--version"]);
   const version = r.stdout.trim();
-  if (r.code !== 0 || !version.includes(SETTINGS.agent.version)) {
-    throw new Error(`${SETTINGS.agent.binary} --version says "${version}", the frozen version is ${SETTINGS.agent.version}: install it (npm i -g ${SETTINGS.agent.npm}@${SETTINGS.agent.version}) or change the protocol before any run`);
+  if (r.code !== 0 || version !== SETTINGS.agent.version) {
+    throw new Error(`${bin} --version says "${version}", the frozen version is ${SETTINGS.agent.version}: run "install" (${SETTINGS.agent.npm}@${SETTINGS.agent.version} into the work folder) or change the protocol before any run`);
   }
   return SETTINGS.agent.version;
 }
@@ -387,30 +462,43 @@ async function runSession(
   repoName: string,
   options: RunnerOptions,
   deps: RunnerDeps,
-  setup: { upstream: string; key: string; model: string; bridge?: { model: string; disableBetas?: boolean } },
+  setup: { upstream: string; key?: { name: string; value: string }; tokenFile?: string; model: string },
 ): Promise<SessionRecord> {
   await checkCleanAncestors(options.work);
   const repo = findRepo(repoName, options.repos);
   const p = paths(options.work, repo);
   const commit = await commitOf(options.work, repo);
   await restoreCheckout(p.checkout, repo, commit, deps);
-  const agentVersion = await checkAgentVersion(deps);
+  const bin = agentBinary(options);
+  const agentVersion = await checkAgentVersion(deps, bin);
+  const plugin = agentPluginDir(options);
+  await checkAgentPlugin(plugin);
   const dir = p.session(kind);
   await sessionFolder(dir, options.retry);
-  const configDir = p.agentConfig(`${kind}${options.retry ? "-retry" : ""}`);
-  if (await exists(configDir)) throw new Error(`${configDir} exists: the agent must start from a fresh config folder`);
-  await mkdir(configDir, { recursive: true, mode: 0o700 });
+  const home = p.agentHome(`${kind}${options.retry ? "-retry" : ""}`);
+  if (await exists(home)) throw new Error(`${home} exists: the agent must start from a fresh home`);
+  await mkdir(home, { recursive: true, mode: 0o700 });
 
-  const relay = await startRelay({ upstream: setup.upstream, outDir: dir, onRecord: (r) => deps.log(`  request ${r.seq}: ${r.bytes} B → ${r.status}`) });
+  const relay = await startRelay({ upstream: setup.upstream, outDir: dir, allowPaths: SETTINGS.relayPaths, onRecord: (r) => deps.log(`  request ${r.seq}: ${r.bytes} B → ${r.status}`) });
   const startedAt = deps.now().toISOString();
   let outcome: { exitCode: number | null; timedOut: boolean };
   try {
-    deps.log(`${repo.name}: ${kind} run started (relay ${relay.url} → ${relay.upstream.origin})`);
+    const env = agentEnv({ shell: deps.env, home, key: setup.key });
+    const configDir = join(env.XDG_CONFIG_HOME as string, "opencode");
+    await mkdir(configDir, { recursive: true, mode: 0o700 });
+    // OpenCode's own plugin package, as OpenCode installs it there (PLUGIN_PACKAGE): copied, not installed per run.
+    for (const name of ["node_modules", "package.json", "package-lock.json"]) {
+      if (await exists(join(plugin, name))) await cp(join(plugin, name), join(configDir, name), { recursive: true, verbatimSymlinks: true });
+    }
+    const config = openCodeConfig({ kind, baseUrl: relay.url, tokenFile: setup.tokenFile });
+    await writeFile(join(configDir, "opencode.json"), `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+    deps.log(`${repo.name}: ${kind} run started (relay ${relay.url} → ${relay.upstream.href})`);
     outcome = await deps.spawnAgent({
-      command: SETTINGS.agent.binary,
-      args: agentArgs(setup.model),
+      command: bin,
+      args: agentArgs(kind),
       cwd: p.checkout,
-      env: agentEnv({ shell: deps.env, baseUrl: relay.url, configDir, key: setup.key, bridge: setup.bridge }),
+      env,
+      stdin: SETTINGS.task,
       timeoutMs: SETTINGS.timeoutMinutes * 60_000,
       outputFile: join(dir, "agent-output.txt"),
     });
@@ -450,13 +538,11 @@ async function runSession(
   return record;
 }
 
-/** The "before" run: through the relay to the usual provider, with the team's own key. */
+/** The "before" run: through the relay to the usual provider (RedPill's API), with the team's key from the shell. */
 export async function runBefore(repoName: string, options: RunnerOptions, deps: RunnerDeps): Promise<SessionRecord> {
-  const model = options.model ?? SETTINGS.model;
-  if (model === null) throw new Error("name the model of the before run (--model <id>), the same for every repository");
   const key = deps.env[SETTINGS.provider.keyEnv];
-  if (key === undefined || key === "") throw new Error(`set your own provider key in $${SETTINGS.provider.keyEnv} in this shell (with a spending cap); the runner never reads a .env file`);
-  return runSession("before", repoName, options, deps, { upstream: options.providerUrl ?? SETTINGS.provider.baseUrl, key, model });
+  if (key === undefined || key === "") throw new Error(`set the provider key in $${SETTINGS.provider.keyEnv} in this shell; the runner never reads a .env file`);
+  return runSession("before", repoName, options, deps, { upstream: options.providerUrl ?? SETTINGS.provider.baseUrl, key: { name: SETTINGS.provider.keyEnv, value: key }, model: SETTINGS.model });
 }
 
 async function readBridgeStatus(port: number, deps: RunnerDeps, auth: { authorization: string }): Promise<BridgeStatus> {
@@ -482,13 +568,13 @@ export async function runAfter(repoName: string, options: RunnerOptions, deps: R
   if (!contact.ok) throw new Error(contact.reason === "down" ? `the bridge does not answer on 127.0.0.1:${port}: start it (up) first` : `the process on 127.0.0.1:${port} cannot prove it is your bridge: nothing was sent to it`);
   const start = await readBridgeStatus(port, deps, contact.headers);
   if (!start.machines.gateway.admitted) throw new Error("the bridge has no gateway admitted on Hedera right now: the after run would measure nothing");
-  // The bridge needs no provider key: the user's real key never goes to it, only the bridge's local token
-  // (the agent sends it as its API key; the relay forwards headers and never stores them).
+  // The bridge needs no provider key: the provider key never goes to it, only the bridge's local token,
+  // which OpenCode reads itself from the 0600 file its config references (the product launcher's way;
+  // the relay forwards headers and never stores them).
   const session = await runSession("after", repoName, options, deps, {
-    upstream: `http://127.0.0.1:${port}`,
-    key: token,
+    upstream: `http://127.0.0.1:${port}/v1`,
+    tokenFile: deps.bridgeTokenFile(),
     model: SETTINGS.bridge.model,
-    bridge: { model: SETTINGS.bridge.model, disableBetas: options.disableBetas },
   });
   const end = await readBridgeStatus(port, deps, contact.headers);
   const dir = paths(options.work, findRepo(repoName, options.repos)).session("after");

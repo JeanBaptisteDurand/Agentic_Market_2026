@@ -74,6 +74,10 @@ describe("decoding the bodies", () => {
     expect(normalizeLine("     12\t    let x = 1;")).toBe("let x = 1;");
     expect(normalizeLine("12→fn main() {")).toBe("fn main() {");
     expect(normalizeLine("  7 | use std;")).toBe("use std;");
+    // OpenCode's read tool (1.18.35): `<n>: <line>`, an empty line is `<n>: `
+    expect(normalizeLine("12: fn main() {")).toBe("fn main() {");
+    expect(normalizeLine("3: ")).toBe("");
+    expect(normalizeLine("http://x")).toBe("http://x");
     expect(normalizeLine("2026 is a year")).toBe("2026 is a year");
   });
 });

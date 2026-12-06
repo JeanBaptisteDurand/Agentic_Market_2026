@@ -22,7 +22,7 @@ describe("the site's routing table", () => {
   });
 
   it("sends the front's files to front/dist, without fallback", () => {
-    for (const p of ["/assets/index-abc.js", "/assets/archivo-wdth-x.woff2", "/seal/favicon.png", "/phoque.glb", "/water-still.png"]) expect(routeOf(p), p).toEqual({ kind: "front-file", file: p });
+    for (const p of ["/assets/index-abc.js", "/assets/archivo-wdth-x.woff2", "/seal/favicon.png", "/phoque.glb", "/water-still.png", "/measurement/results.json"]) expect(routeOf(p), p).toEqual({ kind: "front-file", file: p });
   });
 
   it("sends the ten proof URLs (the front's Proofs page, one tab each) to the front's page", () => {
@@ -32,7 +32,7 @@ describe("the site's routing table", () => {
   });
 
   it("keeps every other path on the explorer (its files and its SPA fallback)", () => {
-    for (const p of ["/app-assets/index-x.js", "/favicon.svg", "/nowhere", "/market/x", "/marketplace", "/chat/x", "/chatroom", "/index.html", "/api", "/proofsx", "/skillset", "/agentsx", "/templates/x", "/measurement/results.json", "/trapped/x", "/technology/x", "/technologies"]) {
+    for (const p of ["/app-assets/index-x.js", "/favicon.svg", "/nowhere", "/market/x", "/marketplace", "/chat/x", "/chatroom", "/index.html", "/api", "/proofsx", "/skillset", "/agentsx", "/templates/x", "/measurement/x.json", "/trapped/x", "/technology/x", "/technologies"]) {
       expect(routeOf(p), p).toEqual({ kind: "site", file: p });
     }
   });

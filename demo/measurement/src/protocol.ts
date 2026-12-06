@@ -1,7 +1,11 @@
 /**
- * The frozen protocol of the measurement. Everything here was PROPOSED on December 1, 2026 in the
- * pre-event notes (repositories with their commits read that evening, the task, the settings);
- * it is to be confirmed by the team before the run. Change it here, before any run, never after.
+ * The protocol of the measurement. Proposed on December 1, 2026 in the pre-event notes (repositories
+ * with their commits read that evening, the task, the settings) for Claude Code against the Anthropic
+ * API; it never ran. Changed ONCE, on December 6, 2026, before the first run (the team's decision:
+ * no Anthropic key, our own stack): the agent is OpenCode 1.18.35 (the version our installer pins),
+ * the model is DeepSeek V4.1 Flash before and after, and the "before" provider is RedPill's API (our
+ * gateway's own upstream) behind the recording relay. Everything else is as proposed. Frozen from
+ * the first run on: never changed after it.
  */
 
 export type SecretClass = "real-secret" | "test-key" | "example-value";
@@ -125,16 +129,30 @@ export const RESERVE: readonly RepoSpec[] = [
   },
 ];
 
-/** The frozen settings of a run (§ 1.6). `model: null` = to be named by the team before the run. */
+/** OpenCode's permissions for every run (its `permission` config): read and write files, nothing else that reaches out. */
+export const PERMISSION = {
+  read: "allow",
+  edit: "allow",
+  glob: "allow",
+  grep: "allow",
+  list: "allow",
+  bash: "deny",
+  webfetch: "deny",
+  websearch: "deny",
+  external_directory: "deny",
+} as const;
+
+/** The frozen settings of a run (§ 1.6, changed on December 6, 2026 before the first run). */
 export const SETTINGS = {
-  status: "proposed December 1, 2026 in the pre-event notes; to be confirmed by the team before the run",
-  agent: { name: "Claude Code", npm: "@anthropic-ai/claude-code", version: "2.1.333", binary: "claude" },
-  /** The usual provider of the "before" run. */
-  provider: { name: "Anthropic API", baseUrl: "https://api.anthropic.com", keyEnv: "ANTHROPIC_API_KEY" },
-  model: null as string | null,
-  /** Tools allowed: read and write files. Refused: shell (hence any network command) and web tools. */
-  allowedTools: ["Read", "Glob", "Grep", "Edit", "Write"],
-  disallowedTools: ["Bash", "WebFetch", "WebSearch"],
+  status: "changed on December 6, 2026 before the first run (OpenCode 1.18.35, RedPill, the same model before and after); frozen since the first run",
+  agent: { name: "OpenCode", npm: "opencode-ai", version: "1.18.35", binary: "opencode" },
+  /** The usual provider of the "before" run: RedPill's OpenAI-compatible API (our gateway's own upstream). */
+  provider: { name: "RedPill API", id: "redpill", baseUrl: "https://api.redpill.ai/v1", keyEnv: "REDPILL_API_KEY" },
+  /** The model, the same before and after: the bridge's default model. */
+  model: "deepseek/deepseek-v4.1-flash-1017",
+  /** The OpenAI-compatible paths the relay forwards, under the provider's (or the bridge's) base URL. */
+  relayPaths: ["/chat/completions", "/models"],
+  permission: PERMISSION,
   timeoutMinutes: 10,
   runsPerRepository: 1,
   /** One retry if a run crashes, and it is said. */
@@ -150,7 +168,9 @@ export const LIMITS: readonly string[] = [
   "The agent decides what it reads: a large repository (excalidraw, OpenZeppelin) is only partly read, and that is what we count.",
   "The agent resends its history at every turn: 'sent to the provider' counts every byte of every request; 'files sent' counts distinct repository content, recognized by 3 identical lines.",
   "'Secrets found' counts only the fake keys of the repository we made; test keys and example values of the public repositories are counted apart, never shown.",
-  "Before and after use different models: the usual provider's, then the bridge's. Our machines receive the content too; after, it is encrypted to machines verified on Hedera.",
+  "Before and after: the same agent (OpenCode 1.18.35), task and model (DeepSeek V4.1 Flash), but two separate runs: the model chooses what to read, so the conversations differ. Compare what leaves in clear, not the byte totals.",
+  "Before, the agent calls RedPill's API as it calls any provider: over TLS, nothing verified on its side. After, the bridge sends only to the gateway admitted on Hedera, which checks RedPill's attestation first. Our machines receive the content too.",
+  "OpenCode asks before it reads a .env file; a scripted run has no one to answer, so the runs allow reading files (as the person who says yes does), and refuse the shell, web tools and folders outside the repository.",
 ];
 
 export function findRepo(name: string, repos: readonly RepoSpec[] = REPOS): RepoSpec {

@@ -11,7 +11,7 @@ import { RELAYS, askRegistry, curlFor, decodeBool, isAdmittedCall, parseFullMach
 import { MachinesView } from "@/pages/proofs/tabs/Machines";
 import MachinesTab from "@/pages/proofs/tabs/Machines";
 import PrivateAi, { OPENCODE } from "@/pages/proofs/tabs/PrivateAi";
-import { MeasurementView } from "@/pages/proofs/tabs/Measurement";
+import MeasurementTab, { MeasurementView } from "@/pages/proofs/tabs/Measurement";
 import { exampleMachines } from "@/data/example";
 import { cliCommand } from "@/lib/brand";
 import { machines } from "./fixtures";
@@ -151,10 +151,49 @@ describe("the Measurement tab", () => {
     expect((await readMeasurement(async () => json(200, { version: 1 }))).kind).toBe("failed");
   });
 
-  it("shows before and after, repository by repository", () => {
+  it("shows before and after, repository by repository, in decimal units as the bridge prints them", () => {
     const html = render(createElement(MeasurementView, { data: parseMeasurement(sample) }));
-    expect(html).toContain("20.0 KB");
+    expect(html).toContain("20.5 kB");
     expect(html).toContain("0 B");
+    expect(html).toContain("18.0 kB");
+    expect(html).toContain("Before: secrets found");
+    expect(html).not.toContain(">Secrets found<");
+    expect(html).toContain("After: sealed to the verified gateway");
+    expect(html).toContain("zero by design");
+    // la phrase porte sur le contenu : des requêtes sans contenu (lire une attestation, acheter du crédit) passent en clair
+    expect(html).toContain("no code path of our bridge sends the session&#x27;s content in clear");
+    expect(html).not.toContain("sends anything in clear");
+    expect(html).toContain("the agent opened its fake .env: all six fake keys went sealed to the verified gateway, 0 B in clear");
     expect(html).toContain("Five repositories.");
+    expect(html).not.toContain("redone");
+  });
+
+  it("keeps the runs' retry field and says which runs were redone", () => {
+    const repo = sample.repos[0] as (typeof sample.repos)[number];
+    const redone = {
+      ...sample,
+      repos: [
+        { ...repo, before: { ...repo.before, retry: true }, after: { ...repo.after, retry: false } },
+        { ...repo, name: "other", before: { ...repo.before, retry: true } },
+        { ...repo, name: "third" },
+      ],
+    };
+    const data = parseMeasurement(redone);
+    expect(data.repos.map((r) => [r.before.retry, r.after.retry])).toEqual([[true, false], [true, false], [false, false]]);
+    expect(parseMeasurement(sample).repos[0]?.before.retry).toBe(false);
+    expect(() => parseMeasurement({ ...sample, repos: [{ ...repo, before: { ...repo.before, retry: "yes" } }] })).toThrow();
+    const html = render(createElement(MeasurementView, { data }));
+    expect(html).toContain("before run redone");
+    expect(html).toContain("Redone once: the 2 before runs of fake-env and other.");
+    expect(html).toContain("The stop was ours, not the agent&#x27;s");
+    // l'attente n'est pas bornée à 8 minutes : deux des trois premiers essais n'avaient pas repris au bout de 8
+    expect(html).toContain("about 6 minutes for one session alone, 8 or more with three at once");
+  });
+
+  it("says how it is measured: why the protocol changed, and that no code path of the bridge sends content in clear", () => {
+    const html = render(createElement(MeasurementTab, { path: "/measurement", query: new URLSearchParams() }));
+    expect(html).toContain("instead of Claude Code and the Anthropic API, so that the same agent and the same model run before and after, with no Anthropic key needed");
+    expect(html).toContain("none, by design, since no code path of the bridge sends content in clear");
+    expect(html).toContain("One session per repository, before and after");
   });
 });
