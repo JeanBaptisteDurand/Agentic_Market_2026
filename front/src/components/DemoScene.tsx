@@ -49,7 +49,7 @@ const STEPS: { label: string; say: string; face: string }[] = [
 const CONSOLE_FROM = 6;
 const SAY: Record<Phase, string> = {
   intro: "Want to see where your code goes? Press the button.",
-  pick: "Ask your coding assistant to fix a bug. Click Send.",
+  pick: "Ask your coding assistant to fix the leak problem. Click Send.",
   evil: "Gotcha. Your code and your .env just left for Anthropic's servers.",
   pick2: "Fine. Then add a skill that works on your files. Click Install.",
   evil2: "Gotcha again. That skill just sent your .env away.",
@@ -68,7 +68,7 @@ const RUN: { text: string; from: number; threat?: boolean }[] = [
 const RUN_STATUS = (i: number) => (i >= 5 ? ["done", "Done, receipt sent"] : ["running", "Running"]) as [string, string];
 /** le premier moment rouge : une session de codage ordinaire, reconstituée (rien n'est envoyé d'ici) */
 const RECON_AI = [
-  ['$ claude "fix the login bug"', false],
+  ['$ claude "fix the leak problem"', false],
   ["reading src/ and .env", false],
   ["building the prompt with your code", false],
   ["sending code, keys and prompt to api.anthropic.com", true],
@@ -416,16 +416,16 @@ export function DemoScene() {
           <div className="sol-panel demo-panel">
             <h2 id="demo-title" className="lock-title calm">The problem</h2>
             <div className="dp dp-intro" hidden={!still && phase !== "intro"}>
-              <p className="ch-para calm">Ask a coding assistant to fix a bug the way you would today, and watch where your code goes.</p>
+              <p className="ch-para calm">Ask a coding assistant to fix a leak the way you would today, and watch where your code goes.</p>
               <Button variant="paper" size="lg" className="trap-button" onPointerEnter={lure} onFocus={lure} onClick={(e) => advance(e, "pick")}>Run the demo</Button>
               <p className="note calm">Nothing leaves your machine here: the demo plays a reconstruction of a normal session.</p>
             </div>
             <div className="dp dp-pick" hidden={!still && phase !== "pick"}>
               <article className="pick-card calm" aria-label="Example request to a coding assistant">
                 <p className="card-kind"><span>Coding assistant</span><span>Example for the demo</span></p>
-                <h3 className="card-name">fix the login bug</h3>
+                <h3 className="card-name">fix the leak problem</h3>
                 <p className="card-desc">To answer, Claude Code reads your repo, your .env and your terminal.</p>
-                <p className="card-cmd"><code>claude "fix the login bug"</code></p>
+                <p className="card-cmd"><code>claude "fix the leak problem"</code></p>
                 <Button variant="ink" size="lg" className="install-button" onClick={(e) => { sfx.install(); advance(e, "evil"); }}>Send</Button>
               </article>
             </div>
