@@ -103,8 +103,9 @@ describe("the schema arrows", () => {
     const demo = read("src/components/DemoScene.tsx"), hedera = read("src/components/HederaScene.tsx"), css = read("src/styles/scene.css");
     expect(demo).toContain('<SlideArrows label="The fix" control={arrows} />');
     expect(hedera).toContain('<SlideArrows label="Built for Hedera" control={arrows} />');
-    // la démo : ses quatre moments, puis un seul arrêt sur le schéma (14 avant) ; Built for Hedera : un seul (11 avant)
-    expect(demo).toContain("data-stops={[0, P_PICK, P_EVIL, P_SORRY, FIX_STOP]");
+    // la démo : ses six moments (6/12 : l'inférence en rouge, puis la compétence en rouge), puis un seul arrêt sur le
+    // schéma ; Built for Hedera : un seul (11 avant)
+    expect(demo).toContain("data-stops={[0, P_PICK, P_EVIL, P_PICK2, P_EVIL2, P_SORRY, FIX_STOP]");
     expect(hedera).toContain('data-stops="0"');
     expect(css).toMatch(/\.c-demo \{ min-height: 300svh; \}/);
     expect(css).toMatch(/\.c-hedera \{ min-height: 200svh; \}/);
