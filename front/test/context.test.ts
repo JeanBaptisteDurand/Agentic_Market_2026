@@ -50,7 +50,7 @@ describe("the system message", () => {
     const folder = await readFolder([file("proj/src/a.ts", "export const answer = 42;")]);
     const t = systemPrompt({ model: "x", catalog, folder, tools: true });
     expect(t).toContain("The visitor attached a working folder");
-    expect(t).toContain("=== proj/src/a.ts (25 B) ===\nexport const answer = 42;");
+    expect(t).toContain("=== src/a.ts (25 B) ===\nexport const answer = 42;");
   });
 
   it("says so when the catalogue could not be read", () => {

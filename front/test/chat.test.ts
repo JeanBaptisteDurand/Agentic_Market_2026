@@ -26,6 +26,8 @@ type Over = {
   sealed?: () => Response | "throw" | undefined;
   /** the sealed post waits until its signal aborts (Esc while the gateway answers) */
   sealedHangs?: boolean;
+  /** the sealed posts from this one on (0 = the first) wait until their signal aborts */
+  sealedHangsFrom?: number;
   admitted?: boolean;
   relayDown?: boolean;
   machinesAddress?: string;
@@ -39,6 +41,7 @@ async function world(answer?: FakeAnswer, over: Over = {}) {
   const sent: Uint8Array[] = [];
   /** The bodies of `POST /demo-runner/ai/credit`, as the chat sent them. */
   const credits: Array<{ bodySha256: string; sealedBytes: number; enc: string }> = [];
+  let sealedPosts = 0;
   const mach = structuredClone(machines) as typeof machines & { registry: { address: string } };
   mach.registry.address = over.registry ?? REGISTRY_ADDRESS;
   const inf = mach.machines.find((x) => x.role === "inference")!;
@@ -56,7 +59,7 @@ async function world(answer?: FakeAnswer, over: Over = {}) {
       return json(200, await gw.credit(asked));
     }
     if (url === "/demo-runner/ai/sealed") {
-      if (over.sealedHangs) return new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))));
+      if (over.sealedHangs || (over.sealedHangsFrom !== undefined && sealedPosts++ >= over.sealedHangsFrom)) return new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))));
       const o = over.sealed?.();
       if (o === "throw") throw new TypeError("network down");
       if (o) return o;
@@ -179,7 +182,8 @@ describe("a sealed question, end to end", () => {
     const always: FakeAnswer = () => ({ choices: [{ message: { role: "assistant", content: null, tool_calls: [{ id: "c", type: "function", function: { name: "list_agents", arguments: "{}" } }] } }] });
     const w2 = await world(always);
     const b = await w2.chat.ask(ask("loop", { tools: services }));
-    expect(MAX_TOOL_ROUNDS).toBe(8);
+    // 6 : chaque tour est une réponse payée de plus, sous les plafonds horaires (revue de #128, F4)
+    expect(MAX_TOOL_ROUNDS).toBe(6);
     expect(w2.gw.rounds()).toBe(MAX_TOOL_ROUNDS);
     expect((w2.gw.seen.at(-1)?.inner as { body: { tool_choice: string } }).body.tool_choice).toBe("none");
     expect(b.text).toContain("more steps");
@@ -335,11 +339,12 @@ describe("the gateway check on Hedera", () => {
 });
 
 describe("the relay's refusals", () => {
-  it("429: N questions an hour from here, try again in …", async () => {
+  it("429: N sealed answers an hour from here (one per tool round), try again in …", async () => {
     const w = await world(undefined, { credit: () => ({ status: 429, body: { error: "8 questions per visitor per hour: try again later" }, headers: { "retry-after": "720" } }) });
     const e = await w.chat.ask(ask("hi")).catch((x: unknown) => x);
     expect(e).toMatchObject({ kind: "rate", retryAfter: 720 });
-    expect(failureLine(e, w.chat.lastHealth())).toBe("Sealy can answer 8 questions an hour from here, and this hour's are used: try again in 12 min. I answer from my script.");
+    // le plafond compte les réponses scellées, pas les questions (revue de #128, F4)
+    expect(failureLine(e, w.chat.lastHealth())).toBe("Sealy can give 8 sealed answers an hour from here (one per tool round, so a coding question can take several), and this hour's are used: try again in 12 min. I answer from my script.");
   });
 
   it("503: today's demo budget is spent, or the AI is off", async () => {
@@ -438,6 +443,40 @@ describe("Esc, the plan and the coding tools in a question", () => {
     expect(a.text).toMatch(/^Stopped by you after 1 sealed answer/);
   });
 
+  it("Esc during a later tool of the same answer: the write proposed before it is skipped, with no card (review of #128, F1)", async () => {
+    const d = fakeDir("proj", { "a.ts": "// TODO\nconst a = 1;\n" });
+    const ctl = new AbortController();
+    let armed = false;
+    // grep liste le dossier : Esc tombe pendant ce listage, après la proposition d'écriture de la même réponse
+    const dir = { ...d, values: () => { if (armed) ctl.abort(); return d.values(); } };
+    const folder = await snapshotWorkspace(dir);
+    armed = true;
+    const both: FakeAnswer = (_b, round) => round === 0 ? reply(null, call("e", "edit_file", { path: "a.ts", old_string: "const a = 1;", new_string: "const a = 2;" }), call("g", "grep", { pattern: "TODO" })) : reply("Done.");
+    const w = await world(both);
+    let decides = 0;
+    const rows: string[] = [];
+    const files: FileHost = { root: dir, decide: async (ps) => { decides++; return ps.map(() => ({ choice: "applied" as const })); } };
+    const a = await w.chat.ask(ask("fix it", { folder, files, signal: ctl.signal, onTool: (r) => rows.push(`${r.tool} · ${r.summary}`) }));
+    expect(decides).toBe(0);
+    expect(a.stopped).toBe(true);
+    expect(w.gw.rounds()).toBe(1);
+    expect(d.tree["a.ts"]).toBe("// TODO\nconst a = 1;\n");
+    expect(rows.find((x) => x.startsWith("edit_file"))).toMatch(/skipped by you/);
+  });
+
+  it("Esc while a later round is on its way: says that round may still be paid (review of #128, F7)", async () => {
+    let n = 0;
+    const ctl = new AbortController();
+    const services: ToolHost = { services: () => [], agents: () => [], machines: async () => m, receipts: async () => [], runTrapped: async () => ({ ran: true }) };
+    const w = await world(() => reply(null, call(`s${n++}`, "list_services", {})), { sealedHangsFrom: 1 });
+    setTimeout(() => ctl.abort(), 60);
+    const a = await w.chat.ask(ask("q", { tools: services, signal: ctl.signal }));
+    expect(a.stopped).toBe(true);
+    expect(a.proof.receipts).toBe(1);
+    expect(a.text).toContain("the next one was already on its way, so it may still be paid by our shared test wallet");
+    expect(a.text).not.toContain("nothing more was asked or paid");
+  });
+
   it("an answer that arrives after Esc does not run its tools", async () => {
     const ctl = new AbortController();
     let ran = 0;
@@ -454,7 +493,8 @@ describe("Esc, the plan and the coding tools in a question", () => {
     const ctl = new AbortController();
     setTimeout(() => ctl.abort(), 20);
     const o = await answerOrScript(() => w.chat.ask(ask("q", { signal: ctl.signal })), () => "script");
-    expect(o).toEqual({ kind: "stopped", line: "Stopped by you before any sealed answer came back: nothing is shown." });
+    // le crédit était donné : la réponse en route peut encore être payée, et la phrase le dit (revue de #128, F7)
+    expect(o).toEqual({ kind: "stopped", line: "Stopped by you before any sealed answer came back: nothing is shown. The answer on its way may still be paid by our shared test wallet." });
     const before = new AbortController();
     before.abort();
     await expect(w.chat.ask(ask("q", { signal: before.signal }))).rejects.toMatchObject({ kind: "stopped" });

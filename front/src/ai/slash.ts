@@ -16,7 +16,7 @@ import { modelLabel } from "@/ai/context";
 import { BRAND, oneShotCommand } from "@/lib/brand";
 import { LAUNCH_TEMPLATES } from "@/ai/launchChat";
 
-export type SlashCommand = { name: string; aliases: string[]; args?: string; description: string };
+export type SlashCommand = { name: string; aliases: string[]; args?: string; /** les arguments en court, pour le menu (sinon `args`) */ hint?: string; description: string };
 
 const D = BRAND.displayName.toLowerCase();
 export const SLASH_COMMANDS: readonly SlashCommand[] = [
@@ -26,7 +26,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
   { name: "skills", aliases: [`${D}-skills`], args: "[on|off <skill>]", description: "The sealed skills and their Use in chat switches" },
   { name: "run", aliases: [`${D}-run`], args: "<skill>", description: "Run a skill: trapped-demo for real here, the others the way to run them" },
   { name: "agents", aliases: [`${D}-agents`], description: "Your own agents (with your wallet) and the templates" },
-  { name: "launch", aliases: [], args: "[resume | dca <name> <usdc> … | threshold <name> <usdc> <%> …]", description: "Launch an agent with your own wallet: a plan card, its name typed to confirm, then your wallet signs" },
+  { name: "launch", aliases: [], args: "[resume | dca <name> <usdc> … | threshold <name> <usdc> <%> …]", hint: "[dca | threshold | resume …]", description: "Launch an agent with your own wallet: a plan card, its name typed to confirm, then your wallet signs" },
   { name: "proofs", aliases: [`${D}-proofs`], description: "The machines admitted on Hedera now, with their links" },
   { name: "model", aliases: ["models"], description: "The model that answers and the gateway's prices" },
   { name: "cost", aliases: [], description: "What this conversation cost our shared test wallet" },
@@ -43,10 +43,25 @@ export function matchSlash(input: string): SlashCommand[] {
   return [...byName, ...byAlias];
 }
 
-/** Une commande tapée en entier : `/nom arguments` ; null si le texte n'en est pas une. */
+/**
+ * Un texte qui est une commande, connue ou non : son premier mot commence par « / » et n'en a pas d'autre (« / », « /help! »,
+ * « / help ») ; « /src/main.ts plante, pourquoi ? » est une question (revue de #128, F9). Jamais envoyé au modèle.
+ */
+export function isSlashInput(input: string): boolean {
+  const first = input.trim().split(/\s+/)[0] ?? "";
+  return first.startsWith("/") && !first.slice(1).includes("/");
+}
+
+/** Une commande tapée en entier : `/nom arguments` ; null si le texte n'en est pas une (une question pour le modèle). */
 export function parseSlash(input: string): { name: string; command: SlashCommand | null; arg: string } | null {
   const m = /^\/([a-z?][a-z0-9?-]{0,31})(?:\s+([\s\S]*))?$/i.exec(input.trim());
-  if (!m) return null;
+  if (!m) {
+    if (!isSlashInput(input)) return null;
+    // « / », « /help! », « / help » : une commande inconnue, dite comme telle, jamais une question payée
+    const t = input.trim();
+    const first = t.split(/\s+/)[0];
+    return { name: first.slice(1, 33), command: null, arg: t.slice(first.length).trim() };
+  }
   const name = m[1].toLowerCase();
   return { name, command: SLASH_COMMANDS.find((c) => c.name === name || c.aliases.includes(name)) ?? null, arg: (m[2] ?? "").trim() };
 }
@@ -65,7 +80,7 @@ export type SlashAction =
   | { kind: "launch"; args: Record<string, string> };
 export type SlashOut = { title: string; rows: SlashRow[]; action?: SlashAction };
 
-export type Template = { name: string; sentence: string; pricePerAction: string | null; aiModel: string | null; liveAgentUrl: string | null };
+export type Template = { id: string | null; name: string; sentence: string; pricePerAction: string | null; aiModel: string | null; liveAgentUrl: string | null };
 
 /** `GET /api/templates` réduit à ce que /agents montre ; une entrée mal formée est ignorée. */
 export function parseTemplates(json: unknown): Template[] {
@@ -74,9 +89,10 @@ export function parseTemplates(json: unknown): Template[] {
   const out: Template[] = [];
   for (const t of list) {
     if (typeof t !== "object" || t === null) continue;
-    const { name, sentence, pricePerAction, aiModel, liveAgentUrl } = t as Record<string, unknown>;
+    const { id, name, sentence, pricePerAction, aiModel, liveAgentUrl } = t as Record<string, unknown>;
     if (typeof name !== "string" || typeof sentence !== "string") continue;
     out.push({
+      id: typeof id === "string" && /^[a-z0-9-]{1,40}$/.test(id) ? id : null,
       name: name.slice(0, 40), sentence: sentence.slice(0, 160),
       pricePerAction: typeof pricePerAction === "string" && /^\d+(?:\.\d+)?$/.test(pricePerAction) ? pricePerAction : null,
       aiModel: typeof aiModel === "string" ? aiModel.slice(0, 40) : null,
@@ -99,6 +115,8 @@ export type SlashHost = {
   switches(): Switches;
   machines(): Promise<ApiMachines>;
   wallet(): ChatWallet | null;
+  /** Ce navigateur a-t-il un wallet (une extension EIP-1193) ? false : rien à connecter, les agents en lecture seule ici. */
+  hasWallet?(): boolean;
   fleet(owner: string): Promise<{ owner: string; agents: ChatAgent[] }>;
   templates(): Promise<Template[]>;
   health(): AiHealth | null;
@@ -111,13 +129,17 @@ export type SlashHost = {
 
 const HASHSCAN = "https://hashscan.io/testnet";
 const short = (h: string) => `${h.slice(0, 6)}…${h.slice(-4)}`;
+/** Sans wallet dans ce navigateur, il n'y a pas de bouton « Connect wallet » : la phrase le dit (vérification du chat, chat-5). */
+export const NO_BROWSER_WALLET = "This browser has no wallet extension (an EVM wallet such as MetaMask or Rabby), so there is no Connect wallet button here and agents are read only";
+/** La commande /launch de chaque modèle que le chat sait lancer. */
+const LAUNCH_WORD: Readonly<Record<string, string>> = { "smart-dca-plus": "dca", "threshold-order": "threshold" };
 
 /** La réponse d'une commande. */
 export async function runSlash(parsed: { name: string; command: SlashCommand | null; arg: string }, host: SlashHost): Promise<SlashOut> {
   const c = parsed.command;
   if (!c) {
-    const near = matchSlash(`/${parsed.name.slice(0, 2)}`).map((x) => `/${x.name}`);
-    return { title: `/${parsed.name}: no such command`, rows: [{ text: `${near.length ? `Did you mean ${near.join(", ")}? ` : ""}Type /help for the list.`, tone: "threat" }] };
+    const near = parsed.name ? matchSlash(`/${parsed.name.replace(/[^a-z0-9?-]/gi, "").slice(0, 2).toLowerCase()}`).map((x) => `/${x.name}`) : [];
+    return { title: `/${parsed.name}: no such command`, rows: [{ text: `${near.length && near.length < SLASH_COMMANDS.length ? `Did you mean ${near.join(", ")}? ` : ""}Type /help for the list. Nothing was sent to the model.`, tone: "threat" }] };
   }
   switch (c.name) {
     case "help":
@@ -204,7 +226,7 @@ function run(arg: string, host: SlashHost): SlashOut {
 async function agents(host: SlashHost): Promise<SlashOut> {
   const rows: SlashRow[] = [];
   const w = host.wallet();
-  if (!w) rows.push({ text: "No wallet connected: connect one with the Connect wallet button above the chat to see your own agents, launch one, and pause, resume or stop them from here." });
+  if (!w) rows.push({ text: host.hasWallet?.() === false ? `${NO_BROWSER_WALLET}: with one, you would see your own agents here, launch one, and pause, resume or stop them.` : "No wallet connected: connect one with the Connect wallet button above the chat to see your own agents, launch one, and pause, resume or stop them from here." });
   else if (w.reading) rows.push({ text: `Wallet ${short(w.address)}: its Hedera account is still being read.` });
   else if (w.accountFailed) rows.push({ text: `Wallet ${short(w.address)}: its Hedera account could not be read now (Retry above the chat).`, tone: "threat" });
   else if (!w.account) rows.push({ text: `Wallet ${short(w.address)} has no Hedera account yet, so it owns no agent.` });
@@ -222,13 +244,28 @@ async function agents(host: SlashHost): Promise<SlashOut> {
       rows.push({ text: "Our indexer's list of your agents could not be read now.", tone: "threat" });
     }
   }
+  // ce que /launch sait lancer ici, puis les autres modèles que l'indexeur liste, dits pour ce qu'ils sont (vérification
+  // du chat, chat-4 : le vendeur de données est une machine à lui, pas un modèle que /launch lance)
+  let listed: Template[] = [];
+  let unread = false;
   try {
-    const t = await host.templates();
-    if (t.length) rows.push({ text: `Templates you can launch (${t.length}):` });
-    for (const x of t) rows.push({ text: `${x.name}: “${x.sentence}”${x.pricePerAction ? `, ${x.pricePerAction} USDC an action` : ""}${x.aiModel ? `, ${x.aiModel}` : ""}`, ...(x.liveAgentUrl ? { href: x.liveAgentUrl } : {}) });
+    listed = await host.templates();
   } catch {
-    rows.push({ text: "The templates could not be read now." });
+    unread = true;
   }
+  const detail = (x: Template) => `${x.pricePerAction ? `, ${x.pricePerAction} USDC an action` : ""}${x.aiModel ? `, ${x.aiModel}` : ""}`;
+  rows.push({ text: `Templates you can launch here with /launch (${LAUNCH_TEMPLATES.length}):` });
+  for (const l of LAUNCH_TEMPLATES) {
+    const x = listed.find((t) => t.id === l.id);
+    rows.push({ text: `${l.name} (/launch ${LAUNCH_WORD[l.id] ?? l.id}): ${x ? `“${x.sentence}”${detail(x)}` : l.does}`, ...(x?.liveAgentUrl ? { href: x.liveAgentUrl } : {}) });
+  }
+  const others = listed.filter((x) => !LAUNCH_TEMPLATES.some((l) => l.id === x.id));
+  if (others.length) rows.push({ text: `Also on the network, not launched from this chat (${others.length}):` });
+  for (const x of others) {
+    const what = x.id === "data-seller" ? "a machine of its own that agents buy from over x402, not launched with a sentence" : `launched from OpenCode or Claude Code (/${D}-agents), not from this chat`;
+    rows.push({ text: `${x.name}: “${x.sentence}”${detail(x)}. ${what.charAt(0).toUpperCase()}${what.slice(1)}.`, ...(x.liveAgentUrl ? { href: x.liveAgentUrl } : {}) });
+  }
+  if (unread) rows.push({ text: "Our indexer's list of templates could not be read now: their prices and live agents are not shown." });
   rows.push({ text: "Launch one here with /launch: a plan card, the agent's name typed to confirm, then your own wallet signs each step.", tone: "code" });
   rows.push({ text: `Or in OpenCode or Claude Code: type /${D}-agents there, the assistant plans it and launches it with its own confirmation.`, code: oneShotCommand("opencode") });
   return { title: "Agents", rows };
@@ -265,7 +302,7 @@ function launch(arg: string, host: SlashHost): SlashOut {
       { text: "/launch dca <name> <USDC per buy> [USDC per day] [days]", code: "/launch dca dca-1 0.5 2 7" },
       { text: "/launch threshold <name> <USDC> [drop in %] [days]", code: "/launch threshold order-1 3 1 7" },
       { text: "/launch resume [name]: continue a launch that stopped (a refused wallet window, a closed tab)." },
-      { text: w ? "Your wallet signs each step, after the plan card and your typed confirmation. Hedera testnet only; the agent executes your rule, it recommends nothing." : "Connect a wallet first (Connect wallet above the chat): it signs each step, after the plan card and your typed confirmation." },
+      { text: w ? "Your wallet signs each step, after the plan card and your typed confirmation. Hedera testnet only; the agent executes your rule, it recommends nothing." : host.hasWallet?.() === false ? `${NO_BROWSER_WALLET}: a launch needs one, to sign each step after the plan card and your typed confirmation.` : "Connect a wallet first (Connect wallet above the chat): it signs each step, after the plan card and your typed confirmation." },
       { text: `Or in OpenCode or Claude Code: /${D}-agents, then fleet_plan and fleet_launch.`, code: oneShotCommand("opencode") },
     ],
   };

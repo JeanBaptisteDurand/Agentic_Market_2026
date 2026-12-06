@@ -236,6 +236,9 @@ const view = (a: ChatAgent, controllable: boolean, why?: string) => ({
   lastDecision: a.lastAction, page: a.page, controllableFromThisChat: controllable, ...(why ? { why } : {}),
 });
 const NO_WALLET = "No wallet is connected in this chat: the visitor can connect one with the Connect wallet button in the chat's header (read only until they sign a command there).";
+/** Sans extension de wallet dans ce navigateur, le bouton n'existe pas (vérification du chat, chat-5). */
+const NO_BROWSER_WALLET = "This visitor's browser has no wallet extension (an EVM wallet such as MetaMask or Rabby), so there is no Connect wallet button on the page and their agents are read only here: to launch, pause, resume or stop one, they need a browser with such a wallet, or OpenCode or Claude Code.";
+const noWallet = (host: Pick<AgentHost, "provider">) => (host.provider() === null ? NO_BROWSER_WALLET : NO_WALLET);
 const READING = "The wallet's Hedera account is still being read on Hedera's mirror node: ask again in a moment.";
 const UNREAD = "The wallet's Hedera account could not be read on Hedera's mirror node right now (the Retry button in the chat's header reads it again); this does not mean it has none.";
 const WRONG_CHAIN = "The visitor's wallet is on another network: switch it to Hedera testnet with the Switch to Hedera testnet button in the chat's header, then ask again.";
@@ -264,7 +267,7 @@ export async function runAgentTool(name: AgentToolName, rawArgs: string, host: A
   const args = argsOf(rawArgs);
   const w = host.wallet();
   if (name === "list_my_agents") {
-    if (!w) return fail("no wallet connected: no agents of yours to list", NO_WALLET, { launch: LAUNCH });
+    if (!w) return fail("no wallet connected: no agents of yours to list", noWallet(host), { launch: LAUNCH });
     const why = accountProblem(w);
     if (why || !w.account) return fail(why?.shown ?? "no Hedera account", `${why?.message ?? ""} ${LAUNCH}`.trim());
     try {
@@ -279,7 +282,7 @@ export async function runAgentTool(name: AgentToolName, rawArgs: string, host: A
   if (name === "agent_status") {
     const asked = typeof args.owner === "string" && ENTITY.test(args.owner.trim()) ? args.owner.trim() : null;
     const owner = asked ?? w?.account ?? null;
-    if (!owner) return fail(`no owner to read ${agent} for`, `${NO_WALLET} To read another owner's agent, give its owner account.`);
+    if (!owner) return fail(`no owner to read ${agent} for`, `${noWallet(host)} To read another owner's agent, give its owner account.`);
     try {
       const f = await readChatFleet(owner, host.fetch);
       const a = f.agents.find((x) => x.name === agent);
@@ -293,7 +296,7 @@ export async function runAgentTool(name: AgentToolName, rawArgs: string, host: A
   // les commandes : seulement un agent du wallet connecté, signées par lui
   const action: Control = name === "pause_agent" ? "pause" : name === "resume_agent" ? "resume" : "stop";
   const p = host.provider();
-  if (!w || !p) return fail(`did not ${action} ${agent}: no wallet connected`, `${NO_WALLET} Nothing was sent.`);
+  if (!w || !p) return fail(`did not ${action} ${agent}: no wallet connected`, `${noWallet(host)} Nothing was sent.`);
   const why = accountProblem(w);
   if (why || !w.account) return fail(`did not ${action} ${agent}: ${why?.shown ?? "no Hedera account"}`, `${why?.message ?? ""} Nothing was sent.`.trim());
   if (w.wrongChain) return fail(`did not ${action} ${agent}: your wallet is on another network`, `${WRONG_CHAIN} Nothing was sent.`);

@@ -97,7 +97,9 @@ describe("the folder's text for the model", () => {
   it("puts each file under its path, with the folder's counts first", async () => {
     const f = await readFolder([picked("proj/a.ts", "const a = 1;"), picked("proj/logo.png", new Uint8Array([1]))]);
     const t = folderContext(f);
-    expect(t.startsWith('The visitor\'s working folder "proj": 1 text file, 12 B of text, 1 other file left out (1 not text).')).toBe(true);
-    expect(t).toContain("=== proj/a.ts (12 B) ===\nconst a = 1;");
+    expect(t.startsWith('The visitor\'s working folder "proj" (the paths below are relative to it): 1 text file, 12 B of text, 1 other file left out (1 not text).')).toBe(true);
+    // les chemins relatifs au dossier, ceux que glob, grep et read_file prennent (revue de #128, F3)
+    expect(t).toContain("=== a.ts (12 B) ===\nconst a = 1;");
+    expect(t).not.toContain("=== proj/a.ts");
   });
 });

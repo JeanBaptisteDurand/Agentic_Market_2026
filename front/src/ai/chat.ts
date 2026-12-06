@@ -32,8 +32,13 @@ export const CHAT_PATH = "/v1/chat/completions";
 export const SEALED_MAX = 1_000_000 + 64 * 1024;
 /** La place gardée pour le jeton de crédit et la preuve dans la demande intérieure (≈ 800 octets mesurés). */
 export const CREDIT_HEADROOM = 2048;
-/** Des tours d'outils par question : chacun est une réponse payée de plus (8 : une question de code lit, puis modifie). */
-export const MAX_TOOL_ROUNDS = 8;
+/**
+ * Des tours d'outils par question : chacun est une réponse payée de plus, comptée dans le plafond horaire du visiteur et
+ * du site (revue de #128, F4). 6 : une question de code cherche, lit, modifie et répond, les outils groupés par tour.
+ */
+export const MAX_TOOL_ROUNDS = 6;
+/** Le message d'un arrêt alors qu'une réponse scellée était en route : son crédit est déjà donné, elle peut être payée. */
+export const STOPPED_IN_FLIGHT = "stopped by you while a sealed answer was on its way";
 /** L'attente d'une réponse (le lanceur coupe à 100 s, la passerelle à 90 s). */
 export const ANSWER_TIMEOUT_MS = 110_000;
 /** L'admission lue sur Hedera reste bonne 5 minutes (et jamais au-delà de sa date de fin). */
@@ -325,7 +330,7 @@ export function createAiChat(deps: AiChatDeps = {}) {
       const said = await errorText(res);
       const wait = retryOf(res);
       const when = wait ? `try again in ${waitText(wait)}` : "try again later";
-      throw new AiError("rate", said && /per visitor/.test(said) ? `${h.perClient.max} questions an hour from here, and this hour's are used: ${when}` : `${(said ?? "too many questions right now").replace(/: try again later$/, "")}: ${when}`, wait);
+      throw new AiError("rate", said && /per visitor/.test(said) ? `${h.perClient.max} sealed answers an hour from here (one per tool round), and this hour's are used: ${when}` : `${(said ?? "too many questions right now").replace(/: try again later$/, "")}: ${when}`, wait);
     }
     if (res.status === 503) {
       const said = await errorText(res);
@@ -349,7 +354,9 @@ export function createAiChat(deps: AiChatDeps = {}) {
     if (message.sealed.message.length > sealedBytes) throw new AiError("too-large", "the sealed question is larger than its credit");
     if (k.aiSizeUnits(message.sealed.message.length) !== credit.units) throw new AiError("refused", "our relay's credit is for another size than this question");
 
-    if (signal?.aborted) throw stopped();
+    // le crédit est donné : un arrêt d'ici la fin peut laisser la passerelle servir (et faire payer) cette réponse
+    const stoppedInFlight = () => new AiError("stopped", STOPPED_IN_FLIGHT);
+    if (signal?.aborted) throw stoppedInFlight();
     const post = async (): Promise<Response> => {
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), ANSWER_TIMEOUT_MS);
@@ -366,13 +373,13 @@ export function createAiChat(deps: AiChatDeps = {}) {
     try {
       out = await post();
     } catch (e) {
-      if (signal?.aborted) throw stopped();
+      if (signal?.aborted) throw stoppedInFlight();
       if (e instanceof DOMException && e.name === "AbortError") throw new AiError("timeout", "the gateway took more than 100 seconds");
       // une coupure réseau : les mêmes octets une fois encore (le lanceur en relaie deux par crédit ; rien de plus n'est payé)
       try {
         out = await post();
       } catch {
-        if (signal?.aborted) throw stopped();
+        if (signal?.aborted) throw stoppedInFlight();
         throw new AiError("relay", "the line to our relay broke, also on a second try");
       }
     }
@@ -435,7 +442,7 @@ export function createAiChat(deps: AiChatDeps = {}) {
       let paid = 0n;
       let last = "";
       const proof = () => ({ gateway: gw.address, receiptHash: last, receipts, units, amountUsdc: formatUsdc(paid), model: gw.model, ledgerTopic: gw.ledgerTopic });
-      const stoppedAnswer = (): AiAnswer => ({ text: `Stopped by you after ${receipts} sealed answer${receipts === 1 ? "" : "s"}: nothing more was asked or paid. What you applied stays in your folder; ask me again to go on.`, proof: proof(), stopped: true });
+      const stoppedAnswer = (inFlight = false): AiAnswer => ({ text: `Stopped by you after ${receipts} sealed answer${receipts === 1 ? "" : "s"}: ${inFlight ? "the next one was already on its way, so it may still be paid by our shared test wallet; its answer is dropped and nothing more is asked" : "nothing more was asked or paid"}. What you applied stays in your folder; ask me again to go on.`, proof: proof(), stopped: true });
       for (let round = 0; ; round++) {
         if (signal?.aborted) {
           if (receipts > 0) return stoppedAnswer();
@@ -446,7 +453,7 @@ export function createAiChat(deps: AiChatDeps = {}) {
         try {
           r = await paidCall(body, gw, h, signal);
         } catch (e) {
-          if (receipts > 0 && e instanceof AiError && e.kind === "stopped") return stoppedAnswer();
+          if (receipts > 0 && e instanceof AiError && e.kind === "stopped") return stoppedAnswer(e.message === STOPPED_IN_FLIGHT);
           // après au moins une réponse payée (des changements ont pu être appliqués) : on s'arrête là et on le dit
           if (receipts > 0 && e instanceof AiError && (e.kind === "rate" || e.kind === "budget" || e.kind === "too-large")) {
             return { text: `I stopped after ${receipts} sealed answer${receipts === 1 ? "" : "s"}: ${e.message}. What you applied stays in your folder; ask me again to go on.`, proof: proof() };
@@ -508,7 +515,11 @@ export function createAiChat(deps: AiChatDeps = {}) {
           }
           if (results.length > 0) show(results.length - 1);
           if (proposals.length > 0 && files) {
-            const decided = await files.decide(proposals.map((x) => x.p)).catch(() => proposals.map(() => ({ choice: "failed" as const, error: "the page could not show the change" })));
+            // Esc ou Stop pendant un outil de cette même réponse : les écritures proposées avant valent « Skip », sans
+            // carte (revue de #128, F1) ; sinon le visiteur choisit pour chacune
+            const decided = signal?.aborted
+              ? proposals.map(() => ({ choice: "skipped" as const }))
+              : await files.decide(proposals.map((x) => x.p)).catch(() => proposals.map(() => ({ choice: "failed" as const, error: "the page could not show the change" })));
             proposals.forEach((x, k) => { results[x.at] = decisionResult(x.p, decided[k] ?? { choice: "skipped" }); });
           }
           m.tool_calls.forEach((call, k) => {
@@ -539,7 +550,7 @@ export function failureLine(e: unknown, h: AiHealth | null): string {
   if (!(e instanceof AiError)) return "The private AI could not answer: something went wrong in this page. I answer from my script.";
   switch (e.kind) {
     case "rate":
-      return `${/questions an hour from here/.test(e.message) ? `Sealy can answer ${h?.perClient.max ?? 8} questions an hour from here, and this hour's are used` : `The private AI is busy: ${e.message.replace(/: try again in .*$/, "")}`}: try again ${e.retryAfter ? `in ${waitText(e.retryAfter)}` : "later"}. I answer from my script.`;
+      return `${/sealed answers an hour from here/.test(e.message) ? `Sealy can give ${h?.perClient.max ?? 8} sealed answers an hour from here (one per tool round, so a coding question can take several), and this hour's are used` : `The private AI is busy: ${e.message.replace(/: try again in .*$/, "")}`}: try again ${e.retryAfter ? `in ${waitText(e.retryAfter)}` : "later"}. I answer from my script.`;
     case "budget":
       return "Today's demo budget for the private AI is spent: it comes back tomorrow (UTC). I answer from my script.";
     case "off":
@@ -555,7 +566,9 @@ export function failureLine(e: unknown, h: AiHealth | null): string {
     case "too-large":
       return `${e.message.charAt(0).toUpperCase()}${e.message.slice(1)}: remove some files from the folder. I answer from my script.`;
     case "stopped":
-      return "Stopped by you before any sealed answer came back: nothing is shown.";
+      return e.message === STOPPED_IN_FLIGHT
+        ? "Stopped by you before any sealed answer came back: nothing is shown. The answer on its way may still be paid by our shared test wallet."
+        : "Stopped by you before any sealed answer came back: nothing is shown.";
     default:
       return `The private AI did not answer: ${e.message}. I answer from my script.`;
   }
