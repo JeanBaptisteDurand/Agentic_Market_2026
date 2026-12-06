@@ -108,6 +108,44 @@ if [ "$CLIENT" = claude ] && ! command -v claude >/dev/null 2>&1; then
   die "Claude Code is not installed: get it at https://code.claude.com/docs/en/setup and run this line again (or choose OpenCode)"
 fi
 
+# Runs a command for at most $1 seconds and returns its status (or that of its stop): a timer stops it, itself
+# stopped when the command ends first (each waited for in silence: sh would otherwise print "Terminated" for it).
+at_most() {
+  limit_s=$1; shift
+  "$@" &
+  limit_pid=$!
+  ( sleep "$limit_s"; kill "$limit_pid" ) >/dev/null 2>&1 </dev/null &
+  limit_timer=$!
+  limit_status=0
+  wait "$limit_pid" 2>/dev/null || limit_status=$?
+  kill "$limit_timer" 2>/dev/null || :
+  wait "$limit_timer" 2>/dev/null || :
+  return "$limit_status"
+}
+
+# When it starts, OpenCode 1.x (seen on 1.18.35, the version installed above) installs its own plugin package
+# (@opencode-ai/plugin, of its own version) into its config folder, in the background, and on a fresh folder its
+# sessions wait for that install: from 43 s to 8 minutes measured on 6/12. So put the package there now with npm
+# (a few seconds), as OpenCode lays it out (exact version, no install scripts; package.json, package-lock.json,
+# node_modules): OpenCode then skips its own install. OpenCode 2.x installs nothing there (seen on 2.4.4). Best
+# effort: OpenCode gets 30 s to give its version and npm 90 s; a plugin package already there is left as it is,
+# and a failure only prints one line.
+opencode_plugin() {
+  config="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
+  plugin="$config/node_modules/@opencode-ai/plugin"
+  if [ -e "$plugin" ] || [ -L "$plugin" ]; then return 0; fi
+  itself="OpenCode may install it itself at its first start, and that session may wait up to several minutes for it"
+  version="$(at_most 30 opencode --version 2>/dev/null </dev/null)" || version=
+  # 1.x prints its bare version (1.18.35); 2.x prints "opencode v2.4.4" and needs nothing here
+  case "$version" in 1.[0-9]*.[0-9]*) ;; '') say "OpenCode's version could not be read: $itself"; return 0 ;; *) return 0 ;; esac
+  case "$version" in *[!0-9A-Za-z.+-]*) say "OpenCode's version could not be read: $itself"; return 0 ;; esac
+  command -v npm >/dev/null 2>&1 || { say "npm is missing: $itself"; return 0; }
+  say "installing OpenCode's own plugin package (@opencode-ai/plugin@$version) into $config, so that its first session does not wait for it"
+  at_most 90 npm install --prefix "$config" --save-exact --ignore-scripts --no-fund --no-audit --loglevel=error "@opencode-ai/plugin@$version" >/dev/null 2>&1 </dev/null \
+    || say "OpenCode's plugin package could not be installed now (npm failed or took over 90 s): $itself"
+}
+if [ "$CLIENT" = opencode ]; then opencode_plugin; fi
+
 # The children never read the script: under `curl | sh` their input would be the rest of this file.
 if [ -d "$DIR/.git" ]; then
   say "updating $DIR"

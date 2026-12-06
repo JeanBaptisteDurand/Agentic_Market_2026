@@ -280,7 +280,7 @@ Times are from fresh clones on an Apple M5 laptop: `install`, `typecheck` and `i
 the 23 line; `npx` comes with it and fetches pnpm 10.26.2, the repository's pinned version) and the assistant you choose. The CLI is not
 published on npm, so each line starts from a fresh clone.
 
-With **OpenCode**, recommended for privacy: it is open source; its model calls go only to the sealed bridge, and `sealy opencode` starts it with its self-update, its model list download and its language server downloads turned off (unless you set those switches yourself). If it is missing, the installer installs it for you: `opencode-ai` 1.18.35 in `~/.sealy/opencode`, no sudo. Run in a terminal, this line asks which assistant to use, OpenCode by default (with no terminal, as in CI or a coding agent's shell, it installs only and says so):
+With **OpenCode**, recommended for privacy: it is open source; its model calls go only to the sealed bridge, and `sealy opencode` starts it with its self-update, its model list download and its language server downloads turned off (unless you set those switches yourself). If it is missing, the installer installs it for you: `opencode-ai` 1.18.35 in `~/.sealy/opencode`, no sudo. With OpenCode 1.x, 1.18.35 included, it also puts OpenCode's own plugin package (`@opencode-ai/plugin`, of OpenCode's version) into `~/.config/opencode` when it is not there: OpenCode 1.x would otherwise install it in the background on its first start, and the first session could wait up to several minutes for it. Run in a terminal, this line asks which assistant to use, OpenCode by default (with no terminal, as in CI or a coding agent's shell, it installs only and says so):
 
 ```sh
 curl -fsSL https://sealy-ia-harness.xyz/install.sh | sh

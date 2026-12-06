@@ -92,7 +92,7 @@ const SCRIPT_BIN = which("script");
 const DEVICE = /^\/dev\/(?:ttys\d+|pts\/\d+)$/;
 
 type Stubs = { opencode?: boolean; claude?: boolean; npm?: boolean };
-type Run = { code: number | null; out: string; home: string; start: string; bin: string; report: string };
+type Run = { code: number | null; out: string; home: string; start: string; bin: string; report: string; npm: string };
 
 const STUB_GIT = `#!/bin/sh
 case "$1" in clone) eval "d=\\\${$#}"; mkdir -p "$d/.git" ;; esac
@@ -110,6 +110,17 @@ case "$2" in
 esac
 exit 0
 `;
+// opencode answers its version as OpenCode 1.18.35 does; npm logs its arguments and lays out the package it installs
+const STUB_OPENCODE = `#!/bin/sh
+[ "$1" = --version ] && echo "\${STUB_OPENCODE_VERSION-1.18.35}"
+exit 0
+`;
+const STUB_NPM = `#!/bin/sh
+echo "$*" >>"$STUB_NPM_LOG"
+[ -n "\${STUB_NPM_FAIL:-}" ] && exit 1
+while [ $# -gt 0 ]; do [ "$1" = --prefix ] && mkdir -p "$2/node_modules/@opencode-ai/plugin"; shift; done
+exit 0
+`;
 
 function setup(stubs: Stubs) {
   const dir = mkdtempSync(join(tmpdir(), "sealy-installer-"));
@@ -125,15 +136,19 @@ function setup(stubs: Stubs) {
   stub("git", STUB_GIT);
   stub("npx", STUB_NPX);
   stub("node", STUB_NODE);
-  for (const name of ["opencode", "claude", "npm"] as const) if (stubs[name]) stub(name, "#!/bin/sh\nexit 0\n");
+  if (stubs.opencode) stub("opencode", STUB_OPENCODE);
+  if (stubs.claude) stub("claude", "#!/bin/sh\nexit 0\n");
+  if (stubs.npm) stub("npm", STUB_NPM);
   for (const tool of SYSTEM_TOOLS) {
     const path = which(tool);
     if (path) symlinkSync(path, join(sys, tool));
   }
   const report = join(dir, "assistant.txt");
   writeFileSync(report, "");
+  const npmLog = join(dir, "npm.txt");
+  writeFileSync(npmLog, "");
   const home = join(dir, "home");
-  return { dir, bin, start, home, report, env: { PATH: `${bin}:${sys}`, HOME: home, SHELL: "/bin/sh", STUB_REPORT: report } };
+  return { dir, bin, start, home, report, npmLog, env: { PATH: `${bin}:${sys}`, HOME: home, SHELL: "/bin/sh", STUB_REPORT: report, STUB_NPM_LOG: npmLog } };
 }
 
 /** No terminal: a new session (detached), where /dev/tty cannot open, as in CI or a coding agent's shell. */
@@ -144,7 +159,7 @@ function runDetached(args: string[], stubs: Stubs = {}, extra: Record<string, st
     let out = "";
     p.stdout.on("data", (d) => (out += String(d)));
     p.stderr.on("data", (d) => (out += String(d)));
-    p.on("close", (code) => resolve({ code, out, home: s.home, start: s.start, bin: s.bin, report: readFileSync(s.report, "utf8") }));
+    p.on("close", (code) => resolve({ code, out, home: s.home, start: s.start, bin: s.bin, report: readFileSync(s.report, "utf8"), npm: readFileSync(s.npmLog, "utf8") }));
   });
 }
 
@@ -166,7 +181,7 @@ function runInTerminal(tail: string, input: string, stubs: Stubs = {}): Promise<
     p.on("close", (code) => {
       closeSync(outFd);
       const out = readFileSync(outFile, "utf8").replace(/\r/g, "");
-      resolve({ code, out, home: s.home, start: s.start, bin: s.bin, report: readFileSync(s.report, "utf8") });
+      resolve({ code, out, home: s.home, start: s.start, bin: s.bin, report: readFileSync(s.report, "utf8"), npm: readFileSync(s.npmLog, "utf8") });
     });
   });
 }
@@ -248,6 +263,47 @@ describe("the hosted installer, run offline with stubs", () => {
     const out = execFileSync(sealcell, ["opencode"], { cwd: r.start, env: { PATH: "/usr/bin:/bin", STUB_REPORT: join(r.home, "launch.txt") } });
     expect(String(out)).toBe("");
     expect(readFileSync(join(r.home, "launch.txt"), "utf8")).toContain(`assistant=opencode cwd=${r.start} `);
+  });
+
+  it("puts OpenCode's own plugin package into its config folder first (OpenCode then skips its own slow install), never over one there; a failure is one line", async () => {
+    const r = await runDetached(["opencode"], { opencode: true, npm: true });
+    const config = join(r.home, ".config/opencode");
+    expect(r.code).toBe(0);
+    expect(r.npm).toBe(`install --prefix ${config} --save-exact --ignore-scripts --no-fund --no-audit --loglevel=error @opencode-ai/plugin@1.18.35\n`);
+    expect(r.out).toContain(`installing OpenCode's own plugin package (@opencode-ai/plugin@1.18.35) into ${config}, so that its first session does not wait for it`);
+    expect(r.out).toContain("stub init");
+    expect(r.out).toContain("done, but no terminal here, so OpenCode cannot start");
+    // OpenCode's config folder is under XDG_CONFIG_HOME when it is set; a plugin package already there is left as it is
+    const xdg = mkdtempSync(join(tmpdir(), "sealy-xdg-"));
+    expect((await runDetached(["opencode"], { opencode: true, npm: true }, { XDG_CONFIG_HOME: xdg })).npm).toContain(`--prefix ${join(xdg, "opencode")} `);
+    const again = await runDetached(["opencode"], { opencode: true, npm: true }, { XDG_CONFIG_HOME: xdg });
+    expect(again.code).toBe(0);
+    expect(again.npm).toBe("");
+    expect(again.out).not.toContain("plugin package");
+    // never fatal: npm failing, a version that cannot be read, no npm
+    const itself = "OpenCode may install it itself at its first start, and that session may wait up to several minutes for it";
+    const cases = [
+      [{ npm: true }, { STUB_NPM_FAIL: "1" }, `OpenCode's plugin package could not be installed now (npm failed or took over 90 s): ${itself}`],
+      [{ npm: true }, { STUB_OPENCODE_VERSION: "" }, `OpenCode's version could not be read: ${itself}`],
+      [{ npm: true }, { STUB_OPENCODE_VERSION: "1.18.35 (beta)" }, `OpenCode's version could not be read: ${itself}`],
+      [{}, {}, `npm is missing: ${itself}`],
+    ] as const;
+    for (const [stubs, extra, line] of cases) {
+      const f = await runDetached(["opencode"], { opencode: true, ...stubs }, extra);
+      expect(f.code, line).toBe(0);
+      expect(f.out, line).toContain(line);
+      expect(f.out, line).toContain("stub init");
+    }
+    // only OpenCode 1.x installs the package at start: 2.x (its version reads "opencode v2.4.4") and 0.x get nothing, silently
+    for (const version of ["opencode v2.4.4", "0.15.31"]) {
+      const other = await runDetached(["opencode"], { opencode: true, npm: true }, { STUB_OPENCODE_VERSION: version });
+      expect(other.code, version).toBe(0);
+      expect(other.npm, version).toBe("");
+      expect(other.out, version).not.toMatch(/plugin package|could not be read/);
+      expect(other.out, version).toContain("stub init");
+    }
+    // only when OpenCode is the assistant
+    for (const client of ["claude", "none"]) expect((await runDetached([client], { opencode: true, claude: true, npm: true })).npm, client).toBe("");
   });
 
   describe.skipIf(SCRIPT_BIN === null || !["darwin", "linux"].includes(process.platform))("in a terminal (script(1))", () => {
