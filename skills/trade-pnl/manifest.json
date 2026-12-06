@@ -29,7 +29,7 @@
     ]
   },
   "runtime": "sealed",
-  "image": "pending.invalid/trade-pnl@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "image": "ghcr.io/jeanbaptistedurand/sealcell-workers@sha256:8cd572610a620d007a67548404f70180cd944b7d421b320f6e7206aaba26653e",
   "permissions": {
     "network": "none",
     "files": "in/out",
