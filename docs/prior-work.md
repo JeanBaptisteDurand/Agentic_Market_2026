@@ -16,6 +16,8 @@ Before this hackathon, JB and Florent built:
 
 **Knowledge only.** We know how to admit an Intel TDX machine from its attestation, what breaks on Phala Cloud, and which limits break coding agents.
 
+**Where the first idea came from.** The private AI for coding assistants, the product's first part, grew from the last feature JB had added to ArcHive: its enclave AI, usable from OpenCode (JB's message of November 28, 15:43, word for word in [`ai/messages-originaux-JB.md`](ai/messages-originaux-JB.md)). The idea came along; no ArcHive code, contract, image or text did.
+
 ## What we did not reuse
 
 **No code, no contracts, no images, no designs, no texts** from any previous project. This is a different product for a different user (a sealed skill store, and online agents under rules that you launch and manage from Claude Code, for developers), on a different chain (Hedera).
