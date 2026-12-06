@@ -239,7 +239,9 @@ describe("goal 5: found and fixed", () => {
         },
       );
       expect(code).not.toBe(0);
-      expect(logs.join("\n")).toMatch(/no longer proves it is your bridge: Claude Code was stopped/);
+      // The watch sees either the closed port (the bridge gone) or the squatter that answers instead,
+      // depending on timing; both stop the assistant before it sends anything.
+      expect(logs.join("\n")).toMatch(/no longer proves it is your bridge: Claude Code was stopped|stopped: Claude Code was stopped too/);
       expect(assistantSent).toBe(0);
       for (const headers of seen) expect(headers).not.toContain(TEST_LOCAL_TOKEN);
     } finally {

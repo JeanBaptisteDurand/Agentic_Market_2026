@@ -90,7 +90,7 @@ that goal's fixes (all fixed, see [Review of the fixes](#review-of-the-fixes)).
 | 5. Getting paid without delivering, or making the platform pay | 1 medium (U1), 4 low (U2, U3, R1, F1); 4/12: HP1 to HP6 (long skill calls prepaid, honest buyers never counted, billed errors counted, a lost answer served again, settlements audited on the mirror node, faucet money followed) | x402 replay of one payload, `payTo` and amount checks before signing (I16, I11), receipts only after settlement, credit packs bound to their payer, units held per call, the provider budget under concurrent calls, the demo runner's caps, the adaptive price, the split's sums | a few sybil payers can still spend the day's provider budget (bounded per payer); credit packs bought with the faucet's own USDC; an honest payer facing a failing provider is paused 5 minutes after ten billed errors; a gateway credit pack bought in the clear and lost on the way is not served again; the bridge resends a lost answer once (PR #72), but a signed payment whose answer is lost twice still counts in the day's spending |
 | 6. The fleet host and the vault from the network | 3 medium (P1, P2, P5), 2 low (P3, P4); after the report H1 (the vault's price floor), H2 (a quote at every turn), H3 (launches signed by the vault's owner) | the AI's size (clamped, never raised), venue and route (the vault's exact routes), the caps and the 24 h window, the top-up sub-cap, the soft limit's approval, pause and kill under a race, the guardian's pause-only key, the orders topic, birth certificates for another vault, sealed replays | a hacked host can still sell at half the pool's rate (the floor), within the caps; a pool moved at the launch sets a floor too low or too high; new owners' launches can be kept `busy` by forged ones (the allowlist closes it for the demo); an owner with several accounts holds more slots |
 | 7. The verifier and the allowlists | 1 medium (V1), 3 low (V2 to V4) | the image built from source and its fingerprints on chain (I13), the Dockerfile regenerated from its parse, the reuse of an image only from our repository, the role and skill binding of an approved image, YAML merge keys, tags, directives, documents, aliases, `extends`, `include`, `profiles`, extensions, `env_file`, the OS allowlist, a quote used once, a debug TD, the compose hash measured in RTMR3 | the verifier trusts its machine template; the admission script's checks are advice (anyone can send `admit`), the platform's allowlist is the gate; the app-compose's own keys are not allowlisted; the event log's other digests are not recomputed |
-| 8. The supply chain and the install paths | 1 critical (S8-1, the rehearsal's C1), 1 high (S8-2), 1 medium (S8-3), 1 low (S8-4); after the report, the actions pinned by commit and the gitleaks download checked (PRs #71, #72) | exact dependency versions and a frozen lockfile everywhere, no install script run by pnpm, Soldeer checksums, every image a machine runs by digest (compose builders, I14 check, skill manifests, the verifier's base list), `skill_add` installing only the hash on chain, placeholders on `.invalid`, `payTo` checked against our registry and not the ERC-8004 one | the npm name `sealcell` is still not reserved; the marketplace follows `main`; tools installed outside our lockfile (Phala CLI, hedera-local) float their own dependencies; `packageManager` has no hash |
+| 8. The supply chain and the install paths | 1 critical (S8-1, the rehearsal's C1), 1 high (S8-2), 1 medium (S8-3), 1 low (S8-4); after the report, the actions pinned by commit and the gitleaks download checked (PRs #71, #72) | exact dependency versions and a frozen lockfile everywhere, no install script run by pnpm, Soldeer checksums, every image a machine runs by digest (compose builders, I14 check, skill manifests, the verifier's base list), `skill_add` installing only the hash on chain, placeholders on `.invalid`, `payTo` checked against our registry and not the ERC-8004 one | the CLI is not published on npm (it runs from a clone, which the one-line installer makes); the marketplace follows `main`; tools installed outside our lockfile (Phala CLI, hedera-local) float their own dependencies; `packageManager` has no hash |
 
 
 ---
@@ -1114,7 +1114,7 @@ such a file, so nothing ran differently; the checks now refuse it as well (`comp
 **Attacker:** `redteam-8`. **Question:** what does a person or a machine of ours run that is named by
 something that can change under us, or by a name we do not own yet? The real-clients rehearsal had
 already found one ([`rehearsal.md`](rehearsal.md) § 6, C1): `init` wrote the MCP entry
-`npx --yes sealcell mcp`, and the npm name `sealcell` is not ours. The rest of the class was looked
+`npx --yes sealcell mcp`, an npm name we did not hold (the CLI is not published on npm). The rest of the class was looked
 for in every `npx`, `curl | sh`, download, image tag, install script and version range: the code,
 the manifests, the site, the Dockerfiles and compose files, the CI, the runbook, the rehearsal and
 the skill templates.
@@ -1204,9 +1204,9 @@ with `sha256sum -c` against the hash of the release's checksums file before it r
 
 ### What remains (honest)
 
-1. **The npm name `sealcell` is still not ours.** Nothing runs it any more, but reserve it before
-   anyone sets `SEALCELL_PUBLISHED_VERSION` or `VITE_CLI_VERSION`: a pinned version of a name someone
-   else published first is still their code.
+1. **The CLI is not published on npm** (JB, December 6): it runs from a clone, which the one-line
+   installer makes, and nothing of ours runs an npm name. Do not set `SEALCELL_PUBLISHED_VERSION` or
+   `VITE_CLI_VERSION`: a pinned version of a name someone else published is still their code.
 2. **The marketplace follows `main`.** `claude plugin marketplace add JeanBaptisteDurand/Agentic_Market_2026`
    installs and updates the module from the default branch. The repository is the team's own, but pin
    a tag at the freeze (`#v0.x`, as `packages/cli/src/config.ts:50` already says).

@@ -11,7 +11,7 @@ import type { TopicMessage } from "../chain.ts";
 import { compareTimestamps } from "../events.ts";
 import { classifyRevenue, totals, type ClassifiedRevenue, type PayerRules } from "../classify.ts";
 import { HBAR_DECIMALS, USDC_DECIMALS, fmtAmount, fmtSignedAmount, unixToIso } from "../format.ts";
-import type { Classification, LedgerAgent, LedgerRow, Machine, PayerClass, RevenueResponse, ServiceState } from "../schemas.ts";
+import type { Classification, ConfirmedExternal, LedgerAgent, LedgerRow, Machine, PayerClass, RevenueResponse, ServiceState } from "../schemas.ts";
 import type { AuditedLine, SettlementVerdict } from "../settlementAudit.ts";
 
 /**
@@ -65,7 +65,9 @@ const decimalsOf = (asset: LedgerLine["asset"]): number => (asset === "HBAR" ? H
 /**
  * `complete`: our list of our own accounts is complete (I12). While it is not, a payment that
  * looks external could be a team member's: no external figure is published (null), and such a
- * line's class is `unclassified`.
+ * line's class is `unclassified`. Except for the buyers the team confirmed as outside
+ * (`rules.confirmedExternal`): their lines keep their class and their external part, and the
+ * external figures (per agent, in total) count those buyers only, null where none of them paid.
  */
 export function buildLedgers(sealed: readonly SealedAgentInput[], rules: PayerRules, complete: boolean, settlement?: SettlementCheck): LedgerBuild {
   const parsed: ParsedLine[] = [];
@@ -122,9 +124,17 @@ export function buildLedgers(sealed: readonly SealedAgentInput[], rules: PayerRu
     rules,
   );
 
-  const external = (amount: bigint): string | null => (complete ? fmtAmount(amount, USDC_DECIMALS) : null);
+  // a line's external part is published once our list is complete, or when its buyer is a confirmed outside buyer
+  const publishable = (c: ClassifiedRevenue): boolean => complete || c.confirmedExternal;
+  const external = (c: ClassifiedRevenue): string | null => (publishable(c) ? fmtAmount(c.external, USDC_DECIMALS) : null);
+  /** The external figure of a set of lines: all of them once complete; before, the confirmed buyers' only (null if none). */
+  const externalOf = (cs: readonly ClassifiedRevenue[]): string | null => {
+    const counted = cs.filter(publishable);
+    if (!complete && counted.length === 0) return null;
+    return fmtAmount(counted.reduce((n, c) => n + c.external, 0n), USDC_DECIMALS);
+  };
   const classOf = (c: ClassifiedRevenue): PayerClass =>
-    !complete && (c.payerClass === "external" || c.payerClass === "mixed") ? "unclassified" : c.payerClass;
+    !publishable(c) && (c.payerClass === "external" || c.payerClass === "mixed") ? "unclassified" : c.payerClass;
 
   const rows: LedgerRow[] = parsed.map((p) => {
     const c = classified.get(`${p.ledgerTopic}/${p.sequence}`);
@@ -138,7 +148,7 @@ export function buildLedgers(sealed: readonly SealedAgentInput[], rules: PayerRu
       counterparty: line.counterparty,
       payerClass: c ? classOf(c) : null,
       split: c
-        ? { external: external(c.external), fundedByUs: fmtAmount(c.fundedByUs, USDC_DECIMALS), ours: fmtAmount(c.ours, USDC_DECIMALS) }
+        ? { external: external(c), fundedByUs: fmtAmount(c.fundedByUs, USDC_DECIMALS), ours: fmtAmount(c.ours, USDC_DECIMALS) }
         : null,
       vendor: line.vendor ?? null,
       txId: line.txId,
@@ -156,7 +166,8 @@ export function buildLedgers(sealed: readonly SealedAgentInput[], rules: PayerRu
 
   const agents: LedgerAgent[] = sealed.map((s) => {
     const mine = parsed.filter((p) => p.ledgerTopic === s.ledgerTopic);
-    const revenue = totals([...classified.values()].filter((c) => c.key.startsWith(`${s.ledgerTopic}/`)));
+    const own = [...classified.values()].filter((c) => c.key.startsWith(`${s.ledgerTopic}/`));
+    const revenue = totals(own);
     // Money kinds only: a service-change line's amount is a price, never added to anything.
     const sum = (kind: (typeof LEDGER_MONEY_KINDS)[number]) => mine.filter((p) => p.line.kind === kind).reduce((n, p) => n + BigInt(p.line.amount), 0n);
     const usdcCost = sum("usdc-cost");
@@ -171,7 +182,7 @@ export function buildLedgers(sealed: readonly SealedAgentInput[], rules: PayerRu
       account: s.machine.account,
       machineVerified: s.machine.verified,
       revenue: {
-        external: external(revenue.external),
+        external: externalOf(own),
         fundedByUs: fmtAmount(revenue.fundedByUs, USDC_DECIMALS),
         ours: fmtAmount(revenue.ours, USDC_DECIMALS),
         total: fmtAmount(revenue.total, USDC_DECIMALS),
@@ -205,7 +216,7 @@ export function buildLedgers(sealed: readonly SealedAgentInput[], rules: PayerRu
     classified,
     revenue: {
       totals: {
-        external: external(all.external),
+        external: externalOf([...classified.values()]),
         fundedByUs: fmtAmount(all.fundedByUs, USDC_DECIMALS),
         ours: fmtAmount(all.ours, USDC_DECIMALS),
         total: fmtAmount(all.total, USDC_DECIMALS),
@@ -285,6 +296,8 @@ export function classificationSummary(input: {
   faucetAccounts: number;
   demoRunnerAccounts: number;
   faucetServed: number;
+  confirmedExternal?: readonly ConfirmedExternal[];
 }): Classification {
-  return { complete: input.missing.length === 0, ...input };
+  const { confirmedExternal, ...rest } = input;
+  return { complete: input.missing.length === 0, ...rest, ...(confirmedExternal && confirmedExternal.length > 0 ? { confirmedExternal: [...confirmedExternal] } : {}) };
 }

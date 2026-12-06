@@ -487,7 +487,8 @@ export function parseBooks(json: unknown): Books {
 export type Revenue = {
   updatedAt: string;
   totals: Split;
-  classification: { complete: boolean; missing: string[]; faucetServed: number };
+  /** confirmed: the outside buyers the team confirmed by hand (the accounts file's confirmedExternal), published even while the list of our own accounts is incomplete */
+  classification: { complete: boolean; missing: string[]; faucetServed: number; confirmed: number };
 };
 export function parseRevenue(json: unknown): Revenue {
   const o = obj(json, "revenue");
@@ -495,7 +496,7 @@ export function parseRevenue(json: unknown): Revenue {
   return {
     updatedAt: iso(o.updatedAt, "updatedAt"),
     totals: split(o.totals, "totals"),
-    classification: { complete: bool(c.complete, "classification.complete"), missing: arr(c.missing, "classification.missing", 16).map((m, i) => str(m, `classification.missing[${i}]`, 80)), faucetServed: int(c.faucetServed, "classification.faucetServed") },
+    classification: { complete: bool(c.complete, "classification.complete"), missing: arr(c.missing, "classification.missing", 16).map((m, i) => str(m, `classification.missing[${i}]`, 80)), faucetServed: int(c.faucetServed, "classification.faucetServed"), confirmed: c.confirmedExternal === undefined ? 0 : arr(c.confirmedExternal, "classification.confirmedExternal", 64).length },
   };
 }
 

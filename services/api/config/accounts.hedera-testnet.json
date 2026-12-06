@@ -1,5 +1,5 @@
 {
-  "$comment": "Public Hedera account ids only (0.0.x), never a key or a name. Each role is explained in accounts.hedera-testnet.example.json. Until team has 5 entries and platform, operators, verifier, faucet and demoRunner are set, /api/revenue says the classification is incomplete and shows no external figure.",
+  "$comment": "Public Hedera account ids only (0.0.x), never a key or a person's full name. Each role is explained in accounts.hedera-testnet.example.json. Until team has 5 entries and platform, operators, verifier, faucet and demoRunner are set, /api/revenue says the classification is incomplete and shows no external figure, except for confirmedExternal: the buyers the team confirmed in writing are none of its members' accounts (reviewed by hand, with when, who and how), whose payments are published as external meanwhile. An account listed both there and in a role above makes the whole file invalid.",
   "team": [
     "0.0.10367920",
     "0.0.10367997",
@@ -22,5 +22,13 @@
   "demoRunner": [
     "0.0.11735547"
   ],
-  "testAgents": []
+  "testAgents": [],
+  "confirmedExternal": [
+    {
+      "account": "0.0.11744463",
+      "confirmedOn": "2026-12-05",
+      "by": "JB, for the team",
+      "source": "JB confirmed in the build session on 2026-12-05 (about 20:20 Paris time), and again on 2026-12-06, that this account is none of the five team members': it is the operator of another hackathon project. Mirror node, checked 2026-12-06: no transfer between it and any account in this file since its creation on 2026-12-05."
+    }
+  ]
 }

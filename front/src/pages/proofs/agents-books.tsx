@@ -8,9 +8,17 @@ import type { SkillImage } from "./read";
 
 export function RevenueView({ revenue: r }: { revenue: Revenue }) {
   const complete = r.classification.complete;
+  const confirmed = r.classification.confirmed;
+  // the external figure: everything once our own accounts are all listed; until then, only the buyers the team confirmed
+  const shown = r.totals.external !== null && (complete || confirmed > 0);
   return (
     <div className="pa-stack">
-      {!complete ? (
+      {!complete && confirmed > 0 ? (
+        <div className="pa-note">
+          <strong>The external figure counts only the outside buyers the team confirmed ({confirmed}).</strong>
+          Our list of our own accounts is incomplete ({r.classification.missing.join(", ")}): every other payment stays out of it until the list is complete, so the figure can only be too low, never too high.
+        </div>
+      ) : !complete ? (
         <div className="pa-note pa-note-caution">
           <strong>The external figure is not published yet.</strong>
           Our list of our own accounts is incomplete ({r.classification.missing.join(", ")}): until it is, a payment from one of them could look external. We would rather show nothing than a figure that flatters us.
@@ -19,8 +27,8 @@ export function RevenueView({ revenue: r }: { revenue: Revenue }) {
       <dl className="pa-figures">
         <div>
           <dt>External revenue</dt>
-          <dd className="pa-big pa-money">{complete && r.totals.external !== null ? `${r.totals.external} USDC` : "Not published"}</dd>
-          <dd className="pa-small">paid by others, with their own USDC</dd>
+          <dd className="pa-big pa-money">{shown ? `${r.totals.external} USDC` : "Not published"}</dd>
+          <dd className="pa-small">{complete ? "paid by others, with their own USDC" : "paid by buyers the team confirmed as outside, with their own USDC"}</dd>
         </div>
         <div>
           <dt>Funded by us</dt>

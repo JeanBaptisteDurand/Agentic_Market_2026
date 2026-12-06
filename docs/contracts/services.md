@@ -100,7 +100,7 @@ went through). Count both as "funded by us".
 
 Public ids only, filled at deploy time (no id is invented here). Every key must be present (the
 indexer ignores a file that misses one, and then shows no external figure); the full list and its
-meaning are in `services/api/config/accounts.hedera-testnet.example.json`. For the demo services:
+meaning are in `services/api/config/accounts.hedera-testnet.example.json`. One optional key is not a role of ours: `confirmedExternal`, the buyers the team confirmed in writing are none of its members' accounts (`account`, `confirmedOn`, `by`, `source`), whose payments are published as external before the team's list is complete ([`services/api/README.md`](../../services/api/README.md)). For the demo services:
 
 | Key | Entry |
 |---|---|
