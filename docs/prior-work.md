@@ -25,7 +25,7 @@ Before this hackathon, JB and Florent built:
 - Hacking opened on **Thursday, December 3, 2026, at 18:00 Paris time (12:00 EST)**.
 - The repository was created on GitHub at **18:20 Paris time**: initial commit `d62d5e2` (an empty README).
 - First content commit: `70d1e03`, at 18:30 Paris time.
-- All code in this repository was written after that time.
+- All code in this repository was written after that time. Two public third-party logos in the front were downloaded before it: see [Third-party files, and the 3D seal](#third-party-files-and-the-3d-seal).
 
 ## What we wrote before the event (plain text only: no code, no designs)
 
@@ -33,11 +33,18 @@ Before this hackathon, JB and Florent built:
 - **Instructions for our overnight coding agents**, inside [`specs/plans/TASKS.md`](specs/plans/TASKS.md) § 3 (drafted December 1 and 2; re-read and re-dated before each run).
 - **JB's original messages** (November 28 to December 2), in [`ai/messages-originaux-JB.md`](ai/messages-originaux-JB.md).
 - **Name candidates**, and a dated shortlist of public repositories (for our measurement) and of openly licensed video clips (for the demo): added here when used, with their licenses and credits.
-- Outside this repository, before Thursday: our test accounts. No content, no code.
+- Outside this repository, before Thursday: our test accounts, and the two logos below (downloaded on December 2, added to the repository on December 5). No other content, no code.
 
 **Our strategy notes** (AI-assisted research, simulated judging of candidate ideas, and our December 2 research on agent standards, agent types and the panel) are kept separately and labeled as such. They are not part of the product. Their status depends on ETHGlobal's answer to our question about them.
 
 ETHGlobal's written answer about all this: to be added.
+
+## Third-party files, and the 3D seal
+
+What the review of the repository before the submission found (December 6), said as the files and the git history say it:
+
+- **Two logos downloaded before the start.** `front/src/assets/logos/SOURCES.md` (lines 14 and 15) records `usdc.svg`, from Circle's official brand kit (https://www.circle.com/pressroom, under Circle's brand use policy), and `x402-wordmark.svg`, from the `coinbase/x402` repository (Apache-2.0), as **downloaded on December 2, 2026**, before the start. They are public brand assets of third parties, not our work, shown only to name the technologies the site cites (no partnership). They entered this repository on December 5 at 03:46 Paris, in commit `a0aa0fc` (Florent), with their sources in `4169240` (03:49). The five other logos come from the `simple-icons` npm package (CC0); `SOURCES.md` gives no download date for them.
+- **The 3D seal.** `front/public/phoque.glb`, the 3D model of Sealy, was added by Florent on December 5, 2026, at 02:10 Paris, in commit `c29abfb` ("Seal - modèle 3D du phoque": the 3D model of the seal). Its pictures followed: `front/public/seal/favicon.png` in `f208b46` (01:24), the still silhouettes for browsers without WebGL in `c60d944` (02:13) and again, regenerated, in `99d5a19` (06:59), and `front/public/water-still.png` in `0af138c` (07:00). The history does not say how the model was made or where it comes from: **its origin is to be confirmed by Florent.**
 
 ## Public libraries and services we build on
 

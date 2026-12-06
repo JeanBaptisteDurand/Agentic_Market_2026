@@ -365,6 +365,7 @@ export class Indexer implements IndexerView {
       demoRunner: demoRunners,
       faucetGrants: faucetFunded,
       agentOwners,
+      confirmedExternal: new Set(this.accounts.confirmedExternal.map((c) => c.account)),
     };
     const missing = missingForClassification(this.accounts);
 
@@ -400,6 +401,7 @@ export class Indexer implements IndexerView {
           faucetAccounts: this.accounts.faucet.length,
           demoRunnerAccounts: this.accounts.demoRunner.length,
           faucetServed: grants.size,
+          confirmedExternal: this.accounts.confirmedExternal,
         }),
       );
       ledger = {

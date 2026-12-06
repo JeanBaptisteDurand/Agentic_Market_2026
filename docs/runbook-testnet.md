@@ -711,9 +711,8 @@ Locally, before the VPS: `pnpm --filter @am/web site` serves `web/dist/.well-kno
 
 The demo owner is a new account made for the demo, never a personal one (JB's decision of December 4): it is the account filmed, and its key lives only on the demo workstation.
 
-On the demo workstation, from the repository root (never `npx sealcell …` while the npm name is not
-ours: whoever publishes it first would run on this machine; once it is published, only at an exact
-version, `npx sealcell@x.y.z …`):
+On the demo workstation, from the repository root (the CLI is not published on npm: it runs from a
+clone, which the one-line installer makes; never `npx sealcell …`):
 
 ```sh
 export SEALCELL_GATEWAY_URL=<gateway URL> SEALCELL_FLEET_HOST_URL=<fleet host URL> SEALCELL_API_URL=https://<site domain>

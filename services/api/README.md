@@ -86,7 +86,14 @@ last snapshot (its `updatedAt` ages) and `/api/health` says `degraded`.
   not only its current ones. Until every list is filled, `/api/revenue` says `complete: false` with what is
   missing, and no external figure is served anywhere: `external` is `null` (totals, per agent, per
   line), a line that would be external or mixed is `unclassified`, and no skill creator is called
-  external.
+  external. One exception, reviewed by hand: the file's optional `confirmedExternal` lists the
+  buyers the team confirmed in writing are none of its members' accounts, each with `account`,
+  `confirmedOn` (YYYY-MM-DD), `by` and `source`. Their payments keep their class (`external`, or
+  `mixed` beyond a faucet grant) and their external part meanwhile; the external figures then count
+  those buyers only (`null` where none of them paid), and `/api/revenue` publishes the list under
+  `classification.confirmedExternal`. An account listed there and in one of our roles makes the file
+  invalid (nothing is then called external). Since December 6 the list holds `0.0.11744463`, the
+  first outside buyer (confirmed by JB on December 5 and again on December 6).
 - **The faucet's money moved on (I12, since 4/12):** each grant's USDC is followed on the mirror
   node to the accounts it was sent to (`src/faucetFollow.ts`): an account's tainted amount is its
   grant plus what tainted accounts moved to it, and it moves on, transfer after transfer, at most

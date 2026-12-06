@@ -14,6 +14,10 @@
  *
  * The grants are consumed in time order, across all our agents. All inputs are public: the
  * faucet's USDC transfers are on Hedera, so anyone can redo this computation.
+ *
+ * `confirmedExternal` marks a line whose money's account (the owner for an agent's payment) is on
+ * the team's reviewed list of confirmed outside buyers: it changes no class and no amount, only
+ * whether the line's external part may be published before our own list is complete (views/ledger.ts).
  */
 import type { PayerClass } from "./schemas.ts";
 
@@ -26,6 +30,8 @@ export type PayerRules = {
   faucetGrants: ReadonlyMap<string, bigint>;
   /** Online agents' accounts → their owner's account. */
   agentOwners: ReadonlyMap<string, string>;
+  /** The buyers the team confirmed in writing are none of its members' accounts (reviewed by hand). */
+  confirmedExternal?: ReadonlySet<string>;
 };
 
 export type RevenueInput = {
@@ -51,6 +57,8 @@ export type ClassifiedRevenue = {
   external: bigint;
   fundedByUs: bigint;
   ours: bigint;
+  /** The money's account is a confirmed outside buyer (never true for our accounts or the demo button). */
+  confirmedExternal: boolean;
 };
 
 export type RevenueTotals = { external: bigint; fundedByUs: bigint; ours: bigint; total: bigint };
@@ -65,11 +73,11 @@ export function classifyRevenue(lines: readonly RevenueInput[], rules: PayerRule
     const base = { key: line.key, payer: line.payer, effectivePayer: effective };
     const ourReason = rules.ours.get(line.payer) ?? rules.ours.get(effective);
     if (ourReason !== undefined) {
-      out.set(line.key, { ...base, payerClass: "ours", reason: ourReason, external: 0n, fundedByUs: 0n, ours: line.amount });
+      out.set(line.key, { ...base, payerClass: "ours", reason: ourReason, external: 0n, fundedByUs: 0n, ours: line.amount, confirmedExternal: false });
       continue;
     }
     if (rules.demoRunner.has(line.payer) || rules.demoRunner.has(effective)) {
-      out.set(line.key, { ...base, payerClass: "funded-by-us", reason: "demo button", external: 0n, fundedByUs: line.amount, ours: 0n });
+      out.set(line.key, { ...base, payerClass: "funded-by-us", reason: "demo button", external: 0n, fundedByUs: line.amount, ours: 0n, confirmedExternal: false });
       continue;
     }
     // The faucet grants pay first: the payer's own (unusual for an agent), then its owner's. So
@@ -85,7 +93,8 @@ export function classifyRevenue(lines: readonly RevenueInput[], rules: PayerRule
     const external = line.amount - funded;
     const payerClass: PayerClass = funded === 0n ? "external" : external === 0n ? "funded-by-us" : "mixed";
     const reason = funded === 0n ? "external" : external === 0n ? "faucet grant" : "beyond its faucet grant";
-    out.set(line.key, { ...base, payerClass, reason, external, fundedByUs: funded, ours: 0n });
+    const confirmedExternal = rules.confirmedExternal?.has(effective) ?? false;
+    out.set(line.key, { ...base, payerClass, reason, external, fundedByUs: funded, ours: 0n, confirmedExternal });
   }
   return out;
 }

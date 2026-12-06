@@ -3,10 +3,11 @@
 For a developer outside the team. Spec S5 § 1 to § 3, § 6 and § 8 (in French, `docs/specs/`); the
 machine's contract: [`docs/contracts/skill-machine.md`](contracts/skill-machine.md).
 
-> **What is live today (5/12/2026), on Hedera testnet:** the contracts are deployed
-> ([`deployments/hedera-testnet.json`](../deployments/hedera-testnet.json)), two skills are published
-> and their machines admitted (`video-cut` verified, `trapped-demo` flagged), and both have been paid
-> in x402, `video-cut` through its one-call prepaid credit ([README](../README.md#live-on-hedera-testnet)). No outside creator has published
+> **What is live today (6/12/2026), on Hedera testnet:** the contracts are deployed
+> ([`deployments/hedera-testnet.json`](../deployments/hedera-testnet.json)), and six skills are published
+> with their machines admitted: `video-cut`, `leak-scan`, `pii-redact`, `trade-pnl` and `solidity-check`
+> verified, `trapped-demo` flagged. `video-cut` and `trapped-demo` have been paid in x402, `video-cut`
+> through its one-call prepaid credit ([README](../README.md#live-on-hedera-testnet)). All six were published by the team; no outside creator has published
 > yet. The site's Publish page (`/publish`) shows these steps, and what a connected wallet's skills have earned. Everything here is **testnet only**: test USDC, no real money.
 
 ## 1. What a sealed skill is

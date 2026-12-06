@@ -187,14 +187,20 @@ export type MachinesResponse = z.infer<typeof MachinesResponseSchema>;
  * - `external`: anyone else;
  * - `mixed`: a payment partly beyond what our faucet gave that address;
  * - `unclassified`: a payment that would be `external` or `mixed`, while our list of our own
- *   accounts is incomplete (it could be a team member's): its external part is not published.
+ *   accounts is incomplete (it could be a team member's): its external part is not published,
+ *   unless the money's account is on the team's reviewed list of confirmed outside buyers
+ *   (`confirmedExternal` in the accounts file).
  */
 export const PAYER_CLASSES = ["external", "funded-by-us", "ours", "mixed", "unclassified"] as const;
 export const PayerClassSchema = z.enum(PAYER_CLASSES);
 export type PayerClass = z.infer<typeof PayerClassSchema>;
 
 export const RevenueSplitSchema = z.object({
-  /** Null while the classification is incomplete (I12: no external figure before our accounts are all listed). */
+  /**
+   * Null while the classification is incomplete (I12: no external figure before our accounts are all listed),
+   * except that the payments of the buyers the team confirmed as outside are published meanwhile: then the figure
+   * counts those buyers only (null when none of them paid here).
+   */
   external: TokenAmountSchema.nullable(),
   fundedByUs: TokenAmountSchema,
   ours: TokenAmountSchema,
@@ -326,6 +332,19 @@ export const LedgerResponseSchema = z.object({
 });
 export type LedgerResponse = z.infer<typeof LedgerResponseSchema>;
 
+/**
+ * A buyer the team confirmed, in writing, is none of its members' accounts (the accounts file's
+ * `confirmedExternal`, reviewed by hand): its payments are published as external even while the
+ * team's own list is incomplete. When, who confirmed it, and how (the source).
+ */
+export const ConfirmedExternalSchema = z.strictObject({
+  account: EntityIdSchema,
+  confirmedOn: z.string().regex(/^20\d\d-[01]\d-[0-3]\d$/),
+  by: z.string().min(1).max(80),
+  source: z.string().min(1).max(400),
+});
+export type ConfirmedExternal = z.infer<typeof ConfirmedExternalSchema>;
+
 export const ClassificationSchema = z.object({
   /** True when every account set of the rule is configured (5 team accounts, platform, operator, faucet, demo button). */
   complete: z.boolean(),
@@ -336,6 +355,8 @@ export const ClassificationSchema = z.object({
   demoRunnerAccounts: z.number().int().min(0),
   /** The addresses our faucet served (read from its public USDC transfers). */
   faucetServed: z.number().int().min(0),
+  /** The team's reviewed list of confirmed outside buyers, published so anyone can see whom it vouched for. */
+  confirmedExternal: z.array(ConfirmedExternalSchema).max(50).optional(),
 });
 export type Classification = z.infer<typeof ClassificationSchema>;
 

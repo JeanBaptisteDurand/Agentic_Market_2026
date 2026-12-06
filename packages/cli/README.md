@@ -6,7 +6,7 @@ leak counter (`leaks`). Hedera testnet only (chain 296). Not investment advice.
 
 ## One line, from a fresh clone
 
-The npm package is not published yet: the CLI runs from a clone of the repository. You need git and
+The CLI is not published on npm: it runs from a clone of the repository, which the one-line installer makes. You need git and
 Node 22.18 or later, 23.6 or later in the 23 line (`npx` comes with Node; it fetches pnpm 10.26.2, the repository's
 pinned version).
 
