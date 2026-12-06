@@ -405,19 +405,21 @@ export function HederaScene() {
       setStep(cur);
       arrows.set(cur);
     };
+    // Back, Next, ← et → passent par le contrôle (un pas du lecteur sonne et arrête l'avance seule) ; 6/12 (Florent) :
+    // à l'arrivée sur le schéma, il avance seul d'un pas toutes les 5 s (arrows.autoplay), le compteur suit
     arrows.bind((k, byReader) => { if (byReader) sfx.step(); show(k); });
     // au téléphone, la bulle reste au-dessus des flèches (et de l'indice tant qu'il se montre)
     const seatFloor = () => { const sp = s.querySelector<HTMLElement>(".seal-spot"); if (sp) sp.dataset.bubbleFloor = String(bubbleFloor(arrows.view())); };
     const unfloor = arrows.subscribe(seatFloor);
     seatFloor();
     // le premier pas se joue quand la partie arrive à l'écran
-    const enter = ScrollTrigger.create({ trigger: s, start: "top 55%", end: "bottom 45%", onToggle: (self) => { if (self.isActive && cur < 0) show(0); } });
+    const enter = ScrollTrigger.create({ trigger: s, start: "top 55%", end: "bottom 45%", onToggle: (self) => { if (!self.isActive) { arrows.autoplay(false); return; } if (cur < 0) show(0); arrows.autoplay(true); } });
     const onKey = (e: KeyboardEvent) => {
       if (cur < 0 || !enter.isActive || (e.target as Element | null)?.closest?.(KEY_OWNERS)) return;
       if (arrows.key(e)) e.preventDefault();
     };
     window.addEventListener("keydown", onKey);
-    return () => { play?.kill(); enter.kill(); tl.kill(); window.removeEventListener("keydown", onKey); unfloor(); arrows.bind(null); arrows.set(-1); };
+    return () => { arrows.autoplay(false); play?.kill(); enter.kill(); tl.kill(); window.removeEventListener("keydown", onKey); unfloor(); arrows.bind(null); arrows.set(-1); };
   }, [still, arrows]);
 
   return (

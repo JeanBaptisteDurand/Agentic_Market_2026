@@ -45,11 +45,16 @@ function compute() {
       for (const f of fr) out.push({ y: Math.round(top + f * range), part });
     } else if (ch.dataset.flow === "keep") {
       // une partie en flux qui dit quoi montrer (la fin : le titre et la commande entiers, puis le pied de page) ; plus
-      // d'arrêt tous les 80 % d'écran, qui laissait la bande crème de la commande sous la navigation (F1)
+      // d'arrêt tous les 80 % d'écran, qui laissait la bande crème de la commande sous la navigation (F1). Une seule
+      // règle pour la fin (6/12, avec le correctif de Florent : « le titre, puis le pied de page, sans arrêt à
+      // mi-chemin ») : le bloc compte sans son retrait du bas (14vh d'eau vide), donc l'arrêt reste au haut de la partie,
+      // Sealy entier au-dessus du titre, tant que le titre, la bande et sa note tiennent sous la navigation ; il ne
+      // descend que si elles n'y tiennent pas
       const navH = navHeight();
       for (const k of ch.querySelectorAll<HTMLElement>("[data-stop-keep]")) {
         const r = k.getBoundingClientRect();
-        out.push({ y: Math.round(keepStop(top, r.top + window.scrollY, r.bottom + window.scrollY, H, navH)), part });
+        const pad = parseFloat(getComputedStyle(k).paddingBottom) || 0;
+        out.push({ y: Math.round(keepStop(top, r.top + window.scrollY, r.bottom - pad + window.scrollY, H, navH)), part });
       }
       out.push({ y: Math.round(top + range), part });
     } else {
