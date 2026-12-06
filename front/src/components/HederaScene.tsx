@@ -16,7 +16,7 @@ import { readHedera, type HederaProofs } from "@/data/hedera";
 import { DEMO } from "@/data/api";
 import { INSTALLER_URL } from "@/lib/brand";
 import { sfx } from "@/lib/sound";
-import { arrowsState, clampStep, KEY_OWNERS, stepForKey } from "@/lib/slides";
+import { arrowsState, clampStep, KEY_OWNERS, stepForKey, autoAdvance } from "@/lib/slides";
 import { SlideArrows, setArrows } from "@/components/SlideArrows";
 
 gsap.registerPlugin(ScrollTrigger);
@@ -406,20 +406,22 @@ export function HederaScene() {
       const a = arrowsState(cur, HEDERA_STEPS.length);
       setArrows(s, a.prev, a.next);
     };
-    const step = (d: number) => { if (cur < 0) return; const k = clampStep(cur + d, HEDERA_STEPS.length); if (k !== cur) { sfx.step(); show(k); } };
+    const auto = autoAdvance(() => { if (cur < 0 || cur >= HEDERA_STEPS.length - 1) return false; show(cur + 1); return cur < HEDERA_STEPS.length - 1; });
+    const step = (d: number) => { if (cur < 0) return; auto.touch(); const k = clampStep(cur + d, HEDERA_STEPS.length); if (k !== cur) { sfx.step(); show(k); } };
     arrows.current = { prev: () => step(-1), next: () => step(1) };
     // le premier pas se joue quand la partie arrive à l'écran
-    const enter = ScrollTrigger.create({ trigger: s, start: "top 55%", end: "bottom 45%", onToggle: (self) => { if (self.isActive && cur < 0) show(0); } });
+    const enter = ScrollTrigger.create({ trigger: s, start: "top 55%", end: "bottom 45%", onToggle: (self) => { if (!self.isActive) { auto.stop(); return; } if (cur < 0) show(0); auto.start(); } });
     const onKey = (e: KeyboardEvent) => {
       if (cur < 0 || !enter.isActive || (e.target as Element | null)?.closest?.(KEY_OWNERS)) return;
       const k = stepForKey(e.key, cur, HEDERA_STEPS.length);
       if (k === null) return;
       e.preventDefault();
+      auto.touch();
       sfx.step();
       show(k);
     };
     window.addEventListener("keydown", onKey);
-    return () => { play?.kill(); enter.kill(); tl.kill(); window.removeEventListener("keydown", onKey); arrows.current = { prev: () => {}, next: () => {} }; };
+    return () => { auto.stop(); play?.kill(); enter.kill(); tl.kill(); window.removeEventListener("keydown", onKey); arrows.current = { prev: () => {}, next: () => {} }; };
   }, [still]);
 
   return (

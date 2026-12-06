@@ -38,7 +38,10 @@ function compute() {
     const range = Math.max(0, ch.offsetHeight - H);
     const stage = ch.querySelector<HTMLElement>(":scope > .stage");
     const sticky = !!stage && getComputedStyle(stage).position === "sticky";
-    if (sticky || range < H * 0.3) {
+    // une partie en flux qui déclare ses arrêts les garde sur un écran large (la fin : le titre, puis le pied de page,
+    // sans arrêt à mi-chemin où la commande passait sous la navigation, 6/12) ; au téléphone, tous les 80 % d'écran
+    const declared = !!ch.dataset.stops && window.innerWidth > 760;
+    if (sticky || range < H * 0.3 || declared) {
       const fr = (ch.dataset.stops || "0").split(",").map(Number);
       for (const f of fr) out.push({ y: Math.round(top + f * range), part });
     } else {

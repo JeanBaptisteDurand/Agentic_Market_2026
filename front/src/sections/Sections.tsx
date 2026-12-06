@@ -132,7 +132,7 @@ function Verify() {
 
 export function End() {
   return (
-    <section id="end" className="planche chapter c-end" data-chapter="end" data-face="end" data-phase="end" data-swell="1" aria-labelledby="end-title"
+    <section id="end" className="planche chapter c-end" data-chapter="end" data-stops="0,1" data-face="end" data-phase="end" data-swell="1" aria-labelledby="end-title"
       data-say="That's the tour. Run the line, or try a skill in the Chat.">
       <div className="stage" aria-hidden="true">
         <div className="seal-spot" data-bubble="up" />
@@ -140,7 +140,7 @@ export function End() {
       <div className="annex">
         <div className="end-water">
           <h2 id="end-title" className="ch-title end-title calm"><span className="end-line">Install it.</span> <span className="end-line">Keep your keys.</span></h2>
-          <CommandBand className="end-command calm" />
+          <CommandBand className="end-command calm" shortNote />
         </div>
         <div className="sheet end-sheet">
           <p className="wordmark" aria-hidden="true">{BRAND.displayName}</p>

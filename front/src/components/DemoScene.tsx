@@ -21,7 +21,7 @@ import { sealSay, motion as sealMotion } from "@/components/Seal";
 import { Button } from "@/components/ui/button";
 import { Logo } from "@/components/Logo";
 import { BRAND } from "@/lib/brand";
-import { arrowsState, clampStep, KEY_OWNERS, stepForKey } from "@/lib/slides";
+import { arrowsState, clampStep, KEY_OWNERS, stepForKey, autoAdvance } from "@/lib/slides";
 import { SlideArrows, setArrows } from "@/components/SlideArrows";
 
 gsap.registerPlugin(ScrollTrigger);
@@ -335,7 +335,8 @@ export function DemoScene() {
       if (fix === 1 && from === 0) gsap.delayedCall(0.55, sfx.seal);
       if (fix === 4 && from === 3) gsap.delayedCall(0.3, sfx.coin);
     };
-    const step = (d: number) => { if (fix < 0) return; const k = clampStep(fix + d, STEPS.length); if (k !== fix) { sfx.step(); show(k); } };
+    const auto = autoAdvance(() => { if (fix < 0 || fix >= STEPS.length - 1) return false; show(fix + 1); return fix < STEPS.length - 1; });
+    const step = (d: number) => { if (fix < 0) return; auto.touch(); const k = clampStep(fix + d, STEPS.length); if (k !== fix) { sfx.step(); show(k); } };
     arrows.current = { prev: () => step(-1), next: () => step(1) };
     const st = ScrollTrigger.create({
       trigger: s, start: "top top", end: "bottom bottom", scrub: 0.6,
@@ -349,11 +350,12 @@ export function DemoScene() {
         if (track) track.style.transform = `translate3d(${(-e * 100).toFixed(3)}vw, 0, 0)`;
         if (p < B) {
           // avant le schéma : le glissement fait paraître ses objets ; en revenant, le schéma repart du début
-          if (fix !== -1) { fix = -1; play?.kill(); play = null; setArrows(s, false, false); }
+          if (fix !== -1) { fix = -1; auto.stop(); play?.kill(); play = null; setArrows(s, false, false); }
           tl.time(Math.min(1, slide));
           setStep(slide < 0.5 ? -2 : -1);
-        } else if (fix === -1) show(0);
+        } else if (fix === -1) { show(0); auto.start(); }
       },
+      onToggle: (self) => { if (!self.isActive) auto.stop(); },
     });
     // ← et → quand la page est sur le schéma (sauf dans un champ, des onglets ou sur Sealy)
     const onKey = (e: KeyboardEvent) => {
@@ -361,11 +363,12 @@ export function DemoScene() {
       const k = stepForKey(e.key, fix, STEPS.length);
       if (k === null) return;
       e.preventDefault();
+      auto.touch();
       sfx.step();
       show(k);
     };
     window.addEventListener("keydown", onKey);
-    return () => { flowTl?.kill(); play?.kill(); st.kill(); tl.kill(); window.removeEventListener("keydown", onKey); timers.current.forEach(clearTimeout); demo.run = () => {}; arrows.current = { prev: () => {}, next: () => {} }; };
+    return () => { auto.stop(); flowTl?.kill(); play?.kill(); st.kill(); tl.kill(); window.removeEventListener("keydown", onKey); timers.current.forEach(clearTimeout); demo.run = () => {}; arrows.current = { prev: () => {}, next: () => {} }; };
   }, []);
 
   /** Un bouton qui avance d'un pas reste « occupé » le temps du pas (aria-busy, trame qui avance sous le libellé). */

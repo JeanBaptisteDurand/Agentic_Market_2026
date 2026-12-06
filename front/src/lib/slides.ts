@@ -27,3 +27,24 @@ export const KEY_OWNERS = "input, textarea, select, [contenteditable], [role='ta
 export function stepDuration(distance: number): number {
   return Math.min(0.8, 0.45 + distance / 9000);
 }
+
+/** 6/12 (retour de testeur : « limite une animation en boucle ») : tant que le visiteur ne touche pas aux flèches, un
+ *  schéma avance seul d'un pas toutes les AUTO_MS ; il s'arrête au dernier pas, dès la première flèche, et en quittant
+ *  la partie. `next` joue le pas suivant et rend false au dernier. */
+export const AUTO_MS = 5000;
+export function autoAdvance(next: () => boolean) {
+  let t = 0;
+  let touched = false;
+  const stop = () => window.clearTimeout(t);
+  const arm = () => {
+    stop();
+    if (touched) return;
+    t = window.setTimeout(() => { if (document.hidden) arm(); else if (next()) arm(); }, AUTO_MS);
+  };
+  return {
+    start: arm,
+    stop,
+    /** le visiteur a pris la main : plus d'avance seule pendant cette visite */
+    touch: () => { touched = true; stop(); },
+  };
+}

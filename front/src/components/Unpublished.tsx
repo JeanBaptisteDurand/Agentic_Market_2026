@@ -12,8 +12,11 @@ export function UnpublishedNote({ className = "" }: { className?: string }) {
   );
 }
 
-export function OneShotNote({ className = "" }: { className?: string }) {
+export function OneShotNote({ className = "", short = false }: { className?: string; short?: boolean }) {
   if (CLI_PUBLISHED) return null;
+  // en bas de page, la note tient sur une ligne (6/12 : à 720 px de haut, la note entière sortait de l'écran) ; le détail
+  // reste sous la commande du haut et dans le guide
+  if (short) return <p className={className}>From a fresh clone: <a href={ONE_SHOT_DOCS_URL} target="_blank" rel="noreferrer">How to try it</a>.</p>;
   return (
     <p className={className}>
       From a fresh clone: the npm package is not published yet. Node {NODE_MIN}+; the Claude Code line also installs the panel module when the <code>claude</code> command is there. Step by step:{" "}
