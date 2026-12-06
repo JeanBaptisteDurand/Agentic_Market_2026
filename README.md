@@ -3,7 +3,7 @@
 **Private AI for coding: Claude Code and OpenCode on a sealed model, through Intel TDX machines admitted on Hedera. A model nobody can read, not even our servers: they relay only ciphertext.**
 
 - **Live:** https://sealy-ia-harness.xyz (Hedera testnet). To try the private AI in the browser, ask the Chat: https://sealy-ia-harness.xyz/chat.
-- **Video (2 min 55 s):** https://youtu.be/i9X7tlRVmsI
+- **Video (2 min 52 s):** https://youtu.be/lezbw_pQzgA
 - **One line installs it** in your terminal (OpenCode by default; add `-s -- claude` after `sh` for Claude Code):
 
   ```sh
