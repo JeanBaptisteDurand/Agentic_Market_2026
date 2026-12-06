@@ -10,8 +10,11 @@
 //   fabrique, son adresse n'est pas la forme « longue en zéros » de son 0.0.x, que le service des jetons refuse comme
 //   spender (INVALID_ALLOWANCE_SPENDER_ID ; docs/how-its-made.md). Le coffre ne garde jamais d'argent : celui du
 //   propriétaire reste sur son compte, sous les autorisations HIP-336. C'est ce que fait
-//   `fleet_stop` (packages/cli/src/mcp/fleet/tools.ts), moins l'ordre `stop` sur HCS, qu'un navigateur ne peut pas
-//   poster : le coffre tué suffit à tout arrêter (I8), l'hôte le lit à son tour suivant.
+//   `fleet_stop` (packages/cli/src/mcp/fleet/tools.ts), puis l'ordre `stop` sur HCS (LAUNCH-4, 6/12) : pour un agent
+//   lancé depuis le navigateur, son sujet d'ordres est un sujet de notre relais (son mémo, lu sur le mirror node), le
+//   wallet signe l'ordre (EIP-191, sans frais) et le relais le poste (`sendOrder` de src/lib/launch.ts) : l'hôte arrête
+//   l'agent tout de suite. Pour un agent lancé d'OpenCode ou de Claude Code, l'ordre se poste de là (`fleet_stop`) ;
+//   le coffre tué suffit de toute façon à tout arrêter (I8), l'hôte le lit à son tour suivant.
 // Chaque commande montre d'abord une carte dans le chat (l'agent, l'action, ce qu'elle change, « Sign in your wallet »),
 // puis la fenêtre du wallet lui-même. Un agent qu'un autre compte possède (la flotte de démo de 0.0.11735548) reste en
 // lecture seule. Depuis le 5/12 (23 h 10), un agent se lance aussi d'ici, avec le wallet du visiteur : l'outil
@@ -20,6 +23,7 @@
 // indexeur) et test/chatlaunch.test.tsx.
 import type { ToolResult, ToolSpec } from "@/ai/tools";
 import { LAUNCH_TOOL, runLaunchTool, type LaunchHost } from "@/ai/launchChat";
+import { BRAND } from "@/lib/brand";
 import { MIRROR_NODE, isUserRejection, sendCall, walletRead, type Eip1193, type SentCall, type WalletCall } from "@/lib/wallet";
 
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
@@ -54,6 +58,8 @@ export type ChatAgent = {
   pausedBy: "owner" | "sentinel" | null;
   owner: string;
   page: string;
+  /** Le sujet HCS des ordres de l'agent (`ordersTopic` de l'indexeur) ; null s'il ne le dit pas. */
+  ordersTopic: string | null;
 };
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -94,6 +100,7 @@ export function parseChatFleet(json: unknown): { owner: string; agents: ChatAgen
       pausedBy: a.pausedBy === "owner" || a.pausedBy === "sentinel" ? a.pausedBy : null,
       owner,
       page: `/agents/${name}?owner=${owner}`,
+      ordersTopic: typeof a.ordersTopic === "string" && ENTITY.test(a.ordersTopic) ? a.ordersTopic : null,
     });
   }
   return { owner, agents };
@@ -156,11 +163,34 @@ export function controlCalls(action: Control, a: ChatAgent, killed = false): Pla
   return [...(killed ? [] : [{ to: a.vault, data: SELECTOR.kill, what: `kill() on the vault of ${a.name}: stopped for good` }]), ...approvals];
 }
 
+/** Le mémo d'un sujet d'ordres que notre relais de lancement crée (services/demo-runner/src/launch.ts, `ordersTopicMemo`). */
+export const relayTopicMemo = (ownerAccount: string): string => `${BRAND.name} orders ${ownerAccount}`;
+
+/**
+ * Ce sujet d'ordres est-il un sujet de notre relais pour ce propriétaire (un agent lancé depuis le navigateur) ? Son mémo,
+ * lu sur le mirror node public ; le relais vérifie en plus sa clé d'envoi. null : la lecture a échoué.
+ */
+export async function isRelayTopic(topic: string, owner: string, f: FetchLike): Promise<boolean | null> {
+  if (!ENTITY.test(topic) || !ENTITY.test(owner)) return false;
+  try {
+    const r = await f(`${MIRROR_NODE}/api/v1/topics/${topic}`, { headers: { accept: "application/json" } });
+    if (r.status === 404) return false;
+    if (!r.ok) return null;
+    const j = (await r.json()) as unknown;
+    return isObj(j) && j.deleted !== true && j.memo === relayTopicMemo(owner);
+  } catch {
+    return null;
+  }
+}
+
 /** La carte montrée avant la fenêtre du wallet. */
 export type ControlCard = { action: Control; agent: string; title: string; lines: string[]; sign: string };
 
-export function controlCard(action: Control, a: ChatAgent, killed = false): ControlCard {
+/** `orderTopic` : l'arrêt signe aussi l'ordre `stop` posté par notre relais sur ce sujet (une signature de plus, sans frais). */
+export function controlCard(action: Control, a: ChatAgent, killed = false, orderTopic: string | null = null): ControlCard {
   const calls = controlCalls(action, a, killed);
+  const order = action === "stop" && !killed && orderTopic !== null;
+  const windows = calls.length + (order ? 1 : 0);
   const verb = { pause: "Pause", resume: "Resume", stop: "Stop" }[action];
   const what =
     action === "pause"
@@ -174,9 +204,45 @@ export function controlCard(action: Control, a: ChatAgent, killed = false): Cont
     action,
     agent: a.name,
     title: `${verb} ${a.name} (${a.template})`,
-    lines: [what, `${calls.length} transaction${calls.length === 1 ? "" : "s"} on Hedera testnet, signed by your wallet, paid in HBAR by you: ${calls.map((c) => c.what).join("; ")}.`],
-    sign: calls.length === 1 ? "Sign in your wallet" : `Sign ${calls.length} in your wallet`,
+    lines: [
+      what,
+      `${calls.length} transaction${calls.length === 1 ? "" : "s"} on Hedera testnet, signed by your wallet, paid in HBAR by you: ${calls.map((c) => c.what).join("; ")}.`,
+      ...(order ? [`Then one signed message, not a transaction (no fee): the stop order on its orders topic ${orderTopic}, which our launch relay posts on Hedera, so its host stops it at once.`] : []),
+    ],
+    sign: windows === 1 ? "Sign in your wallet" : `Sign ${windows} in your wallet`,
   };
+}
+
+/** L'ordre `stop` d'un arrêt, posté ou pas, et pourquoi. */
+export type StopOrder =
+  | { posted: true; topic: string; txId: string | null; hashscan: string }
+  | { posted: false; topic: string | null; why: string; declined?: true };
+
+const HASHSCAN = "https://hashscan.io/testnet";
+
+/** Signe l'ordre `stop` dans le wallet du visiteur et le fait poster par notre relais (LAUNCH-4). */
+async function postStopOrder(host: AgentHost, p: Eip1193, from: string, topic: string): Promise<StopOrder> {
+  try {
+    const lib = host.launch ? await host.launch.lib() : await import("@/lib/launch");
+    const deps: Parameters<typeof lib.sendOrder>[0] = { wallet: p, fetch: host.fetch };
+    if (host.launch?.relayBase) deps.relayBase = host.launch.relayBase;
+    if (host.launch?.deps?.now) deps.now = host.launch.deps.now;
+    if (host.launch?.deps?.nonce) deps.nonce = host.launch.deps.nonce;
+    const txId = await lib.sendOrder(deps, from.toLowerCase() as `0x${string}`, topic, { v: 1, type: "stop", zeroAllowances: true });
+    return { posted: true, topic, txId, hashscan: txId && /^0\.0\.\d+-\d+-\d+$/.test(txId) ? `${HASHSCAN}/transaction/${txId}` : `${HASHSCAN}/topic/${topic}` };
+  } catch (e) {
+    if (isUserRejection(e)) return { posted: false, topic, declined: true, why: "declined in the wallet" };
+    return { posted: false, topic, why: e instanceof Error ? e.message.slice(0, 200) : "no answer" };
+  }
+}
+
+/** La phrase sur l'ordre `stop`, pour le modèle. */
+function stopOrderNote(o: StopOrder): string {
+  const after = "The killed vault already refuses every spend, and the host reads it on its next turn";
+  if (o.posted) return `The stop order, signed in the visitor's wallet, was posted by our launch relay on the agent's orders topic ${o.topic}: its host stops the agent at once.`;
+  if (o.declined) return `The visitor declined to sign the stop order: the killed vault already refuses every spend, and the host reads it on its next turn.`;
+  if (o.topic === null || o.why === "not a relay topic") return `This agent was launched from OpenCode or Claude Code (its orders topic${o.topic ? ` ${o.topic}` : ""} is not one our launch relay made), so its HCS stop order is posted from there: /sealy-agents, then fleet_stop. ${after}.`;
+  return `Our launch relay did not post the stop order (${o.why.replace(/\.$/, "")}). ${after}; the stop order can also be posted from OpenCode or Claude Code (/sealy-agents, then fleet_stop).`;
 }
 
 // ---------------------------------------------------------------- les outils
@@ -200,7 +266,7 @@ export const AGENT_TOOLS: ToolSpec[] = [
   agentTool("agent_status", "One agent's state, caps, spent today and last decision. By default an agent of the connected wallet; with owner, any owner's agent, read only.", true),
   agentTool("pause_agent", "Pause one of the visitor's own agents: its vault's pause(). The page shows a confirm card, then the visitor signs in their own wallet. Never call it unless the visitor asked to pause this agent."),
   agentTool("resume_agent", "Resume one of the visitor's own paused agents: its vault's unpause(). The page shows a confirm card, then the visitor signs in their own wallet. Never call it unless the visitor asked."),
-  agentTool("stop_agent", "Stop one of the visitor's own agents for good: its vault's kill(), then the owner's allowances to the vault set to 0. Confirm card, then the visitor signs each transaction in their own wallet. Never call it unless the visitor asked."),
+  agentTool("stop_agent", "Stop one of the visitor's own agents for good: its vault's kill(), then the owner's allowances to the vault set to 0, then, for an agent launched from this site, the stop order its host acts on at once (one signed message, no fee). Confirm card, then the visitor signs each one in their own wallet. Never call it unless the visitor asked."),
   LAUNCH_TOOL,
 ];
 
@@ -335,7 +401,11 @@ export async function runAgentTool(name: AgentToolName, rawArgs: string, host: A
     if (vaultOwner !== w.address) return fail(`did not ${action} ${agent}: its vault's owner is another address`, `The vault of ${agent} belongs to ${vaultOwner}, and this wallet signs as ${w.address}: the vault would refuse. Connect the wallet that launched it (or use /sealy-agents in OpenCode or Claude Code). Nothing was sent.`);
   }
   const killed = action === "stop" && vaultStopped === true;
-  const card = controlCard(action, live, killed);
+  // LAUNCH-4 : l'arrêt d'un agent lancé depuis le navigateur poste aussi l'ordre `stop` sur son sujet (celui de notre
+  // relais) ; une lecture du mirror node qui échoue n'empêche pas d'essayer, le relais refuse un sujet qui n'est pas à lui.
+  const relayTopic = action === "stop" && !killed && a.ordersTopic !== null ? await isRelayTopic(a.ordersTopic, w.account, host.fetch) : false;
+  const orderTopic = relayTopic !== false ? a.ordersTopic : null;
+  const card = controlCard(action, live, killed, orderTopic);
   if (a.state === "stopped" && !killed) card.lines.unshift(`Its host stopped ${agent} (it no longer acts), but its vault is still live: its key could still spend within the caps until its end date.`);
   const yes = await host.confirm(card).catch(() => false);
   if (!yes) return { shown: `${action} ${agent}: skipped by you, nothing signed`, content: out({ ok: false, skipped: true, message: "The visitor chose Skip on the confirm card: nothing was signed or sent." }) };
@@ -354,21 +424,29 @@ export async function runAgentTool(name: AgentToolName, rawArgs: string, host: A
     // le coffre refuse : rien après lui n'a de sens ; une autorisation refusée : on envoie quand même les suivantes
     if (s.status === "reverted" && c.to === evm) return { shown: `${action} ${agent}: the vault refused (${c.what})`, href: s.link, content: out({ ok: false, message: `Hedera refused: ${c.what}. See the transaction on HashScan. Nothing after it was sent.`, sent }) };
   }
+  // After kill() (LAUNCH-4): the owner signs the stop order, our relay posts it on the agent's orders topic.
+  let stopOrder: StopOrder | null = null;
+  if (action === "stop" && !killed) {
+    stopOrder = orderTopic !== null ? await postStopOrder(host, p, w.address, orderTopic) : { posted: false, topic: a.ordersTopic, why: "not a relay topic" };
+    if (stopOrder.posted) host.onSent?.({ hash: stopOrder.txId ?? stopOrder.topic, status: "success", link: stopOrder.hashscan }, `the stop order on the orders topic ${stopOrder.topic}`);
+  }
+  const withOrder = stopOrder ? { stopOrder } : {};
+  const orderNote = stopOrder ? ` ${stopOrderNote(stopOrder)}` : "";
   const refused = sent.filter((s) => s.status === "reverted");
   const unknown = sent.filter((s) => s.status === "unknown");
   if (refused.length > 0) {
-    return { shown: `${action} ${agent}: Hedera's token service refused ${refused.length} of ${sent.length}`, href: refused[0].link, content: out({ ok: false, message: `Hedera's token service refused: ${refused.map((s) => s.what).join("; ")}. The other transactions went through. See them on HashScan.`, sent }) };
+    return { shown: `${action} ${agent}: Hedera's token service refused ${refused.length} of ${sent.length}`, href: refused[0].link, content: out({ ok: false, message: `Hedera's token service refused: ${refused.map((s) => s.what).join("; ")}. The other transactions went through. See them on HashScan.${orderNote}`, sent, ...withOrder }) };
   }
   if (unknown.length > 0) {
-    return { shown: `${action} of ${agent} sent, not confirmed yet`, href: unknown[0].link, content: out({ ok: false, confirmed: false, message: `Sent from the visitor's wallet, but no receipt was read for: ${unknown.map((s) => s.what).join("; ")}. It is not confirmed yet: check it on HashScan before saying it is done.`, sent: sent.map((s) => ({ what: s.what, status: s.status, hashscan: s.link })) }) };
+    return { shown: `${action} of ${agent} sent, not confirmed yet`, href: unknown[0].link, content: out({ ok: false, confirmed: false, message: `Sent from the visitor's wallet, but no receipt was read for: ${unknown.map((s) => s.what).join("; ")}. It is not confirmed yet: check it on HashScan before saying it is done.${orderNote}`, sent: sent.map((s) => ({ what: s.what, status: s.status, hashscan: s.link })), ...withOrder }) };
   }
   // l'agent relu : l'indexeur suit Hedera en quelques secondes, il peut encore montrer l'ancien état
   let after: ChatAgent | null = null;
   try { after = (await readChatFleet(w.account, host.fetch)).agents.find((x) => x.name === agent) ?? null; } catch { after = null; }
   const words = { pause: "paused", resume: "resumed", stop: "stopped" }[action];
   return {
-    shown: `${words} ${agent}, signed in your wallet`,
+    shown: `${words} ${agent}, signed in your wallet${stopOrder?.posted ? "; stop order posted to its host" : ""}`,
     href: sent[sent.length - 1]?.link,
-    content: out({ ok: true, action, agent, sent: sent.map((s) => ({ what: s.what, status: s.status, hashscan: s.link })), stateNowAsTheIndexerReadsIt: after?.state ?? null, note: `The indexer may still show the old state for a few seconds.${action === "stop" ? " The browser cannot post the HCS stop order; the killed vault refuses every spend, and the host reads it on its next turn." : ""}` }),
+    content: out({ ok: true, action, agent, sent: sent.map((s) => ({ what: s.what, status: s.status, hashscan: s.link })), stateNowAsTheIndexerReadsIt: after?.state ?? null, ...withOrder, note: `The indexer may still show the old state for a few seconds.${orderNote}` }),
   };
 }

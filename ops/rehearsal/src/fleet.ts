@@ -55,6 +55,13 @@ export async function seedPriceHistory(ctx: Pick<FleetContext, "accounts" | "sta
   });
 }
 
+/**
+ * The fleet host's settings here. The rehearsal's host has no `OWNER_ALLOWLIST`, so the open policy of the
+ * review of PR #130 applies: an owner outside `TEAM_OWNERS` has `MAX_AGENTS_PER_OPEN_OWNER` live agents at
+ * once (1 by default), and the rehearsal launches three for one owner (Smart DCA+, the Sentinel, the one with AI).
+ */
+export const REHEARSAL_FLEET_HOST_ENV = { POLL_MS: "3000", MAX_AGENTS: "5", MAX_AGENTS_PER_OPEN_OWNER: "3" } as const;
+
 /** The gateway the fleet host's agents buy their AI decisions from (`GATEWAY_URL`), with the workstation's chain reads. */
 export type FleetGateway = { url: string; chain: import("../../../packages/cli/src/chain.ts").ChainReads };
 
@@ -70,7 +77,7 @@ export async function fleetHostFlow(ctx: FleetContext, port: number, gateway: Fl
   const rpc = localRpc();
   const mirror = localMirror();
   const booted = await step(flow, `bootFleetHost (sealed API, agents' HCS writer, EVM sender through the relay${gateway ? ", AI decisions bought from the local gateway" : ""})`, async () => {
-    const env = fh.readFleetHostEnv({ POLL_MS: "3000", MAX_AGENTS: "5" });
+    const env = fh.readFleetHostEnv({ ...REHEARSAL_FLEET_HOST_ENV });
     // GATEWAY_URL is https only in the image's schema; the local gateway is plain http on 127.0.0.1 (no TLS here)
     if (gateway) env.GATEWAY_URL = gateway.url;
     const b = await fh.bootFleetHost({

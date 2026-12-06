@@ -8,7 +8,7 @@ import type { SkillOnChain } from "../src/chain.ts";
 import { configPath, envName, resolveConfig } from "../src/config.ts";
 import { createLeakCounter, createReceiptStore } from "../src/ledger.ts";
 import { generateSkillMd } from "../src/mcp/skillMd.ts";
-import { FOLDER_LIMITS, SKIPPED_FOLDERS, mediaTypeOfFile, voteRefusal } from "../src/mcp/skills.ts";
+import { FOLDER_LIMITS, SKIPPED_FOLDERS, bundleHint, leftOutNote, mediaTypeOfFile, voteRefusal } from "../src/mcp/skills.ts";
 import type { McpDeps } from "../src/mcp/server.ts";
 import { createX402Payer } from "../src/payments.ts";
 import { createFileSpendGuard } from "../src/spend.ts";
@@ -1292,5 +1292,46 @@ describe("skill_run with code, CSV and config files, and whole folders (6/12)", 
     expect((result.structured.sent as Array<{ name: string }>).map((s) => s.name)).toEqual(["<input>-1.ts", "<input>-2.py"]);
     expect(JSON.stringify(result.structured)).not.toMatch(/exportwallet/i);
     await t.session.close();
+  });
+});
+
+describe("skill_run: more files than a skill takes, and its bundle form (6/12)", () => {
+  const repo = resolve(import.meta.dirname, "../../..");
+
+  it("gives a bundle form for the skills whose README documents one, and only for them", async () => {
+    const ids = (await readdir(join(repo, "skills"), { withFileTypes: true })).filter((e) => e.isDirectory() && !e.name.startsWith("_")).map((e) => e.name);
+    expect(ids).toEqual(expect.arrayContaining(["leak-scan", "solidity-check", "video-cut"]));
+    for (const id of ids) {
+      const readme = await readFile(join(repo, "skills", id, "README.md"), "utf8").catch(() => "");
+      expect(bundleHint(id) !== null, id).toBe(/\bbundle\b/i.test(readme));
+    }
+    expect(bundleHint("solidity-check")).toMatch(/one text bundle.*\/\/ File: <path>\.sol/);
+    expect(bundleHint("leak-scan")).toMatch(/one bundle.*up to 200 files.*tail -n \+1/);
+    const left = { overCount: 2, overSize: 0, notAccepted: 0, binary: 0, dotenv: 0, folders: 0, links: 0, unreadable: 0, truncated: false, examples: [] };
+    expect(leftOutNote(left, { maxCount: 3, maxTotalBytes: 10 })).toBe("Left out: 2 files over the skill's limit of 3 files.");
+    expect(leftOutNote(left, { maxCount: 3, maxTotalBytes: 10 }, bundleHint("video-cut"))).toBe("Left out: 2 files over the skill's limit of 3 files.");
+    expect(leftOutNote({ ...left, overCount: 0, binary: 1 }, { maxCount: 3, maxTotalBytes: 10 }, bundleHint("leak-scan"))).toBe("Left out: 1 binary file.");
+  });
+
+  it("a folder of 25 Solidity files for solidity-check: 20 go, and the note says how to send them all as one bundle", async () => {
+    const manifest = JSON.parse(await readFile(join(repo, "skills/solidity-check/manifest.json"), "utf8")) as { name: string; tool: { outputs: Array<{ name: string; mediaType: string }> } };
+    const outputs = Object.fromEntries(manifest.tool.outputs.map((o) => [o.name, { mediaType: o.mediaType, data: Buffer.from("{}").toString("base64") }]));
+    const t = await setup({ manifest: manifest as never, behaviour: { respond: () => ({ body: { outputs } }) } });
+    const session = await connect({ ...t.deps, config: { ...t.deps.config, skillMachines: { [manifest.name]: SKILL_URL } } }, null);
+    expect((await call(session.client, "skill_add", { id: "solidity-check" })).structured.ok).toBe(true);
+    const root = join(t.home, "contracts");
+    await mkdir(root, { recursive: true });
+    const name = (i: number) => `C${String(i).padStart(2, "0")}.sol`;
+    for (let i = 1; i <= 25; i++) await writeFile(join(root, name(i)), `contract C${i} {}\n`);
+    const result = await call(session.client, "skill_run", { id: "solidity-check", files: ["contracts"] });
+    expect(result.structured.ok).toBe(true);
+    expect(result.structured.sent as unknown[]).toHaveLength(20);
+    const note = (result.structured.leftOut as Record<string, string>)["file_1"]!;
+    expect(note).toContain("5 files over the skill's limit of 20 files");
+    expect(note).toMatch(/solidity-check also takes one text bundle/);
+    const refused = await call(session.client, "skill_run", { id: "solidity-check", files: Array.from({ length: 21 }, (_, i) => join(root, name(i + 1))) });
+    // 21 paths never reach the skill: skill_run's own schema takes 20 at most (the folder is the way to give more)
+    expect(refused.isError).toBe(true);
+    await session.close();
   });
 });

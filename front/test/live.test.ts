@@ -75,6 +75,32 @@ describe("the Market's agents", () => {
     expect(agents.slice(0, 5).every((a) => a.attestation === "verified")).toBe(true);
   });
 
+  it("chat-10: two admitted gateways, or two admitted hosts, are told apart: their ERC-8004 number, the one that answers this chat, the agents each runs", () => {
+    const minutesAgo = (m: number) => new Date(NOW - m * 60_000).toISOString();
+    const [, gw278, host311] = machines.machines;
+    const twins = parseMachines({
+      ...machines,
+      machines: [
+        ...machines.machines,
+        { ...gw278, address: "0xf7de000000000000000000000000000000004213", account: "0.0.11753018", admittedAt: minutesAgo(10), erc8004: { ...gw278!.erc8004!, agentId: "431" } },
+        { ...host311, address: "0x7777777777777777777777777777777777777777", account: "0.0.11752947", admittedAt: minutesAgo(12), erc8004: { ...host311!.erc8004!, agentId: "430" } },
+      ],
+    });
+    const rows = toAgents(twins, L, F, NOW).filter((a) => a.kind === "machine" && a.attestation === "verified");
+    // no two admitted rows read the same
+    expect(new Set(rows.map((a) => `${a.name} | ${a.detail}`)).size).toBe(rows.length);
+    expect(rows.map((a) => a.name)).toEqual(["Private AI gateway #431", "Private AI gateway #278", "Online agents' host #430", "Online agents' host #311", "Data seller", "trapped-demo", "video-cut"]);
+    // the gateway the chat seals to is the newest admitted one (src/ai/chat.ts checkGateway)
+    expect(rows[0]!.detail).toBe("Sealed machine, Intel TDX, answers this chat");
+    expect(rows[1]!.detail).toBe("Sealed machine, Intel TDX, admitted earlier: this chat uses the newest gateway");
+    // the demo fleet's running agents name their host (dca-1 is stopped)
+    expect(rows[3]!.detail).toBe("Sealed machine, Intel TDX, runs the online agents: dca-5");
+    expect(rows[2]!.detail).toBe("Sealed machine, Intel TDX, runs the online agents");
+    // without an ERC-8004 number, the short address
+    const bare = parseMachines({ ...machines, machines: [gw278, { ...gw278, address: "0xf7de000000000000000000000000000000004213", erc8004: null, admittedAt: minutesAgo(10) }] });
+    expect(toAgents(bare, L, null, NOW).map((a) => a.name)).toEqual(["Private AI gateway 0xf7de…4213", "Private AI gateway #278"]);
+  });
+
   it("marks a machine that is no longer admitted, and links every agent to HashScan and to its explorer page", () => {
     const old = agents[5]!;
     expect(old.attestation).toBe("revoked");

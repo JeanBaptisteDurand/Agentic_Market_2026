@@ -50,19 +50,31 @@ const settled = (l: { settlement: "verified" | "pending" | "refused" | null }) =
 
 const shortAddress = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
-function machineAgent(m: ApiMachine, ledger: ApiLedger | null): Agent {
+/**
+ * Ce qui sépare deux machines admises du même rôle (vérification du chat, chat-10 : deux « Private AI gateway » et deux
+ * « Online agents' host », toutes « Machine verified ») : `twin` quand une autre machine admise a ce rôle, la passerelle
+ * que ce chat scelle (la plus récente admise, la règle de `checkGateway`, src/ai/chat.ts), et les agents en marche de
+ * la flotte de démo que cette machine héberge.
+ */
+type Twins = { twin: boolean; chatGateway: string | null; runs: string[] };
+
+function machineAgent(m: ApiMachine, ledger: ApiLedger | null, t: Twins = { twin: false, chatGateway: null, runs: [] }): Agent {
   const last = m.ledgerTopic && ledger ? ledger.lines.find((l) => l.ledgerTopic === m.ledgerTopic && hasTx(l)) : undefined;
   const attestation: Attestation = m.verified ? "verified" : "revoked";
+  let detail = m.role.startsWith("skill:") ? "Sealed skill machine, Intel TDX" : m.role === "fleet-host" ? "Sealed machine, Intel TDX, runs the online agents" : "Sealed machine, Intel TDX";
+  if (t.twin && m.role === "inference") detail += m.address === t.chatGateway ? ", answers this chat" : ", admitted earlier: this chat uses the newest gateway";
+  if (t.twin && m.role === "fleet-host" && t.runs.length > 0) detail += `: ${t.runs.slice(0, 4).join(", ")}${t.runs.length > 4 ? ` and ${t.runs.length - 4} more` : ""}`;
   return {
     id: `machine:${m.address}:${m.role}`,
-    name: machineName(m.role),
+    // son numéro ERC-8004 (celui que l'équipe cite : n° 431), sinon son adresse courte
+    name: t.twin ? `${machineName(m.role)} ${m.erc8004 ? `#${m.erc8004.agentId}` : shortAddress(m.address)}` : machineName(m.role),
     account_id: m.account ?? shortAddress(m.address),
     attestation,
     last_call: last ? { consensus_timestamp: consensusOf(last.at), transaction_id: last.txId as string, hashscan_url: last.link as string } : null,
     hashscan_url: accountUrl(m.account ?? m.address),
     kind: "machine",
     role: m.role,
-    detail: m.role.startsWith("skill:") ? "Sealed skill machine, Intel TDX" : m.role === "fleet-host" ? "Sealed machine, Intel TDX, runs the online agents" : "Sealed machine, Intel TDX",
+    detail,
     explorer_url: machinePage(m.role),
     admission_url: m.admissionLink,
   };
@@ -106,7 +118,13 @@ const rank = (role: string) => ROLE_RANK[role] ?? `4${role}`;
  */
 export function toAgents(machines: ApiMachines, ledger: ApiLedger | null, fleet: ApiFleet | null, now = Date.now()): Agent[] {
   const ms = [...machines.machines].sort((a, b) => Number(b.verified) - Number(a.verified) || rank(a.role).localeCompare(rank(b.role)) || Date.parse(b.admittedAt) - Date.parse(a.admittedAt));
-  const out = ms.map((m) => machineAgent(m, ledger));
+  // Deux machines admises du même rôle se lisaient pareil (chat-10) ; une machine qui n'est plus admise se distingue déjà par son état.
+  const admitted = new Map<string, number>();
+  for (const m of ms) if (m.verified) admitted.set(m.role, (admitted.get(m.role) ?? 0) + 1);
+  const gateway = bestOf(machines, "inference");
+  const chatGateway = gateway?.verified ? gateway.address : null;
+  const runsOn = (m: ApiMachine) => (fleet && m.account ? fleet.agents.filter((a) => a.host?.account === m.account && a.state !== "stopped").map((a) => a.name) : []);
+  const out = ms.map((m) => machineAgent(m, ledger, { twin: m.verified && (admitted.get(m.role) ?? 0) > 1, chatGateway, runs: runsOn(m) }));
   if (fleet) out.push(...fleet.agents.map((a) => fleetAgent(a, fleet.owner, now)));
   return out;
 }
