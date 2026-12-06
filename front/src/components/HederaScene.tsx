@@ -17,6 +17,7 @@ import { Proofs } from "@/components/HederaProofs";
 import { DEMO } from "@/data/api";
 import { INSTALLER_URL } from "@/lib/brand";
 import { sfx } from "@/lib/sound";
+import { steps } from "@/lib/steps";
 import { clampStep, KEY_OWNERS, slideControl } from "@/lib/slides";
 import { bubbleFloor, SlideArrows } from "@/components/SlideArrows";
 
@@ -405,7 +406,10 @@ export function HederaScene() {
       if (arrows.key(e)) e.preventDefault();
     };
     window.addEventListener("keydown", onKey);
-    return () => { arrows.autoplay(false); play?.kill(); enter.kill(); tl.kill(); window.removeEventListener("keydown", onKey); unfloor(); arrows.bind(null); arrows.set(-1); };
+    // 6/12 (JB) : sur le schéma, un geste de molette, un glissement, ↓ ↑ Page ou Espace joue Next ou Back (le même que
+    // les boutons) ; à ses deux bouts, la page passe à l'arrêt voisin (src/lib/steps.ts)
+    const unhold = steps.hold({ active: () => cur >= 0 && enter.isActive, move: (d) => arrows.move(d) });
+    return () => { unhold(); arrows.autoplay(false); play?.kill(); enter.kill(); tl.kill(); window.removeEventListener("keydown", onKey); unfloor(); arrows.bind(null); arrows.set(-1); };
   }, [still, arrows]);
 
   return (

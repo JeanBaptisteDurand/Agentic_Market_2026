@@ -263,14 +263,17 @@ async function main() {
         }
         // the step scroller (src/lib/steps.ts): one wheel notch, one stop, all the way down; the pointer rests where the
         // argument chapters put their text and sheet, so the wheel over them must move the page too. Every chapter
-        // must hold the middle of the screen at least once, and the walk must reach the bottom.
+        // must hold the middle of the screen at least once, and the walk must reach the bottom. On the two schemas
+        // (The fix, Built for Hedera), a notch plays the schema's next step instead (6/12): that counts as progress.
         if (pname === "landing-steps") {
           const all: string[] = await page.evaluate(() => Array.from(document.querySelectorAll<HTMLElement>("[data-chapter]")).map((c) => c.id));
           const seen = new Set<string>();
           const overArg = new Set<string>();
+          const schemaSteps = () => page.evaluate(() => `${document.getElementById("demo")?.dataset.step}|${document.getElementById("hedera")?.dataset.step}`);
           let stuck = 0;
-          for (let i = 0; i < 120 && stuck < 3; i++) {
+          for (let i = 0; i < 160 && stuck < 3; i++) {
             const before = await page.evaluate(() => window.scrollY);
+            const stepsBefore = await schemaSteps();
             const at = await page.evaluate(() => {
               const mid = window.innerHeight / 2;
               const ch = Array.from(document.querySelectorAll<HTMLElement>("[data-chapter]")).find((c) => { const r = c.getBoundingClientRect(); return r.top <= mid && r.bottom > mid; });
@@ -288,7 +291,7 @@ async function main() {
             await page.waitForTimeout(1500);
             const after = await page.evaluate(() => window.scrollY);
             if (at.on) { if (after > before) overArg.add(at.id); else issues.push(`the wheel over the ${at.id} chapter's text did not move the page`); }
-            stuck = after > before ? 0 : stuck + 1;
+            stuck = after > before || (await schemaSteps()) !== stepsBefore ? 0 : stuck + 1;
           }
           const bottom = await page.evaluate(() => window.scrollY >= document.documentElement.scrollHeight - window.innerHeight - 4);
           const missed = all.filter((c) => !seen.has(c) && c !== "end");

@@ -1,7 +1,8 @@
 // Les flèches d'un schéma de l'accueil (6/12) : « Back » et « Next », au style de Florent (Back au trait crème, Next
 // plein, comme les boutons crème de la page), le compteur « 3 / 11 » entre les deux (il suit aussi les pas joués
 // seuls), et un indice : tant que le schéma avance seul (Florent, 6/12), « Plays by itself » et ce qui prend la main ;
-// s'il attend le lecteur, « Use Next or the ← → keys ». L'indice se tait dès que le lecteur a pris la main.
+// s'il attend le lecteur, « Scroll, Next or the arrows to step » (au téléphone : « Swipe or Next to step » ; 6/12, JB :
+// la molette et le glissement font les pas, src/lib/steps.ts). L'indice se tait dès que le lecteur a pris la main.
 // 6/12, bug « Back ne fait rien » (JB, une testeuse) : Back était écrit `disabled` dans le JSX puis rallumé à la main
 // dans le DOM ; React lit ses propres props et jetait donc chaque clic sur Back. L'état vient maintenant du contrôle du
 // schéma (src/lib/slides.ts, slideControl), rendu par React. RL-2 : éteinte, une flèche est `aria-disabled` (pas
@@ -26,13 +27,13 @@ export function SlideArrows({ label, control }: { label: string; control: SlideC
       <p className="slide-hint" hidden={!hint}>
         {hint === "auto" ? (
           <>
-            <span className="hint-wide">Plays by itself · Back, Next or <kbd aria-label="left arrow">←</kbd> <kbd aria-label="right arrow">→</kbd> take over</span>
-            <span className="hint-narrow">Plays by itself · Back or Next take over</span>
+            <span className="hint-wide">Plays by itself · Scroll, Next or the arrows take over</span>
+            <span className="hint-narrow">Plays by itself · Swipe or Next take over</span>
           </>
         ) : (
           <>
-            <span className="hint-wide">Use Next or the <kbd aria-label="left arrow">←</kbd> <kbd aria-label="right arrow">→</kbd> keys</span>
-            <span className="hint-narrow">Tap Next to go step by step</span>
+            <span className="hint-wide">Scroll, Next or the arrows to step</span>
+            <span className="hint-narrow">Swipe or Next to step</span>
           </>
         )}
       </p>
