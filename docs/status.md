@@ -175,7 +175,7 @@ From #132 on, at JB's request, each PR was merged without waiting for CI; CI ran
 
 ## In progress
 
-Only the machines of the four new skills, published by the team's creator account `0.0.11735545` (PRs #144 to #149): `trade-pnl` 0.1.0 (0.03 USDC), `pii-redact` 1.0.0 (0.02), `solidity-check` 1.0.0 (0.03) and `leak-scan` 1.0.0 (0.02). Their manifests name the worker images our verifier built (`sha256:8cd57261…`, `sha256:0fb83ce8…`, `sha256:e140b940…` and `sha256:8656de9d…`); their publication on `SkillRegistry` and their machines' admissions are being done. Everything else above runs: the gateway #444, the fleet host #452 for browser launches, `video-cut` 1.0.1 (#438) next to 1.0.0 (#288, whose admission ends by itself on December 13), and `dca-5`, which keeps taking a turn every hour on the host #311.
+Nothing. The four skills published on December 6 (PRs #144 to #149) are verified and their machines admitted: `trade-pnl` #460, `pii-redact` #461, `solidity-check` #462 and `leak-scan` #464, on the gate image 0.1.2 that takes code, CSV and config files (#150).
 
 ## What is still open
 
