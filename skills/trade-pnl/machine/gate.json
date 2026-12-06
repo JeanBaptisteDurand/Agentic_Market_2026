@@ -1,0 +1,20 @@
+{
+  "skill": "trade-pnl",
+  "version": "0.1.0",
+  "driver": "single",
+  "outputs": {
+    "report": {
+      "file": "report.json",
+      "maxBytes": 4194304
+    }
+  },
+  "worker": {
+    "timeoutMs": 30000,
+    "mode": "run"
+  },
+  "requestTimeoutMs": 120000,
+  "maxWaiting": 4,
+  "split": {
+    "base": "net"
+  }
+}
